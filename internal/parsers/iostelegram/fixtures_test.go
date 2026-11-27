@@ -415,7 +415,7 @@ func TestTelegramIOSHostilePeerKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 		if len(k) == 20 {
-			id := int32(binary.BigEndian.Uint32(k[16:])) //nolint:gosec // G115: the wire int32
+			id := int32(binary.BigEndian.Uint32(k[16:]))                     //nolint:gosec // G115: the wire int32
 			got[id] = postbox.SplitPeerID(int64(binary.BigEndian.Uint64(k))) //nolint:gosec // G115: the wire int64
 		}
 	}
