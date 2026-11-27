@@ -533,6 +533,10 @@ def hostile_rows():
     t7("X14", _simple()[0], key=E.message_key(U2, 0, 0, 14))
     t7("X15", _simple()[0], key=E.message_key(U2, 0, -1, 15))
     t7("X16", _simple()[0], key=struct.pack(">qiii", (0x7FFFFFFF << 32) | 9, 0, D + 16, 16))  # canonical ns 7, id 0x0fffffff00000009
+    # X17 (fix round 1 of Task 5): a TelegramUser whose read stops inside its body: i reads whole, fn declares 100
+    # bytes and holds 2, inside a correct object length; every mapped key is undecided, never absent, never warned
+    body = E.field_head("i", E.T_I64) + E.i64(uid(1000017)) + E.field_head("fn", E.T_STR) + E.i32(100) + b"Tr"
+    rows.append(("X17", "t2", uid(1000017), E.field_head("_", E.T_OBJ) + E.u32(E.class_hash("TelegramUser")) + E.i32(len(body)) + body))
     full, offs = entry_of(SCENARIOS["M13"])
     t7("X100", full, ts=D + 100, key=E.message_key(U2, 0, D + 100, 100))
     cuts = E.truncation_points(offs)

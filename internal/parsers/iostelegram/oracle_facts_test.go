@@ -21,6 +21,35 @@ type headerVerdict struct {
 	Reserved *int     `json:"reserved"`
 }
 
+// hostileFacts pins two hostile rows of the oracle (Task 5 fix round 1): X16, a canonical namespace-7 peer, is labelled
+// from facts namespace.peer.7 (ruling T5p), never unknown-namespace; X17, a TelegramUser t2 row whose read stops inside
+// its body, states its names undecided and is never warned as having no name.
+func hostileFacts(t *testing.T, exp parsertest.Expect) {
+	t.Helper()
+	const x17 = 1000017
+	var x16, x17rec map[string]any
+	for _, r := range exp.Records {
+		raw, _ := r.Payload["raw"].(map[string]any)
+		if r.Table == "t7" && raw["id"] == json.Number("16") {
+			x16 = raw
+		}
+		if r.Table == "t2" && r.Rowid == x17 {
+			x17rec = raw
+		}
+	}
+	if x16 == nil || x16["peer_namespace_label"] != "empty" || x16["peer_state"] != nil || x16["peer"] == nil {
+		t.Errorf("X16 raw %v, want peer_namespace_label empty, raw.peer kept, no peer_state", x16)
+	}
+	if x17rec == nil || x17rec["value_state"] != "truncated" || x17rec["given_name_state"] != "undecided" {
+		t.Errorf("X17 raw %v, want value_state truncated and given_name_state undecided", x17rec)
+	}
+	for _, w := range exp.Warnings {
+		if w.Table == "t2" && w.Rowid == x17 {
+			t.Errorf("X17 is warned (%q): its names are undecided, not absent", w.Contains)
+		}
+	}
+}
+
 // TestTelegramIOSOracleFacts pins the oracle's output against the plan's scenario (plan 4I6 Task 5, design 15): every
 // variant has an expect.json whose file hashes match the committed files; tgios-main expects 24 message (M1-M24),
 // 6 call (C1-C6) and 7 contact (U1-U6, U9) records; the four refused variants expect no record (ruling F8: their errors
@@ -47,6 +76,9 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 				if len(f.Expect.Records) == 0 {
 					t.Error("no record expected")
 				}
+			}
+			if v == "tgios-hostile" {
+				hostileFacts(t, f.Expect)
 			}
 			if _, ok := f.Expect.Notes["header_verdict"]; !ok && len(f.Expect.Records) > 0 {
 				t.Error("no header_verdict note")

@@ -32,15 +32,17 @@ A sealed class (status sealed in typehashes.tsv) is checked for its declared len
 Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularies are the plan's):
   message raw: account (live only); the key parts peer_packed, namespace, timestamp, id, namespace_label (facts
     namespace.message.<n>), time_basis "scheduled" (namespace 3-4), peer {namespace, id} (a canonical peer that is not
-    .max) or peer_state (max | non-canonical | unknown-namespace: canonical in namespace 4-7 but not .max, no address
-    form), timestamp_status (sentinel 0/-1, invalid outside 1970-2100); key_state "malformed" instead of all of them for a
+    .max) or peer_state (max | non-canonical); a canonical peer of a namespace above 3 has no address form (design
+    10.2): peer_namespace_label from facts namespace.peer.<n> when facts name it (7: empty, with raw.peer kept), else
+    peer_state unknown-namespace (4-6, ruling T5p); timestamp_status (sentinel 0/-1, invalid outside 1970-2100); key_state "malformed" instead of all of them for a
     key that is not 20 bytes; entry_len, entry_sha256, entry_state, and beside any state but decoded and partial
     entry_stop_field (the field that stopped the read) and entry_stop_offset (the offset where that field begins);
     every entry field read whole: stable_id, stable_version, data_flags, the data-flag fields present, flags and
     flag_labels (comma-joined, bit order), tags, forward {author, date, date_unit, source, source_message {peer,
     namespace, id}, author_signature, psa_type, flags} with peers as addresses, author (the packed id as stored);
-    peer_class (user | chat | channel | community | secret: the dialog's address class, a namespace-2 one only from
-    its t2 row, else peer_class_state);
+    peer_class (user | group | channel | community | secret: the Postbox class of the dialog's peer, by namespace,
+    and for namespace 2 from its t2 row only, else peer_class_state; distinct from the address class: a secret
+    dialog's address is its counterparty user);
     attributes and media: top-level lists of {index, class (only when named), hash "0x%08x", state} (64 at most, with
     <list>_total always and <list>_truncated when cut), a media item adding mime, size, name of a file and action of a
     TelegramMediaAction; reply_to {peer, namespace, id}; edit_date, edit_hidden; autoremove {timeout, timeout_unit,
@@ -50,8 +52,11 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
   call raw: the message raw without the participant and thread states, then call_id, reason, video, label_reason |
     reason_state, duration, duration_unit (only when unestablished), time_end_basis, address_state.
   contact raw: account (live only), contact_row | contact_row_state, display_name_source, flags and flag_labels
-    (facts user.flag.<bit>), bot, access_hash_present, value_flags (the t2 root's flags), <field>_state (conflict |
-    too-long) beside given_name, family_name, phone, username, value_state when the root did not read whole.
+    (facts user.flag.<bit>), bot, access_hash_present, value_flags (the t2 root's flags), value_state when the root
+    did not read whole, and <field>_state beside given_name, family_name, phone, username, flags, bot, access_hash:
+    conflict (copies differ) | type-mismatch (present with another wire type) | undecided (the root's read stopped:
+    every key is undecided, ruling T2c1) | too-long (phone, username). A contact with any such state is never warned
+    as having no name, phone or username.
   A raw time value that is not mapped into a record time states its unit (<key>_unit); a mapped one does not.
   Record order: the t7 records by rowid, then the t2 contacts by key (the mapping order of the parser). Warnings: the
   per-row t2 warnings in that order, then the entry, object and peer summaries.
@@ -212,9 +217,14 @@ class Obj:
 
     def __init__(self, h, length):
         self.hash, self.len, self.sealed, self.fields, self.flags = h, length, False, [], set()
+        self.stopped = False  # the read stopped inside this object: fields holds those read whole before the stop
 
     def find(self, key):
-        """("absent",) | ("ok", type, value) | ("conflict",): duplicates count only when every copy is byte-equal."""
+        """("absent",) | ("ok", type, value) | ("conflict",) | ("undecided",): duplicates count only when every copy is
+        byte-equal. In a stopped object every key is undecided: one not among the fields read may lie past the stop,
+        and one among them may have a differing copy past it (ledger ruling T2c1: uniqueness undecided, no value)."""
+        if self.stopped:
+            return ("undecided",)
         hits = [(t, v, enc) for k, t, v, enc in self.fields if k == key.encode("utf-8")]
         if not hits:
             return ("absent",)
@@ -225,7 +235,7 @@ class Obj:
 
 class Reader:
     def __init__(self, b):
-        self.b, self.steps = b, 0
+        self.b, self.steps, self.root = b, 0, None
 
     def need(self, at, n, end):
         if at < 0 or at + n > end:
@@ -245,6 +255,8 @@ class Reader:
         self.need(at, 8, end)
         h, ln = struct.unpack_from("<Ii", self.b, at)
         o = Obj(h, ln)
+        if depth == 1:
+            self.root = o
         if ln < 0:
             raise Stop("negative-length", at + 4)
         if at + 8 + ln > end:
@@ -337,7 +349,8 @@ class Reader:
 
 def read_root(v):
     """A root value: the field "_" of type Object. Returns (Obj or None, stop or None, flags): the Obj keeps its hash
-    whenever the hash was read, and its fields only when the value read whole."""
+    whenever the hash was read; after a stop it is marked stopped and keeps the top-level fields read whole before the
+    stop (every find on it is undecided)."""
     b = bytes(v)
     if len(b) > MAX_VALUE:
         return None, Stop("too-large", 0), set()
@@ -349,9 +362,11 @@ def read_root(v):
     try:
         o, end = r.obj(3, len(b), 1)
     except Stop as s:
-        o = Obj(struct.unpack_from("<I", b, 3)[0], None) if len(b) >= 7 else None
+        o = r.root
+        if o is None and len(b) >= 7:  # the hash was read, the length was not
+            o = Obj(struct.unpack_from("<I", b, 3)[0], None)
         if o is not None:
-            o.sealed = sealed(o.hash)
+            o.sealed, o.stopped = sealed(o.hash), True
         return o, s, set()
     flags = set(o.flags)
     if end != len(b):
@@ -820,7 +835,7 @@ class Peer:
 
     def __init__(self, value):
         o, stop, flags = read_root(value)
-        self.obj, self.flags = (o if stop is None else None), flags
+        self.obj, self.flags = o, flags  # a stopped Obj answers every key undecided
         self.state = "decoded" if stop is None else KIND_STATE[stop.kind]
         self.hash = o.hash if o is not None else None
         self.cls = class_of(o.hash)[0] if o is not None and not o.sealed else None
@@ -942,8 +957,12 @@ def entry_raw(raw, env, key, value, item_states):
             raw["peer_state"] = "non-canonical"
         else:
             raw["peer"] = {"namespace": pns, "id": pid}
-            if pns > 3:
-                raw["peer_state"] = "unknown-namespace"
+            if pns > 3:  # no address form (design 10.2): a namespace facts.tsv names is labelled, another is unknown
+                plabel = FACTS.get("namespace.peer.%d" % pns)
+                if plabel:
+                    raw["peer_namespace_label"] = plabel
+                else:
+                    raw["peer_state"] = "unknown-namespace"
         st = time_status(ts)
         if st:
             raw["timestamp_status"] = st
@@ -1178,7 +1197,7 @@ def participants(raw, k, f, env, direction):
         if "peer_class_state" not in raw:
             raw["peer_class"] = dialog.split(":")[0]
     else:
-        raw["peer_class"] = ("user", "chat", None, "secret")[ns]
+        raw["peer_class"] = ("user", "group", None, "secret")[ns]
     if ns in (1, 2):
         if env is None:
             raw["thread_title_state"] = NOT_JOINED
@@ -1264,6 +1283,9 @@ def map_call(rowid, k, raw, action, direction, time, file):
     return record("t7", rowid, "call", time, time_end, {}, None, call_summary(direction, outcome, p.get("address", "")), p, file)
 
 
+FIND_STATE = {"conflict": "conflict", "type": "type-mismatch", "undecided": "undecided"}
+
+
 def map_t2(key, peer, env, file="any"):
     """The contact record of a t2 row whose root class is TelegramUser (design 10.4), else None; and whether it is
     warned (no name, phone or username, none undecidable)."""
@@ -1286,23 +1308,22 @@ def map_t2(key, peer, env, file="any"):
             t = clean(g[1], MAX_NAME)
             if t:
                 names[field] = t
-        elif g[0] in ("conflict", "type"):
-            raw[field + "_name_state"] = "conflict" if g[0] == "conflict" else "type-mismatch"
-            stated = True
+        elif g[0] != "absent":
+            raw[field + "_name_state"], stated = FIND_STATE[g[0]], True
     g = get(o, "p", T_STR)
     if g[0] == "ok":
         ph = ident(raw, "phone", g[1])
         if ph:
             phones.append(ph)
     elif g[0] != "absent":
-        raw["phone_state"], stated = "conflict" if g[0] == "conflict" else "type-mismatch", True
+        raw["phone_state"], stated = FIND_STATE[g[0]], True
     g = get(o, "un", T_STR)
     if g[0] == "ok":
         username = ident(raw, "username", g[1])
         if username:
             ims.append({"value": username, "kind": "telegram_username"})
     elif g[0] != "absent":
-        raw["username_state"], stated = "conflict" if g[0] == "conflict" else "type-mismatch", True
+        raw["username_state"], stated = FIND_STATE[g[0]], True
     stated = stated or any(raw.get(x + "_state") == "too-long" for x in ("phone", "username"))
     p = {}
     display = " ".join(x for x in (names.get("given"), names.get("family")) if x) or None
@@ -1321,17 +1342,20 @@ def map_t2(key, peer, env, file="any"):
         raw["contact_row_state"] = env.contacts_state
     else:
         raw["contact_row"] = struct.pack(">q", key) in env.contacts
-    fl = val(o, "fl", T_I32)
-    if fl is not None:
-        raw["flags"] = fl
+    g = get(o, "fl", T_I32)
+    if g[0] == "ok":
+        fl = raw["flags"] = g[1]
         labels = [FACTS["user.flag.%d" % b] for b in range(32) if fl & (1 << b) and "user.flag.%d" % b in FACTS]
         if labels:
             raw["flag_labels"] = ",".join(labels)
-    bi = get(o, "bi", T_OBJ)
-    if bi[0] == "ok":
-        raw["bot"] = True
-    if get(o, "ah", T_I64)[0] == "ok":
-        raw["access_hash_present"] = True
+    elif g[0] != "absent":
+        raw["flags_state"] = FIND_STATE[g[0]]
+    for k, typ, key_ in (("bi", T_OBJ, "bot"), ("ah", T_I64, "access_hash_present")):
+        g = get(o, k, typ)
+        if g[0] == "ok":
+            raw[key_] = True
+        elif g[0] != "absent":  # presence undecidable: never stated as absent
+            raw[("bot" if k == "bi" else "access_hash") + "_state"] = FIND_STATE[g[0]]
     p["raw"] = raw
     body = "\n".join(x for x in (display, phones[0] if phones else None, username) if x) or None
     warn = not (display or phones or username) and not stated
@@ -1446,6 +1470,20 @@ def self_test():
     assert stop.kind == "truncated" and o.hash == 0x1C7DC1FD
     bad = bytes([1]) + b"x" + bytes([0xFF]) + struct.pack("<i", 7)
     assert read_root(b"\x01_\x05" + struct.pack("<Ii", 1, len(bad)) + bad)[1].kind == "bad-type"
+    # ruling T5p: a canonical namespace-7 peer is labelled from facts, never unknown; 4-6 have no facts row
+    raw = {}
+    entry_raw(raw, None, struct.pack(">qiii", (0x7FFFFFFF << 32) | 9, 0, 1700000000, 1), bytes(1), {})
+    assert raw.get("peer_namespace_label") == "empty" and "peer_state" not in raw and raw["peer"]["namespace"] == 7
+    raw = {}
+    entry_raw(raw, None, struct.pack(">qiii", 4 << 32 | 5, 0, 1700000000, 1), bytes(1), {})
+    assert raw.get("peer_state") == "unknown-namespace" and "peer_namespace_label" not in raw
+    # a TelegramUser root whose read stops inside fn: every mapped key undecided, never absent, never warned
+    body = bytes([1]) + b"i" + bytes([T_I64]) + struct.pack("<q", 1000017) + bytes([2]) + b"fn" + bytes([T_STR]) + struct.pack("<i", 100) + b"Tr"
+    cut = b"\x01_\x05" + struct.pack("<Ii", HASH_OF["TelegramUser"], len(body)) + body
+    peer = Peer(cut)
+    assert peer.state == "truncated" and peer.cls == "TelegramUser"
+    rec, warn = map_t2(1000017, peer, None)
+    assert not warn and rec["payload"]["raw"]["given_name_state"] == "undecided" and "names" not in rec["payload"]
     print("ok")
 
 
