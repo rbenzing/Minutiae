@@ -113,6 +113,7 @@ var allowed = map[string][]string{
 
 	// plan 4I5: the Google Messages parser (its imports are added as its code lands)
 	"internal/parsers/androidgooglemessages": {"internal/decode/sqlitedb", "internal/decode/sqlitedb/census", "internal/decode/sqlitedb/rowrun", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/message"},
+	"internal/parsers/iostelegram":           {},
 }
 
 // "internal/cli" may import anything.

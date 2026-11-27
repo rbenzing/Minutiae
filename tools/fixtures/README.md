@@ -3691,3 +3691,23 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   `MANUAL, read by hand at <file>:<line>` per row (exit 1 on a mismatch); `--assemble` writes `CROSSCHECK.md`. Sources are
   untrusted text read by regular expressions, never executed or imported. Facts only, GPL: no code is copied, and no URL
   is written.
+
+- Telegram iOS encoder and generator (plan 4I6 Task 4): `telegram_postbox_encode.py` writes PostboxEncoder values, the
+  message entry, message keys and PeerIds from design §4.4-§4.7, with class hashes and key types read from
+  `schemas/telegram-ios/typehashes.tsv` and `keys.tsv` (a field whose type disagrees with `keys.tsv` is refused, and
+  every table hash is recomputed from its name); `telegram_ios.py` (family `telegram-ios`) writes the variants
+  `tgios-main`, `-deleted`, `-v24`, `-noversion`, `-nosig`, `-sigmismatch`, `-walonly` and `-hostile` into
+  `internal/parsers/iostelegram/testdata/`, with tables created from the `ddl.*` forms of `facts.tsv`, and the synthetic
+  header shapes into `testdata/headers/` (ruling B14: outside the engine loop's `*.db.gz` glob; no real SQLCipher is
+  used). Its `SCENARIOS` hold the literal rows (M, C, U, G/CH/CM/S peers, K key material, X hostile) that Task 5's
+  oracle states. Every random byte comes from `random.Random(4006)`. A WAL the engine writes holds random salts, so each
+  WAL is rewritten with fixed salts and recomputed checksums (the routine is first verified against the engine's own
+  checksums); the output is byte-reproducible on one SQLite version. The `<variant>.expect.json` stubs the family
+  writes are not committed: Task 5's oracle writes them.
+
+      py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --out internal/parsers/iostelegram/testdata
+      py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
+      py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --check
+      py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
+
+  (`--out` also writes the `.expect.json` stubs; delete them, only the `.gz` files are committed until Task 5.)
