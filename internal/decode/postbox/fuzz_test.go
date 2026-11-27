@@ -184,7 +184,7 @@ func FuzzPostboxKeyAndPeer(f *testing.F) {
 	f.Add(make([]byte, 19), int64(3<<32|0xFFFFFFFF))
 	f.Add(make([]byte, 21), int64(0x7fffffff<<32))
 	f.Add([]byte{}, int64(-1))
-	f.Add([]byte{}, int64(0x7fffffff<<32|9))
+	f.Add([]byte{}, int64(7<<32))
 	f.Fuzz(func(t *testing.T, k []byte, n int64) {
 		if _, err := ParseMessageKey(k); (err == nil) != (len(k) == 20) {
 			t.Fatalf("%d-byte key: %v", len(k), err)

@@ -31,9 +31,10 @@ func ParseMessageKey(k []byte) (MessageKey, error) {
 
 // PeerID is a packed peer id split by design section 4.4 (PB/Peer.swift:148-181,195-236): the
 // low 32 id bits at bit 0, the namespace (3 bits) at bit 32, the high id bits at bit 35. A value
-// whose top 32 bits are 0x7fffffff is namespace .max (Max; ID is 0). In namespace 3 (secret chat)
+// whose top 32 bits are 0x7fffffff with low 32 bits 0 is namespace .max (Max; ID is 0). In namespace 3 (secret chat)
 // with zero high bits the id is the low 32 bits sign-extended. Canonical is false when Pack of
-// the split differs from the value (a Max with low bits set), which the app asserts against.
+// the split differs from the value: the app packs namespace 7 with id 0 as the max form, so 7<<32
+// is the one such int64 (Peer.swift _toInt64 at the pin).
 type PeerID struct {
 	Namespace int32
 	ID        int64
@@ -45,7 +46,7 @@ type PeerID struct {
 func SplitPeerID(n int64) PeerID {
 	u := uint64(n) //nolint:gosec // G115: the bits of the packed id
 	var p PeerID
-	if u>>32 == 0x7fffffff {
+	if u>>32 == 0x7fffffff && uint32(u) == 0 { //nolint:gosec // G115: the low 32 bits
 		p = PeerID{Namespace: 7, Max: true}
 	} else {
 		low, high := u&0xffffffff, u>>35
@@ -60,7 +61,7 @@ func SplitPeerID(n int64) PeerID {
 
 // Pack is the packed int64 of the split: the inverse of SplitPeerID for a canonical value.
 func (p PeerID) Pack() int64 {
-	if p.Max {
+	if p.Max || (p.Namespace == 7 && p.ID == 0) {
 		return 0x7fffffff << 32
 	}
 	u := uint64(p.ID) //nolint:gosec // G115: the bits of the id

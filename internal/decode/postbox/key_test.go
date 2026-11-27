@@ -46,7 +46,8 @@ func TestPostboxSplitPeerID(t *testing.T) {
 		{"secret positive", 3<<32 | 42, PeerID{Namespace: 3, ID: 42, Canonical: true}},
 		{"high bits", 2<<32 | 7 | 5<<35, PeerID{Namespace: 2, ID: 5<<32 | 7, Canonical: true}},
 		{"max", 0x7fffffff << 32, PeerID{Namespace: 7, Max: true, Canonical: true}},
-		{"max with low bits", 0x7fffffff<<32 | 9, PeerID{Namespace: 7, Max: true}},
+		{"ns 7 id 0 is not the max form", 7 << 32, PeerID{Namespace: 7}},
+		{"top bits of max, low bits set", 0x7fffffff<<32 | 9, PeerID{Namespace: 7, ID: 0x0fffffff<<32 | 9, Canonical: true}},
 		{"ns 7 not max", 7<<32 | 9, PeerID{Namespace: 7, ID: 9, Canonical: true}},
 	}
 	for _, c := range cases {
@@ -61,9 +62,9 @@ func TestPostboxSplitPeerID(t *testing.T) {
 			t.Errorf("%s: non-canonical but Pack equals the input", c.name)
 		}
 	}
-	// The max with stray low bits is the one value whose re-packing differs.
-	if p := SplitPeerID(0x7fffffff<<32 | 9); p.Pack() != 0x7fffffff<<32 {
-		t.Errorf("max packs to %#x", p.Pack())
+	// Namespace 7 with id 0 packs as the max form, so 7<<32 is the one value whose re-packing differs.
+	if p := SplitPeerID(7 << 32); p.Pack() != 0x7fffffff<<32 {
+		t.Errorf("ns 7 id 0 packs to %#x", p.Pack())
 	}
 	// Negative packed values (bit 63 set) split without a sign problem.
 	if p := SplitPeerID(-1); !p.Canonical || p.Pack() != -1 {

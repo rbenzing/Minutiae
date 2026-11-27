@@ -64,7 +64,7 @@ const (
 // whose hash Sealed reports true is never walked (ruling B11). Sealed may be nil. Sealed must be
 // pure for the life of the Value (the same hash always gets the same answer): the check asks it
 // to decide what to walk and the view asks it again to decide what to expose, so a callback that
-// changed its answer could expose a body the check never walked.
+// changed its answer could expose a body the check never walked. Callers must pass a lookup in a fixed set (never state that changes while a Value is live).
 type Opts struct {
 	Budget Budget
 	Sealed func(hash uint32) bool
