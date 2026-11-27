@@ -64,7 +64,8 @@ func countSpecs() []census.CountSpec {
 
 // writeCensusNotes states what the census saw: rows.<table> for each counted table present, <table> = "unreadable"
 // for one whose count was not whole (never a number), ft41_present (true, false, or undecided when the schema was read
-// in part), table_count (the tables of the schema, as found) and unmapped_tables (every other table, as found).
+// in part), table_count (the tables of the schema, as found) and unmapped_tables (every other table, as found). A
+// schema read in part adds tables_state = "incomplete", and table_count is then a lower bound ">=<n>".
 func writeCensusNotes(out parse.Emitter, rep census.Report) {
 	for _, c := range rep.Counts {
 		switch {
@@ -99,7 +100,14 @@ func writeCensusNotes(out parse.Emitter, rep census.Report) {
 	default:
 		out.Note("ft41_present", "false")
 	}
-	out.Note("table_count", strconv.Itoa(tables))
+	if rep.SchemaSkipped > 0 {
+		// a schema read in part (fix round 1 I3, the androidcalendar I4 precedent): the count and the list are of the
+		// tables seen, and a table not seen is never claimed absent
+		out.Note("tables_state", "incomplete")
+		out.Note("table_count", ">="+strconv.Itoa(tables))
+	} else {
+		out.Note("table_count", strconv.Itoa(tables))
+	}
 	if s := noteList(unmapped, maxNote); s != "" {
 		out.Note("unmapped_tables", s)
 	}

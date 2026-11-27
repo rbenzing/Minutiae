@@ -10,6 +10,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
@@ -93,6 +94,12 @@ func walChecksum(b []byte, s0, s1 uint32) (uint32, uint32) {
 
 // buildWAL writes a WAL of pages of pageSize bytes, each frame (page number, image); the last frame commits dbPages.
 func buildWAL(pageSize int, dbPages uint32, frames ...walFrame) []byte {
+	frames[len(frames)-1].commit = dbPages
+	return buildWALFrames(pageSize, frames...)
+}
+
+// buildWALFrames writes a WAL whose frames carry their own commit field (the database size in pages; 0 for none).
+func buildWALFrames(pageSize int, frames ...walFrame) []byte {
 	hdr := make([]byte, 32)
 	binary.BigEndian.PutUint32(hdr[0:], 0x377f0683)
 	binary.BigEndian.PutUint32(hdr[4:], 3007000)
@@ -103,12 +110,10 @@ func buildWAL(pageSize int, dbPages uint32, frames ...walFrame) []byte {
 	binary.BigEndian.PutUint32(hdr[24:], s0)
 	binary.BigEndian.PutUint32(hdr[28:], s1)
 	out := hdr
-	for i, f := range frames {
+	for _, f := range frames {
 		fh := make([]byte, 24)
 		binary.BigEndian.PutUint32(fh[0:], f.page)
-		if i == len(frames)-1 {
-			binary.BigEndian.PutUint32(fh[4:], dbPages)
-		}
+		binary.BigEndian.PutUint32(fh[4:], f.commit)
 		copy(fh[8:16], hdr[16:24])
 		s0, s1 = walChecksum(fh[:8], s0, s1)
 		s0, s1 = walChecksum(f.image, s0, s1)
@@ -120,8 +125,9 @@ func buildWAL(pageSize int, dbPages uint32, frames ...walFrame) []byte {
 }
 
 type walFrame struct {
-	page  uint32
-	image []byte
+	page   uint32
+	image  []byte
+	commit uint32
 }
 
 // TestTelegramIOSUndecidedIsNotEncrypted (rulings B7, Q4, B6): a header of high entropy that is undecided (H1-H3 and
@@ -206,10 +212,14 @@ func TestTelegramIOSGateReadsWALPageOne(t *testing.T) {
 	if got := probeOf(t, files, appRemote, appLogical); got != want {
 		t.Errorf("Probe %+v", got)
 	}
-	// the gate passes the store (what the reader then makes of a zero-byte main file beside a WAL is not the gate's)
+	// ruling T6w: the gate passes the store, then the reader refuses to open the zero-byte main file; that error is
+	// the job's, loud and never swallowed, and no record is emitted (the oracle expects none)
 	res := parseOf(t, files, appRemote, appLogical)
 	if res.Notes["header_source"] != "wal" || res.Notes["header_verdict"] != "plaintext" || res.Notes["reserved_bytes"] != "0" {
 		t.Errorf("Parse: notes %v", res.Notes)
+	}
+	if !errors.Is(res.Err, sqlitedb.ErrNotSQLite) || len(res.Records) != 0 {
+		t.Errorf("Parse: %v (%d records), want the reader's sqlitedb.ErrNotSQLite for the empty main file and no record", res.Err, len(res.Records))
 	}
 	for _, gateErr := range []error{iostelegram.ErrHeaderUndecided, iostelegram.ErrNotSQLite, iostelegram.ErrEncryptedStore} {
 		if errors.Is(res.Err, gateErr) {
@@ -243,14 +253,14 @@ func TestTelegramIOSWALPageOneIsGatedToo(t *testing.T) {
 	pages := uint32(len(main) / 4096)
 	bad := bytes.Clone(page1)
 	bad[72] = 1
-	res := parseOf(t, map[string][]byte{"db": main, "wal": buildWAL(4096, pages, walFrame{1, bad})}, appRemote, appLogical)
+	res := parseOf(t, map[string][]byte{"db": main, "wal": buildWAL(4096, pages, walFrame{page: 1, image: bad})}, appRemote, appLogical)
 	if !errors.Is(res.Err, iostelegram.ErrHeaderUndecided) {
 		t.Errorf("a WAL page 1 that is undecided: %v, want ErrHeaderUndecided", res.Err)
 	}
 	if res.Notes["header_source"] != "main+wal" || res.Notes["header_verdict"] != "undecided" || len(res.Records) != 0 {
 		t.Errorf("notes %v, %d records", res.Notes, len(res.Records))
 	}
-	res = parseOf(t, map[string][]byte{"db": main, "wal": buildWAL(4096, pages, walFrame{1, page1})}, appRemote, appLogical)
+	res = parseOf(t, map[string][]byte{"db": main, "wal": buildWAL(4096, pages, walFrame{page: 1, image: page1})}, appRemote, appLogical)
 	if res.Err != nil || res.Notes["header_source"] != "main+wal" || res.Notes["header_verdict"] != "plaintext" {
 		t.Errorf("an unchanged WAL page 1: %v, notes %v", res.Err, res.Notes)
 	}
@@ -307,5 +317,40 @@ func TestTelegramIOSProbeAndParseChecks(t *testing.T) {
 		if got := probeOf(t, variantFiles(t, "tgios-main", false), pl[0], pl[1]); got.Status != parse.Applicable {
 			t.Errorf("tgios-main at %s: %+v", pl[1], got)
 		}
+	}
+}
+
+// TestTelegramIOSGateTakesTheNewestCommittedPageOne (ruling B8, P6, fix round 1 I1): beside tgios-main's plaintext main
+// file, a WAL of two committed transactions that both write page 1 is judged by the newer frame only: an older bad
+// frame and a newer good one give main+wal plaintext; an older good one and a newer bad one are undecided. A trailing
+// page-1 frame with no commit after it is ignored: the last committed frame decides.
+func TestTelegramIOSGateTakesTheNewestCommittedPageOne(t *testing.T) {
+	main := variantFiles(t, "tgios-main", false)["db"]
+	good := bytes.Clone(main[:4096])
+	bad := bytes.Clone(good)
+	bad[72] = 1 // P3 fails: undecided on its own, and disagreeing with the main file's page 1
+	pages := uint32(len(main) / 4096)
+	for _, c := range []struct {
+		name   string
+		frames []walFrame
+		want   error
+	}{
+		{"old bad, new good", []walFrame{{1, bad, pages}, {1, good, pages}}, nil},
+		{"old good, new bad", []walFrame{{1, good, pages}, {1, bad, pages}}, iostelegram.ErrHeaderUndecided},
+		{"committed good, uncommitted bad", []walFrame{{1, good, pages}, {1, bad, 0}}, nil},
+		{"committed bad, uncommitted good", []walFrame{{1, bad, pages}, {1, good, 0}}, iostelegram.ErrHeaderUndecided},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			res := parseOf(t, map[string][]byte{"db": main, "wal": buildWALFrames(4096, c.frames...)}, appRemote, appLogical)
+			if res.Notes["header_source"] != "main+wal" {
+				t.Errorf("header_source %q, want main+wal", res.Notes["header_source"])
+			}
+			switch {
+			case c.want == nil && (res.Err != nil || res.Notes["header_verdict"] != "plaintext"):
+				t.Errorf("Parse: %v, header_verdict %q, want plaintext", res.Err, res.Notes["header_verdict"])
+			case c.want != nil && !errors.Is(res.Err, c.want):
+				t.Errorf("Parse: %v, want %v", res.Err, c.want)
+			}
+		})
 	}
 }

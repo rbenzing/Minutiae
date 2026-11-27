@@ -72,6 +72,11 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 				if len(f.Expect.Records) != 0 {
 					t.Errorf("%d records, want none: the parser refuses this store", len(f.Expect.Records))
 				}
+			case "tgios-walonly":
+				// ruling T6w: a zero-byte main file with a WAL is gated but not parsed (Task 6 fix round 1)
+				if len(f.Expect.Records) != 0 || len(f.Expect.Notes) != 0 || len(f.Expect.Warnings) != 0 {
+					t.Errorf("%d records, %d notes, %d warnings, want none (ruling T6w)", len(f.Expect.Records), len(f.Expect.Notes), len(f.Expect.Warnings))
+				}
 			default:
 				if len(f.Expect.Records) == 0 {
 					t.Error("no record expected")

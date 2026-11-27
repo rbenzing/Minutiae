@@ -243,11 +243,11 @@ func TestTelegramIOSSealedIsAGeneratedConstantSet(t *testing.T) {
 	}
 }
 
-// TestTelegramIOSTableAllowlist (design 6, rulings B9, F3, F12): the tables whose rows are read (t0, t2, t7, t16),
+// TestTelegramIOSTablesAllowlisted (design 6, rulings B9, F3, F12): the tables whose rows are read (t0, t2, t7, t16),
 // those only counted (t4, t6, t14) and the one only looked for (ft41) are the only table names in the package's
 // source; the two tables that hold key material and the key file are never named in a non-test file, not even in a
 // comment.
-func TestTelegramIOSTableAllowlist(t *testing.T) {
+func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t7", "t16"}) {
 		t.Errorf("rows read from %v", got)
 	}

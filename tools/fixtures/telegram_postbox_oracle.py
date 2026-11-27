@@ -1367,6 +1367,10 @@ def map_t2(key, peer, env, file="any"):
 
 def expect(db, wal, account):
     """{notes, records, warnings} of a variant the parser reads (gate plaintext, version 25)."""
+    if db is not None and len(db) == 0:
+        # ruling T6w: a zero-byte main file with a WAL is gated but not parsed (the reader refuses to open an empty
+        # main file, and the parser propagates that error): no record, no warning, no note is expected
+        return {"notes": {}, "records": [], "warnings": []}
     g, source = live_gate(db, wal)
     if g["verdict"] != "plaintext":
         raise SystemExit("the live view is %s: no records" % g["verdict"])
