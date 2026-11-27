@@ -481,7 +481,7 @@ def hostile_rows():
     t7("X6", _simple(attributes=[E.root(O("ReplyMessageAttribute", ("x", "i32", i))) for i in range(65)])[0])
     t7("X7", _simple(attributes=[E.root(_nest(33))])[0])
     t7("X8", _simple()[0], key=E.message_key(U2, 0, D + 8, 8)[:19])
-    t7("X9", _simple()[0], key=struct.pack(">qiii", (0x7FFFFFFF << 32) | 9, 0, D + 9, 9))
+    t7("X9", _simple()[0], key=struct.pack(">qiii", 7 << 32, 0, D + 9, 9))  # non-canonical: splits to ns 7 id 0, packs as .max
     t7("X10", _simple()[0], key=E.message_key(E.peer(7, 0), 0, D + 10, 10))
     for name, fns in (("X11", ["Dup", "Dup"]), ("X12", ["Dup", "Other"])):
         i = 1000000 + int(name[1:])
@@ -490,6 +490,7 @@ def hostile_rows():
     rows.append(("X13", "t2", uid(1000013), E.root(O("TelegramUser", ("i", "i64", uid(1000013)), ("fn", "str", "Trail"))) + b"\x00trail"))
     t7("X14", _simple()[0], key=E.message_key(U2, 0, 0, 14))
     t7("X15", _simple()[0], key=E.message_key(U2, 0, -1, 15))
+    t7("X16", _simple()[0], key=struct.pack(">qiii", (0x7FFFFFFF << 32) | 9, 0, D + 16, 16))  # canonical ns 7, id 0x0fffffff00000009
     full, offs = entry_of(SCENARIOS["M13"])
     t7("X100", full, ts=D + 100, key=E.message_key(U2, 0, D + 100, 100))
     cuts = E.truncation_points(offs)

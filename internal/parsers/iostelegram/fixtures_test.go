@@ -397,3 +397,35 @@ func TestTelegramIOSWALOnlyHoldsPageOne(t *testing.T) {
 		t.Error("no committed frame of page 1")
 	}
 }
+
+// TestTelegramIOSHostilePeerKeys: X9's key peer is non-canonical (7<<32 splits to namespace 7 id 0, which packs back as
+// the .max value), X10 is .max, X16 is the canonical namespace-7 edge (0x7fffffff<<32|9); the plan's vocabulary
+// (raw.peer_state non-canonical) needs a fixture for the first.
+func TestTelegramIOSHostilePeerKeys(t *testing.T) {
+	db := openVariant(t, "tgios-hostile")
+	rows, err := db.Query("select key from t7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	got := map[int32]postbox.PeerID{}
+	for rows.Next() {
+		var k []byte
+		if err := rows.Scan(&k); err != nil {
+			t.Fatal(err)
+		}
+		if len(k) == 20 {
+			id := int32(binary.BigEndian.Uint32(k[16:])) //nolint:gosec // G115: the wire int32
+			got[id] = postbox.SplitPeerID(int64(binary.BigEndian.Uint64(k))) //nolint:gosec // G115: the wire int64
+		}
+	}
+	if p, ok := got[9]; !ok || p.Canonical || p.Namespace != 7 || p.Max {
+		t.Errorf("X9: %+v, want a non-canonical namespace-7 peer", p)
+	}
+	if p, ok := got[10]; !ok || !p.Max || !p.Canonical {
+		t.Errorf("X10: %+v, want the canonical .max peer", p)
+	}
+	if p, ok := got[16]; !ok || !p.Canonical || p.Namespace != 7 || p.Max {
+		t.Errorf("X16: %+v, want a canonical namespace-7 peer", p)
+	}
+}
