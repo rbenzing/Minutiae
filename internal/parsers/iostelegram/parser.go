@@ -1,0 +1,282 @@
+package iostelegram
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
+	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
+	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
+)
+
+// Identity of the parser (plan P1).
+const (
+	Name    = "ios.telegram"
+	Version = "1.0.0"
+)
+
+// The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
+// tablePeers, tableMessages and tableContacts; tableMedia, tableIndex and tableReadState are only counted; tableText
+// is only looked for. The two tables that hold key material are never named here.
+const (
+	tableMeta      = "t0"
+	tablePeers     = "t2"
+	tableMessages  = "t7"
+	tableContacts  = "t16"
+	tableMedia     = "t6"
+	tableIndex     = "t4"
+	tableReadState = "t14"
+	tableText      = "ft41"
+)
+
+// The errors of Parse at the app path, wrapped with %w (plan "Parse errors").
+var (
+	ErrEncryptedStore     = errors.New("ios.telegram: the Postbox store is SQLCipher-encrypted (plaintext header): sub-project 10")
+	ErrHeaderUndecided    = errors.New("ios.telegram: header undecided: the store header is neither plaintext SQLite nor the SQLCipher plaintext-header shape")
+	ErrNotSQLite          = errors.New("ios.telegram: not a SQLite file at the Telegram path")
+	ErrNoMessageTable     = errors.New("ios.telegram: no Postbox message table at the Telegram path")
+	ErrSignatureMismatch  = errors.New("ios.telegram: a Postbox table differs from the pinned definition")
+	ErrUnsupportedVersion = errors.New("ios.telegram: Postbox version other than 25")
+	ErrVersionUndecided   = errors.New("ios.telegram: Postbox version undecided")
+	// ErrSignatureUndecided says a table of the signature could not be read, or the message table was not found in a
+	// schema read in part: whether the store is a Postbox store is unknown, never "absent".
+	ErrSignatureUndecided = errors.New("ios.telegram: the Postbox signature is undecided")
+)
+
+// The reasons of Probe (byte-exact, plan "Probe reasons"). The Telegram wording is used only at the app path (B6).
+const (
+	reasonEncryptedHint    = "Telegram Postbox store looks encrypted (no SQLite header, high entropy): sub-project 10"
+	reasonNotSQLite        = "not a SQLite file at the Telegram path"
+	reasonCompanionOnly    = "the main file is not a database but a -wal or -journal companion exists"
+	reasonHeaderDeferred   = "store header checked at parse time: the main file holds no page 1 and a -wal companion is present"
+	reasonSchemaDeferred   = "schema checked at parse time: a -wal or -journal companion is present"
+	reasonNoMessageTable   = "no Postbox message table at the Telegram path"
+	reasonVersionUndecided = "Postbox version undecided"
+	reasonNotSQLiteOther   = "not an SQLite database"
+	reasonNotTelegram      = "not a Telegram Postbox store"
+	reasonSchemaPart       = "the schema could not be read whole and the Postbox tables were not all found in what was read"
+)
+
+func reasonEncrypted(reserve int) string {
+	return "Telegram Postbox store is SQLCipher-encrypted (plaintext header, reserve " + strconv.Itoa(reserve) + "): sub-project 10"
+}
+
+func reasonUndecided(failed []string) string {
+	return "header undecided: the store header is neither plaintext SQLite nor the SQLCipher plaintext-header shape (failed: " +
+		strings.Join(failed, ",") + ")"
+}
+
+func reasonNotPlaintext(v verdict) string {
+	return "not a plaintext SQLite database (header " + string(v) + ")"
+}
+
+func reasonDiffers(table, why string) string {
+	return "Postbox table " + table + " differs from the pinned definition: " + why
+}
+
+func reasonUnreadable(table string) string { return "Postbox table " + table + " could not be read" }
+
+func reasonVersion(v int32) string {
+	return "Postbox version " + strconv.FormatInt(int64(v), 10) + "; only " + strconv.Itoa(postboxVersionRead) + " is read"
+}
+
+// Parser is the ios.telegram parser. It holds no state.
+type Parser struct{}
+
+// Meta describes the parser (design 9.1, ruling B3): the two primary globs end in db_sqlite, so a -wal, -journal or
+// -shm file is never a primary; -shm has no role (never read) and the container metadata no role either (Parse finds
+// it with one Lookup at the exact path).
+func (Parser) Meta() parse.Meta {
+	return parse.Meta{
+		Name: Name, Version: Version, Title: "iOS Telegram messages, calls and contacts (Postbox db_sqlite)",
+		Platforms: []string{parse.PlatformIOS},
+		Emits: []parse.Emit{
+			{Type: message.Type, PayloadVersion: message.PayloadVersion},
+			{Type: call.Type, PayloadVersion: call.PayloadVersion},
+			{Type: contact.Type, PayloadVersion: contact.PayloadVersion},
+		},
+		Claims: claimsOf(ClaimableTables()),
+		Inputs: []parse.InputSpec{
+			{Role: "db", Required: true, Globs: []string{
+				appGroupRoot + "*/" + dataDir + accountPrefix + "*" + storeTail,
+				"ios:" + domainTelegram + "/" + dataDir + accountPrefix + "*" + storeTail,
+			}},
+			{Role: "wal", Companions: []string{"-wal"}},
+			{Role: "journal", Companions: []string{"-journal"}},
+		},
+	}
+}
+
+// Mappings are the typed pass's mappings: none yet (plan 4I6 Task 6; the t7 mapping follows).
+func (Parser) Mappings() []parse.TableMapping { return nil }
+
+// refusal is a Probe answer that refuses: loud at the app path (the given status), not-applicable elsewhere.
+func refusal(app bool, status, reason string) parse.Applicability {
+	if !app {
+		status = parse.NotApplicable
+	}
+	return parse.Applicability{Status: status, Reason: reason}
+}
+
+// gateReason is the Probe answer of a verdict that is not plaintext (design 5, 9.2, rulings B6, Q4): at the app path
+// encrypted for encrypted and encrypted-hint, unsupported-schema for undecided and not-sqlite; elsewhere
+// not-applicable with a reason that names no app.
+func gateReason(app, companion bool, g gateResult) parse.Applicability {
+	if !app {
+		if g.Verdict == vNotSQLite {
+			return refusal(false, "", reasonNotSQLiteOther)
+		}
+		return refusal(false, "", reasonNotPlaintext(g.Verdict))
+	}
+	switch g.Verdict {
+	case vEncrypted:
+		return parse.Applicability{Status: parse.Encrypted, Reason: reasonEncrypted(g.Reserved)}
+	case vEncryptedHint:
+		return parse.Applicability{Status: parse.Encrypted, Reason: reasonEncryptedHint}
+	case vUndecided:
+		return parse.Applicability{Status: parse.UnsupportedSchema, Reason: reasonUndecided(g.Failed)}
+	}
+	if companion {
+		return parse.Applicability{Status: parse.UnsupportedSchema, Reason: reasonCompanionOnly}
+	}
+	return parse.Applicability{Status: parse.UnsupportedSchema, Reason: reasonNotSQLite}
+}
+
+// Probe decides from the main file only (design 9.2, P6, rulings B6-B8, PL1). The gate runs first, before any open:
+// a main file without page 1 beside a -wal defers the header to Parse (B8); a verdict that is not plaintext refuses by
+// place. With a -wal or -journal companion the main file's schema and version prove nothing, so they are deferred to
+// Parse. Otherwise the main file is opened and the signature, then the version are checked (I1). The container label
+// is never read here (Q10).
+func (Parser) Probe(ctx context.Context, in *parse.Input) (parse.Applicability, error) {
+	if in == nil || in.Primary.R == nil {
+		return parse.Applicability{}, rowrun.ErrNilInput
+	}
+	if err := ctx.Err(); err != nil {
+		return parse.Applicability{}, err
+	}
+	app := classifyPlace(in.Primary.Logical).app()
+	_, wal := in.Artifacts["wal"]
+	_, journal := in.Artifacts["journal"]
+	g, page1, err := gateMain(in.Primary.R, in.Primary.Size)
+	if err != nil {
+		return parse.Applicability{}, err
+	}
+	if !page1 && wal {
+		return parse.Applicability{Status: parse.Applicable, Reason: reasonHeaderDeferred}, nil
+	}
+	if g.Verdict != vPlaintext {
+		return gateReason(app, wal || journal, g), nil
+	}
+	if wal || journal {
+		return parse.Applicability{Status: parse.Applicable, Reason: reasonSchemaDeferred}, nil
+	}
+	main := sqlitedb.Files{DB: in.Primary.R, DBSize: in.Primary.Size}
+	db, err := sqlitedb.Open(ctx, main, in.Budget)
+	if err != nil {
+		return parse.Applicability{}, err
+	}
+	defer db.Release()
+	partial := func() (bool, error) {
+		rep, err := census.Take(ctx, main, in.Budget, nil)
+		return rep.SchemaSkipped > 0, err
+	}
+	sv, err := checkStore(ctx, db, partial)
+	if err != nil {
+		return parse.Applicability{}, err
+	}
+	if sv.Reason != "" {
+		return refusal(app, parse.UnsupportedSchema, sv.reason(app)), nil
+	}
+	return parse.Applicability{Status: parse.Applicable}, nil
+}
+
+// notApplicable states, away from the app path, that the live view is not applicable in rowrun's form (note
+// not_applicable, warning sqlite:schema) and maps nothing.
+func notApplicable(ctx context.Context, out parse.Emitter, reason string) error {
+	out.Note("not_applicable", reason)
+	return out.Warn(ctx, "sqlite:schema", "not applicable at parse time: "+reason)
+}
+
+// gateError is the Parse error of a verdict that is not plaintext at the app path.
+func gateError(g gateResult) error {
+	switch g.Verdict {
+	case vEncrypted:
+		return fmt.Errorf("%w (reserve %d)", ErrEncryptedStore, g.Reserved)
+	case vEncryptedHint:
+		return fmt.Errorf("%w (no SQLite header, high entropy)", ErrEncryptedStore)
+	case vUndecided:
+		if len(g.Failed) == 0 {
+			if g.Source == sourceMainWAL {
+				return fmt.Errorf("%w (the main file's page 1 and the WAL's newest committed page 1 disagree)", ErrHeaderUndecided)
+			}
+			return fmt.Errorf("%w (no page-1 image)", ErrHeaderUndecided)
+		}
+		return fmt.Errorf("%w (failed: %s)", ErrHeaderUndecided, strings.Join(g.Failed, ","))
+	}
+	return ErrNotSQLite
+}
+
+// Parse gates the live view before anything opens it (P6, B7, B8, PL4) and states the verdict; a verdict that is not
+// plaintext is the matching error at the app path and rowrun's not-applicable form elsewhere. Then it opens the live
+// view, checks the signature and the version (the app path's errors, elsewhere not-applicable), labels the store
+// (P11), states the store in notes (place, account, version, label, census) and runs the mappings (none yet).
+func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) error {
+	if in == nil || out == nil || in.Primary.R == nil {
+		return rowrun.ErrNilInput
+	}
+	files, err := filesOf(in)
+	if err != nil {
+		return err
+	}
+	p := classifyPlace(in.Primary.Logical)
+	g, err := gateLive(ctx, in)
+	if err != nil {
+		return fmt.Errorf("%s: %w", Name, err)
+	}
+	writeGateNotes(out, g)
+	if g.Verdict != vPlaintext {
+		if p.app() {
+			return gateError(g)
+		}
+		return notApplicable(ctx, out, gateReason(false, false, g).Reason)
+	}
+	out.Note("place", p.note())
+	out.Note("account", p.accountNote())
+	db, err := sqlitedb.Open(ctx, files, in.Budget)
+	if err != nil {
+		return fmt.Errorf("%s: %w", Name, err)
+	}
+	rep, err := census.Take(ctx, files, in.Budget, countSpecs())
+	if err != nil {
+		db.Release()
+		return fmt.Errorf("%s: %w", Name, err)
+	}
+	sv, err := checkStore(ctx, db, func() (bool, error) { return rep.SchemaSkipped > 0, nil })
+	db.Release()
+	switch {
+	case err != nil:
+		return fmt.Errorf("%s: %w", Name, err)
+	case sv.Reason != "" && p.app():
+		return sv.Err
+	case sv.Reason != "":
+		return notApplicable(ctx, out, sv.reason(false))
+	}
+	out.Note("postbox_version", strconv.FormatInt(int64(sv.Version), 10))
+	l, err := labelOf(in, p)
+	if err != nil {
+		return err
+	}
+	l.note(out)
+	writeCensusNotes(out, rep)
+	if _, err := rowrun.Run(ctx, in, out, nil); err != nil {
+		return fmt.Errorf("%s: %w", Name, err)
+	}
+	return nil
+}

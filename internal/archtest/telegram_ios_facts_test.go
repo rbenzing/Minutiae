@@ -1,9 +1,13 @@
 package archtest
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 )
@@ -70,7 +74,7 @@ var (
 
 var (
 	tgiosHashRE       = regexp.MustCompile(`^0x[0-9a-f]{8}$`)
-	tgiosSourceRE     = regexp.MustCompile(`^[A-Za-z0-9_/.+-]+\.swift:[0-9]+@(24638bc|release-[0-9.]+)$`)
+	tgiosSourceRE     = regexp.MustCompile(`^[A-Za-z0-9_/.+-]+\.swift:[0-9]+@([A-Za-z0-9.-]+)$`)
 	tgiosCellRE       = regexp.MustCompile(`^([A-Za-z0-9_/.+-]+\.swift:[0-9]+|absent|differs: .+)$`)
 	tgiosFactSourceRE = regexp.MustCompile(`^[A-Za-z0-9_/.+-]+\.swift:[0-9]+(-[0-9]+)?$`)
 	tgiosSHARowRE     = regexp.MustCompile(`(?m)^\| file \| [^|]+ \| [0-9a-f]{64} \|$`)
@@ -85,6 +89,68 @@ var (
 		"never-encoded",
 	}
 )
+
+// tgiosSourceOK reports whether a source is <path>.swift:<line>@<pin> with <pin> one of the six of tgiosPins (Task 1
+// review, carried to Task 6: a tag outside the six is refused).
+func tgiosSourceOK(s string) bool {
+	m := tgiosSourceRE.FindStringSubmatch(s)
+	if m == nil {
+		return false
+	}
+	_, ok := tgiosPins[m[1]]
+	return ok
+}
+
+// tgiosManualRow reports whether a pin's section of CROSSCHECK.md has the row "| fact | <key> | MANUAL, read by hand
+// at <source> |" for a hand-read fact citing source (Task 1 review, carried to Task 6: a Q15 unit is read by hand at
+// the very line facts.tsv cites).
+func tgiosManualRow(section, key, source string) bool {
+	return strings.Contains("\n"+section, "\n| fact | "+key+" | MANUAL, read by hand at "+source+" |")
+}
+
+// tgiosGoConsts reads the string, int and bool constants of a Go file by name, as their literal text unquoted.
+func tgiosGoConsts(t *testing.T, path string) map[string]string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), path, nil, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]string{}
+	for _, d := range f.Decls {
+		gd, ok := d.(*ast.GenDecl)
+		if !ok || gd.Tok != token.CONST {
+			continue
+		}
+		for _, sp := range gd.Specs {
+			vs := sp.(*ast.ValueSpec)
+			for i, n := range vs.Names {
+				if i >= len(vs.Values) {
+					continue
+				}
+				switch v := vs.Values[i].(type) {
+				case *ast.BasicLit:
+					if u, err := strconv.Unquote(v.Value); err == nil {
+						out[n.Name] = u
+					} else {
+						out[n.Name] = v.Value
+					}
+				case *ast.Ident:
+					out[n.Name] = v.Name
+				}
+			}
+		}
+	}
+	return out
+}
+
+// tgiosGoName is the facts.go constant of a Q15 unit: unit.key_timestamp is unitKeyTimestamp.
+func tgiosGoName(key string) string {
+	parts := strings.Split(strings.TrimPrefix(key, "unit."), "_")
+	for i, p := range parts {
+		parts[i] = strings.ToUpper(p[:1]) + p[1:]
+	}
+	return "unit" + strings.Join(parts, "")
+}
 
 // tgiosCrossRow reports whether a pin's section of CROSSCHECK.md has a row "| <kind> | <row> | <verdict> |" whose
 // verdict is verified or MANUAL, anchored at the start of its line.
@@ -134,8 +200,8 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 		if !slices.Contains(tgiosStatuses, status) {
 			t.Errorf("typehashes.tsv %s: status %q", cls, status)
 		}
-		if !tgiosSourceRE.MatchString(source) {
-			t.Errorf("typehashes.tsv %s: source %q is not <path>.swift:<line>@<pin>", cls, source)
+		if !tgiosSourceOK(source) {
+			t.Errorf("typehashes.tsv %s: source %q is not <path>.swift:<line>@<pin> of the six pins", cls, source)
 		}
 		if status == "declared" {
 			declared++
@@ -251,9 +317,11 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 			t.Errorf("facts.tsv: %s is %q, want seconds or unestablished (ruling F4)", key, v)
 		}
 	}
+	// Ruling F4 (Task 6): each Q15 unit equals its facts.go constant, which the parser follows.
+	consts := tgiosGoConsts(t, filepath.Join("..", "parsers", "iostelegram", "facts.go"))
 	for _, key := range tgiosQ15Units {
-		if factSource[key] == "" {
-			t.Errorf("facts.tsv: %s cites no consumer line (ruling Q15)", key)
+		if got, ok := consts[tgiosGoName(key)]; !ok || got != atPin(key) {
+			t.Errorf("facts.go %s = %q (present %v), facts.tsv %s = %q (ruling F4)", tgiosGoName(key), got, ok, key, atPin(key))
 		}
 	}
 	for key := range fact {
@@ -315,7 +383,7 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 		if !slices.Contains(tgiosTypes, r[2]) {
 			t.Errorf("keys.tsv %v: type %q is none of the 14 names", id, r[2])
 		}
-		if !tgiosSourceRE.MatchString(r[3]) || !strings.HasSuffix(r[3], "@24638bc") {
+		if !tgiosSourceOK(r[3]) || !strings.HasSuffix(r[3], "@24638bc") {
 			t.Errorf("keys.tsv %v: source %q is not <path>.swift:<line>@24638bc", id, r[3])
 		}
 		for i, tag := range tgiosTags {
@@ -339,6 +407,12 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 	for _, p := range parts[1:] {
 		name, body, _ := strings.Cut(p, "\n")
 		sections[strings.TrimSpace(name)] = body
+	}
+	// Ruling Q15: each Q15 unit is read by hand at its cited consumer line, at the pin.
+	for _, key := range tgiosQ15Units {
+		if !tgiosManualRow(sections["24638bc"], key, factSource[key]) {
+			t.Errorf("CROSSCHECK.md 24638bc: no row \"MANUAL, read by hand at %s\" for %s (ruling Q15)", factSource[key], key)
+		}
 	}
 	for pin, commit := range tgiosPins {
 		sec, ok := sections[pin]

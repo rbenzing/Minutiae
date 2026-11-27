@@ -498,7 +498,7 @@ Fetched files (path at this pin, SHA-256):
 | fact | ddl.int64 | verified | CREATE TABLE IF NOT EXISTS t<id> (key INTEGER PRIMARY KEY, value BLOB) at submodules/Postbox/Sources/SqliteValueBox.swift:909 |
 | fact | postbox.version | verified | 25 at submodules/Postbox/Sources/Postbox.swift:1635 |
 | fact | entry.layout | verified | type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs,custom_tags at submodules/Postbox/Sources/MessageHistoryTable.swift:2473 |
-| fact | unit.autoremove_countdown | MANUAL, read by hand at submodules/GalleryUI/Sources/SecretMediaPreviewController.swift:334 | seconds |
+| fact | unit.autoremove_countdown | MANUAL, read by hand at submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift:76 | seconds |
 | fact | unit.autoremove_timeout | MANUAL, read by hand at submodules/GalleryUI/Sources/SecretMediaPreviewController.swift:332 | seconds |
 | fact | unit.call_duration | MANUAL, read by hand at submodules/CallListUI/Sources/CallListCallItem.swift:17 | seconds |
 | fact | unit.channel_date | MANUAL, read by hand at submodules/TelegramUI/Components/Stars/StarsTransactionScreen/Sources/StarsTransactionScreen.swift:280 | seconds |
