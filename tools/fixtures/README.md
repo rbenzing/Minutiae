@@ -3653,3 +3653,41 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   the pinned AOSP source (`CROSSCHECK.md`). `TestAndroidGoogleMessagesOracleStatesTheSpecRules` pins literal facts written
   from the spec, `TestFixturesArePinnedByHash` the bytes. `--recover-oracle` is computed from the committed files by the
   page walker of `sqlite_oracle.py`, and fails when a row the scenario says should be history is in no page image.
+
+## Telegram iOS fixtures (plan 4I6)
+
+- Telegram iOS facts (plan 4I6 Task 1; design §4, §8, §12; rulings Q15, B1, B11): `schemas/telegram-ios/typehashes.tsv`
+  (header `class hash rendering status tags source`: every class a `declareEncodable(` or `engineDeclareEncodable(` line
+  declares at any of the six commits, its Postbox type hash, MurmurHash3 x86-32 of the type name with seed 0xF7CA7FD2
+  written from the published algorithm, its rendering `top-level`, `nested-unverified` or `generic-unverified`, its
+  status `declared`, `historical`, `sealed` or `ambiguous`, the commits declaring it and `<path>.swift:<line>@<pin>`),
+  `keys.tsv` (header `class key type source` plus one column per tag: the design §4.8 keys, TelegramCommunity's from
+  `community.keys`, the value type the reading decode call implies, the reading line at the pin and at each tag,
+  `absent` or `differs: ...`) and `facts.tsv` (header `key value pin source note`: table compaction, the Postbox version
+  and the message entry layout at all six commits, the DDL forms, the units of ruling Q15 with their consumer lines, the
+  sealed encode sites of ruling B11, the user flag bits, call reasons, action raw values, namespaces and TelegramCommunity's
+  keys), checked by `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
+  TelegramMessenger/Telegram-iOS at the pin `24638bc69bd083981b178dd1e7f921eebbf7fc46` and the tags `release-5.11`
+  (`97eca304f8cee20fad75185bce2189cdb3e98005`), `release-7.3.1` (`42a48b83602fecc6ba2d2173d14b4f0116404b30`),
+  `release-9.4.1` (`5bb8089449f1dbd1558a6cf3501fe05f9d3cf6ae`), `release-11.5` (`8b6389e2a8a5aacba7971fc2fc7cace7fba937f2`)
+  and `release-12.6` (`b3d4c97da45b8932dbbfdde498138bf6fb152f27`); a tag's commit is confirmed with
+  `git ls-remote <repository> refs/tags/<tag> refs/tags/<tag>^{}`. Fetch with a blobless clone
+  (`git clone --filter=blob:none --no-checkout`) into `.claude/scratch/<plan>-<task>-<role>/tg` and read each file with
+  `git show <commit>:<path>` into `<scratch>/src/<pin>/<path>`, the directory named after its pin (`24638bc` or the tag).
+  The files: every file holding a `declareEncodable(` or `engineDeclareEncodable(` call outside test directories, the
+  Postbox files `Coding`, `MessageHistoryTable`, `PeerTable`, `ContactTable`, `MetadataTable`, `Postbox`,
+  `SqliteValueBox`, `ValueBox`, `ValueBoxKey`, `Peer`, `Message`, `PreferencesEntry`, `PeerOperationLogTable`,
+  `PeerChatStateTable` and `Utils/Encoder/*.swift`, the files declaring the classes of design §4.8 and §12 (and
+  `SecretFileMediaResource`, `TelegramMediaImage`, `Namespaces`, `UserInfoFlags`, `PhoneCallDiscardReason`),
+  `StoreMessage_Telegram.swift`, `EnqueueMessage.swift`, and at the pin the consumer files the unit rows of `facts.tsv`
+  cite and `MurMurHash32.m`; `CROSSCHECK.md` lists each with its SHA-256. Modes:
+
+      py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts] <src>/24638bc <src>/release-5.11 ... <src>/release-12.6
+      py -3 -I tools/fixtures/telegram_ios_facts.py --check tools/fixtures/schemas/telegram-ios --pin <pin> <src>/<pin> --write-report <scratch>/<pin>.md
+      py -3 -I tools/fixtures/telegram_ios_facts.py --assemble tools/fixtures/schemas/telegram-ios <scratch>/24638bc.md <scratch>/release-5.11.md ... <scratch>/release-12.6.md
+
+  `--emit` writes each TSV from the sources (the hand-read unit and sealed-site rows are the script's `HAND_FACTS`, each
+  citing the line it was read at); `--check` recomputes every row naming that pin and writes `verified`, `MISMATCH`,
+  `MANUAL, read by hand at <file>:<line>` per row (exit 1 on a mismatch); `--assemble` writes `CROSSCHECK.md`. Sources are
+  untrusted text read by regular expressions, never executed or imported. Facts only, GPL: no code is copied, and no URL
+  is written.

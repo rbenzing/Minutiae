@@ -1,0 +1,100 @@
+key	value	pin	source	note
+table.compact.t0	rowid	24638bc	submodules/Postbox/Sources/MetadataTable.swift:13	keyType .int64, compactValuesOnCreation false; created as t0 at submodules/Postbox/Sources/Postbox.swift:1632
+table.compact.t0	rowid	release-5.11	submodules/Postbox/Postbox/MetadataTable.swift:14	keyType .int64, compactValuesOnCreation false; created as t0 at submodules/Postbox/Postbox/Postbox.swift:970
+table.compact.t0	rowid	release-7.3.1	submodules/Postbox/Sources/MetadataTable.swift:14	keyType .int64, compactValuesOnCreation false; created as t0 at submodules/Postbox/Sources/Postbox.swift:1126
+table.compact.t0	rowid	release-9.4.1	submodules/Postbox/Sources/MetadataTable.swift:13	keyType .int64, compactValuesOnCreation false; created as t0 at submodules/Postbox/Sources/Postbox.swift:1322
+table.compact.t0	rowid	release-11.5	submodules/Postbox/Sources/MetadataTable.swift:13	keyType .int64, compactValuesOnCreation false; created as t0 at submodules/Postbox/Sources/Postbox.swift:1482
+table.compact.t0	rowid	release-12.6	submodules/Postbox/Sources/MetadataTable.swift:13	keyType .int64, compactValuesOnCreation false; created as t0 at submodules/Postbox/Sources/Postbox.swift:1503
+table.compact.t2	rowid	24638bc	submodules/Postbox/Sources/PeerTable.swift:5	keyType .int64, compactValuesOnCreation false; created as t2 at submodules/Postbox/Sources/Postbox.swift:2032
+table.compact.t2	rowid	release-5.11	submodules/Postbox/Postbox/PeerTable.swift:5	keyType .int64, compactValuesOnCreation false; created as t2 at submodules/Postbox/Postbox/Postbox.swift:1200
+table.compact.t2	rowid	release-7.3.1	submodules/Postbox/Sources/PeerTable.swift:5	keyType .int64, compactValuesOnCreation false; created as t2 at submodules/Postbox/Sources/Postbox.swift:1362
+table.compact.t2	rowid	release-9.4.1	submodules/Postbox/Sources/PeerTable.swift:5	keyType .int64, compactValuesOnCreation false; created as t2 at submodules/Postbox/Sources/Postbox.swift:1579
+table.compact.t2	rowid	release-11.5	submodules/Postbox/Sources/PeerTable.swift:5	keyType .int64, compactValuesOnCreation false; created as t2 at submodules/Postbox/Sources/Postbox.swift:1793
+table.compact.t2	rowid	release-12.6	submodules/Postbox/Sources/PeerTable.swift:5	keyType .int64, compactValuesOnCreation false; created as t2 at submodules/Postbox/Sources/Postbox.swift:1886
+table.compact.t7	rowid	24638bc	submodules/Postbox/Sources/MessageHistoryTable.swift:70	keyType .binary, compactValuesOnCreation false; created as t7 at submodules/Postbox/Sources/Postbox.swift:2068
+table.compact.t7	rowid	release-5.11	submodules/Postbox/Postbox/MessageHistoryTable.swift:61	keyType .binary, compactValuesOnCreation false; created as t7 at submodules/Postbox/Postbox/Postbox.swift:1222
+table.compact.t7	rowid	release-7.3.1	submodules/Postbox/Sources/MessageHistoryTable.swift:70	keyType .binary, compactValuesOnCreation false; created as t7 at submodules/Postbox/Sources/Postbox.swift:1387
+table.compact.t7	rowid	release-9.4.1	submodules/Postbox/Sources/MessageHistoryTable.swift:70	keyType .binary, compactValuesOnCreation false; created as t7 at submodules/Postbox/Sources/Postbox.swift:1610
+table.compact.t7	rowid	release-11.5	submodules/Postbox/Sources/MessageHistoryTable.swift:70	keyType .binary, compactValuesOnCreation false; created as t7 at submodules/Postbox/Sources/Postbox.swift:1829
+table.compact.t7	rowid	release-12.6	submodules/Postbox/Sources/MessageHistoryTable.swift:70	keyType .binary, compactValuesOnCreation false; created as t7 at submodules/Postbox/Sources/Postbox.swift:1922
+table.compact.t16	without-rowid	24638bc	submodules/Postbox/Sources/ContactTable.swift:5	keyType .binary, compactValuesOnCreation true; created as t16 at submodules/Postbox/Sources/Postbox.swift:2072
+table.compact.t16	without-rowid	release-5.11	submodules/Postbox/Postbox/ContactTable.swift:5	keyType .binary, compactValuesOnCreation true; created as t16 at submodules/Postbox/Postbox/Postbox.swift:1226
+table.compact.t16	without-rowid	release-7.3.1	submodules/Postbox/Sources/ContactTable.swift:5	keyType .binary, compactValuesOnCreation true; created as t16 at submodules/Postbox/Sources/Postbox.swift:1391
+table.compact.t16	without-rowid	release-9.4.1	submodules/Postbox/Sources/ContactTable.swift:5	keyType .binary, compactValuesOnCreation true; created as t16 at submodules/Postbox/Sources/Postbox.swift:1614
+table.compact.t16	without-rowid	release-11.5	submodules/Postbox/Sources/ContactTable.swift:5	keyType .binary, compactValuesOnCreation true; created as t16 at submodules/Postbox/Sources/Postbox.swift:1833
+table.compact.t16	without-rowid	release-12.6	submodules/Postbox/Sources/ContactTable.swift:5	keyType .binary, compactValuesOnCreation true; created as t16 at submodules/Postbox/Sources/Postbox.swift:1926
+ddl.binary	CREATE TABLE IF NOT EXISTS t<id> (key BLOB PRIMARY KEY, value BLOB)	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:902	as written at the pin (createTable, checkFullTextTable); release-5.11 and release-7.3.1 write the same statements without IF NOT EXISTS
+ddl.binary.compact	CREATE TABLE IF NOT EXISTS t<id> (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:904	as written at the pin (createTable, checkFullTextTable); release-5.11 and release-7.3.1 write the same statements without IF NOT EXISTS
+ddl.fts	CREATE VIRTUAL TABLE IF NOT EXISTS ft<id> USING fts5(collectionId, itemId, contents, tags)	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:918	as written at the pin (createTable, checkFullTextTable); release-5.11 and release-7.3.1 write the same statements without IF NOT EXISTS
+ddl.int64	CREATE TABLE IF NOT EXISTS t<id> (key INTEGER PRIMARY KEY, value BLOB)	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:909	as written at the pin (createTable, checkFullTextTable); release-5.11 and release-7.3.1 write the same statements without IF NOT EXISTS
+postbox.version	25	24638bc	submodules/Postbox/Sources/Postbox.swift:1635	currentUserVersion
+postbox.version	25	release-5.11	submodules/Postbox/Postbox/Postbox.swift:973	currentUserVersion
+postbox.version	25	release-7.3.1	submodules/Postbox/Sources/Postbox.swift:1129	currentUserVersion
+postbox.version	25	release-9.4.1	submodules/Postbox/Sources/Postbox.swift:1325	currentUserVersion
+postbox.version	25	release-11.5	submodules/Postbox/Sources/Postbox.swift:1485	currentUserVersion
+postbox.version	25	release-12.6	submodules/Postbox/Sources/Postbox.swift:1506	currentUserVersion
+entry.layout	type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs,custom_tags	24638bc	submodules/Postbox/Sources/MessageHistoryTable.swift:2473	readIntermediateEntry; thread_id (data flag bit 5) present; psa (forward bit 4) present; forward flags (forward bit 5) present; custom_tags (tail) present
+entry.layout	type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,flags,tags,forward,author,text,attributes,media,media_refs	release-5.11	submodules/Postbox/Postbox/MessageHistoryTable.swift:1952	readIntermediateEntry; thread_id (data flag bit 5) absent; psa (forward bit 4) absent; forward flags (forward bit 5) absent; custom_tags (tail) absent
+entry.layout	type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs	release-7.3.1	submodules/Postbox/Sources/MessageHistoryTable.swift:2114	readIntermediateEntry; thread_id (data flag bit 5) present; psa (forward bit 4) present; forward flags (forward bit 5) absent; custom_tags (tail) absent
+entry.layout	type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs	release-9.4.1	submodules/Postbox/Sources/MessageHistoryTable.swift:2285	readIntermediateEntry; thread_id (data flag bit 5) present; psa (forward bit 4) present; forward flags (forward bit 5) present; custom_tags (tail) absent
+entry.layout	type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs,custom_tags	release-11.5	submodules/Postbox/Sources/MessageHistoryTable.swift:2411	readIntermediateEntry; thread_id (data flag bit 5) present; psa (forward bit 4) present; forward flags (forward bit 5) present; custom_tags (tail) present
+entry.layout	type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs,custom_tags	release-12.6	submodules/Postbox/Sources/MessageHistoryTable.swift:2411	readIntermediateEntry; thread_id (data flag bit 5) present; psa (forward bit 4) present; forward flags (forward bit 5) present; custom_tags (tail) present
+unit.autoremove_countdown	seconds	24638bc	submodules/GalleryUI/Sources/SecretMediaPreviewController.swift:334	countdownBeginTime takes the begin-time slot the seconds clock fills at :332; also the expiry countdownBeginTime + timeout (submodules/TelegramCore/Sources/SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift:6-9) is compared with the seconds clock (submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift:76-77)
+unit.autoremove_timeout	seconds	24638bc	submodules/GalleryUI/Sources/SecretMediaPreviewController.swift:332	AutoremoveTimeoutMessageAttribute.timeout is the timeout beside the seconds clock CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970, compared with a video duration in seconds
+unit.call_duration	seconds	24638bc	submodules/CallListUI/Sources/CallListCallItem.swift:17	the phone call duration (:392) is formatted as seconds below 60, as minutes (duration / 60) above (:17-20)
+unit.channel_date	seconds	24638bc	submodules/TelegramUI/Components/Stars/StarsTransactionScreen/Sources/StarsTransactionScreen.swift:280	TelegramChannel.creationDate goes to stringForMediumDate(timestamp:) (:1341), which reads it as a time_t (submodules/TelegramStringFormatting/Sources/DateFormat.swift:40)
+unit.edit_date	seconds	24638bc	submodules/LocationUI/Sources/LocationLiveListItem.swift:184	EditedMessageAttribute.date (:178) is formatted relative to the seconds clock CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970 (:183)
+unit.forward_date	seconds	24638bc	submodules/TelegramCore/Sources/State/AccountViewTracker.swift:565	forwardInfo.date (:560) is subtracted from the seconds clock (:564)
+unit.group_date	unestablished	24638bc	submodules/TelegramCore/Sources/UpdatePeers.swift:396	the only consumers compare TelegramGroup.creationDate with message index timestamps (:86, :396); no seconds clock or seconds formatter reads it
+unit.key_timestamp	seconds	24638bc	submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift:453	the message timestamp (the t7 key timestamp) goes to Date(timeIntervalSince1970:) and a date formatter; also submodules/TelegramCore/Sources/State/AccountViewTracker.swift:562-565 subtracts it from the seconds clock CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970
+unit.secret_chat_date	unestablished	24638bc	submodules/TelegramCore/Sources/UpdatePeers.swift:443	the only consumer compares TelegramSecretChat.creationDate with message index timestamps (updatePeerChatInclusionWithMinTimestamp); no seconds clock or seconds formatter reads it
+sealed.AuthorizedAccountState.1	root	24638bc	submodules/Postbox/Sources/MetadataTable.swift:66	t0 int64 key 2 (MetadataKey.State, :5) via setState
+sealed.SecretChatIncomingDecryptedOperation.1	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:164	operation log t31, add
+sealed.SecretChatIncomingDecryptedOperation.2	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:359	operation log t31, updated contents
+sealed.SecretChatIncomingDecryptedOperation.3	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:361	operation log t31, contents re-encoded on a merged-index change
+sealed.SecretChatIncomingEncryptedOperation.1	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:164	operation log t31, add
+sealed.SecretChatIncomingEncryptedOperation.2	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:359	operation log t31, updated contents
+sealed.SecretChatIncomingEncryptedOperation.3	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:361	operation log t31, contents re-encoded on a merged-index change
+sealed.SecretChatKey.1	array-element	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatKeychain.swift:105	SecretChatKeychain key k (object array)
+sealed.SecretChatKeychain.1	field-object	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatState.swift:607	SecretChatState key k
+sealed.SecretChatOutgoingOperation.1	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:164	operation log t31, add
+sealed.SecretChatOutgoingOperation.2	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:359	operation log t31, updated contents
+sealed.SecretChatOutgoingOperation.3	root	24638bc	submodules/Postbox/Sources/PeerOperationLogTable.swift:361	operation log t31, contents re-encoded on a merged-index change
+sealed.SecretChatState.1	root	24638bc	submodules/Postbox/Sources/PreferencesEntry.swift:18	CodableEntry(legacyValue:) roots the state; Postbox.swift:3162 stores it in t13 (setPeerChatState)
+sealed.SecretFileEncryptionKey.1	field-object	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_CloudFileMediaResource.swift:845	SecretFileMediaResource key k; the resource is a media's r, so it reaches t7 inside embedded media
+sealed.SecretFileEncryptionKey.2	encode-codable	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift:890	transitive: TelegramMediaFile.encode(to:) roots itself into a Data value of a Codable container, so a SecretFileMediaResource r carries the key into any Codable value or encodeCodable blob holding the file
+sealed.SecretFileEncryptionKey.3	encode-codable	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:370	transitive: TelegramMediaImage.encode(to:) roots itself into a Data value; a representation's resource may be a SecretFileMediaResource
+sealed.UnauthorizedAccountState.1	root	24638bc	submodules/Postbox/Sources/MetadataTable.swift:66	t0 int64 key 2 (MetadataKey.State, :5) via setState
+user.flag.0	verified	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:16	UserInfoFlags, TelegramUser fl
+user.flag.1	support	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:17	UserInfoFlags, TelegramUser fl
+user.flag.2	scam	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:18	UserInfoFlags, TelegramUser fl
+user.flag.3	fake	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:19	UserInfoFlags, TelegramUser fl
+user.flag.4	premium	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:20	UserInfoFlags, TelegramUser fl
+user.flag.5	close_friend	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:21	UserInfoFlags, TelegramUser fl
+user.flag.6	require_premium	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:22	UserInfoFlags, TelegramUser fl
+user.flag.7	mutual_contact	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:23	UserInfoFlags, TelegramUser fl
+user.flag.8	require_stars	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:24	UserInfoFlags, TelegramUser fl
+call.reason.0	missed	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:5	PhoneCallDiscardReason, phone call dr
+call.reason.1	disconnect	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:6	PhoneCallDiscardReason, phone call dr
+call.reason.2	hangup	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:7	PhoneCallDiscardReason, phone call dr
+call.reason.3	busy	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:8	PhoneCallDiscardReason, phone call dr
+action.raw.fixture_other	11	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:561	TelegramMediaActionType .historyScreenshot (no keys)
+action.raw.phone_call	14	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:586	TelegramMediaActionType .phoneCall
+namespace.peer.0	cloud-user	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:53	Namespaces.Peer
+namespace.peer.1	cloud-group	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:54	Namespaces.Peer
+namespace.peer.2	cloud-channel	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:55	Namespaces.Peer
+namespace.peer.3	secret-chat	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:56	Namespaces.Peer
+namespace.peer.7	empty	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:57	Namespace.max is rawValue 7 at submodules/Postbox/Sources/Peer.swift:10
+namespace.message.0	cloud	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:6	Namespaces.Message
+namespace.message.1	local	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:7	Namespaces.Message
+namespace.message.2	secret-incoming	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:8	Namespaces.Message
+namespace.message.3	scheduled-cloud	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:9	Namespaces.Message
+namespace.message.4	scheduled-local	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:10	Namespaces.Message
+namespace.message.5	quick-reply-cloud	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:11	Namespaces.Message
+namespace.message.6	quick-reply-local	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:12	Namespaces.Message
+namespace.message.7	ephemeral-local	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:13	Namespaces.Message
+namespace.message.8	ephemeral-anchored	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:14	Namespaces.Message
+namespace.message.9	welcome-cloud	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:15	Namespaces.Message
+namespace.message.10	welcome-local	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:16	Namespaces.Message
+community.keys	i,ah,aht,t,ph,d,ps,fl,cid,ar,dbr	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramCommunity.swift:79	every key TelegramCommunity.init(decoder:) reads, in order
+fileattr.kind.filename	0	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift:6	TelegramMediaFileAttribute t
