@@ -1,0 +1,60 @@
+// Package postbox reads the PostboxEncoder values the iOS Telegram app stores in its Postbox
+// database.
+//
+// It imports no Minutiae package, never writes anywhere and is never driven by a declared size:
+// a length or count read from a value is checked against the bytes that remain (and against a
+// package cap) before it is used, and Bytes are sub-slices of the input, never a copy, so
+// nothing is ever allocated from a stored length. It holds the Postbox wire facts only; it
+// knows no Telegram class (the parser owns the type-hash table).
+//
+// Wire facts (plan 4I6 design sections 4.5 and 4.6; the app source TelegramMessenger/Telegram-iOS
+// at the pin 24638bc, short paths PB = submodules/Postbox/Sources, MM = the MurmurHash3 C
+// source the app bundles):
+//
+//   - A value is a sequence of fields. A field is a key length (one byte, read by the app as an
+//     Int8), the UTF-8 key, a value type (one byte) and the value (PB/Coding.swift:359-366). A key
+//     length of 0x80 or more is negative to the app, which asserts on it (PB/Coding.swift:957):
+//     ErrBadKeyLength. The key is not validated as UTF-8 here.
+//   - The 14 value types, in order: 0 Int32, 1 Int64, 2 Bool, 3 Double, 4 String, 5 Object,
+//     6 Int32Array, 7 Int64Array, 8 ObjectArray, 9 ObjectDictionary, 10 Bytes, 11 Nil,
+//     12 StringArray, 13 BytesArray (PB/Coding.swift:264-279). Any other type byte traps the app
+//     (PB/Coding.swift:967): ErrBadType.
+//   - Numbers are the app's native little-endian. Int32 takes 4 bytes, Int64 and Double 8 (the
+//     IEEE-754 bits), Bool 1 byte, written 0 or 1 (another byte is kept and stated with
+//     FlagBoolNonBinary). String and Bytes are an int32 length and the bytes. Object is an int32
+//     type hash, an int32 body length and the body, itself a sequence of fields. Int32Array and
+//     Int64Array are an int32 count and 4n or 8n bytes; ObjectArray a count and n x (hash,
+//     length, body); ObjectDictionary a count and n x (key hash, key length, key body, value
+//     hash, value length, value body); StringArray and BytesArray a count and n x (int32 length,
+//     bytes); Nil has no value (PB/Coding.swift:368-695).
+//   - The root object of a stored value is the field "_" of type Object (PB/Coding.swift:420-421,
+//     1217-1218); anything else is ErrRoot. Bytes after the root field are stated with
+//     FlagTrailingBytes on the root.
+//   - The app reads a field by key, scanning from its cursor and wrapping once
+//     (PB/Coding.swift:945-1020), so field order carries no meaning and a duplicated key is read
+//     order-dependently: Find reports duplicates (Agree when every copy is byte-equal, Conflict
+//     otherwise), never one copy silently. The app refuses negative lengths and overruns
+//     (PB/Coding.swift:759-937): ErrNegativeLength and ErrTruncated.
+//   - The type hash of a class is MurmurHash3 x86-32 of its UTF-8 name with the seed -137723950
+//     (0xF7CA7FD2), blocks read little-endian (PB/Coding.swift:26-30,32-39,436; MM:31-82,96-102).
+//     TypeHash is written from the published algorithm.
+//
+// ReadRoot checks a whole value once (value.go): every length and count against the bytes of
+// the enclosing object, every type byte, the nesting against MaxDepth, the fields of an object
+// against MaxFields, the elements of an array against MaxElements and the work against
+// MaxSteps. The check materialises nothing and keeps no per-object memory. Fields are produced
+// only on request: Object.Find rescans the object's field headers (each field takes at least two
+// bytes, so the rescan is bounded by the checked object) and Field.Elem reads one array
+// element; each returned Field charges FieldOverhead plus its path's length to the caller's
+// Budget, which Value.Release frees. After a check error the view covers only the fields that lie
+// wholly before the stop: a key not among them is Undecided, never Absent.
+//
+// A sealed object (Opts.Sealed(hash) true) is checked only for its declared length; its body is
+// never walked and the returned Object holds no reference to it. The seal applies to the root,
+// to field objects, array elements, dictionary keys and dictionary values alike (design section
+// 12, ruling B11).
+//
+// Bounds (limits.go) are package constants a caller cannot widen. Every bound is a typed error:
+// an *Error wrapping one sentinel of errors.go, carrying the offset where the failed read began
+// and the path of the object or field being read (_.a[3].k). A recovered panic is ErrInternal.
+package postbox
