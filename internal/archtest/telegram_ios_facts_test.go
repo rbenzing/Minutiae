@@ -32,7 +32,7 @@ var tgiosPins = map[string]string{
 var tgiosTags = []string{"release-5.11", "release-7.3.1", "release-9.4.1", "release-11.5", "release-12.6"}
 
 // tgiosRequiredHashes are the writer's six hashes of design §4.6, re-derived by Task 1.
-var tgiosRequiredHashes = map[string]string{
+var tgiosRequiredHashes = map[string]string{ //nolint:gosec // G101: class names and their type hashes, not credentials
 	"TelegramUser": "0x9e68a52b", "TelegramGroup": "0x66a17d51", "TelegramChannel": "0x636b11da",
 	"TelegramSecretChat": "0x21c96e5a", "TelegramMediaAction": "0xbc780781", "TelegramMediaFile": "0x27ae4838",
 }
@@ -61,8 +61,10 @@ var tgiosSpecKeys = map[string][]string{
 
 // tgiosQ15Units are the units ruling Q15 needs a consumer line for; tgiosRawUnits stay raw (design §10.5).
 var (
-	tgiosQ15Units = []string{"unit.key_timestamp", "unit.edit_date", "unit.call_duration", "unit.autoremove_timeout",
-		"unit.autoremove_countdown"}
+	tgiosQ15Units = []string{
+		"unit.key_timestamp", "unit.edit_date", "unit.call_duration", "unit.autoremove_timeout",
+		"unit.autoremove_countdown",
+	}
 	tgiosRawUnits = []string{"unit.forward_date", "unit.secret_chat_date", "unit.group_date", "unit.channel_date"}
 )
 
@@ -74,10 +76,14 @@ var (
 	tgiosSHARowRE     = regexp.MustCompile(`(?m)^\| file \| [^|]+ \| [0-9a-f]{64} \|$`)
 	tgiosRenderings   = []string{"top-level", "nested-unverified", "generic-unverified"}
 	tgiosStatuses     = []string{"declared", "historical", "sealed", "ambiguous"}
-	tgiosTypes        = []string{"int32", "int64", "bool", "double", "string", "object", "int32array", "int64array",
-		"objectarray", "objectdict", "bytes", "nil", "stringarray", "bytesarray"}
-	tgiosSiteForms = []string{"field-object", "array-element", "dict-key", "dict-value", "encode-codable", "root",
-		"never-encoded"}
+	tgiosTypes        = []string{
+		"int32", "int64", "bool", "double", "string", "object", "int32array", "int64array",
+		"objectarray", "objectdict", "bytes", "nil", "stringarray", "bytesarray",
+	}
+	tgiosSiteForms = []string{
+		"field-object", "array-element", "dict-key", "dict-value", "encode-codable", "root",
+		"never-encoded",
+	}
 )
 
 // tgiosCrossRow reports whether a pin's section of CROSSCHECK.md has a row "| <kind> | <row> | <verdict> |" whose
@@ -98,8 +104,10 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 	cross := calendarReadFile(t, filepath.Join(dir, "CROSSCHECK.md"))
 
 	// No URL in any of the four files: sources are cited by repository, commit, path and SHA-256 (design header).
-	for name, src := range map[string]string{"typehashes.tsv": thSrc, "keys.tsv": keysSrc, "facts.tsv": factsSrc,
-		"CROSSCHECK.md": cross} {
+	for name, src := range map[string]string{
+		"typehashes.tsv": thSrc, "keys.tsv": keysSrc, "facts.tsv": factsSrc,
+		"CROSSCHECK.md": cross,
+	} {
 		if l := calendarURLLines(src); len(l) > 0 {
 			t.Errorf("%s holds a URL: %q", name, l[0])
 		}
@@ -212,8 +220,10 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 			t.Errorf("facts.tsv: %s differs across the pins: %v (ruling F10)", key, fact[key])
 		}
 	}
-	for _, key := range []string{"ddl.binary", "ddl.binary.compact", "ddl.int64", "ddl.fts", "community.keys",
-		"action.raw.phone_call", "action.raw.fixture_other"} {
+	for _, key := range []string{
+		"ddl.binary", "ddl.binary.compact", "ddl.int64", "ddl.fts", "community.keys",
+		"action.raw.phone_call", "action.raw.fixture_other",
+	} {
 		atPin(key)
 	}
 	if v := atPin("action.raw.phone_call"); v != "14" {
