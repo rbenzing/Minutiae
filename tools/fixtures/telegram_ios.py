@@ -8,9 +8,15 @@
 Needs Python 3 with its bundled sqlite3 (FTS5) only. Every value is written by telegram_postbox_encode.py from the
 pinned facts in schemas/telegram-ios; every random byte comes from random.Random(4006). A WAL written by the engine
 holds salts drawn from its PRNG, so each WAL is rewritten here with fixed salts and recomputed checksums: the
-generator is byte-reproducible on one SQLite version (a fixture is regenerated together with its pin). The family
-module writes <variant>.expect.json stubs through telephony_gen; the oracle of plan 4I6 Task 5 replaces them, and they
-are not committed before then.
+generator is byte-reproducible on one SQLite version (a fixture is regenerated together with its pin).
+
+The expectations (plan 4I6 Task 5) are written through the independent oracle telegram_postbox_oracle.py, which reads
+the finished bytes (the main file, the -wal) and imports nothing of this module or the encoder: <variant>.expect.json
+(the four variants the parser refuses keep an empty record list, ruling F8; their errors are asserted by the Go tests),
+tgios-deleted.recover.expect.json (typed recovery of t7, ruling B5; RECOVER_SCENARIOS is its registry because SCENARIOS
+is keyed by row) and testdata/headers/headers.expect.json (the gate verdict of each header shape; the entropy hint of
+the two shapes without the magic is stated here, ENTROPY_HINT, ruling F13). Every row of the plan's scenario table is
+also checked against the oracle's records (check_scenario), so the oracle and the scenario agree.
 
 All data is fictional. Key material of K1-K8 is patterns ("TGIOS-KEYMATERIAL-<n>") and 32-byte 0xA5 runs that the
 tests search for in every output.
@@ -30,6 +36,7 @@ import tempfile
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 import telegram_postbox_encode as E  # noqa: E402
+import telegram_postbox_oracle as P  # noqa: E402
 import telephony_common as C  # noqa: E402
 
 FAMILY = "telegram-ios"
@@ -38,6 +45,9 @@ D = 1700000000
 SEED = 4006
 PAGE = 4096
 SALT1, SALT2 = 0x4D494E55, 0x54494F53  # the fixed WAL salts
+ACCOUNT = "9876543210"  # the scenario's account directory account-9876543210 (the Go tests bundle the store under it)
+REFUSED = ("tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch")  # no record (ruling F8)
+RECOVER_SCENARIOS = {}  # variant -> C.Scenario, the typed recovery registry (SCENARIOS is keyed by row)
 
 # ---------------------------------------------------------------- peers and small spec helpers
 
@@ -127,11 +137,11 @@ def peer_row(name, table, key, spec):
     SCENARIOS[name] = {"table": table, "key": key, "value": {"root": spec}}
 
 
-U2 = uid(2)
+U2 = uid(1000002)
 msg("M1", U2, out=True, text="Hello", ts=D + 1)
 msg("M2", U2, author=U2, text="Hi back", ts=D + 2)
 msg("M3", U2, text="Third message", ts=D + 3)
-msg("M4", U2, author=uid(9), text="Fourth message", ts=D + 4)
+msg("M4", U2, author=uid(1000009), text="Fourth message", ts=D + 4)
 msg("M5", GROUP, author=U2, text="Group message")
 msg("M6", CHANNEL, author=CHANNEL, text="Channel post")
 msg("M7", CHANNEL, text="Channel post without an author")
@@ -140,7 +150,7 @@ msg("M9", NOPEER, out=True, text="To a peer without a row")
 msg("M10", SECRET, text="Secret message", media=[file_obj("application/octet-stream", 2048, resource=secret_resource(3), size64=False)])
 msg("M11", U2, out=True, flags=2, text="Failed send")
 msg("M12", U2, out=True, flags=33, text="Queued send")
-msg("M13", U2, text="Forwarded", forward={"author": uid(4), "date": D - 100, "source_peer": CHANNEL,
+msg("M13", U2, text="Forwarded", forward={"author": uid(1000004), "date": D - 100, "source_peer": CHANNEL,
                                            "source_message": [CHANNEL, 0, 77], "signature": "Editor", "psa": "fixture", "flags": 1})
 msg("M14", U2, out=True, text="Reply, edited, autoremove", attrs=[
     O("ReplyMessageAttribute", ("p", "i64", U2), ("i", "i64", 0 | 1 << 32)),
@@ -148,9 +158,13 @@ msg("M14", U2, out=True, text="Reply, edited, autoremove", attrs=[
     O("AutoremoveTimeoutMessageAttribute", ("t", "i32", 86400), ("c", "i32", D + 10))])
 msg("M15", U2, text="Here is the file", media=[file_obj("application/pdf", 1048576, ["report.pdf"], resource=cloud_resource())])
 msg("M16", U2, text="Two names", media=[file_obj("text/plain", 2048, ["a.txt", "b.txt"], size64=False)])
+# M17's fourth attribute stands for the Codable adapter's form: the adapter writes the same keyed wire form as the
+# plain encoder (design 4.5, AdaptedPostboxEncoder), so its bytes are those of a plain declared attribute; no fact
+# says which attribute class goes through the adapter, so it is not labelled codable. The encode-codable form (a root
+# in a Bytes value, facts sealed.SecretFileEncryptionKey.2 and .3) is U2's cd and ci.
 msg("M17", U2, text="Four attributes", attrs=[
     O(0x0badc0de, ("x", "i32", 1)), O("WasScheduledMessageAttribute"), O("TelegramMediaFile.VideoThumbnail", ("x", "i32", 2)),
-    O("ViewCountMessageAttribute", ("c", "i32", 7), codable=True)])
+    O("ViewCountMessageAttribute", ("c", "i32", 7))])
 msg("M18", GROUP, text="Service message", media=[O("TelegramMediaAction", ("_rawValue", "i32", 11))])
 msg("M19", U2, text="Referenced media", refs=[(0, 555)])
 msg("M20", U2, text="Old layout")
@@ -170,19 +184,19 @@ peer_row("U2", "t2", U2, user(1000002, "Alice", "Example", "alice_ex", "15550000
     ("ah", "i64", struct.unpack("<q", b"TGIOS-AH")[0]),
     ("cd", "bytes", {"root": O("TelegramMediaFile", ("mt", "str", "image/png"), ("r", "obj", secret_resource(6)), codable=True)}),
     ("ci", "bytes", {"root": O("TelegramMediaImage", ("r", "obj", secret_resource(7)), codable=True)})]))
-peer_row("U3", "t2", uid(3), user(1000003, "Bob"))
-peer_row("U4", "t2", uid(4), user(1000004, "", "Solo"))
-peer_row("U5", "t2", uid(5), user(1000005))
-peer_row("U6", "t2", uid(6), user(1000006, "Botty", extra=[("bi", "obj", O("BotUserInfo", ("f", "i32", 0)))]))
-peer_row("U9", "t2", uid(9), user(1000009, "Carol"))
+peer_row("U3", "t2", uid(1000003), user(1000003, "Bob"))
+peer_row("U4", "t2", uid(1000004), user(1000004, "", "Solo"))
+peer_row("U5", "t2", uid(1000005), user(1000005))
+peer_row("U6", "t2", uid(1000006), user(1000006, "Botty", extra=[("bi", "obj", O("BotUserInfo", ("f", "i32", 0)))]))
+peer_row("U9", "t2", uid(1000009), user(1000009, "Carol"))
 peer_row("G1", "t2", GROUP, O("TelegramGroup", ("i", "i64", GROUP), ("t", "str", "Fixture group"), ("pc", "i32", 3), ("m", "i32", 0), ("d", "i32", D - 5000)))
 peer_row("CH1", "t2", CHANNEL, O("TelegramChannel", ("i", "i64", CHANNEL), ("t", "str", "Fixture channel"), ("un", "str", "fixture_channel"),
                                   ("d", "i32", D - 4000), ("ps", "i32", 0), ("fl", "i32", 0)))
 peer_row("CM1", "t2", COMMUNITY, O("TelegramCommunity", ("i", "i64", COMMUNITY), ("t", "str", "Fixture community"), ("d", "i32", D - 3000),
                                     ("ps", "i32", 0), ("fl", "i32", 0), ("cid", "bool", False)))
-peer_row("S1", "t2", SECRET, O("TelegramSecretChat", ("i", "i64", SECRET), ("r", "i64", uid(3)),
+peer_row("S1", "t2", SECRET, O("TelegramSecretChat", ("i", "i64", SECRET), ("r", "i64", uid(1000003)),
                                 ("h", "i64", struct.unpack("<q", b"TGIOS-K4")[0]), ("d", "i32", D - 2000), ("o", "i32", 0), ("s", "i32", 0), ("at", "i32", 0)))
-SCENARIOS["T16"] = {"table": "t16", "peers": [uid(2), uid(4)]}
+SCENARIOS["T16"] = {"table": "t16", "peers": [uid(1000002), uid(1000004)]}
 # key material outside t7 and t2 (design 12): K1 t1, K2 t13, K8 t0 key 2
 SCENARIOS["K1"] = {"table": "t1", "rows": [[(b"TGIOS-KC-%d" % i).hex(), keybytes(1)] for i in (1, 2)]}
 SCENARIOS["K2"] = {"table": "t13", "key": SECRET, "value": {"root": O("SecretChatState", ("rp", "i32", 1), ("k", "obj", O("SecretChatKeychain", (
@@ -378,8 +392,18 @@ def ins(table, k, v):
     return "insert into %s(key, value) values (%s, %s)" % (table, hexlit(k), hexlit(v))
 
 
-def exp_of(name):
-    return C.expect_header(FAMILY, name, "facts.tsv ddl.*")
+def exp_of(name, files):
+    """The <variant>.expect.json through the oracle (empty records for a refused variant, F8). Every variant's live
+    page-1 images are plaintext (design 5 applied by the oracle); a refused one is refused by its schema or version."""
+    exp = C.expect_header(FAMILY, name, "facts.tsv ddl.*")
+    verdict, _ = P.live_gate(files["db"], files.get("wal"))
+    if verdict["verdict"] != "plaintext":
+        raise SystemExit("%s: the oracle's gate gives %s" % (name, verdict))
+    if name not in REFUSED:
+        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT))
+        if name == "tgios-main":
+            check_scenario(exp)
+    return exp
 
 
 # ---------------------------------------------------------------- variants
@@ -389,13 +413,15 @@ def variant_main(work):
     late = ["M22", "M23", "M24", "C6"]
     st = base_store([n for n in MSG_ROWS if n not in late])
     stmts = [ins("t7", key_of(SCENARIOS[n]), entry_of(SCENARIOS[n])[0]) for n in late]
-    return with_wal(work, st, stmts), exp_of("tgios-main")
+    files = with_wal(work, st, stmts)
+    return files, exp_of("tgios-main", files)
 
 
 def variant_deleted(work):
     """The main rows, with M1 and U9 added/removed through committed WAL frame sets: M1's older image in the first
     frame set and its edit in the second; M2 and M5 deleted in the third, M3 in a later fourth; U9 deleted from t2."""
-    st = base_store([n for n in MSG_ROWS if n != "M1"])
+    base = [n for n in MSG_ROWS if n != "M1"]
+    st = base_store(base)
     m1 = SCENARIOS["M1"]
     older = entry_of(m1)[0]
     edited = entry_of(dict(m1, text="Hello (edited)", stable_id=m1["stable_id"]))[0]
@@ -405,7 +431,20 @@ def variant_deleted(work):
              "delete from t7 where key in (%s, %s)" % (hexlit(key_of(SCENARIOS["M2"])), hexlit(key_of(SCENARIOS["M5"]))),
              "delete from t7 where key = %s" % hexlit(key_of(SCENARIOS["M3"])),
              "delete from t2 where key = %d" % SCENARIOS["U9"]["key"]]
-    return with_wal(work, st, stmts), exp_of("tgios-deleted")
+    files = with_wal(work, st, stmts)
+    # the typed recovery registry: t7 rowids follow the insert order of a fresh rowid table, M1 comes after the base
+    rowid = {n: i + 1 for i, n in enumerate(base)}
+    rowid["M1"] = len(base) + 1
+    live = {bytes(k): r for r, k, _ in P.view(files["db"], files["wal"])["t7"]}
+    if any(live.get(key_of(SCENARIOS[n])) not in (None, rowid[n]) for n in rowid) or live.get(k1) != rowid["M1"]:
+        raise SystemExit("tgios-deleted: the live t7 rowids are not the insert order")
+    scen = RECOVER_SCENARIOS["tgios-deleted"] = C.Scenario(CLAIMED)
+    scen.columns["t7"] = ["key", "value"]
+    scen.write("t7", [(rowid[n], {"key": key_of(SCENARIOS[n]), "value": entry_of(SCENARIOS[n])[0]}) for n in base])
+    scen.write("t7", [(rowid["M1"], {"key": k1, "value": older}), (rowid["M1"], {"key": k1, "value": edited})])
+    scen.want("t7", [(rowid[n], {"key": key_of(SCENARIOS[n]), "value": entry_of(SCENARIOS[n])[0]}) for n in ("M2", "M5", "M3")])
+    scen.want("t7", [(rowid["M1"], {"key": k1, "value": older})])
+    return files, exp_of("tgios-deleted", files)
 
 
 def _deleted_in_wal(work, version, name):
@@ -413,7 +452,8 @@ def _deleted_in_wal(work, version, name):
     rows = ["M1", "M2", "M3"]
     stmts = ["begin"] + [ins("t7", key_of(SCENARIOS[n]), entry_of(SCENARIOS[n])[0]) for n in rows] + ["commit"]
     stmts += ["delete from t7 where key = %s" % hexlit(key_of(SCENARIOS[n])) for n in rows]
-    return with_wal(work, st, stmts), exp_of(name)
+    files = with_wal(work, st, stmts)
+    return files, exp_of(name, files)
 
 
 def variant_v24(work):
@@ -427,7 +467,8 @@ def variant_noversion(work):
 def single(work, st, name):
     path = os.path.join(work, "store.db")
     create_db(path, st)
-    return {"db": read(path)}, exp_of(name)
+    files = {"db": read(path)}
+    return files, exp_of(name, files)
 
 
 def variant_nosig(work):
@@ -444,7 +485,8 @@ def variant_walonly(work):
     db = read(path)
     pages = [db[i:i + PAGE] for i in range(0, len(db), PAGE)]
     frames = [(n + 1, p, len(pages) if n == len(pages) - 1 else 0) for n, p in enumerate(pages)]
-    return {"db": b"", "wal": wal_write(PAGE, frames)}, exp_of("tgios-walonly")
+    files = {"db": b"", "wal": wal_write(PAGE, frames)}
+    return files, exp_of("tgios-walonly", files)
 
 
 # the hostile rows (X1-X15, X100 and its cuts X101...); each is a row of SCENARIOS with its key and value literally
@@ -514,6 +556,96 @@ def variant_hostile(work):
 
 for _name, _t, _k, _v in hostile_rows():  # the hostile rows as literals (their bytes, hex)
     SCENARIOS[_name] = {"table": _t, "key": _k.hex() if _t == "t7" else _k, "value_hex": _v.hex()}
+
+
+def recover_expect(variant, files):
+    """The <variant>.recover.expect.json: every recovered t7 row (the only claimed table, B5) through the oracle with
+    env None, raw.live_key_state by its own key against the live t7 keys (P10)."""
+    live = P.live_t7_keys(files["db"], files.get("wal"))
+
+    def expect_fn(table, d, env, file):
+        return P.recovered(d["rowid"], d["key"], d["value"], live, file)
+
+    return C.recover_oracle(variant, files, RECOVER_SCENARIOS[variant], lambda f: None, expect_fn)
+
+
+def check_scenario(exp):
+    """The plan's scenario table, row by row, against the oracle's records of tgios-main: the oracle states what the
+    scenario says (and nothing of the key material)."""
+    by = {}
+    for n in MSG_ROWS:
+        r = SCENARIOS[n]
+        by[(r["peer"], r["ns"], r["id"])] = n
+    for n in PEER_ROWS:
+        by[("t2", SCENARIOS[n]["key"])] = n
+    rec = {}
+    for x in exp["records"]:
+        raw = x["payload"]["raw"]
+        name = by[(raw["peer_packed"], raw["namespace"], raw["id"])] if x["table"] == "t7" else by[("t2", x["rowid"])]
+        rec[name] = x
+    bad = []
+
+    def need(name, cond, what):
+        if not cond:
+            bad.append("%s: %s (%s)" % (name, what, json.dumps(rec.get(name), sort_keys=True)[:400]))
+
+    def pl(name):
+        return rec[name]["payload"]
+
+    def parts(name):
+        return [(p["role"], p["address"]) for p in pl(name)["participants"]]
+
+    types = [x["type"] for x in exp["records"]]
+    need("all", (types.count("message"), types.count("call"), types.count("contact")) == (24, 6, 7), "24 messages, 6 calls, 7 contacts")
+    u2 = [("to", "user:1000002")]
+    need("M1", parts("M1") == u2 and pl("M1")["status"] == "sent" and pl("M1")["guid"] == "0:1" and rec["M1"]["time"] == P.iso(D + 1), "out, sent, guid 0:1, D+1")
+    need("M2", parts("M2") == [("from", "user:1000002")] and pl("M2")["status"] == "received" and pl("M2")["thread"]["group"] is False, "from the dialog, received, not a group")
+    need("M3", parts("M3") == [("from", "user:1000002")], "no author: from the dialog")
+    need("M4", parts("M4") == [("from", "user:1000009")] and pl("M4")["raw"].get("author_conflict") is True, "author conflict")
+    th = pl("M5")["thread"]
+    need("M5", th == {"id": str(GROUP), "title": "Fixture group", "group": True} and parts("M5") == [("from", "user:1000002")], "group thread")
+    need("M6", parts("M6") == [("from", "channel:3000001")] and pl("M6")["raw"].get("sender_basis") == "author-is-chat", "author is the chat")
+    need("M7", parts("M7") == [] and pl("M7").get("participants_unknown") is True and pl("M7")["raw"].get("sender_state") == "absent", "no author")
+    need("M8", pl("M8")["thread"].get("title") == "Fixture community" and pl("M8")["raw"]["peer"]["namespace"] == 2 and pl("M8")["raw"].get("peer_class") == "community", "community")
+    need("M9", parts("M9") == [("to", "channel:3000099")] and pl("M9")["raw"].get("peer_class_state") == "no-peer-row" and pl("M9")["raw"].get("thread_title_state") == "no-peer-row", "no peer row")
+    need("M10", parts("M10") == [("from", "user:1000003")] and pl("M10")["raw"].get("secret_chat") is True and "title" not in pl("M10")["thread"] and rec["M10"]["summary"].startswith("telegram secret "), "secret chat")
+    need("M11", pl("M11")["status"] == "failed", "failed")
+    need("M12", pl("M12")["status"] == "queued", "queued")
+    need("M13", set(pl("M13")["raw"].get("forward", {})) == {"author", "date", "date_unit", "source", "source_message", "author_signature", "psa_type", "flags"}
+         and pl("M13")["raw"]["forward"]["source"] == "channel:3000001", "forward, every key")
+    r14 = pl("M14")["raw"]
+    need("M14", r14.get("reply_to") == {"peer": "user:1000002", "namespace": 0, "id": 1} and rec["M14"]["times"] == {"edited": P.iso(D + 60)}
+         and r14.get("autoremove", {}).get("timeout") == 86400, "reply, edit, autoremove")
+    need("M15", pl("M15").get("attachments") == [{"mime": "application/pdf", "size": 1048576, "name": "report.pdf"}] and pl("M15")["kind"] == "media", "file")
+    need("M16", pl("M16").get("attachments") == [{"mime": "text/plain", "size": 2048}] and pl("M16")["raw"].get("file_name_state") == "conflict", "two names")
+    need("M17", [(a["state"], a.get("class")) for a in pl("M17")["raw"]["attributes"]] == [
+        ("unknown-class", None), ("decoded", "WasScheduledMessageAttribute"), ("unknown-class", None), ("decoded", "ViewCountMessageAttribute")], "attribute states")
+    need("M18", pl("M18")["kind"] == "system" and rec["M18"]["type"] == "message", "service message")
+    need("M19", pl("M19")["kind"] == "media" and pl("M19")["raw"].get("media_refs") == [{"namespace": 0, "id": 555}]
+         and pl("M19")["raw"].get("media_ref_state") == "not-resolved", "referenced media")
+    need("M20", pl("M20")["raw"]["entry_state"] == "decoded" and "thread_id" not in pl("M20")["raw"], "old layout")
+    need("M21", pl("M21")["raw"].get("custom_tag_count") == 2, "two custom tags")
+    need("M22", pl("M22")["raw"].get("namespace_label") == "scheduled-cloud" and pl("M22")["raw"].get("time_basis") == "scheduled" and pl("M22")["status"] == "queued", "scheduled")
+    need("M23", parts("M23") == [("to", "user:1000001")], "saved messages, out")
+    need("M24", parts("M24") == [("from", "user:1000001")] and "author_conflict" not in pl("M24")["raw"] and pl("M24")["thread"]["group"] is False, "saved messages, in")
+    want_calls = {"C1": ("missed", None), "C2": ("rejected", None), "C3": ("unknown", "hangup"), "C4": ("unknown", None),
+                  "C5": ("unknown", "disconnect"), "C6": ("missed", None)}
+    for n, (outcome, label) in want_calls.items():
+        need(n, rec[n]["type"] == "call" and pl(n)["outcome"] == outcome and pl(n)["raw"].get("label_reason") == label, "call outcome")
+    need("C3", pl("C3").get("duration_s") == 65 and rec["C3"]["time_end"] == P.iso(SCENARIOS["C3"]["ts"] + 65), "duration and end")
+    need("C4", pl("C4")["raw"].get("reason_state") == "not-recorded", "no reason")
+    need("C5", pl("C5")["kind"] == "video", "video")
+    need("C6", pl("C6")["raw"].get("address_state") == "not-user-dialog" and "address" not in pl("C6"), "group call")
+    need("U2", pl("U2")["raw"].get("contact_row") is True and pl("U2")["raw"].get("access_hash_present") is True, "contact row, access hash")
+    need("U3", pl("U3")["raw"].get("contact_row") is False, "not a contact row")
+    need("U4", pl("U4").get("names") == {"family": "Solo"} and pl("U4").get("display_name") == "Solo", "empty given name")
+    need("U5", {"table": "t2", "rowid": SCENARIOS["U5"]["key"], "contains": "t2 user row has no name, phone or username"} in exp["warnings"], "warned")
+    need("U6", pl("U6")["raw"].get("bot") is True, "bot")
+    text = json.dumps(exp, sort_keys=True)
+    for pattern in ("TGIOS-K", "a5a5a5a5", "pa" + "Wl" * 4, "TGIOS-AH"):
+        need("K", pattern not in text, "no key material: " + pattern)
+    if bad:
+        raise SystemExit("the oracle disagrees with the scenario:\n" + "\n".join(bad))
 
 
 VARIANTS = {"tgios-main": variant_main, "tgios-deleted": variant_deleted, "tgios-v24": variant_v24,
@@ -590,6 +722,25 @@ def write_gz(path, data):
             z.write(data)
 
 
+# ruling F13: the entropy hint of the shapes without the magic is stated here, by construction (random bytes; one
+# sentence repeated), as sqlitefile.Sniff would give it (sniffMax 4096 bytes read, sniffMinEntropy 512 bytes,
+# entropyThreshold 7.2 bits per byte, no known container magic); the oracle checks it against its own estimate.
+ENTROPY_HINT = {"random": True, "text": False}
+
+
+def header_expect(files):
+    """{name: {verdict, failed, reserved}} of every header shape through the oracle's gate (design 5; E3 judges the
+    shape's own size as the main file's). The plan's verdicts are asserted, so a changed shape fails here."""
+    out = {n: P.gate(d, len(d), ENTROPY_HINT.get(n)) for n, d in files.items()}
+    want = {"plaintext": "plaintext", "cipher": "encrypted", "random": "encrypted-hint", "text": "not-sqlite", "short": "not-sqlite"}
+    for n, g in out.items():
+        if g["verdict"] != want.get(n, "undecided") or (g["verdict"] == "undecided") != bool(g["failed"]):
+            raise SystemExit("header %s: the oracle gives %s" % (n, g))
+    if out["cipher"]["reserved"] != 80:
+        raise SystemExit("header cipher: reserve %s" % out["cipher"]["reserved"])
+    return out
+
+
 def write_headers(out):
     os.makedirs(out, exist_ok=True)
     work = tempfile.mkdtemp(prefix="telegram-ios-hdr-")
@@ -600,6 +751,10 @@ def write_headers(out):
     for name, data in files.items():
         write_gz(os.path.join(out, name + ".bin.gz"), data)
         print("wrote", name, len(data), "bytes")
+    with open(os.path.join(out, "headers.expect.json"), "w", encoding="utf-8", newline="\n") as f:
+        json.dump(header_expect(files), f, ensure_ascii=False, sort_keys=True, indent=1)
+        f.write("\n")
+    print("wrote headers.expect.json")
     return files
 
 
@@ -630,6 +785,7 @@ def check():
         shutil.rmtree(work, ignore_errors=True)
     if h1 != h2 or tuple(h1) != HEADERS:
         raise SystemExit("the header fixtures are not deterministic")
+    header_expect(h1)
     print("deterministic headers", sorted(h1))
 
 

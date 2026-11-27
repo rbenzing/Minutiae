@@ -1,0 +1,1 @@
+{"ddl":"facts.tsv ddl.*","extra_files":[],"family":"telegram-ios","generator":{"files":{"db":"860b82a1032ace09502ab22f52e5fc52b2f4ec99e27640714837a68af8045539","wal":"4690ad4219f4cbaf5ba0729237646e7aa2deacf7f04e91710b67997c42606519"},"python":"3.15.2","sqlite":"3.53.4","tool":"tools/fixtures/telephony_gen.py"},"notes":{},"records":[],"variant":"tgios-noversion","warnings":[]}

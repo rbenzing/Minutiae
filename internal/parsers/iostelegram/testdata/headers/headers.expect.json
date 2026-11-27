@@ -1,0 +1,87 @@
+{
+ "bad-fractions": {
+  "failed": [
+   "H3",
+   "E1",
+   "E2"
+  ],
+  "reserved": 0,
+  "verdict": "undecided"
+ },
+ "bad-pagesize": {
+  "failed": [
+   "H2",
+   "P5",
+   "E1",
+   "E2",
+   "E3"
+  ],
+  "reserved": 0,
+  "verdict": "undecided"
+ },
+ "cipher": {
+  "failed": [],
+  "reserved": 80,
+  "verdict": "encrypted"
+ },
+ "cipher-odd-size": {
+  "failed": [
+   "P1",
+   "P2",
+   "P3",
+   "P4",
+   "E3"
+  ],
+  "reserved": 80,
+  "verdict": "undecided"
+ },
+ "cipher-pagetype": {
+  "failed": [
+   "P1",
+   "P2",
+   "P3",
+   "E2"
+  ],
+  "reserved": 80,
+  "verdict": "undecided"
+ },
+ "cipher-reserve-12": {
+  "failed": [
+   "P1",
+   "P2",
+   "P3",
+   "P4",
+   "E1"
+  ],
+  "reserved": 12,
+  "verdict": "undecided"
+ },
+ "mixed-high-entropy": {
+  "failed": [
+   "P5",
+   "E2"
+  ],
+  "reserved": 64,
+  "verdict": "undecided"
+ },
+ "plaintext": {
+  "failed": [],
+  "reserved": 0,
+  "verdict": "plaintext"
+ },
+ "random": {
+  "failed": [],
+  "reserved": null,
+  "verdict": "encrypted-hint"
+ },
+ "short": {
+  "failed": [],
+  "reserved": null,
+  "verdict": "not-sqlite"
+ },
+ "text": {
+  "failed": [],
+  "reserved": null,
+  "verdict": "not-sqlite"
+ }
+}

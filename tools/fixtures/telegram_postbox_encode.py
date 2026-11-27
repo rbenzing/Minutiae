@@ -70,13 +70,10 @@ def _load_hashes():
 
 
 def _load_keys():
-    """(class, key) -> the type keys.tsv states; a class/key with every column 'absent' is left out."""
-    head, rows = _load_tsv("keys.tsv")
-    out = {}
-    for r in rows:
-        if any(c != "absent" for c in r[3:]):
-            out[(r[0], r[1])] = r[2]
-    return out
+    """(class, key) -> the type keys.tsv states, for every row: a key read at the pin is typed even when every older
+    tag lacks it."""
+    _, rows = _load_tsv("keys.tsv")
+    return {(r[0], r[1]): r[2] for r in rows}
 
 
 HASHES = _load_hashes()

@@ -88,7 +88,7 @@ def main(argv):
         write_pins(a.pins_go, a.pins_package, pins)
         print("wrote", a.pins_go)
     if a.check:
-        recover_oracles(fam, out, [n for n in names if n in getattr(fam, "SCENARIOS", {})], check=True)
+        recover_oracles(fam, out, [n for n in names if n in recover_scenarios(fam)], check=True)
         shutil.rmtree(out, ignore_errors=True)
 
 
@@ -102,15 +102,21 @@ def read_files(out, name):
     return files
 
 
+def recover_scenarios(fam):
+    """The family's typed recovery registry, variant -> Scenario: RECOVER_SCENARIOS when the family keys its SCENARIOS
+    otherwise (telegram-ios keys them by scenario row, plan 4I6 Task 5), else SCENARIOS."""
+    return getattr(fam, "RECOVER_SCENARIOS", getattr(fam, "SCENARIOS", {}))
+
+
 def recover_oracles(fam, out, names, check=False):
     """Writes (or, with check, only builds) the recover oracle of every named variant that has a scenario."""
     for name in names:
         work = tempfile.mkdtemp(prefix="telephony-gen-")
         try:
-            fam.VARIANTS[name](work)  # only for fam.SCENARIOS[name]: what the variant wrote and deleted
+            fam.VARIANTS[name](work)  # only for the variant's recover scenario: what it wrote and deleted
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        if name not in fam.SCENARIOS:
+        if name not in recover_scenarios(fam):
             continue
         files = read_files(out, name)
         with open(os.path.join(out, name + ".expect.json"), encoding="utf-8") as f:

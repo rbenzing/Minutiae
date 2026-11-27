@@ -3702,12 +3702,30 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   used). Its `SCENARIOS` hold the literal rows (M, C, U, G/CH/CM/S peers, K key material, X hostile) that Task 5's
   oracle states. Every random byte comes from `random.Random(4006)`. A WAL the engine writes holds random salts, so each
   WAL is rewritten with fixed salts and recomputed checksums (the routine is first verified against the engine's own
-  checksums); the output is byte-reproducible on one SQLite version. The `<variant>.expect.json` stubs the family
-  writes are not committed: Task 5's oracle writes them.
+  checksums); the output is byte-reproducible on one SQLite version. Plan 4I6 Task 5 made the user peers the scenario's
+  (1000002-1000009: Task 4 had written the short ids 2-9 as t2 keys and t7 peers while each row's `i` held the full id)
+  and regenerated every variant; M17's fourth attribute is a plain declared attribute (the Codable adapter writes the
+  same keyed form, and no fact names a class that goes through it; the encode-codable form is U2's `cd` and `ci`).
 
       py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --out internal/parsers/iostelegram/testdata
+      py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata --variant tgios-deleted
       py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
       py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --check
       py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
+      py -3 -I tools/fixtures/telegram_postbox_oracle.py --self-test   # prints ok
 
-  (`--out` also writes the `.expect.json` stubs; delete them, only the `.gz` files are committed until Task 5.)
+- Telegram iOS oracle (plan 4I6 Task 5; design §4.4-§4.7, §5, §10, §15; rulings B5, F8, F13): `telegram_postbox_oracle.py`
+  is a second Postbox reader written from the design and the facts (`typehashes.tsv`, `facts.tsv` at the pin), not from
+  the encoder or the Go decoder; it imports only `argparse`, `hashlib`, `json`, `math`, `os`, `sqlite3`, `struct` and
+  `sys` (`TestPostboxOracleIsIndependent`). It applies the WAL's committed frames itself (checksums and salts checked)
+  and reads the live image through the engine in memory (`deserialize`, bytes 18-19 set to the rollback form on its copy
+  only), decodes every `t7` entry and `t2` value, gates every page-1 image by the eleven rules of §5, and maps the
+  records by §10 and the plan's vocabularies; its docstring states the raw shapes Tasks 7-10 implement. The generator
+  writes through it: `<variant>.expect.json` (the four refused variants `tgios-v24`, `-noversion`, `-nosig`,
+  `-sigmismatch` keep an empty record list, F8), `tgios-deleted.recover.expect.json` (the typed recovery of `t7`, the
+  only claimed table; the registry is `RECOVER_SCENARIOS`, since `SCENARIOS` is keyed by row; `telephony_gen` takes a
+  family's `RECOVER_SCENARIOS` before its `SCENARIOS`) and `testdata/headers/headers.expect.json` (`{name: {verdict,
+  failed, reserved}}`; the entropy hint of `random` and `text` is the generator's `ENTROPY_HINT`, F13, checked against
+  the oracle's own estimate). `check_scenario` asserts every row of the plan's scenario table against the oracle's
+  records of `tgios-main` and that no key-material pattern reaches them. The records name the account `9876543210`:
+  the Go tests bundle each store under `account-9876543210`.

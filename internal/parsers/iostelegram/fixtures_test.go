@@ -314,11 +314,13 @@ func TestTelegramIOSHeaderFixturesHaveTheirShape(t *testing.T) {
 			if ps := int(binary.BigEndian.Uint16(b[16:])); ps == 1 || (ps >= 512 && ps&(ps-1) == 0) {
 				t.Errorf("page size %d is valid", ps)
 			}
+			onlyDiffers(t, b, plain, 16, 18) // bytes 0-15, 20, 21-23, 72-91, 100 and the size are the plaintext store's
 		}},
 		"bad-fractions": {true, func(t *testing.T, b []byte) {
 			if frac(b) {
 				t.Error("the payload fractions are valid")
 			}
+			onlyDiffers(t, b, plain, 21, 22)
 		}},
 		"mixed-high-entropy": {true, func(t *testing.T, b []byte) {
 			ps := int(binary.BigEndian.Uint16(b[16:]))
@@ -339,12 +341,23 @@ func TestTelegramIOSHeaderFixturesHaveTheirShape(t *testing.T) {
 			if entropy(b) > 5 {
 				t.Errorf("entropy %.2f", entropy(b))
 			}
-		}},
-		"short": {true, func(t *testing.T, b []byte) {
-			if len(b) != 100 {
-				t.Errorf("size %d, want 100", len(b))
+			for i, c := range b {
+				if c < 0x20 || c > 0x7e {
+					t.Fatalf("byte %d is %#x, not printable ASCII", i, c)
+				}
 			}
 		}},
+		"short": {true, func(t *testing.T, b []byte) {
+			if len(b) != 100 || !bytes.Equal(b, plain[:100]) {
+				t.Errorf("size %d, want the plaintext store's first 100 bytes", len(b))
+			}
+		}},
+	}
+	// the size of every shape (Task 4 review, carried to Task 5: asserted for each, not only the cipher shapes)
+	sizes := map[string]int{
+		"plaintext": len(plain), "cipher": 5 * 4096, "cipher-pagetype": 5 * 4096, "cipher-odd-size": 5*4096 - 77,
+		"cipher-reserve-12": 5 * 4096, "bad-pagesize": len(plain), "bad-fractions": len(plain), "mixed-high-entropy": 4 * 4096,
+		"random": 4 * 4096, "text": 6000, "short": 100,
 	}
 	files, err := filepath.Glob("testdata/headers/*.bin.gz")
 	if err != nil || len(files) != len(shapes) {
@@ -355,6 +368,9 @@ func TestTelegramIOSHeaderFixturesHaveTheirShape(t *testing.T) {
 			b := load(name)
 			if hasMagic := bytes.HasPrefix(b, magic); hasMagic != s.magic {
 				t.Errorf("magic present %v, want %v", hasMagic, s.magic)
+			}
+			if want, ok := sizes[name]; !ok || len(b) != want {
+				t.Errorf("size %d, want %d", len(b), want)
 			}
 			switch name {
 			case "cipher", "cipher-pagetype", "cipher-reserve-12", "plaintext":
@@ -368,6 +384,14 @@ func TestTelegramIOSHeaderFixturesHaveTheirShape(t *testing.T) {
 			}
 			s.check(t, b)
 		})
+	}
+}
+
+// onlyDiffers fails unless b has plain's size and bytes everywhere but [from, to).
+func onlyDiffers(t *testing.T, b, plain []byte, from, to int) {
+	t.Helper()
+	if len(b) != len(plain) || !bytes.Equal(b[:from], plain[:from]) || !bytes.Equal(b[to:], plain[to:]) || bytes.Equal(b[from:to], plain[from:to]) {
+		t.Errorf("not the plaintext store with bytes %d-%d changed (size %d, plaintext %d)", from, to-1, len(b), len(plain))
 	}
 }
 

@@ -137,9 +137,12 @@ func TestSQLiteDBMatchesEngine(t *testing.T) {
 	}
 	// plan 4I (4I-R19): the committed WhatsApp fixtures, each with its WAL when it has one. The test reads the
 	// directories through os, so the Go test cache tracks them. The files that are not SQLite are named here.
-	notSQLite := map[string]bool{"android-crypt14": true, "android-crypt15": true, "android-backup-notsqlite": true, "wa-crypt15": true, "gm-not-sqlite": true}
+	// plan 4I6 Task 5 (ruling B14): the Telegram iOS stores are looped over too; tgios-walonly is a zero-byte main file
+	// beside a WAL holding every page (ruling B8), which the engine cannot open, and the header shapes lie in
+	// iostelegram/testdata/headers, outside this glob.
+	notSQLite := map[string]bool{"android-crypt14": true, "android-crypt15": true, "android-backup-notsqlite": true, "wa-crypt15": true, "gm-not-sqlite": true, "tgios-walonly": true}
 	waFixtures, waTables := 0, 0
-	for _, dir := range []string{"../../parsers/androidwhatsapp/testdata", "../../parsers/androidwacontacts/testdata", "../../parsers/ioswhatsapp/testdata", "../../parsers/ioswacalls/testdata", "../../parsers/ioswacontacts/testdata", "../../parsers/androidcalendar/testdata", "../../parsers/ioscalendar/testdata", "../../parsers/androidtelegram/testdata", "../../parsers/androidgooglemessages/testdata"} {
+	for _, dir := range []string{"../../parsers/androidwhatsapp/testdata", "../../parsers/androidwacontacts/testdata", "../../parsers/ioswhatsapp/testdata", "../../parsers/ioswacalls/testdata", "../../parsers/ioswacontacts/testdata", "../../parsers/androidcalendar/testdata", "../../parsers/ioscalendar/testdata", "../../parsers/androidtelegram/testdata", "../../parsers/androidgooglemessages/testdata", "../../parsers/iostelegram/testdata"} {
 		dbs, err := filepath.Glob(filepath.Join(dir, "*.db.gz"))
 		if err != nil {
 			t.Fatal(err)
