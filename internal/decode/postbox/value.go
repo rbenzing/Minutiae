@@ -82,9 +82,15 @@ const (
 	// Undecided: the key is not among the fields the view covers, and the view does not cover
 	// the whole object (the check stopped inside it), or the object is sealed.
 	Undecided
+	// UniquenessUndecided: the view does not cover the whole object (the check stopped inside
+	// it) and the copies of the key it covers are one, or several byte-equal: a differing copy
+	// may lie past the stop, so whether the key is unique is undecided (ledger ruling T2c1). No
+	// value is returned and nothing is charged; a caller maps it as a conflict-undecided state.
+	// Copies that differ before the stop are Conflict.
+	UniquenessUndecided
 )
 
-var foundNames = [...]string{"absent", "unique", "agree", "conflict", "undecided"}
+var foundNames = [...]string{"absent", "unique", "agree", "conflict", "undecided", "uniqueness-undecided"}
 
 // String names the state.
 func (f Found) String() string {
@@ -97,13 +103,15 @@ func (f Found) String() string {
 // Value is one checked value: the input, the caller's budget and seal, where the check stopped
 // and what the returned Fields charged. It is not safe for concurrent use.
 type Value struct {
-	buf     []byte
-	budget  Budget
-	sealed  func(uint32) bool
-	stop    int // the offset where the check stopped; len(buf) when it passed
-	steps   int
-	charged int64
-	cur     cursor
+	buf    []byte
+	budget Budget
+	sealed func(uint32) bool
+	stop   int // the offset where the check stopped; len(buf) when it passed
+	steps  int
+	// seekSteps counts the element skips of Elem's seeks over the Value's life (at most MaxSteps).
+	seekSteps int
+	charged   int64
+	cur       cursor
 }
 
 // cursor remembers where the last element Elem read begins, so reading an array in order costs
@@ -524,9 +532,11 @@ func skip(b []byte, t Type, off, limit int, steps *int) (int, bool) {
 }
 
 // Find looks key up among the object's fields by rescanning their headers (plan P5): Absent,
-// Unique, Agree (FlagDuplicateKey, the first copy returned), Conflict (no value) or Undecided
+// Unique, Agree (FlagDuplicateKey, the first copy returned), Conflict (no value), Undecided
 // (the key is not among the fields wholly before the check's stop, and the object is not wholly
-// before it; or the object is sealed or the zero Object). A Unique or Agree field is charged
+// before it; or the object is sealed or the zero Object) or UniquenessUndecided (the key is
+// among them, its copies there agree, but the object is not wholly before the stop, so a
+// differing copy may follow: no value, ledger ruling T2c1). A Unique or Agree field is charged
 // FieldOverhead and its path's length; the error is ErrNoBudget on a refusal (or ErrInternal for
 // a recovered panic, never expected).
 func (o Object) Find(key string) (f Field, st Found, err error) {
@@ -579,6 +589,8 @@ func (o Object) Find(key string) (f Field, st Found, err error) {
 		return Field{}, Undecided, nil
 	case copies == 0:
 		return Field{}, Absent, nil
+	case cut:
+		return Field{}, UniquenessUndecided, nil
 	}
 	path := o.Path + "." + key
 	if e := v.charge(path, first); e != nil {
@@ -602,7 +614,8 @@ func (o Object) Find(key string) (f Field, st Found, err error) {
 // begins). It is charged FieldOverhead and its path's length (ErrNoBudget on a refusal).
 // Dictionaries are checked and sealed but not exposed in Stage A: Elem of a dictionary, of a
 // field that is not an array, or out of range is ErrInternal. Reading an array in order costs
-// one element skip per element.
+// one element skip per element; skips count against MaxSteps per Value, and a read that would
+// pass it is ErrSteps (see seek).
 func (f Field) Elem(i int) (e Field, err error) {
 	v := f.v
 	misuse := &Error{Err: ErrInternal, Offset: f.Offset, Path: f.Path}
@@ -626,14 +639,22 @@ func (f Field) Elem(i int) (e Field, err error) {
 		off, et = vo+4+4*i, TInt32
 	case TInt64Array:
 		off, et = vo+4+8*i, TInt64
-	case TObjectArray:
-		off, et = v.seek(f.Type, vo, i), TObject
-	case TStringArray, TBytesArray:
-		off, et = v.seek(f.Type, vo, i), TString
-		if f.Type == TBytesArray {
+	case TObjectArray, TStringArray, TBytesArray:
+		var se *Error
+		if off, se = v.seek(f.Type, vo, i, f.Path); se != nil {
+			return Field{}, se
+		}
+		switch f.Type {
+		case TObjectArray:
+			et = TObject
+		case TStringArray:
+			et = TString
+		default:
 			et = TBytes
 		}
-		end = off + 4 + int(i32(b, off))
+		if et != TObject {
+			end = off + 4 + int(i32(b, off))
+		}
 	default:
 		return Field{}, misuse
 	}
@@ -647,13 +668,22 @@ func (f Field) Elem(i int) (e Field, err error) {
 }
 
 // seek is the offset of element i of the checked ObjectArray, StringArray or BytesArray whose
-// count is at vo, starting from the cursor when it lies at or before i in the same array.
-func (v *Value) seek(t Type, vo, i int) int {
+// count is at vo, starting from the cursor when it lies at or before i in the same array. Every
+// element skipped is one step of the Value's seek budget (MaxSteps for the Value's life, Task 2
+// review I3): once spent, a seek that must skip is ErrSteps at the element it reached, path
+// path plus its index, so reads out of order (two arrays in lockstep, one in reverse) stay
+// bounded.
+func (v *Value) seek(t Type, vo, i int, path string) (int, *Error) {
 	idx, off := 0, vo+4
 	if v.cur.vo == vo && v.cur.idx <= i {
 		idx, off = v.cur.idx, v.cur.off
 	}
 	for ; idx < i; idx++ {
+		if v.seekSteps >= MaxSteps {
+			v.cur = cursor{vo: vo, idx: idx, off: off}
+			return 0, &Error{Err: ErrSteps, Offset: off, Path: path + index(idx)}
+		}
+		v.seekSteps++
 		if t == TObjectArray {
 			off += 8 + int(i32(v.buf, off+4))
 		} else {
@@ -661,5 +691,5 @@ func (v *Value) seek(t Type, vo, i int) int {
 		}
 	}
 	v.cur = cursor{vo: vo, idx: i, off: off}
-	return off
+	return off, nil
 }

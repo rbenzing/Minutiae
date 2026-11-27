@@ -517,8 +517,9 @@ func nest(n int) []byte {
 	return body.root(5)
 }
 
-// Plan P5 and ruling Q13: a key is Absent, Unique, Agree (every copy byte-equal, stated), Conflict,
-// or Undecided when the check stopped before the view could see every field.
+// Plan P5, ruling Q13 and ledger ruling T2c1: a key is Absent, Unique, Agree (every copy
+// byte-equal, stated), Conflict, or, when the check stopped before the view could see every
+// field, Undecided (not seen) or UniquenessUndecided (seen, but a copy may lie past the stop).
 func TestPostboxFindStates(t *testing.T) {
 	_, root := read(t, fields().i32("a", 1).i32("b", 2).root(1), opts())
 	if f, st, err := root.Find("z"); st != Absent || err != nil || f.Path != "" {
@@ -542,14 +543,27 @@ func TestPostboxFindStates(t *testing.T) {
 		t.Errorf("other type: %v", st)
 	}
 
-	// The check stopped after field 2: fields 1 and 2 are seen, every other key is undecided.
-	v := fields().i32("a", 1).i32("b", 2).raw("t", 200).i32("c", 3).root(1)
-	_, root, err = ReadRoot(v, opts())
-	wantErr(t, "stop", err, ErrBadType, rootHdr+14+2, "_")
-	if f := find(t, root, "a"); f.Int != 1 {
-		t.Errorf("a = %+v", f)
+	// The check stopped after field 2 (ledger ruling T2c1): a key seen before the stop has an
+	// undecided uniqueness (a differing copy may lie past it), returns no value and charges
+	// nothing; copies that differ before the stop are a Conflict; every other key is undecided.
+	v := fields().i32("a", 1).i32("b", 2).i32("d", 4).i32("d", 4).i32("e", 1).i32("e", 2).raw("t", 200).i32("c", 3).root(1)
+	bud := open()
+	_, root, err = ReadRoot(v, Opts{Budget: bud})
+	wantErr(t, "stop", err, ErrBadType, rootHdr+6*7+2, "_")
+	for _, k := range []string{"a", "b", "d"} {
+		if f, st, err := root.Find(k); st != UniquenessUndecided || err != nil || f.Path != "" || f.Int != 0 {
+			t.Errorf("%s before the stop: %v %v %+v, want UniquenessUndecided and no value", k, st, err, f)
+		}
 	}
-	find(t, root, "b")
+	if _, st, _ := root.Find("e"); st != Conflict {
+		t.Errorf("differing copies before the stop: %v, want Conflict", st)
+	}
+	if bud.held != 0 {
+		t.Errorf("undecided finds charged %d", bud.held)
+	}
+	if UniquenessUndecided.String() != "uniqueness-undecided" {
+		t.Errorf("name %q", UniquenessUndecided.String())
+	}
 	for _, k := range []string{"c", "t", "zz"} {
 		if _, st, err := root.Find(k); st != Undecided || err != nil {
 			t.Errorf("%s after the stop: %v %v, want Undecided", k, st, err)
@@ -559,7 +573,9 @@ func TestPostboxFindStates(t *testing.T) {
 	v = fields().i32("a", 1).obj("o", 2, fields().raw("x", 99)).i32("c", 3).root(1)
 	_, root, err = ReadRoot(v, opts())
 	wantErr(t, "nested stop", err, ErrBadType, rootHdr+7+3+8+2, "_.o")
-	find(t, root, "a")
+	if _, st, _ := root.Find("a"); st != UniquenessUndecided {
+		t.Errorf("a before a nested stop: %v, want UniquenessUndecided", st)
+	}
 	for _, k := range []string{"o", "c"} {
 		if _, st, _ := root.Find(k); st != Undecided {
 			t.Errorf("%s: %v, want Undecided", k, st)
@@ -672,6 +688,68 @@ func TestPostboxTerminates(t *testing.T) {
 			t.Fatalf("random value %d: %d steps, %d bytes, %d elements", i, s, len(v), elems)
 		}
 	}
+}
+
+// Task 2 review I3 (design section 7, termination): Elem's element seeks are counted against
+// MaxSteps per Value, so reading two MaxElements arrays in lockstep, or one in reverse (each read
+// a walk from element 0), ends with ErrSteps after at most MaxSteps skips, not about 5 x 10^9;
+// reading each array in order still costs one skip per element and succeeds.
+func TestPostboxElemSeekIsBounded(t *testing.T) {
+	strs := make([]string, MaxElements)
+	objs := make([]*enc, MaxElements)
+	for i := range strs {
+		strs[i], objs[i] = "s", fields()
+	}
+	v := fields().strs("a", strs...).objs("b", 3, objs...).root(1)
+
+	val, root := read(t, v, opts())
+	a, b := find(t, root, "a"), find(t, root, "b")
+	for _, f := range []Field{a, b} {
+		for i := range MaxElements {
+			if _, err := f.Elem(i); err != nil {
+				t.Fatalf("in order %s Elem(%d): %v", f.Path, i, err)
+			}
+		}
+	}
+	if s := ElemStepsOf(val); s > 2*MaxElements {
+		t.Errorf("in-order reads took %d seek steps, want <= %d", s, 2*MaxElements)
+	}
+
+	lockstep := func(f, g Field) {
+		t.Helper()
+		for i := range MaxElements {
+			for _, h := range []Field{f, g} {
+				if _, err := h.Elem(i); err != nil {
+					var pe *Error
+					if !errors.Is(err, ErrSteps) || !errors.As(err, &pe) || !strings.HasPrefix(pe.Path, h.Path+"[") {
+						t.Fatalf("lockstep %s Elem(%d): %v, want ErrSteps at an element", h.Path, i, err)
+					}
+					return
+				}
+			}
+		}
+		t.Fatal("lockstep reads of two MaxElements arrays never hit ErrSteps")
+	}
+	val, root = read(t, v, opts())
+	lockstep(find(t, root, "a"), find(t, root, "b"))
+	if s := ElemStepsOf(val); s > MaxSteps+1 {
+		t.Errorf("lockstep took %d seek steps, want <= MaxSteps", s)
+	}
+
+	val, root = read(t, v, opts())
+	b = find(t, root, "b")
+	for i := MaxElements - 1; i >= 0; i-- {
+		if _, err := b.Elem(i); err != nil {
+			if !errors.Is(err, ErrSteps) {
+				t.Fatalf("reverse Elem(%d): %v, want ErrSteps", i, err)
+			}
+			if s := ElemStepsOf(val); s > MaxSteps+1 {
+				t.Errorf("reverse took %d seek steps", s)
+			}
+			return
+		}
+	}
+	t.Fatal("reverse reads of a MaxElements array never hit ErrSteps")
 }
 
 // randBody is a random object body of up to 6 fields of any type, nested to depth 4; elems counts

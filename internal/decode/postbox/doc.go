@@ -47,7 +47,9 @@
 // bytes, so the rescan is bounded by the checked object) and Field.Elem reads one array
 // element; each returned Field charges FieldOverhead plus its path's length to the caller's
 // Budget, which Value.Release frees. After a check error the view covers only the fields that lie
-// wholly before the stop: a key not among them is Undecided, never Absent.
+// wholly before the stop: a key not among them is Undecided, never Absent, and a key among them
+// is UniquenessUndecided, never Unique, since a differing copy may lie past the stop. Elem's
+// element skips count against MaxSteps for the Value, so out-of-order reads stay bounded.
 //
 // A sealed object (Opts.Sealed(hash) true) is checked only for its declared length; its body is
 // never walked and the returned Object holds no reference to it. The seal applies to the root,

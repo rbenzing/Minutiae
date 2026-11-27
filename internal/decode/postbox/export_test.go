@@ -11,3 +11,6 @@ func BodyOf(o Object) []byte {
 
 // StepsOf is the step count of a value's check.
 func StepsOf(v *Value) int { return v.steps }
+
+// ElemStepsOf is the count of element skips Elem's seeks have taken on a value.
+func ElemStepsOf(v *Value) int { return v.seekSteps }
