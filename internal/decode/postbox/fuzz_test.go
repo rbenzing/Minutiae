@@ -107,3 +107,94 @@ func FuzzPostboxValue(f *testing.F) {
 
 // sealed1 is a value whose root is sealed.
 func sealed1() []byte { return fields().raw("k", 0xff).root(sealedHash) }
+
+// FuzzPostboxEntry (design section 7): ReadMessageEntry never panics; every error is an *Error
+// wrapping one sentinel; Done is FEnd exactly when there is no error; fields at or after Done
+// are zero; every item lies inside the input; the budget holds exactly Charged().
+func FuzzPostboxEntry(f *testing.F) {
+	full := joinSegs(layoutVector())
+	f.Add(full)
+	f.Add(full[:len(full)-3])
+	f.Add(append(append([]byte{}, full...), 1, 2, 3))
+	f.Add([]byte{})
+	f.Add([]byte{1})
+	f.Add(cat([]byte{0}, le32(1), le32(1), []byte{0x3f}, le64(1)))
+	f.Add(joinSegs(layoutVector()[:FAttributes]))
+	f.Fuzz(func(t *testing.T, in []byte) {
+		bud := open()
+		e, err := ReadMessageEntry(in, Opts{Budget: bud})
+		if (err == nil) != (e.Done == FEnd) || e.Done > FEnd {
+			t.Fatalf("err %v with Done %v", err, e.Done)
+		}
+		if err != nil {
+			var pe *Error
+			if !errors.As(err, &pe) || (pe.Err != ErrTruncated && pe.Err != ErrCount && pe.Err != ErrNegativeLength &&
+				pe.Err != ErrEntryType && pe.Err != ErrNoBudget) {
+				t.Fatalf("unexpected error %v", err)
+			}
+			if pe.Path != e.Done.String() {
+				t.Fatalf("path %q, Done %v", pe.Path, e.Done)
+			}
+		}
+		if e.StopOffset < 0 || e.StopOffset > len(in) {
+			t.Fatalf("stop offset %d of %d", e.StopOffset, len(in))
+		}
+		if zerr := zeroFrom(e, e.Done); zerr != nil {
+			t.Fatal(zerr)
+		}
+		inside := func(what string, b []byte) {
+			if len(b) == 0 {
+				return
+			}
+			p := &b[0]
+			for i := range in {
+				if &in[i] == p {
+					if i+len(b) > len(in) || cap(b) != len(b) {
+						t.Fatalf("%s runs past the input", what)
+					}
+					return
+				}
+			}
+			t.Fatalf("%s is not in the input", what)
+		}
+		inside("text", e.Text)
+		for _, a := range e.Attributes {
+			inside("attribute", a)
+		}
+		for _, m := range e.Media {
+			inside("media", m)
+		}
+		if e.Forward != nil {
+			inside("author signature", e.Forward.AuthorSignature)
+			inside("psa type", e.Forward.PSAType)
+		}
+		if int64(len(e.Attributes)+len(e.Media))*FieldOverhead+int64(len(e.MediaRefs))*mediaRefCharge > e.Charged() {
+			t.Fatalf("charged %d for %d items", e.Charged(), len(e.Attributes)+len(e.Media))
+		}
+		if e.Charged() != bud.held {
+			t.Fatalf("charged %d, budget holds %d", e.Charged(), bud.held)
+		}
+	})
+}
+
+// FuzzPostboxKeyAndPeer: ParseMessageKey takes exactly 20 bytes and SplitPeerID never panics,
+// and a canonical split packs back to its input.
+func FuzzPostboxKeyAndPeer(f *testing.F) {
+	f.Add(make([]byte, 20), int64(0))
+	f.Add(make([]byte, 19), int64(3<<32|0xFFFFFFFF))
+	f.Add(make([]byte, 21), int64(0x7fffffff<<32))
+	f.Add([]byte{}, int64(-1))
+	f.Add([]byte{}, int64(0x7fffffff<<32|9))
+	f.Fuzz(func(t *testing.T, k []byte, n int64) {
+		if _, err := ParseMessageKey(k); (err == nil) != (len(k) == 20) {
+			t.Fatalf("%d-byte key: %v", len(k), err)
+		}
+		p := SplitPeerID(n)
+		if p.Canonical != (p.Pack() == n) || p.Namespace < 0 || p.Namespace > 7 {
+			t.Fatalf("%#x: %+v packs to %#x", n, p, p.Pack())
+		}
+		if p.Max && p.Namespace != 7 {
+			t.Fatalf("%#x: max in namespace %d", n, p.Namespace)
+		}
+	})
+}

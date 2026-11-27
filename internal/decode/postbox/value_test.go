@@ -807,3 +807,53 @@ func randBody(r *rand.Rand, depth int, elems *int) *enc {
 	}
 	return e
 }
+
+// Task 2 review (carried to Task 3, Minor 1): the check counts one step per dictionary entry and
+// so must Find's skip. Six dictionaries of MaxElements entries (about 9.6 MB) pass the check with
+// 600,006 steps; Find of the last key must decide Unique, not run past MaxSteps and answer
+// Undecided on a fully checked object.
+func TestPostboxFindCountsADictionaryEntryOnce(t *testing.T) {
+	empty := fields()
+	pairs := make([]*enc, 2*MaxElements)
+	for i := range pairs {
+		pairs[i] = empty
+	}
+	body := fields()
+	for _, k := range []string{"a", "b", "c", "d", "e", "f"} {
+		body.dict(k, 1, 2, pairs...)
+	}
+	body.i32("z", 7)
+	_, root := read(t, body.root(1), opts())
+	if f := find(t, root, "z"); f.Int != 7 {
+		t.Errorf("z = %d", f.Int)
+	}
+}
+
+// Task 2 review (carried to Task 3, Minor 2): Opts.Sealed must be pure for the life of the Value,
+// because the check and the view each ask it (ruling B11). This asserts the package's own use
+// stays within that contract: a callback that answers one hash differently across calls fails
+// the test, so a change that made the view ask something the check never asked would show.
+func TestPostboxSealedIsAskedPurely(t *testing.T) {
+	answers := map[uint32]bool{}
+	calls := 0
+	seal := func(h uint32) bool {
+		calls++
+		want := h == sealedHash
+		if got, ok := answers[h]; ok && got != want {
+			t.Errorf("Sealed(%#x) answered differently", h)
+		}
+		answers[h] = want
+		return want
+	}
+	v := fields().obj("f", sealedHash, fields().raw("k", 0xff)).obj("n", 0x33, fields().i32("p", 1)).root(1)
+	_, root := read(t, v, Opts{Budget: open(), Sealed: seal})
+	if f := find(t, root, "f"); !f.Obj.Sealed {
+		t.Error("f not sealed")
+	}
+	if f := find(t, root, "n"); f.Obj.Sealed {
+		t.Error("n sealed")
+	}
+	if calls == 0 || len(answers) != 3 {
+		t.Errorf("calls %d, hashes %d", calls, len(answers))
+	}
+}

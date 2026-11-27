@@ -56,10 +56,15 @@ const (
 	FlagEmptyKey
 	// FlagTrailingBytes: bytes follow the root field (on the root Object).
 	FlagTrailingBytes
+	// FlagEntryTailUnknown: bytes follow the custom tags of a message entry (on Entry.EFlags).
+	FlagEntryTailUnknown
 )
 
 // Opts carries the caller's budget, charged for every returned Field, and the seal: an object
-// whose hash Sealed reports true is never walked (ruling B11). Sealed may be nil.
+// whose hash Sealed reports true is never walked (ruling B11). Sealed may be nil. Sealed must be
+// pure for the life of the Value (the same hash always gets the same answer): the check asks it
+// to decide what to walk and the view asks it again to decide what to expose, so a callback that
+// changed its answer could expose a body the check never walked.
 type Opts struct {
 	Budget Budget
 	Sealed func(hash uint32) bool
@@ -508,20 +513,23 @@ func skip(b []byte, t Type, off, limit int, steps *int) (int, bool) {
 	if e != nil {
 		return 0, false
 	}
-	if t == TObjectDictionary {
-		n *= 2
-	}
 	p := off + 4
 	for range n {
+		// One step per element, a dictionary entry (key and value) being one, as the check counts.
 		if *steps++; *steps > MaxSteps {
 			return 0, false
 		}
 		var ok bool
-		if t == TStringArray || t == TBytesArray {
+		switch t {
+		case TStringArray, TBytesArray:
 			var m int
 			m, e = readLen(b, p, limit)
 			p, ok = p+4+m, e == nil
-		} else {
+		case TObjectDictionary:
+			if p, ok = skipObject(b, p, limit); ok {
+				p, ok = skipObject(b, p, limit)
+			}
+		default:
 			p, ok = skipObject(b, p, limit)
 		}
 		if !ok {

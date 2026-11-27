@@ -33,6 +33,11 @@ var (
 	ErrInternal = errors.New("postbox: internal error")
 	// ErrRoot: the value does not begin with one field "_" of type Object.
 	ErrRoot = errors.New("postbox: root is not the object field _")
+	// ErrEntryType: a message entry whose type byte is not 0 (the app traps on any other).
+	ErrEntryType = errors.New("postbox: message entry type is not 0")
+	// ErrKeySize: a message key that is not exactly 20 bytes. Declared is 20 and Remaining the
+	// bytes given.
+	ErrKeySize = errors.New("postbox: message key is not 20 bytes")
 )
 
 // Error is the one error type of this package: the sentinel, the offset in the value where the
