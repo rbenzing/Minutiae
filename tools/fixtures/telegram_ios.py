@@ -33,7 +33,7 @@ import telegram_postbox_encode as E  # noqa: E402
 import telephony_common as C  # noqa: E402
 
 FAMILY = "telegram-ios"
-CLAIMED = ("t7", "t2")  # design 13 (the plan's Task 4 text says t7 only: reported)
+CLAIMED = ("t7",)  # ruling B5: Stage A claims t7 only; a recovered t2 row stays a generic db_row (the t2 mapping is not total)
 D = 1700000000
 SEED = 4006
 PAGE = 4096
