@@ -282,6 +282,7 @@ func autoremoveOf(o postbox.Object) attrOut {
 // value (its object and that value), if any.
 type mediaOut struct {
 	atts      []message.Attachment
+	attsTotal int64 // the attachments in all, listed or past the cap
 	action    postbox.Object
 	actionRaw int64
 	hasAction bool
@@ -298,7 +299,6 @@ type mediaOut struct {
 // review F4: every cap is counted).
 func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab typeTable) mediaOut {
 	var out mediaOut
-	var attsTotal int64
 	for i, it := range items {
 		if it.State != stateDecoded {
 			out.actionUndecided = out.actionUndecided || it.Class == classAction
@@ -313,7 +313,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 				}
 			}
 			if a.Mime != "" || a.Size != nil || a.Name != "" {
-				attsTotal++
+				out.attsTotal++
 				if len(out.atts) < maxItems {
 					out.atts = append(out.atts, a)
 				}
@@ -336,28 +336,51 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 			}
 		}
 	}
-	if attsTotal > 0 {
-		raw["attachments_total"] = attsTotal
-		if attsTotal > maxItems {
-			raw["attachments_truncated"] = true
-		}
-	}
+	out.stateTotals(raw)
 	return out
 }
 
-// fileOf is the attachment of a TelegramMediaFile (design 4.8, 10.1): mime from mt (an identifier, never cut), size
-// from s64, or from s when s64 is absent, and the name of its one FileName attribute. The returned map is the item's
-// raw entry additions: its values (mime, size as stored, name) and its states (mime_state with mime_len and
-// mime_sha256, size_state, file_name_state: conflict for two names, type-mismatch or undecided when the at list cannot
-// give one), so the states of one file never overwrite another's (ruling T7d). A cleaned name is named in
-// raw.text_flags. A negative stored size is kept on the raw entry only (the contract's size is never negative).
-// Nothing is ever a source_ref.
+// stateTotals states raw.attachments_total whenever there is an attachment and raw.attachments_truncated past the cap.
+func (o *mediaOut) stateTotals(raw map[string]any) {
+	if o.attsTotal > 0 {
+		raw["attachments_total"] = o.attsTotal
+		if o.attsTotal > maxItems {
+			raw["attachments_truncated"] = true
+		}
+	}
+}
+
+// addAttachments appends the attachments of resolved media refs after the embedded ones (design 6.4), under the same
+// cap and count.
+func (o *mediaOut) addAttachments(raw map[string]any, atts []message.Attachment) {
+	for _, a := range atts {
+		o.attsTotal++
+		if len(o.atts) < maxItems {
+			o.atts = append(o.atts, a)
+		}
+	}
+	o.stateTotals(raw)
+}
+
+// fileOf is the attachment of a TelegramMediaFile embedded in an entry and its raw entry additions (fileDetail, its
+// cleaned name named media.name in raw.text_flags); plan 4I6b Task 6 resolves a referenced file through the same two
+// steps (mediumDetail, fileAttachment), so a resolved file is an attachment exactly as an embedded one.
 func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attachment, map[string]any) {
-	var a message.Attachment
+	extra := fileDetail(raw, "media.name", o, tab)
+	return fileAttachment(extra), extra
+}
+
+// fileDetail is the raw entry additions of a TelegramMediaFile (design 4.8, 10.1): mime from mt (an identifier, never
+// cut), size from s64, or from s when s64 is absent, and the name of its one FileName attribute: its values (mime,
+// size as stored, name) and its states (mime_state with mime_len and mime_sha256, size_state, file_name_state:
+// conflict for two names, type-mismatch or undecided when the at list cannot give one), so the states of one file
+// never overwrite another's (ruling T7d). A cleaned name is named nameFlag in raw.text_flags. Nothing is ever a
+// source_ref.
+func fileDetail(raw map[string]any, nameFlag string, o postbox.Object, tab typeTable) map[string]any {
 	extra := map[string]any{}
 	if mt, ok := lookupInto(extra, "mime_state", o, "mt", postbox.TString); ok {
 		if s, ok := ident(extra, "mime", mt.Bytes); ok && s != "" {
-			a.Mime, extra["mime"] = s, s
+			extra["mime"] = s
 		}
 	}
 	size, hasSize := int64(0), false
@@ -374,22 +397,31 @@ func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attach
 	}
 	if hasSize {
 		extra["size"] = size
-		if size >= 0 {
-			a.Size = &size
-		}
 	}
 	names, st := fileNames(o, tab)
 	switch {
 	case st != "":
 		extra["file_name_state"] = st
 	case len(names) == 1:
-		if n := cleanInto(raw, "media.name", names[0], maxName); n != "" {
-			a.Name, extra["name"] = n, n
+		if n := cleanInto(raw, nameFlag, names[0], maxName); n != "" {
+			extra["name"] = n
 		}
 	case len(names) > 1:
 		extra["file_name_state"] = fieldConflict
 	}
-	return a, extra
+	return extra
+}
+
+// fileAttachment is the attachment of a file's raw entry additions (fileDetail): its mime, its size when not negative
+// (the contract's size is never negative; a negative stored size stays on the raw entry only) and its name.
+func fileAttachment(extra map[string]any) message.Attachment {
+	var a message.Attachment
+	a.Mime, _ = extra["mime"].(string)
+	a.Name, _ = extra["name"].(string)
+	if size, ok := extra["size"].(int64); ok && size >= 0 {
+		a.Size = &size
+	}
+	return a
 }
 
 // fileNames are the distinct names of the FileName attributes of a file's at list (kind fileAttrKindFileName, the

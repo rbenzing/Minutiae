@@ -2,7 +2,6 @@ package iostelegram
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
@@ -107,8 +106,8 @@ func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
 }
 
 // secondView checks the table signature and the version of a second view of in, as Parse does (plan 4I6b Task 1),
-// and releases it before returning: the verdict, else the error of the open or the read (wrapped with the parser's
-// name; a fact about this run, fatal to it).
+// and releases it before returning: the verdict, else the error of the open or the read (a *secondViewError worded
+// with the parser's name, ruling T1c-M3; a fact about this run, fatal to it).
 func secondView(in *parse.Input) (storeVerdict, error) {
 	files, err := filesOf(in)
 	if err != nil {
@@ -118,12 +117,12 @@ func secondView(in *parse.Input) (storeVerdict, error) {
 	ctx := context.Background()
 	db, err := sqlitedb.Open(ctx, files, in.Budget)
 	if err != nil {
-		return storeVerdict{}, fmt.Errorf("%s: %w", Name, err)
+		return storeVerdict{}, &secondViewError{err: err}
 	}
 	defer db.Release() // released before the first row is mapped: check returns before the mapping decodes
 	sv, err := checkStore(ctx, db, censusPartial(ctx, files, in.Budget))
 	if err != nil {
-		return storeVerdict{}, fmt.Errorf("%s: %w", Name, err)
+		return storeVerdict{}, &secondViewError{err: err}
 	}
 	return sv, nil
 }

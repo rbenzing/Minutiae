@@ -2,6 +2,7 @@ package iostelegram_test
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -56,7 +57,7 @@ var entryFieldKeys = []struct {
 	{"text", nil},
 	{"attributes", []string{"attributes", "attributes_total", "attributes_truncated"}},
 	{"media", []string{"media", "media_total", "media_truncated"}},
-	{"media_refs", []string{"media_refs", "media_ref_state"}},
+	{"media_refs", []string{"media_refs", "media_ref_state", "media_refs_total", "media_refs_truncated", "media_refs_lookup_state"}},
 	{"custom_tags", []string{"custom_tag_count"}},
 }
 
@@ -180,31 +181,44 @@ func TestTelegramIOSNoFieldAfterStop(t *testing.T) {
 // stateVocabulary is every value a raw.<key>_state may take (plan "State vocabularies", rulings T2c1, T5v1, T5p, T5s, T7a-T7d, T9),
 // by key; a key not listed is a value's field state.
 var stateVocabulary = map[string][]string{
-	"entry_state":             {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null", "type-mismatch", "undecided"}, // the last three: a value cell (T7a)
-	"state":                   {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"},                                // an item's
-	"key_state":               {"malformed", "undecided", "class-mismatch", "non-canonical", "max"},                                                          // undecided: an unreadable key cell (T7b); the last three: a t2 contact's key (T9b)
-	"peer_state":              {"max", "non-canonical", "unknown-namespace"},
-	"author_peer_state":       {"max", "non-canonical", "unknown-namespace"}, // forward peers without an address (T7d)
-	"source_peer_state":       {"max", "non-canonical", "unknown-namespace"},
-	"entry_tail_state":        {"undecided"},                                                                           // T7c
-	"peer_class_state":        {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8d; also nested (reply_to, source_message)
-	"author_peer_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8b: the message author and raw.forward.author
-	"source_peer_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8b: raw.forward.source
-	"thread_title_state":      {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
-	"counterparty_state":      {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
-	"sender_state":            {"absent"},
-	"file_name_state":         {"conflict", "type-mismatch", "undecided"}, // on the file's item entry (I3, T7d)
-	"media_ref_state":         {"not-resolved"},
-	"contact_row_state":       {"undecided", "table-absent", "not-joined-recovered"},
-	"reason_state":            {"not-recorded", "conflict", "type-mismatch", "undecided"},              // a reason the view cannot give (Q13, T2c1)
-	"duration_state":          {"conflict", "type-mismatch", "undecided", "negative", "no-start-time"}, // the last two: the 4I4 duration states
-	"value_state":             {"malformed", "truncated", "cap", "budget"},                             // a t2 root that did not read whole (T5s)
-	"address_state":           {"not-user-dialog"},
-	"live_key_state":          {"present", "absent", "undecided"},
+	"entry_state":                {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null", "type-mismatch", "undecided"}, // the last three: a value cell (T7a)
+	"state":                      {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"},                                // an item's
+	"key_state":                  {"malformed", "undecided", "class-mismatch", "non-canonical", "max"},                                                          // undecided: an unreadable key cell (T7b); the last three: a t2 contact's key (T9b)
+	"peer_state":                 {"max", "non-canonical", "unknown-namespace"},
+	"author_peer_state":          {"max", "non-canonical", "unknown-namespace"}, // forward peers without an address (T7d)
+	"source_peer_state":          {"max", "non-canonical", "unknown-namespace"},
+	"entry_tail_state":           {"undecided"},                                                                           // T7c
+	"peer_class_state":           {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8d; also nested (reply_to, source_message)
+	"author_peer_class_state":    {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8b: the message author and raw.forward.author
+	"source_peer_class_state":    {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8b: raw.forward.source
+	"thread_title_state":         {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
+	"counterparty_state":         {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
+	"sender_state":               {"absent"},
+	"file_name_state":            {"conflict", "type-mismatch", "undecided"},                                       // on the file's item entry (I3, T7d)
+	"media_ref_state":            {"resolved", "partial", "none-resolved", "not-joined-recovered", "not-resolved"}, // plan 4I6b Task 6 (design 6.4); a call's: not-resolved
+	"media_refs_lookup_state":    {"undecided"},
+	"item_state":                 {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"}, // a resolved medium's
+	"ref_count_state":            {"truncated"},                                                                                  // P9
+	"embedding_peer_state":       {"max", "non-canonical", "unknown-namespace"},
+	"embedding_peer_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided"},
+	"contact_row_state":          {"undecided", "table-absent", "not-joined-recovered"},
+	"reason_state":               {"not-recorded", "conflict", "type-mismatch", "undecided"},              // a reason the view cannot give (Q13, T2c1)
+	"duration_state":             {"conflict", "type-mismatch", "undecided", "negative", "no-start-time"}, // the last two: the 4I4 duration states
+	"value_state":                {"malformed", "truncated", "cap", "budget"},                             // a t2 root that did not read whole (T5s)
+	"address_state":              {"not-user-dialog"},
+	"live_key_state":             {"present", "absent", "undecided"},
 }
 
 // fieldStates are the states of a value's field (raw.<field>_state, ruling Q13, T2c1, T5v1).
 var fieldStates = []string{"conflict", "too-long", "type-mismatch", "undecided"}
+
+// refStateVocabulary is every state of a raw.media_refs entry (design 6.4, plan 4I6b Task 6): its resolution, the cell
+// word of a t6 value that is no BLOB, or the stop word of its entry.
+var refStateVocabulary = []string{
+	"resolved-direct", "resolved-embedded", "no-media-row", "ambiguous-row", "media-table-absent", "embedding-message-absent",
+	"embedded-media-absent", "self-reference", "duplicate-ref", "not-joined-recovered", "undecided",
+	"null", "type-mismatch", "unknown-kind", "truncated", "malformed", "budget",
+}
 
 // checkStates walks the keys of m that end in _state (and every nested object and list) against the vocabulary.
 func checkStates(t *testing.T, where string, m map[string]any) {
@@ -215,9 +229,20 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 			checkStates(t, where+"."+k, x)
 		case []any:
 			for i, e := range x {
-				if sub, ok := e.(map[string]any); ok {
-					checkStates(t, fmt.Sprintf("%s.%s[%d]", where, k, i), sub)
+				sub, ok := e.(map[string]any)
+				if !ok {
+					continue
 				}
+				at := fmt.Sprintf("%s.%s[%d]", where, k, i)
+				if k == "media_refs" {
+					if s, _ := sub["state"].(string); !slices.Contains(refStateVocabulary, s) {
+						t.Errorf("%s.state = %v, not in the vocabulary %v", at, sub["state"], refStateVocabulary)
+					}
+					rest := maps.Clone(sub)
+					delete(rest, "state")
+					sub = rest
+				}
+				checkStates(t, at, sub)
 			}
 		}
 		if k != "state" && !strings.HasSuffix(k, "_state") {
@@ -234,9 +259,9 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 	}
 }
 
-// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10): every raw.*_state value
-// (and every item state) of every record of every tgios variant Parse maps, and of every typed record of tgios-deleted,
-// lies in the vocabulary.
+// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Task 6):
+// every raw.*_state value (and every item state, and every media ref state) of every record of every tgios variant
+// Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary.
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 	n := 0
 	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted"} {
@@ -245,12 +270,17 @@ func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 			n++
 		}
 	}
-	// and every typed record of the typed pass (plan Task 10: live_key_state, the not-joined-recovered states)
-	e := typedRun(t, "tgios-deleted")
-	for i, r := range e.recs {
-		checkStates(t, "typed "+e.facts[i].Locator, rawOf(r))
+	// and every typed record of the typed pass (plan Task 10: live_key_state, the not-joined-recovered states; plan 4I6b
+	// Task 6: tgios-securedelete's recovered refs)
+	typed := 0
+	for _, v := range []string{"tgios-deleted", "tgios-securedelete"} {
+		e := typedRun(t, v)
+		for i, r := range e.recs {
+			checkStates(t, "typed "+v+" "+e.facts[i].Locator, rawOf(r))
+			typed++
+		}
 	}
-	if n == 0 || len(e.recs) == 0 {
+	if n == 0 || typed == 0 {
 		t.Fatal("no record was checked")
 	}
 }

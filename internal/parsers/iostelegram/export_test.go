@@ -2,6 +2,7 @@ package iostelegram
 
 import (
 	"context"
+	"errors"
 	"io"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
@@ -71,7 +72,7 @@ func PeerNamespaceLabel(ns int32) string { return peerNamespaceLabel(ns) }
 func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []error, entryDecodes int64, versionReads int) {
 	var e *env
 	if live {
-		e = newEnv("1", budgetOf(m))
+		e = newEnv("1", budgetOf(m), defaultMediaCap)
 	}
 	sc := newStoreCheck(m.Input())
 	mp := messageMapping(e, newTypeTable(), sc)
@@ -81,9 +82,54 @@ func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []err
 	}
 	if e != nil {
 		entryDecodes = e.stats.entryDecodes
-		e.peers.release()
+		e.release()
 	}
 	return errs, entryDecodes, sc.versionReads
+}
+
+// MapLiveRows maps rows with one t7 mapping, one store check and one env, as Parse would after its gate (plan 4I6b
+// Task 6): each row's records and error; the env's caches are released after the last row.
+func MapLiveRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
+	e := newEnv("1", budgetOf(m), defaultMediaCap)
+	defer e.release()
+	mp := messageMapping(e, newTypeTable(), newStoreCheck(m.Input()))
+	for _, r := range rows {
+		got, err := mp.Map(m, r)
+		recs, errs = append(recs, got), append(errs, err)
+	}
+	return recs, errs
+}
+
+// DefaultMediaCap is the entry cap of the media and embedding caches of Parse (ruling Q17).
+const DefaultMediaCap = defaultMediaCap
+
+// ParseWithCaps is Parse with the given entry cap of the media and embedding caches (0 keeps no entry, ruling F6),
+// returning the run's t6 lookups and embedding t7 lookups (ruling F19).
+func ParseWithCaps(ctx context.Context, in *parse.Input, out parse.Emitter, mediaCap int) (mediaGets, embedGets int64, err error) {
+	e, err := parseStoreWith(ctx, in, out, parseOpts{mediaCap: mediaCap})
+	if e != nil {
+		mediaGets, embedGets = e.stats.mediaGets, e.stats.embedGets
+	}
+	return mediaGets, embedGets, err
+}
+
+// refusing is a budget that refuses every charge.
+type refusing struct{}
+
+func (refusing) Alloc(int64) error { return parse.ErrBudget }
+func (refusing) Free(int64)        {}
+
+// ParseRefusingRefKeys is Parse whose set of named media keys is charged to a budget that refuses every charge (B2:
+// the t6_unreferenced note is then undecided).
+func ParseRefusingRefKeys(ctx context.Context, in *parse.Input, out parse.Emitter) error {
+	_, err := parseStoreWith(ctx, in, out, parseOpts{mediaCap: defaultMediaCap, refBudget: refusing{}})
+	return err
+}
+
+// IsSecondViewError says err is the typed pass's second-view failure (ruling T1c-M3), not the runner's own.
+func IsSecondViewError(err error) bool {
+	var sv *secondViewError
+	return errors.As(err, &sv)
 }
 
 // ParseCounters is Parse returning the run's entry decodes and t2 peer Gets (TestTelegramIOSWorkCounters).

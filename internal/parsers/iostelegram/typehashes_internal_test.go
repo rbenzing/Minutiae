@@ -249,16 +249,19 @@ func TestTelegramIOSSealedIsAGeneratedConstantSet(t *testing.T) {
 	}
 }
 
-// TestTelegramIOSTablesAllowlisted (design 6, rulings B9, F3, F12; extended in plan Task 8): the tables whose rows are
-// read (t0, t2, t7, t16), those only counted (t4, t6, t14) and the one only looked for (ft41) are the only table names
-// in the package's source; the two tables that hold key material and the key file are never named in a non-test file,
-// not even in a comment, and no string literal of a non-test file is either of those two names (go/ast walk); every
-// MapContext Get of the package reads tableMeta (key 1, the store check) or tablePeers (the peer join), nothing else.
+// TestTelegramIOSTablesAllowlisted (design 6, 6.10, rulings B9, F3, F12; extended in plan Task 8 and plan 4I6b Task 6,
+// rulings B2, A1): the tables whose rows are read (t0, t2, t6, t7, t16), those only counted (t4, t14) and the one only
+// looked for (ft41) are the only table names in the package's source; the two tables that hold key material and the
+// key file are never named in a non-test file, not even in a comment, and no string literal of a non-test file is
+// either of those two names (go/ast walk); every MapContext Get of the package reads tableMeta (key 1, the store
+// check) or tablePeers (the peer join), every Match tableMessages (the live key, an embedding message) or tableMedia
+// (a media ref), nothing else; and t4 never reaches a Get, a Match or a Step: tableIndex is named only by its
+// declaration and the two count lists (countedTables, rowNoteTables).
 func TestTelegramIOSTablesAllowlisted(t *testing.T) {
-	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t7", "t16"}) {
+	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t6", "t7", "t16"}) {
 		t.Errorf("rows read from %v", got)
 	}
-	if got := countedTables(); !slices.Equal(got, []string{"t4", "t6", "t14"}) {
+	if got := countedTables(); !slices.Equal(got, []string{"t4", "t14"}) {
 		t.Errorf("counted %v", got)
 	}
 	if got := presenceTables(); !slices.Equal(got, []string{"ft41"}) {
@@ -272,7 +275,7 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 		t.Fatal(err)
 	}
 	keyTables := []string{"t" + "1", "t" + "13"}
-	n, gets := 0, 0
+	n, gets, matches := 0, 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -288,6 +291,22 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 		f, err := parser.ParseFile(token.NewFileSet(), name, src, 0)
 		if err != nil {
 			t.Fatal(err)
+		}
+		// tableIndex (t4) is named only where it is declared and in the two count lists (ruling A1: no t4 reader)
+		for _, d := range f.Decls {
+			fn, isFunc := d.(*ast.FuncDecl)
+			if isFunc && (fn.Name.Name == "countedTables" || fn.Name.Name == "rowNoteTables") {
+				continue
+			}
+			ast.Inspect(d, func(nd ast.Node) bool {
+				if vs, ok := nd.(*ast.ValueSpec); ok && len(vs.Names) == 1 && vs.Names[0].Name == "tableIndex" {
+					return false // its declaration
+				}
+				if id, ok := nd.(*ast.Ident); ok && id.Name == "tableIndex" {
+					t.Errorf("%s: tableIndex is named outside its declaration and the count lists", name)
+				}
+				return true
+			})
 		}
 		ast.Inspect(f, func(nd ast.Node) bool {
 			if lit, ok := nd.(*ast.BasicLit); ok && lit.Kind == token.STRING {
@@ -307,6 +326,13 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 						t.Errorf("%s: a Get reads %s, neither tableMeta nor tablePeers", name, types.ExprString(call.Args[0]))
 					}
 				}
+				// a MapContext Match is Match(table, col, key)
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Match" && len(call.Args) == 3 {
+					matches++
+					if id, ok := call.Args[0].(*ast.Ident); !ok || (id.Name != "tableMessages" && id.Name != "tableMedia") {
+						t.Errorf("%s: a Match reads %s, neither tableMessages nor tableMedia", name, types.ExprString(call.Args[0]))
+					}
+				}
 			}
 			return true
 		})
@@ -316,5 +342,8 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	}
 	if gets < 2 {
 		t.Errorf("%d MapContext Gets found: the Get check proves nothing", gets)
+	}
+	if matches < 3 {
+		t.Errorf("%d MapContext Matches found: the Match check proves nothing", matches)
 	}
 }

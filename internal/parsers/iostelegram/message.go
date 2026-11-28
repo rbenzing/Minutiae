@@ -16,21 +16,46 @@ import (
 )
 
 // env is what a live parse gives a mapping (P9): the account of the path, the t2 peer cache, the t16 key set (or the
-// state of its lookup, ruling B2) and the work counters. A nil *env is the typed recovery pass: a recovered row joins
-// nothing and carries no account.
+// state of its lookup, ruling B2) and the work counters; plan 4I6b Task 6 adds the media and embedding caches, the set
+// of t6 keys the live messages name and the counts of the t6 step (B2), whether the schema was read in part (an
+// absent t6 is then undecided, never absent) and whether a failed media lookup was noted. A nil *env is the typed
+// recovery pass: a recovered row joins nothing and carries no account.
 type env struct {
 	Account       string
 	peers         *peerCache
 	contacts      *keySet
 	contactsState string
 	stats         counters
+
+	media          *mediaCache
+	embeds         *embedCache
+	refKeys        *refSet
+	schemaPartial  bool
+	lookupNoted    bool
+	unreferenced   int64
+	unrefUndecided bool
 }
 
-// newEnv is the env of one live run: its peer cache charges b and counts its Gets in the env's counters.
-func newEnv(account string, b postbox.Budget) *env {
+// newEnv is the env of one live run: its peer, media and embedding caches charge b (the last two keep at most
+// mediaCap entries each) and count their lookups in the env's counters; its set of named t6 keys charges b.
+func newEnv(account string, b postbox.Budget, mediaCap int) *env {
 	e := &env{Account: account, stats: newCounters()}
 	e.peers = newPeerCache(b, &e.stats.peerGets)
+	e.media = newCache[resolved](b, mediaCap)
+	e.embeds = newCache[embedding](b, mediaCap)
+	e.refKeys = newRefSet(b)
 	return e
+}
+
+// release frees what the env's caches and its set of named keys charged.
+func (e *env) release() {
+	if e == nil {
+		return
+	}
+	e.peers.release()
+	e.media.release()
+	e.embeds.release()
+	e.refKeys.release()
 }
 
 // The fixed values of the message mapping (design 10.1).
@@ -270,8 +295,8 @@ func threadOf(k postbox.MessageKey) *message.Thread {
 	return th
 }
 
-// mediaRefsRaw states raw.media_refs (the first maxItems {namespace, id}) and media_ref_state not-resolved (Stage A
-// resolves no referenced media).
+// mediaRefsRaw states raw.media_refs of a phone call (the first maxItems {namespace, id}) and media_ref_state
+// not-resolved: a call resolves no referenced media.
 func mediaRefsRaw(raw map[string]any, refs []postbox.MediaRef) {
 	if len(refs) == 0 {
 		return
@@ -383,7 +408,12 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, sc *st
 		}
 		times = mapAttributes(raw, attrs, j)
 		md = mapMedia(raw, media, entries, tab)
-		mediaRefsRaw(raw, r.en.MediaRefs)
+		if _, call := md.phoneCall(); call {
+			mediaRefsRaw(raw, r.en.MediaRefs) // a call carries none of the message-level mappings (plan 4I6b P5)
+		} else if ratts := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, detailCtx{tab: tab, j: j, raw: raw, label: "media_refs"}); len(ratts) > 0 {
+			// a resolved file is an attachment as an embedded one, after the embedded ones (design 6.4)
+			md.addAttachments(raw, ratts)
+		}
 		entryState(raw, r, items)
 	}
 

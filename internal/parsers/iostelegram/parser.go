@@ -24,8 +24,9 @@ const (
 )
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
-// tablePeers, tableMessages and tableContacts; tableMedia, tableIndex and tableReadState are only counted; tableText
-// is only looked for. The two tables that hold key material are never named here.
+// tablePeers, tableMedia (plan 4I6b Task 6: by key for a media ref, and stepped over for t6_unreferenced),
+// tableMessages and tableContacts; tableIndex and tableReadState are only counted; tableText is only looked for. The
+// two tables that hold key material are never named here.
 const (
 	tableMeta      = "t0"
 	tablePeers     = "t2"
@@ -200,11 +201,7 @@ func (Parser) Probe(ctx context.Context, in *parse.Input) (parse.Applicability, 
 		return parse.Applicability{}, err
 	}
 	defer db.Release()
-	partial := func() (bool, error) {
-		rep, err := census.Take(ctx, main, in.Budget, nil)
-		return rep.SchemaSkipped > 0, err
-	}
-	sv, err := checkStore(ctx, db, partial)
+	sv, err := checkStore(ctx, db, censusPartial(ctx, main, in.Budget))
 	if err != nil {
 		return parse.Applicability{}, err
 	}
@@ -238,8 +235,8 @@ func gateError(g gateResult) error {
 // plaintext is the matching error at the app path and rowrun's not-applicable form elsewhere. Then it opens the live
 // view, checks the signature and the version (the app path's errors, elsewhere not-applicable), labels the store
 // (P11), scans the t16 keys once (ruling B2), states the store in notes (place, account, version, label, census, the
-// contacts state) and runs the t7 mapping, then the t2 mapping, through the counting emitter (P13), whose counts it
-// states last.
+// contacts state) and runs the t7 mapping, then the t2 mapping, then (plan 4I6b Task 6, B2) one step over t6 that
+// emits no record, through the counting emitter (P13), whose counts it states last with t6_unreferenced.
 func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) error {
 	_, err := parseStore(ctx, in, out)
 	return err
@@ -247,6 +244,18 @@ func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) err
 
 // parseStore is Parse, returning the env of the run (nil when no mapping ran) for the work counters.
 func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, error) {
+	return parseStoreWith(ctx, in, out, parseOpts{mediaCap: defaultMediaCap})
+}
+
+// parseOpts are the knobs of one Parse: the entry cap of the media and embedding caches and, for the tests only, the
+// budget of the set of named media keys (nil: the job's).
+type parseOpts struct {
+	mediaCap  int
+	refBudget postbox.Budget
+}
+
+// parseStoreWith is parseStore with the given options.
+func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opts parseOpts) (*env, error) {
 	if in == nil || out == nil || in.Primary.R == nil {
 		return nil, rowrun.ErrNilInput
 	}
@@ -295,6 +304,13 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 	}
 	// the t16 keys, scanned once before the mappings run (ruling B2)
 	keys, cstate, err := scanContacts(ctx, db, bud)
+	var media string
+	if err == nil {
+		// whether t6 can be stepped over (B2): present, absent, or neither decided
+		if media, err = mediaTableState(ctx, db, rep); err != nil {
+			keys.release()
+		}
+	}
 	db.Release()
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", Name, err)
@@ -308,8 +324,12 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 	}
 	l.note(out)
 	writeCensusNotes(out, rep)
-	e := newEnv(p.accountNote(), bud)
-	defer e.peers.release() // the peer cache's charges are freed after the run
+	e := newEnv(p.accountNote(), bud, opts.mediaCap)
+	defer e.release() // the caches' charges are freed after the run
+	e.schemaPartial = rep.SchemaSkipped > 0
+	if opts.refBudget != nil {
+		e.refKeys = newRefSet(opts.refBudget)
+	}
 	e.contacts, e.contactsState = keys, cstate
 	if keys != nil {
 		e.stats.contactKeyBad = keys.malformed
@@ -326,8 +346,18 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 	ce := newCountingEmitter(out, &e.stats)
 	tab, sc := newTypeTable(), newStoreCheck(in)
 	steps := []rowrun.Step{{Mapping: messageMapping(e, tab, sc)}, {Mapping: peerMapping(e, tab, sc)}}
+	if media == mediaPresent {
+		// after the message step, which collected the named t6 keys (B2); it emits no record
+		steps = append(steps, rowrun.Step{Mapping: mediaTableMapping(e, sc), Optional: true})
+	}
 	if _, err := rowrun.Run(ctx, in, ce, steps); err != nil {
 		return e, fmt.Errorf("%s: %w", Name, err)
+	}
+	switch media {
+	case mediaPresent:
+		out.Note(noteT6Unreferenced, e.unreferencedNote())
+	case mediaUndecided:
+		out.Note(noteT6Unreferenced, noteUndecided)
 	}
 	return e, ce.finish(ctx)
 }

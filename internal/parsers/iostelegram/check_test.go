@@ -43,6 +43,7 @@ func (r fakeRow) Blob(c int) ([]byte, bool) {
 func (r fakeRow) Range() (records.Range, parse.FileRole) {
 	return records.Range{Offset: 0, Length: 1}, parse.FileRole("db")
 }
+func (r fakeRow) Locator() (string, bool) { return "sqlite:table=" + r.table + ";rowid=1", true }
 
 // fakeCtx is a MapContext whose t0 key 1 holds version (nil: no row); it counts the Gets. match answers Match (nil:
 // an error that is not a join answer), and keys keeps every key Match was asked for.
@@ -57,7 +58,7 @@ type fakeCtx struct {
 
 func (c *fakeCtx) Input() *parse.Input {
 	if c.in == nil {
-		c.in = &parse.Input{Budget: parse.NewBudget(1 << 20).View()}
+		c.in = &parse.Input{Budget: parse.NewBudget(1 << 20).View(), Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
 	}
 	return c.in
 }
@@ -66,7 +67,7 @@ func (c *fakeCtx) Note(k, v string) { c.notes = append(c.notes, [2]string{k, v})
 
 func (c *fakeCtx) Column(table, col string) int {
 	switch {
-	case table == "t0" && col == "value", table == "t7" && col == "value":
+	case table == "t0" && col == "value", table == "t7" && col == "value", table == "t6" && col == "value":
 		return 1
 	case col == "key":
 		return 0
@@ -474,7 +475,7 @@ func TestTelegramIOSTypedPassChecksTheSignature(t *testing.T) {
 				t.Errorf("limit %d: unmapped row %q: a budget failure is fatal, never an unmapped row", limit, r)
 			}
 		}
-		if err == nil || !strings.HasPrefix(err.Error(), "ios.telegram: ") {
+		if !iostelegram.IsSecondViewError(err) {
 			continue // the runner's own open failed first, or the run fit
 		}
 		inCheck++

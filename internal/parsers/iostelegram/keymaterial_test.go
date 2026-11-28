@@ -27,7 +27,7 @@ func keyMaterial() (patterns map[string][]byte, ints map[string]int64) {
 	patterns, ints = map[string][]byte{}, map[string]int64{}
 	a5 := func(n int) []byte { return bytes.Repeat([]byte{0xa5}, n) }
 	patterns["key-run"] = a5(32)
-	for n := 1; n <= 8; n++ {
+	for n := 1; n <= 14; n++ { // K9-K14: plan 4I6b media key material (K14: the t6 Direct image of MR8)
 		p := []byte("TGIOS-KEYMATERIAL-" + strconv.Itoa(n))
 		patterns["key:"+strconv.Itoa(n)] = append(append([]byte{}, p...), a5(32)...)
 		patterns["iv:"+strconv.Itoa(n)] = append(append(append([]byte{}, p...), "-IV"...), a5(16)...)
@@ -264,7 +264,8 @@ func rawKeys(v any, out map[string]bool) {
 // standard or URL base64, whole or in any 8-byte window; no int64 credential in decimal, hex or encoded bytes; no
 // output string is the SHA-256 of any sealed object's bytes (a digest of a whole t7 entry is allowed, B12); an access
 // hash appears only as access_hash_present. The files must hold every K1-K5 pattern and every sealed form, so the test
-// is not vacuous.
+// is not vacuous. Plan 4I6b Task 6: K14, the representation resource of MR8's t6 Direct image (resolved through M37's
+// ref), is held by the files of both passes and emitted by neither.
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	ps, ints := keyMaterial()
 	f := newKMFinder(kmNeedles(ps, ints))
@@ -283,7 +284,7 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	files := variantFiles(t, "tgios-main", true)
 	all := string(files["db"]) + string(files["wal"])
 	held := f.labels(all)
-	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
+	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:14", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
 		if !held[want] {
 			t.Errorf("tgios-main's files hold no %s: the check proves nothing for it", want)
 		}
@@ -340,6 +341,9 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 			t.Fatalf("%s: no recovered record: the check proves nothing", name)
 		}
 		digests, _, _ := sealedDigests(append(append([]byte{}, files["db"]...), files["wal"]...))
+		if name == "tgios-deleted" && !f.labels(string(files["db"]) + string(files["wal"]))["key:14"] {
+			t.Errorf("%s's files hold no key:14 (MR8's t6 image): the typed check proves nothing for it", name)
+		}
 		texts := outputTexts(t, parsertest.Result{Records: e.recs, Notes: e.notes})
 		texts = append(append(append(texts, e.warnings...), e.unmapped...), e.reasons...)
 		for _, f := range e.facts {

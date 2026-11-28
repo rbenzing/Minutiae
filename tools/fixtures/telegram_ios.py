@@ -419,7 +419,7 @@ READ_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t14"]
 # The plan 4I6b oracle features whose expectations are written (P5): telegram_postbox_oracle.FEATURES names them
 # (media-refs, site-elements, media-detail-1, media-detail-2, read-state). A feature task's only oracle change is one
 # name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
-STAGE_B = ()
+STAGE_B = ("media-refs",)
 
 
 def entry_of(r):
