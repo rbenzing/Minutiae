@@ -53,18 +53,29 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
     join states of the plan (thread_title_state, counterparty_state, peer_class_state, sender_state, sender_basis,
     author_conflict, secret_chat, file_name_state).
   call raw: the message raw without the participant and thread states, then call_id, reason, video, label_reason |
-    reason_state, duration, duration_unit (only when unestablished), time_end_basis, address_state.
+    reason_state, duration, duration_unit (only when unestablished), time_end_basis, address_state; a call key the view
+    cannot give (i, dr, d, vc: conflict, type-mismatch, undecided) states call_id_state, reason_state, duration_state or
+    video_state (kind unknown) and no value (ruling T9d); a negative duration states duration_state negative, a positive
+    one without a start time duration_state no-start-time (the 4I4 states). A TelegramMediaAction item that is not
+    decoded, or whose _rawValue the view cannot give, leaves the row's phone-call question undecided: when no decoded
+    action answers it, the message's kind is unknown.
   contact raw: account (live only), contact_row | contact_row_state, display_name_source, flags and flag_labels
-    (facts user.flag.<bit>), bot, access_hash_present, value_flags (the t2 root's flags), value_state when the root
+    (facts user.flag.<bit>), bot, access_hash_present (bi or ah of type Nil is not present and states nothing, ruling
+    T9c), key_state (class-mismatch | non-canonical | max: the key is not a canonical key of the namespace facts name
+    cloud-user, so the contact has no source_id and no user: im, ruling T9b; such a contact that names no one is no
+    record, a row warning), value_flags (trailing-bytes on the root, and duplicate-key when a mapped key holds several
+    copies: the keys the parser does not map are never looked at, ruling T9e), value_state when the root
     did not read whole, and <field>_state beside given_name, family_name, phone, username, flags, bot, access_hash:
     conflict (copies differ) | type-mismatch (present with another wire type) | undecided (the root's read stopped:
     every key is undecided, ruling T2c1) | too-long (phone, username). A contact with any such state is never warned
     as having no name, phone or username.
   A raw time value that is not mapped into a record time states its unit (<key>_unit); a mapped one does not.
+  t16 keys that are not 8-byte BLOBs name no peer and are counted in the last warning
+    (telegram-ios-contact-key-malformed).
   Record order: the t7 records by rowid, then the t2 contacts by key (the mapping order of the parser). Warnings: the
   per-row t2 warnings in that order, then the reader's warning for each virtual table of the schema (its definition is
   not parsed: schema-sql-unparsed), then the summaries: the no-name users past the first 1,000, the entries, the
-  objects and the peers.
+  objects, the peers and the malformed t16 keys.
 """
 import argparse
 import hashlib
@@ -375,7 +386,7 @@ def read_root(v):
         if o is not None:
             o.sealed, o.stopped = sealed(o.hash), True
         return o, s, set()
-    flags = set(o.flags)
+    flags = set()  # the object's own field flags are the mapping's to state, for the keys it maps (ruling T9e)
     if end != len(b):
         flags.add("trailing-bytes")
     return o, None, flags
@@ -745,7 +756,9 @@ def view(db, wal):
                 out["rows"][t] = con.execute("select count(*) from %s" % t).fetchone()[0]
         out["t7"] = list(con.execute("select rowid, key, value from t7 order by rowid")) if "t7" in tables else []
         out["t2"] = list(con.execute("select key, value from t2 order by key")) if "t2" in tables else []
-        out["t16"] = {bytes(r[0]) for r in con.execute("select key from t16")} if "t16" in tables else None
+        keys = [r[0] for r in con.execute("select key from t16")] if "t16" in tables else None
+        out["t16"] = None if keys is None else {bytes(k) for k in keys if isinstance(k, bytes) and len(k) == 8}
+        out["t16_malformed"] = 0 if keys is None else sum(1 for k in keys if not (isinstance(k, bytes) and len(k) == 8))
         out["t0"] = {r[0]: r[1] for r in con.execute("select key, value from t0 where key = 1")} if "t0" in tables else {}
     finally:
         con.close()
@@ -1182,9 +1195,10 @@ def map_media(raw, media):
     """Attachments of the embedded TelegramMediaFile items, the media item extras, the action of a
     TelegramMediaAction; returns (attachments, action Obj or None). A media item's states are on its own entry
     (ruling T7d)."""
-    atts, action = [], None
+    atts, action, undecided = [], None, False
     for cls, o, e, st in media:
         if st != "decoded":
+            undecided = undecided or cls == "TelegramMediaAction"
             continue
         if cls == "TelegramMediaFile":
             a = {}
@@ -1223,7 +1237,8 @@ def map_media(raw, media):
                     action = o
             elif g[0] != "absent":
                 e["action_state"] = FIND_STATE[g[0]]
-    return atts, action
+                undecided = True
+    return atts, action, undecided
 
 
 # ---------------------------------------------------------------- records (design 10)
@@ -1243,7 +1258,7 @@ def map_t7(rowid, key, value, env, item_states, file="any"):
     flags = f.get("flags")
     direction = "unknown" if flags is None else ("in" if flags & 4 else "out")
     map_attributes(raw, attrs, env, times)
-    atts, action = map_media(raw, media)
+    atts, action, action_undecided = map_media(raw, media)
     time = None
     if k is not None and not time_status(k[2]) and unit("key_timestamp") == "seconds":
         time = iso(k[2])
@@ -1254,6 +1269,8 @@ def map_t7(rowid, key, value, env, item_states, file="any"):
         kind = "unknown"
     elif action is not None:
         kind = "system"
+    elif action_undecided:  # an action that may be a phone call: the row's kind is not known
+        kind = "unknown"
     elif f["media"] or f["media_refs"]:
         kind = "media"
     else:
@@ -1375,20 +1392,26 @@ def map_call(rowid, k, raw, action, direction, time, file):
     for key in ("thread_title_state", "counterparty_state", "peer_class_state", "sender_state", "sender_basis",
                 "author_conflict", "author_peer_class_state", "author_peer_state", "author_peer_namespace_label"):
         raw.pop(key, None)
-    cid = val(action, "i", T_I64)
-    if cid is not None:
-        raw["call_id"] = cid
-    reason = val(action, "dr", T_I32)
-    vc = val(action, "vc", T_I32)
-    video = vc is not None and vc != 0
+    g = get(action, "i", T_I64)
+    if g[0] == "ok":
+        raw["call_id"] = g[1]
+    elif g[0] != "absent":
+        raw["call_id_state"] = FIND_STATE[g[0]]
+    g = get(action, "vc", T_I32)
+    video = g[0] == "ok" and g[1] != 0
+    kind = "video" if video else "voice"
     if video:
         raw["video"] = True
+    elif g[0] not in ("ok", "absent"):
+        raw["video_state"], kind = FIND_STATE[g[0]], "unknown"
+    g = get(action, "dr", T_I32)
+    reason = g[1] if g[0] == "ok" else None
     label = FACTS.get("call.reason.%d" % reason) if reason is not None else None
     if reason is not None:
         raw["reason"] = reason
     if reason is None:
         outcome = "unknown"
-        raw["reason_state"] = "not-recorded"
+        raw["reason_state"] = "not-recorded" if g[0] == "absent" else FIND_STATE[g[0]]
     elif label == "missed" and direction == "in":
         outcome = "missed"
     elif label == "busy" and direction == "in":
@@ -1397,18 +1420,24 @@ def map_call(rowid, k, raw, action, direction, time, file):
         outcome = "unknown"
         if label:
             raw["label_reason"] = label
-    p = {"direction": direction, "outcome": outcome, "kind": "video" if video else "voice", "service": "telegram"}
-    d = val(action, "d", T_I32)
+    p = {"direction": direction, "outcome": outcome, "kind": kind, "service": "telegram"}
+    g = get(action, "d", T_I32)
+    d = g[1] if g[0] == "ok" else None
     time_end = None
+    if g[0] not in ("ok", "absent"):
+        raw["duration_state"] = FIND_STATE[g[0]]
     if d is not None:
         raw["duration"] = d
         if unit("call_duration") != "seconds":
             raw["duration_unit"] = "unestablished"
+        elif d < 0:
+            raw["duration_state"] = "negative"
+        elif d > 0 and time is None:
+            raw["duration_state"] = "no-start-time"
         elif d > 0:
             p["duration_s"] = d
-            if time is not None:
-                time_end = iso(k[2] + d)
-                raw["time_end_basis"] = "start+duration"
+            time_end = iso(k[2] + d)
+            raw["time_end_basis"] = "start+duration"
     if k is not None and split_peer(k[0])[0] == 0 and split_peer(k[0])[3] and not split_peer(k[0])[2]:
         p["address"] = "user:%d" % split_peer(k[0])[1]
     else:
@@ -1431,10 +1460,27 @@ def map_t2(key, peer, env, file="any"):
     o = peer.obj
     if peer.state != "decoded":
         raw["value_state"] = peer.state
-    if peer.flags:
-        raw["value_flags"] = flag_list(peer.flags)
+    flags = set(peer.flags)
+    if o is not None and not o.stopped and not o.sealed:  # copies of the keys the mapping reads (ruling T9e)
+        for k in ("fn", "ln", "p", "un", "fl", "bi", "ah"):
+            if sum(1 for fk, _, _, _ in o.fields if fk == k.encode("utf-8")) > 1:
+                flags.add("duplicate-key")
+    if flags:
+        raw["value_flags"] = flag_list(flags)
     names, phones = {}, []
-    ims = [{"value": "user:%d" % split_peer(key)[1], "kind": "telegram"}]
+    ns, pid, mx, canon = split_peer(key)
+    # identity only from a canonical key of the namespace facts name cloud-user (ruling T9b)
+    if mx:
+        key_state = "max"
+    elif not canon:
+        key_state = "non-canonical"
+    elif FACTS.get("namespace.peer.%d" % ns) != "cloud-user":
+        key_state = "class-mismatch"
+    else:
+        key_state = None
+    ims = [] if key_state else [{"value": "user:%d" % pid, "kind": "telegram"}]
+    if key_state:
+        raw["key_state"] = key_state
     username, stated = None, False
     for k, field in (("fn", "given"), ("ln", "family")):
         g = get(o, k, T_STR)
@@ -1468,8 +1514,10 @@ def map_t2(key, peer, env, file="any"):
         p["names"] = names
     if phones:
         p["phones"] = [{"value": v} for v in phones]
-    p["ims"] = ims
-    p["source_id"] = str(split_peer(key)[1])
+    if ims:
+        p["ims"] = ims
+    if not key_state:
+        p["source_id"] = str(pid)
     if env is None:
         raw["contact_row_state"] = NOT_JOINED
     elif env.contacts is None:
@@ -1486,13 +1534,18 @@ def map_t2(key, peer, env, file="any"):
         raw["flags_state"] = FIND_STATE[g[0]]
     for k, typ, key_ in (("bi", T_OBJ, "bot"), ("ah", T_I64, "access_hash_present")):
         g = get(o, k, typ)
+        f = o.find(k) if o is not None else ("absent",)
         if g[0] == "ok":
             raw[key_] = True
+        elif f[0] == "ok" and f[1] == T_NIL:  # Nil: decided as not present (design 10.4, ruling T9c)
+            pass
         elif g[0] != "absent":  # presence undecidable: never stated as absent
             raw[("bot" if k == "bi" else "access_hash") + "_state"] = FIND_STATE[g[0]]
     p["raw"] = raw
     body = "\n".join(x for x in (display, phones[0] if phones else None, username) if x) or None
     warn = not (display or phones or username) and not stated
+    if not (display or phones or ims):  # no identity and no name: the contact contract refuses it (a row warning)
+        return None, "unmappable"
     return record("t2", key, "contact", None, None, {}, body, contact_summary(display, phones, ims), p, file), warn
 
 
@@ -1524,6 +1577,9 @@ def expect(db, wal, account):
         peer = env.peers[key]
         peer_states[peer.state] = peer_states.get(peer.state, 0) + 1
         rec, warn = map_t2(key, peer, env)
+        if warn == "unmappable":
+            warnings.append({"table": "t2", "rowid": key, "contains": "names no one"})
+            continue
         if rec is None:
             continue
         recs.append(rec)
@@ -1548,6 +1604,9 @@ def expect(db, wal, account):
     if bad:
         warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t2", "contains": "telegram-ios-peer-undecoded: t2: %d rows (%s)" % (
             sum(bad.values()), counts_text(bad, ENTRY_STATES))})
+    if v["t16_malformed"]:
+        warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t16",
+                         "contains": "telegram-ios-contact-key-malformed: t16: %d keys" % v["t16_malformed"]})
     notes = {"header_verdict": g["verdict"], "header_source": source, "reserved_bytes": str(g["reserved"]),
              "postbox_version": "25", "account": account, "entry_states": counts_text(entry_states, ENTRY_STATES),
              "ft41_present": "true" if "ft41" in v["tables"] else "false"}

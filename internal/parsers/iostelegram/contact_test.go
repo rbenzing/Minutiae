@@ -136,6 +136,64 @@ func TestTelegramIOSContactsFromUserRows(t *testing.T) {
 	if x17["value_state"] != "truncated" || hs[1000017].Payload["names"] != nil || hs[1000017].Payload["phones"] != nil {
 		t.Errorf("X17: value_state %v, names %v, phones %v", x17["value_state"], hs[1000017].Payload["names"], hs[1000017].Payload["phones"])
 	}
+
+	// ruling T9b: identity only from a canonical key of the user namespace; a TelegramUser elsewhere keeps its names
+	for _, c := range []struct {
+		name  string
+		key   int64
+		given string
+		state string
+	}{
+		{"X18", packed(1, 1000018), "Grp", "class-mismatch"},
+		{"X19", 7 << 32, "NonCanon", "non-canonical"},
+		{"X20", int64(0x7fffffff) << 32, "Max", "max"},
+	} {
+		r, ok := hs[c.key]
+		if !ok {
+			t.Errorf("%s: no contact", c.name)
+			continue
+		}
+		names, _ := r.Payload["names"].(map[string]any)
+		if names["given"] != c.given || rawOf(r)["key_state"] != c.state || r.Payload["source_id"] != nil || r.Payload["ims"] != nil {
+			t.Errorf("%s: names %v, key_state %v, source_id %v, ims %v; want %s, %s and no identity", c.name, names, rawOf(r)["key_state"], r.Payload["source_id"], r.Payload["ims"], c.given, c.state)
+		}
+	}
+	if raw := rawOf(hs[1000021]); raw["value_flags"] != nil || raw["key_state"] != nil {
+		t.Errorf("X21 (a duplicated unmapped key): value_flags %v, key_state %v (ruling T9e: only mapped keys are flagged)", raw["value_flags"], raw["key_state"])
+	}
+	if raw := rawOf(hs[1000011]); raw["value_flags"] != "duplicate-key" {
+		t.Errorf("X11: value_flags %v, want duplicate-key", raw["value_flags"])
+	}
+	// ruling T9c: a Nil bi or ah is not present and states nothing (U3, U9)
+	for _, c := range []struct {
+		id       int64
+		out, key string
+	}{{1000003, "bot", "bot_state"}, {1000009, "access_hash_present", "access_hash_state"}} {
+		raw := rawOf(cs[c.id])
+		if raw[c.out] != nil || raw[c.key] != nil {
+			t.Errorf("%d: %s %v, %s %v; a Nil field is decided as not present", c.id, c.out, raw[c.out], c.key, raw[c.key])
+		}
+	}
+}
+
+// TestTelegramIOSUserAtAForeignKeyNamingNoOne (ruling T9b, the contact contract): a TelegramUser root at a key that
+// gives no identity and with no name, phone or username names no one: no record, one row warning at its locator.
+func TestTelegramIOSUserAtAForeignKeyNamingNoOne(t *testing.T) {
+	key := packed(1, 2000077)
+	res := parseOf(t, map[string][]byte{"db": goStore(t, insertT2(key, pbRoot(pbObj("TelegramUser", pbI64("i", key)))))}, appRemote, appLogical)
+	if res.Err != nil {
+		t.Fatal(res.Err)
+	}
+	if n := len(contactsOf(t, res)); n != 0 {
+		t.Errorf("%d contacts, want none", n)
+	}
+	found := false
+	for _, w := range res.Warnings {
+		found = found || (strings.HasPrefix(w.Locator, "sqlite:table=t2;rowid="+strconv.FormatInt(key, 10)) && strings.Contains(w.Reason, "names no one"))
+	}
+	if !found {
+		t.Errorf("no row warning: %v", res.Warnings)
+	}
 }
 
 // TestTelegramIOSEmptyNamePartsAreAbsent (Review Focus 4, design 10.4): U4 stores fn "" and ln "Solo": no given name,
@@ -199,6 +257,7 @@ func TestTelegramIOSContactRowLookup(t *testing.T) {
 	for k := int64(1); k <= 2000; k++ {
 		keys = append(keys, t16Value(k))
 	}
+	keys = append(keys, "(X'010203', X'')", "('textkey!', X'')") // M2: two keys that are not 8-byte BLOBs name no peer
 	whole := goStore(t, userRow(1, pbStr("fn", "One")), userRow(2, pbStr("fn", "Two")), "INSERT INTO t16 VALUES "+strings.Join(keys, ", "))
 	for name, c := range map[string]struct {
 		db    []byte
@@ -240,6 +299,15 @@ func TestTelegramIOSContactRowLookup(t *testing.T) {
 		}
 		if res.Notes["contacts"] != c.state {
 			t.Errorf("%s: note contacts %q, want %q", name, res.Notes["contacts"], c.state)
+		}
+		if name == "whole" {
+			found := false
+			for _, w := range res.Warnings {
+				found = found || (w.Locator == "sqlite:table=t16" && strings.Contains(w.Reason, "telegram-ios-contact-key-malformed: t16: 2 keys"))
+			}
+			if !found {
+				t.Errorf("whole: no counted warning for the two malformed t16 keys: %v", res.Warnings)
+			}
 		}
 	}
 

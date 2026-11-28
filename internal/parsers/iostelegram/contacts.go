@@ -25,9 +25,10 @@ const keyEntryCost = 64
 // before the mappings run (ruling B2). Every key charges keyEntryCost to the job budget; release frees it after the
 // run.
 type keySet struct {
-	m       map[int64]struct{}
-	charged int64
-	b       postbox.Budget
+	m         map[int64]struct{}
+	charged   int64
+	b         postbox.Budget
+	malformed int64 // keys that are not 8-byte BLOBs: they name no peer and are counted (a warning), never kept
 }
 
 // has says packed is a key of the set.
@@ -56,8 +57,8 @@ func dataLoss(err error) bool {
 
 // scanContacts reads every t16 key of db once (ruling B2, design 10.4) into a key set charged to b. The state is ""
 // for a scan that delivered every row, contactsAbsent for a store without t16 and contactsUndecided for one that may
-// have missed a key (no set is returned then); an I/O or budget error is returned. A key that is not 8 bytes names no
-// peer and is not kept.
+// have missed a key (no set is returned then); an I/O or budget error is returned. A key that is not an 8-byte BLOB
+// names no peer: it is not kept and is counted in keySet.malformed.
 func scanContacts(ctx context.Context, db *sqlitedb.DB, b postbox.Budget) (*keySet, string, error) {
 	t, err := db.Table(ctx, tableContacts, []string{"key"}, nil)
 	switch {
@@ -81,6 +82,7 @@ func scanContacts(ctx context.Context, db *sqlitedb.DB, b postbox.Budget) (*keyS
 		}
 		k, ok := r.Blob(col)
 		if !ok || len(k) != 8 {
+			ks.malformed++
 			return nil
 		}
 		packed := int64(binary.BigEndian.Uint64(k)) //nolint:gosec // G115: the stored bits

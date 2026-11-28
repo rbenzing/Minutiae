@@ -116,21 +116,31 @@ const (
 // lookup reads key of type t from o through the find-by-key view: ok with the field when every copy agrees, else
 // absent (state "") or the field state. Nothing else of o is materialised.
 func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool) {
-	f, st, err := o.Find(key)
+	f, _, st, ok := find(o, key, t)
+	if !ok {
+		return postbox.Field{}, st, false
+	}
+	return f, st, ok
+}
+
+// find is lookup that also returns the view's Found state (Undecided for a failed read) and, on type-mismatch, the
+// field as found (its Type says which wire type it holds).
+func find(o postbox.Object, key string, t postbox.Type) (postbox.Field, postbox.Found, string, bool) {
+	f, found, err := o.Find(key)
 	switch {
 	case err != nil:
-		return postbox.Field{}, fieldUndecided, false
-	case st == postbox.Absent:
-		return postbox.Field{}, "", false
-	case st == postbox.Conflict:
-		return postbox.Field{}, fieldConflict, false
-	case st == postbox.Unique || st == postbox.Agree:
+		return postbox.Field{}, postbox.Undecided, fieldUndecided, false
+	case found == postbox.Absent:
+		return postbox.Field{}, found, "", false
+	case found == postbox.Conflict:
+		return postbox.Field{}, found, fieldConflict, false
+	case found == postbox.Unique || found == postbox.Agree:
 		if f.Type != t {
-			return postbox.Field{}, fieldTypeMismatch, false
+			return f, found, fieldTypeMismatch, false
 		}
-		return f, "", true
+		return f, found, "", true
 	}
-	return postbox.Field{}, fieldUndecided, false // Undecided, UniquenessUndecided
+	return postbox.Field{}, found, fieldUndecided, false // Undecided, UniquenessUndecided
 }
 
 // lookupInto is lookup that states a field state at raw[stateKey] (absent states nothing).
@@ -276,6 +286,9 @@ type mediaOut struct {
 	action    postbox.Object
 	actionRaw int64
 	hasAction bool
+	// actionUndecided: a TelegramMediaAction item was not decoded, or its _rawValue could not be read; with no
+	// decoded action, whether the row is a phone call (and its kind) is undecided
+	actionUndecided bool
 }
 
 // mapMedia maps the decoded media items (design 10.1): a TelegramMediaFile is an attachment (fileOf) whose values are
@@ -284,6 +297,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 	var out mediaOut
 	for i, it := range items {
 		if it.State != stateDecoded {
+			out.actionUndecided = out.actionUndecided || it.Class == classAction
 			continue
 		}
 		switch it.Class {
@@ -296,11 +310,16 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 				out.atts = append(out.atts, a)
 			}
 		case classAction:
-			if rv, ok := lookupInto(entries[i], "action_state", it.Obj, "_rawValue", postbox.TInt32); ok {
+			rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
+			switch {
+			case ok:
 				entries[i]["action"] = rv.Int
 				if !out.hasAction {
 					out.action, out.actionRaw, out.hasAction = it.Obj, rv.Int, true
 				}
+			case st != "":
+				entries[i]["action_state"] = st
+				out.actionUndecided = true
 			}
 		}
 	}

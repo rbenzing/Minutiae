@@ -86,24 +86,41 @@ type userRead struct {
 
 // get is lookup of key with the copies noted: Agree and Conflict both mean the key occurs more than once.
 func (u *userRead) get(key string, t postbox.Type) (postbox.Field, string, bool) {
-	f, st, err := u.o.Find(key)
-	if err == nil && (st == postbox.Agree || st == postbox.Conflict) {
+	f, found, st, ok := find(u.o, key, t)
+	if found == postbox.Agree || found == postbox.Conflict {
 		u.dup = true
 	}
-	switch {
-	case err != nil:
-		return postbox.Field{}, fieldUndecided, false
-	case st == postbox.Absent:
-		return postbox.Field{}, "", false
-	case st == postbox.Conflict:
-		return postbox.Field{}, fieldConflict, false
-	case st == postbox.Unique || st == postbox.Agree:
-		if f.Type != t {
-			return postbox.Field{}, fieldTypeMismatch, false
-		}
-		return f, "", true
+	return f, st, ok
+}
+
+// present is the presence of an optional key (design 10.4: "bi present and not Nil"): true for a field of type t,
+// false with no state for an absent key or one whose every copy is Nil (decided as not present, ruling T9c), else
+// false with the field state (presence undecidable: never stated as absent).
+func (u *userRead) present(key string, t postbox.Type) (bool, string) {
+	f, st, ok := u.get(key, t)
+	if st == fieldTypeMismatch && f.Type == postbox.TNil {
+		return false, ""
 	}
-	return postbox.Field{}, fieldUndecided, false // Undecided, UniquenessUndecided
+	return ok, st
+}
+
+// labelUserNamespace is the facts' name of the peer namespace of users (namespace.peer.<n> = cloud-user).
+const labelUserNamespace = "cloud-user"
+
+// userKeyState says why a t2 key gives a contact no identity (ruling T9b: identity comes from structure): max for the
+// .max value, non-canonical for one whose re-packing differs, class-mismatch for a canonical key of a namespace facts.tsv
+// does not name cloud-user; "" for a canonical user key.
+func userKeyState(key int64) string {
+	p := postbox.SplitPeerID(key)
+	switch {
+	case p.Max:
+		return peerMax
+	case !p.Canonical:
+		return peerNonCanon
+	case peerNamespaceLabel(p.Namespace) != labelUserNamespace:
+		return classMismatch
+	}
+	return ""
 }
 
 // valueFlags is raw.value_flags of a t2 root: the comma-joined postbox flag names the mapping observed, in the
@@ -164,8 +181,9 @@ func (e *env) countPeer(state string) {
 
 // userContact is the contact of a TelegramUser root (design 10.4, rulings Q13, T2c1, T5s, B2): names from fn and ln
 // (cleaned at 1 KiB; an empty part is absent), display_name composed (raw.display_name_source), the phone p and the
-// username un as stored (identifiers, never cut), ims user:<id> and the username, source_id the id, raw.flags and
-// flag_labels, raw.bot (bi present), raw.access_hash_present (ah present; its value is never read out), raw.value_flags,
+// username un as stored (identifiers, never cut), ims user:<id> and the username, source_id the id (both only for a
+// canonical user-namespace key, else raw.key_state, userKeyState), raw.flags and flag_labels, raw.bot (bi present and
+// not Nil), raw.access_hash_present (ah present and not Nil; its value is never read out), raw.value_flags,
 // raw.contact_row from the t16 key set (or raw.contact_row_state). A key the view cannot give states
 // raw.<field>_state (conflict, type-mismatch, undecided: a value that did not read whole, raw.value_state, has every
 // key undecided, ruling T5s) and no value. Record.Time is unset.
@@ -223,7 +241,7 @@ func userContact(m parse.MapContext, row parse.Row, e *env, root postbox.Object,
 		t       postbox.Type
 		out, st string
 	}{{"bi", postbox.TObject, "bot", "bot_state"}, {"ah", postbox.TInt64, "access_hash_present", "access_hash_state"}} {
-		if _, st, ok := u.get(p.key, p.t); ok {
+		if ok, st := u.present(p.key, p.t); ok {
 			raw[p.out] = true
 		} else if st != "" {
 			raw[p.st] = st // presence undecidable: never stated as absent
@@ -243,8 +261,13 @@ func userContact(m parse.MapContext, row parse.Row, e *env, root postbox.Object,
 		raw["contact_row"] = e.contacts.has(key)
 	}
 
-	id := strconv.FormatInt(postbox.SplitPeerID(key).ID, 10)
-	cn := contact.Contact{SourceID: id, IMs: []contact.Value{{Value: "user:" + id, Kind: kindTelegram}}}
+	var cn contact.Contact
+	if ks := userKeyState(key); ks != "" {
+		raw["key_state"] = ks // the names are kept; the key gives no identity (ruling T9b)
+	} else {
+		id := strconv.FormatInt(postbox.SplitPeerID(key).ID, 10)
+		cn.SourceID, cn.IMs = id, []contact.Value{{Value: "user:" + id, Kind: kindTelegram}}
+	}
 	cn.DisplayName = strings.Join(nonEmpty(names.Given, names.Family), " ")
 	if cn.DisplayName != "" {
 		raw["display_name_source"] = sourceComposed
@@ -257,6 +280,10 @@ func userContact(m parse.MapContext, row parse.Row, e *env, root postbox.Object,
 	}
 	if username != "" {
 		cn.IMs = append(cn.IMs, contact.Value{Value: username, Kind: kindTelegramUsername})
+	}
+	if cn.DisplayName == "" && len(cn.Phones) == 0 && len(cn.IMs) == 0 {
+		// no identity and no name: a record the contact contract refuses; a counted row warning, never dropped silently
+		return nil, rowrun.Unmappable("a t2 TelegramUser at a key that gives no identity (key_state %s) names no one", raw["key_state"])
 	}
 	cn.Raw = raw
 	return []records.Record{{

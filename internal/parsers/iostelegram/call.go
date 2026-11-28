@@ -15,8 +15,10 @@ const (
 	addressNotUserDialog = "not-user-dialog"
 	basisStartDuration   = "start+duration"
 	unitUnestablished    = "unestablished"
-	labelMissed          = "missed" // the facts' word of the reason an incoming call was missed
-	labelBusy            = "busy"   // the facts' word of the reason an incoming call was rejected
+	labelMissed          = "missed"        // the facts' word of the reason an incoming call was missed
+	labelBusy            = "busy"          // the facts' word of the reason an incoming call was rejected
+	durationNegative     = "negative"      // a stored duration below 0 (the 4I4 state)
+	durationNoStart      = "no-start-time" // a positive duration whose start (the key timestamp) gives no time
 )
 
 // callReasonLabel is the label facts.tsv gives a phone call's discard reason dr (call.reason.<n>, design 4.8), "" for
@@ -49,10 +51,12 @@ func (md mediaOut) phoneCall() (postbox.Object, bool) {
 // else unknown, with raw.label_reason for a named reason or raw.reason_state (not-recorded when no reason is stored,
 // the field state when the view cannot give it); answered is never inferred, from a duration or anything else; kind
 // video when vc is set, voice when it is clear or absent, unknown when the view cannot give it (raw.video_state);
-// duration_s from d when it is above 0 and unitCallDuration is seconds (else raw only, with raw.duration_unit
-// unestablished), and the end time start+d when the start is known; the address user:<id> only for a canonical user
-// dialog (else raw.address_state not-user-dialog). start is the key timestamp's time (nil when there is none). It
-// returns the call and its end time; the action's fields are added to raw.
+// duration_s and the end time start+d from d when it is above 0, the start is known and unitCallDuration is seconds
+// (else raw only: raw.duration_unit unestablished, or raw.duration_state negative or no-start-time, the 4I4 states of
+// androidtelegram/call.go); a key the view cannot give (i, dr, d, vc) states its field state and no value (ruling
+// T9d), a Nil one included (design 10.3 says nothing of Nil, so it stays type-mismatch, ruling T9c); the address
+// user:<id> only for a canonical user dialog (else raw.address_state not-user-dialog). start is the key timestamp's
+// time (nil when there is none). It returns the call and its end time; the action's fields are added to raw.
 func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, act postbox.Object, raw map[string]any) (call.Call, *records.Time) {
 	c := call.Call{Direction: dir, Outcome: call.OutcomeUnknown, Kind: call.KindVoice, Service: channelTelegram}
 	if id, ok := lookupInto(raw, "call_id_state", act, "i", postbox.TInt64); ok {
@@ -94,13 +98,16 @@ func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, a
 		raw["duration"], raw["duration_unit"] = d.Int, unitUnestablished
 	default:
 		raw["duration"] = d.Int
-		if d.Int > 0 {
+		switch {
+		case d.Int < 0:
+			raw["duration_state"] = durationNegative
+		case d.Int > 0 && start == nil:
+			raw["duration_state"] = durationNoStart
+		case d.Int > 0:
 			secs := float64(d.Int)
 			c.DurationS = &secs
-			if start != nil {
-				end = &records.Time{T: start.T.Add(time.Duration(d.Int) * time.Second), Basis: start.Basis}
-				raw["time_end_basis"] = basisStartDuration
-			}
+			end = &records.Time{T: start.T.Add(time.Duration(d.Int) * time.Second), Basis: start.Basis}
+			raw["time_end_basis"] = basisStartDuration
 		}
 	}
 	if p := postbox.SplitPeerID(k.PeerID); keyOK && !p.Max && p.Canonical && p.Namespace == 0 {

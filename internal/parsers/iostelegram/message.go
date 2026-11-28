@@ -242,14 +242,17 @@ func statusOf(dir string, flags uint32, k postbox.MessageKey, keyOK bool) string
 	return message.StatusUnknown
 }
 
-// kindOf is design 10.1: unknown until the media refs were read; a TelegramMediaAction is system; any embedded or
-// referenced media is media; else text.
+// kindOf is design 10.1: unknown until the media refs were read; a TelegramMediaAction is system; with no decoded
+// action, an action item not decoded or whose raw value is unreadable leaves the kind unknown (it may be a phone call,
+// fix round 1 of Task 9); any embedded or referenced media is media; else text.
 func kindOf(r entryRead, md mediaOut) string {
 	switch {
 	case !r.read(postbox.FMediaRefs):
 		return message.KindUnknown
 	case md.hasAction:
 		return message.KindSystem
+	case md.actionUndecided:
+		return message.KindUnknown
 	case len(r.en.Media) > 0 || len(r.en.MediaRefs) > 0:
 		return message.KindMedia
 	}

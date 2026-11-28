@@ -126,7 +126,8 @@ def obj_body(spec):
     out = bytearray()
     for key, typ, val in spec["f"]:
         known = KEYS.get((cls, key)) if isinstance(cls, str) else None
-        if known is not None and known != FACT_TYPE[typ]:
+        # an optional key may be written as Nil (design 10.4: "bi present and not Nil"); any other type must match
+        if known is not None and known != FACT_TYPE[typ] and typ != "nil":
             raise ValueError("%s.%s is %s in keys.tsv, not %s" % (cls, key, known, FACT_TYPE[typ]))
         if spec.get("codable") and typ == "nil":
             raise ValueError("the Codable adapter omits a nil optional, it never writes Nil")

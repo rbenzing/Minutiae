@@ -304,6 +304,9 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 	e := newEnv(p.accountNote(), bud)
 	defer e.peers.release() // the peer cache's charges are freed after the run
 	e.contacts, e.contactsState = keys, cstate
+	if keys != nil {
+		e.stats.contactKeyBad = keys.malformed
+	}
 	if cstate != "" {
 		out.Note("contacts", cstate)
 	}

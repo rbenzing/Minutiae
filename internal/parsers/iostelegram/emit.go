@@ -27,6 +27,7 @@ type counters struct {
 	classes       map[string]int64 // class name, or unknown:0x<hash>, -> items
 	classOverflow int64            // items not counted by class: maxClassesKept was reached
 	peers         map[string]int64 // t2 row read state (decoded, the stop's word, a value cell's state) -> rows
+	contactKeyBad int64            // t16 keys that are not 8-byte BLOBs (keySet.malformed)
 }
 
 func newCounters() counters {
@@ -137,7 +138,8 @@ func (c *counters) classesText() string {
 
 // finish states the counts (plan "Notes, warnings, reasons"): the notes entry_states, object_states and classes_seen;
 // the summary of the contacts that name nobody past maxNoNameWarnings; one counted warning for the entries not
-// decoded, one for the items neither decoded nor sealed and one for the t2 rows not decoded.
+// decoded, one for the items neither decoded nor sealed, one for the t2 rows not decoded and one for the t16 keys
+// that are not 8-byte BLOBs.
 func (c *countingEmitter) finish(ctx context.Context) error {
 	if rest := c.noName - maxNoNameWarnings; rest > 0 {
 		reason := reasonNoName + ": " + strconv.FormatInt(c.noName, 10) + " records, " + strconv.FormatInt(rest, 10) + " not warned one by one"
@@ -168,6 +170,12 @@ func (c *countingEmitter) finish(ctx context.Context) error {
 	if text, n := countsText(c.stats.peers, entryStates(), stateDecoded); n > 0 {
 		reason := "telegram-ios-peer-undecoded: " + tablePeers + ": " + strconv.FormatInt(n, 10) + " rows (" + text + ")"
 		if err := c.Warn(ctx, "sqlite:table="+tablePeers, reason); err != nil {
+			return err
+		}
+	}
+	if n := c.stats.contactKeyBad; n > 0 {
+		reason := "telegram-ios-contact-key-malformed: " + tableContacts + ": " + strconv.FormatInt(n, 10) + " keys are not 8-byte BLOBs and name no peer"
+		if err := c.Warn(ctx, "sqlite:table="+tableContacts, reason); err != nil {
 			return err
 		}
 	}

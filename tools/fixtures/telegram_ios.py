@@ -184,11 +184,12 @@ peer_row("U2", "t2", U2, user(1000002, "Alice", "Example", "alice_ex", "15550000
     ("ah", "i64", struct.unpack("<q", b"TGIOS-AH")[0]),
     ("cd", "bytes", {"root": O("TelegramMediaFile", ("mt", "str", "image/png"), ("r", "obj", secret_resource(6)), codable=True)}),
     ("ci", "bytes", {"root": O("TelegramMediaImage", ("r", "obj", secret_resource(7)), codable=True)})]))
-peer_row("U3", "t2", uid(1000003), user(1000003, "Bob"))
+# U3 and U9 (fix round 1 of Task 9, ruling T9c): a Nil bi and a Nil ah are decided as not present
+peer_row("U3", "t2", uid(1000003), user(1000003, "Bob", extra=[("bi", "nil", None)]))
 peer_row("U4", "t2", uid(1000004), user(1000004, "", "Solo"))
 peer_row("U5", "t2", uid(1000005), user(1000005))
 peer_row("U6", "t2", uid(1000006), user(1000006, "Botty", extra=[("bi", "obj", O("BotUserInfo", ("f", "i32", 0)))]))
-peer_row("U9", "t2", uid(1000009), user(1000009, "Carol"))
+peer_row("U9", "t2", uid(1000009), user(1000009, "Carol", extra=[("ah", "nil", None)]))
 peer_row("G1", "t2", GROUP, O("TelegramGroup", ("i", "i64", GROUP), ("t", "str", "Fixture group"), ("pc", "i32", 3), ("m", "i32", 0), ("d", "i32", D - 5000)))
 peer_row("CH1", "t2", CHANNEL, O("TelegramChannel", ("i", "i64", CHANNEL), ("t", "str", "Fixture channel"), ("un", "str", "fixture_channel"),
                                   ("d", "i32", D - 4000), ("ps", "i32", 0), ("fl", "i32", 0)))
@@ -544,6 +545,27 @@ def hostile_rows():
         rows.append(("X%d" % (101 + i), "t7", E.message_key(U2, 0, D + 101 + i, 101 + i), full[:c]))
     if len(cuts) != len(offs) + sum(1 for _, s, e in offs if e - s >= 2):
         raise SystemExit("the X101... cuts do not match the entry's field boundaries")
+    # fix round 1 of Task 9 (rulings T9b, T9d, T9e; 4I4 duration states): a TelegramUser root at a key that is not a
+    # canonical user-namespace key (X18 group namespace, X19 non-canonical, X20 .max), one with a duplicated unmapped
+    # key (X21); phone calls with differing dr copies (X22), a vc of another wire type (X23), an action whose read stops
+    # (X24), a negative duration (X25) and a duration with a sentinel key timestamp (X26)
+    for name, key, fn in (("X18", E.peer(1, 1000018), "Grp"), ("X19", 7 << 32, "NonCanon"), ("X20", 0x7FFFFFFF << 32, "Max")):
+        rows.append((name, "t2", key, E.root(O("TelegramUser", ("i", "i64", key), ("fn", "str", fn)))))
+    rows.append(("X21", "t2", uid(1000021), E.root(O("TelegramUser", ("i", "i64", uid(1000021)), ("fn", "str", "Twin"),
+                                                     ("zz", "i32", 1), ("zz", "i32", 2)))))
+
+    def act(*fields, tail=b""):
+        # tail: raw field bytes the encoder's key-type check would refuse (X23: vc of another wire type)
+        body = E.obj_body(O("TelegramMediaAction", ("_rawValue", "i32", 14), ("i", "i64", 9100), *fields)) + tail
+        return E.field_head("_", E.T_OBJ) + E.u32(E.class_hash("TelegramMediaAction")) + E.i32(len(body)) + body
+
+    stopped = act(("dr", "i32", 0))
+    for name, mid, media, ts in (("X22", 22, act(("dr", "i32", 0), ("dr", "i32", 3)), D + 22),
+                                 ("X23", 23, act(("dr", "i32", 0), tail=E.field_head("vc", E.T_STR) + E.lenbytes(b"yes")), D + 23),
+                                 ("X24", 24, stopped[:-2], D + 24),
+                                 ("X25", 25, act(("dr", "i32", 2), ("d", "i32", -5)), D + 25),
+                                 ("X26", 26, act(("dr", "i32", 2), ("d", "i32", 30)), 0)):
+        rows.append((name, "t7", E.message_key(U2, 0, ts, mid), E.message_entry(200 + mid, flags=4, text="", media=[media])[0]))
     return rows
 
 
@@ -555,6 +577,7 @@ def variant_hostile(work):
     st = base_store([], [])
     st["t7r"] = [(k, v) for _, t, k, v in rows if t == "t7"]
     st["t2"] = [(k, v) for _, t, k, v in rows if t == "t2"]
+    st["t16"] = st["t16"] + [(b"", b"")]  # M2 of Task 9's fix round: a key that is not 8 bytes names no peer
     return single(work, st, "tgios-hostile")
 
 

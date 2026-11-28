@@ -182,7 +182,7 @@ func TestTelegramIOSNoFieldAfterStop(t *testing.T) {
 var stateVocabulary = map[string][]string{
 	"entry_state":             {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null", "type-mismatch", "undecided"}, // the last three: a value cell (T7a)
 	"state":                   {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"},                                // an item's
-	"key_state":               {"malformed", "undecided"},                                                                                                    // undecided: an unreadable key cell (T7b)
+	"key_state":               {"malformed", "undecided", "class-mismatch", "non-canonical", "max"},                                                          // undecided: an unreadable key cell (T7b); the last three: a t2 contact's key (T9b)
 	"peer_state":              {"max", "non-canonical", "unknown-namespace"},
 	"author_peer_state":       {"max", "non-canonical", "unknown-namespace"}, // forward peers without an address (T7d)
 	"source_peer_state":       {"max", "non-canonical", "unknown-namespace"},
@@ -196,8 +196,9 @@ var stateVocabulary = map[string][]string{
 	"file_name_state":         {"conflict", "type-mismatch", "undecided"}, // on the file's item entry (I3, T7d)
 	"media_ref_state":         {"not-resolved"},
 	"contact_row_state":       {"undecided", "table-absent", "not-joined-recovered"},
-	"reason_state":            {"not-recorded", "conflict", "type-mismatch", "undecided"}, // a reason the view cannot give (Q13, T2c1)
-	"value_state":             {"malformed", "truncated", "cap", "budget"},                // a t2 root that did not read whole (T5s)
+	"reason_state":            {"not-recorded", "conflict", "type-mismatch", "undecided"},              // a reason the view cannot give (Q13, T2c1)
+	"duration_state":          {"conflict", "type-mismatch", "undecided", "negative", "no-start-time"}, // the last two: the 4I4 duration states
+	"value_state":             {"malformed", "truncated", "cap", "budget"},                             // a t2 root that did not read whole (T5s)
 	"address_state":           {"not-user-dialog"},
 	"live_key_state":          {"present", "absent", "undecided"},
 }

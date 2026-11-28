@@ -114,3 +114,36 @@ func TestTelegramIOSCallFromPhoneCallAction(t *testing.T) {
 		t.Errorf("%d t7 records (%d calls), t7 holds %d rows and the scenario 6 calls", t7, calls, want)
 	}
 }
+
+// TestTelegramIOSCallStatesAreStated (rulings T9d, Q13, T2c1; the 4I4 duration states of androidtelegram/call.go): a
+// call key the view cannot give states its field state and no value, never a default: X22 (two differing dr copies)
+// reason_state conflict and outcome unknown; X23 (vc of another wire type) video_state type-mismatch and kind unknown;
+// X25 (d -5) duration_state negative and no duration_s; X26 (d 30, key timestamp 0) duration_state no-start-time, no
+// duration_s and no TimeEnd. X24, an action item whose read stops, is no call (its raw value is undecidable) and the
+// message's kind is unknown, never media or system.
+func TestTelegramIOSCallStatesAreStated(t *testing.T) {
+	res := runVariant(t, "tgios-hostile")
+	x22, x23, x24, x25, x26 := byID(t, res, 22), byID(t, res, 23), byID(t, res, 24), byID(t, res, 25), byID(t, res, 26)
+	if x22.Type != "call" || rawOf(x22)["reason_state"] != "conflict" || rawOf(x22)["reason"] != nil || x22.Payload["outcome"] != "unknown" {
+		t.Errorf("X22: %s, reason_state %v, reason %v, outcome %v", x22.Type, rawOf(x22)["reason_state"], rawOf(x22)["reason"], x22.Payload["outcome"])
+	}
+	if x23.Type != "call" || rawOf(x23)["video_state"] != "type-mismatch" || rawOf(x23)["video"] != nil || x23.Payload["kind"] != "unknown" {
+		t.Errorf("X23: %s, video_state %v, video %v, kind %v", x23.Type, rawOf(x23)["video_state"], rawOf(x23)["video"], x23.Payload["kind"])
+	}
+	if x24.Type != "message" || x24.Payload["kind"] != "unknown" {
+		t.Errorf("X24: %s of kind %v, want a message of kind unknown", x24.Type, x24.Payload["kind"])
+	}
+	for _, c := range []struct {
+		name  string
+		raw   map[string]any
+		pl    map[string]any
+		state string
+	}{{"X25", rawOf(x25), x25.Payload, "negative"}, {"X26", rawOf(x26), x26.Payload, "no-start-time"}} {
+		if c.raw["duration_state"] != c.state || c.pl["duration_s"] != nil || c.raw["time_end_basis"] != nil {
+			t.Errorf("%s: duration_state %v, duration_s %v, time_end_basis %v; want %s", c.name, c.raw["duration_state"], c.pl["duration_s"], c.raw["time_end_basis"], c.state)
+		}
+	}
+	if x26.TimeEnd != nil || x26.Time != nil {
+		t.Errorf("X26: Time %v, TimeEnd %v, want none (sentinel key timestamp)", x26.Time, x26.TimeEnd)
+	}
+}
