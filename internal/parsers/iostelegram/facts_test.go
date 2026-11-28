@@ -52,6 +52,8 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		"unit.call_duration":        {iostelegram.UnitCallDuration, 1},
 		"unit.autoremove_timeout":   {iostelegram.UnitAutoremoveTimeout, 1},
 		"unit.autoremove_countdown": {iostelegram.UnitAutoremoveCountdown, 1},
+		"unit.forward_date":         {iostelegram.UnitForwardDate, 1},
+		"fileattr.kind.filename":    {strconv.Itoa(iostelegram.FileAttrKindFileName), 1},
 	} {
 		rows := factRows(t, key)
 		if len(rows) != c.pins {
@@ -62,5 +64,25 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 				t.Errorf("%s@%s: facts.tsv says %q, facts.go %q", key, pin, v, c.got)
 			}
 		}
+	}
+}
+
+// TestTelegramIOSNamespaceLabelsMatchTheFacts (design 4.4, rulings T5p, T7 namespaces): every message and peer
+// namespace facts.tsv names at the pin is labelled with its value, and a namespace it names not has no label.
+func TestTelegramIOSNamespaceLabelsMatchTheFacts(t *testing.T) {
+	for _, c := range []struct {
+		prefix string
+		label  func(int32) string
+	}{{"namespace.message.", iostelegram.NamespaceLabel}, {"namespace.peer.", iostelegram.PeerNamespaceLabel}} {
+		for ns := int32(-1); ns <= 16; ns++ {
+			rows := factRows(t, c.prefix+strconv.Itoa(int(ns)))
+			want := rows["24638bc"]
+			if got := c.label(ns); got != want {
+				t.Errorf("%s%d: label %q, facts.tsv %q", c.prefix, ns, got, want)
+			}
+		}
+	}
+	if iostelegram.NamespaceLabel(7) != "ephemeral-local" || iostelegram.NamespaceLabel(8) != "ephemeral-anchored" || iostelegram.PeerNamespaceLabel(7) != "empty" {
+		t.Error("the namespace 7 and 8 labels differ from the ruling")
 	}
 }

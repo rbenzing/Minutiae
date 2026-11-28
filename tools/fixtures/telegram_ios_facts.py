@@ -959,7 +959,10 @@ GO_FACTS = (
     ("unit.call_duration", "unitCallDuration", "string"),
     ("unit.autoremove_timeout", "unitAutoremoveTimeout", "string"),
     ("unit.autoremove_countdown", "unitAutoremoveCountdown", "string"),
-)
+    ("unit.forward_date", "unitForwardDate", "string"),
+    ("fileattr.kind.filename", "fileAttrKindFileName", "int"),
+) + tuple(("namespace.message.%d" % n, "namespaceMessage%d" % n, "string") for n in range(11)) + tuple(
+    ("namespace.peer.%d" % n, "namespacePeer%d" % n, "string") for n in (0, 1, 2, 3, 7))
 
 
 def go_string(v):

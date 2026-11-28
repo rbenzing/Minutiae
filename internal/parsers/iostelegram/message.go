@@ -1,0 +1,373 @@
+package iostelegram
+
+import (
+	"strconv"
+
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
+	"github.com/rbenzing/minutiae/internal/decode/ts"
+	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/common"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
+)
+
+// env is what a live parse gives a mapping (P9): the account of the path and the work counters. A nil *env is the
+// typed recovery pass: a recovered row joins nothing and carries no account. (Plan Task 8 adds the peer joins, Task 9
+// the contact keys.)
+type env struct {
+	Account string
+	stats   counters
+}
+
+// The fixed values of the message mapping (design 10.1).
+const (
+	channelTelegram = "telegram"
+	timeBasisSched  = "scheduled"
+	senderAbsent    = "absent"
+	keyMalformed    = "malformed"
+	peerMax         = "max"
+	peerNonCanon    = "non-canonical"
+	peerUnknownNS   = "unknown-namespace"
+)
+
+// namespaceLabel is the name facts.tsv gives a message namespace (namespace.message.<n>, design 4.4), "" for a
+// namespace it names not.
+func namespaceLabel(ns int32) string {
+	switch ns {
+	case 0:
+		return namespaceMessage0
+	case 1:
+		return namespaceMessage1
+	case 2:
+		return namespaceMessage2
+	case 3:
+		return namespaceMessage3
+	case 4:
+		return namespaceMessage4
+	case 5:
+		return namespaceMessage5
+	case 6:
+		return namespaceMessage6
+	case 7:
+		return namespaceMessage7
+	case 8:
+		return namespaceMessage8
+	case 9:
+		return namespaceMessage9
+	case 10:
+		return namespaceMessage10
+	}
+	return ""
+}
+
+// peerNamespaceLabel is the name facts.tsv gives a peer namespace (namespace.peer.<n>; 7 is empty), "" for one it
+// names not (ruling T5p).
+func peerNamespaceLabel(ns int32) string {
+	switch ns {
+	case 0:
+		return namespacePeer0
+	case 1:
+		return namespacePeer1
+	case 2:
+		return namespacePeer2
+	case 3:
+		return namespacePeer3
+	case 7:
+		return namespacePeer7
+	}
+	return ""
+}
+
+// scheduledNS says a message namespace holds messages waiting to be sent (scheduled or quick reply, 3-6): their key
+// timestamp is not a send time (Review Focus 5).
+func scheduledNS(ns int32) bool { return ns >= 3 && ns <= 6 }
+
+// messageColumns are the two columns of t7 (design 4.3: key BLOB PRIMARY KEY, value BLOB).
+func messageColumns() []parse.ColumnSpec {
+	return []parse.ColumnSpec{{Name: "key", Required: true, Affinity: "blob"}, {Name: "value", Required: true, Affinity: "blob"}}
+}
+
+// messageMapping is the mapping of t7: one record per row (design 10.1; ruling B5: the mapping is total). Every row
+// first returns the store check's answer (P8, B4), before any decode. A nil e is the typed recovery pass.
+func messageMapping(e *env, tab typeTable, sc *storeCheck) parse.TableMapping {
+	return parse.TableMapping{Table: tableMessages, Columns: messageColumns(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
+		if err := sc.check(m); err != nil {
+			return nil, err
+		}
+		return mapMessage(m, row, e, tab)
+	}}
+}
+
+// budgetOf is the job budget a decode charges, nil when the context has none (every decode is then budget).
+func budgetOf(m parse.MapContext) postbox.Budget {
+	if in := m.Input(); in != nil && in.Budget != nil {
+		return in.Budget
+	}
+	return nil
+}
+
+// blobCell reads a BLOB cell: the bytes and "" when it holds one; else null, type-mismatch (a value of another
+// class) or undecided (a cell the database does not vouch for: unread, clipped, lost, ...).
+func blobCell(row parse.Row, col int) ([]byte, string) {
+	switch {
+	case col < 0 || !rowrun.StateOf(row, col).Known():
+		return nil, fieldUndecided
+	case row.IsNull(col):
+		return nil, "null"
+	}
+	if b, ok := row.Blob(col); ok {
+		return b, ""
+	}
+	return nil, fieldTypeMismatch
+}
+
+// keyRaw states the message key (design 4.4, 10.1, 11): its parts, the namespace's label and time basis, the peer
+// split (raw.peer, or raw.peer_state max | non-canonical; a canonical peer of a namespace above 3 is labelled from
+// facts, or unknown-namespace, T5p) and the timestamp's status. A key that is not 20 bytes is raw.key_state
+// malformed with none of them (so is a NULL key or one of another class); an unreadable key cell is undecided.
+func keyRaw(raw map[string]any, b []byte, cellState string) (postbox.MessageKey, bool) {
+	if cellState == fieldUndecided {
+		raw["key_state"] = fieldUndecided
+		return postbox.MessageKey{}, false
+	}
+	k, err := postbox.ParseMessageKey(b)
+	if cellState != "" || err != nil {
+		raw["key_state"] = keyMalformed
+		return postbox.MessageKey{}, false
+	}
+	raw["peer_packed"] = k.PeerID
+	raw["namespace"] = int64(k.Namespace)
+	raw["timestamp"] = int64(k.Timestamp)
+	raw["id"] = int64(k.ID)
+	if l := namespaceLabel(k.Namespace); l != "" {
+		raw["namespace_label"] = l
+	}
+	if k.Namespace == 3 || k.Namespace == 4 {
+		raw["time_basis"] = timeBasisSched
+	}
+	p := postbox.SplitPeerID(k.PeerID)
+	switch {
+	case p.Max:
+		raw["peer_state"] = peerMax
+	case !p.Canonical:
+		raw["peer_state"] = peerNonCanon
+	default:
+		raw["peer"] = map[string]any{"namespace": int64(p.Namespace), "id": p.ID}
+		if p.Namespace > 3 {
+			if l := peerNamespaceLabel(p.Namespace); l != "" {
+				raw["peer_namespace_label"] = l
+			} else {
+				raw["peer_state"] = peerUnknownNS
+			}
+		}
+	}
+	return k, true
+}
+
+// keyTime is Record.Time from the key timestamp (design 10.1, 10.5, P12): Unix seconds while unitKeyTimestamp is
+// seconds, through rowrun.Seconds; a sentinel (0, -1) or a value outside 1970-2100 states raw.timestamp_status and
+// gives none; another unit keeps it raw with raw.timestamp_unit unestablished.
+func keyTime(raw map[string]any, k postbox.MessageKey) *records.Time {
+	inst := rowrun.Seconds(int64(k.Timestamp))
+	switch {
+	case inst.Status != ts.StatusValid:
+		raw["timestamp_status"] = inst.Status.String()
+	case unitKeyTimestamp != "seconds":
+		raw["timestamp_unit"] = "unestablished"
+	default:
+		return &records.Time{T: inst.T, Basis: records.BasisUTC}
+	}
+	return nil
+}
+
+// directionOf is design 10.1: flags bit 4 (Incoming) set is in, clear is out; flags not read is unknown.
+func directionOf(r entryRead) string {
+	switch {
+	case !r.read(postbox.FFlags):
+		return message.DirUnknown
+	case r.en.Flags&flagIncoming != 0:
+		return message.DirIn
+	}
+	return message.DirOut
+}
+
+// statusOf is design 10.1 and Review Focus 5: out is failed (Failed), queued (Unsent or Sending, or a scheduled or
+// quick-reply namespace 3-6, whose message waits to be sent), else sent; in is received; unknown is unknown.
+func statusOf(dir string, flags uint32, k postbox.MessageKey, keyOK bool) string {
+	switch dir {
+	case message.DirIn:
+		return message.StatusReceived
+	case message.DirOut:
+		switch {
+		case flags&flagFailed != 0:
+			return message.StatusFailed
+		case flags&(flagUnsent|flagSending) != 0, keyOK && scheduledNS(k.Namespace):
+			return message.StatusQueued
+		}
+		return message.StatusSent
+	}
+	return message.StatusUnknown
+}
+
+// kindOf is design 10.1: unknown until the media refs were read; a TelegramMediaAction is system; any embedded or
+// referenced media is media; else text.
+func kindOf(r entryRead, md mediaOut) string {
+	switch {
+	case !r.read(postbox.FMediaRefs):
+		return message.KindUnknown
+	case md.hasAction:
+		return message.KindSystem
+	case len(r.en.Media) > 0 || len(r.en.MediaRefs) > 0:
+		return message.KindMedia
+	}
+	return message.KindText
+}
+
+// threadOf is the thread of a key (design 10.2): the stored packed peer id in decimal; group for a canonical peer of
+// namespace 1 or 2, false for 0 and 3, absent otherwise. The title is the t2 join's (plan Task 8).
+func threadOf(k postbox.MessageKey) *message.Thread {
+	th := &message.Thread{ID: strconv.FormatInt(k.PeerID, 10)}
+	if p := postbox.SplitPeerID(k.PeerID); !p.Max && p.Canonical && p.Namespace <= 3 {
+		g := p.Namespace == 1 || p.Namespace == 2
+		th.Group = &g
+	}
+	return th
+}
+
+// mediaRefsRaw states raw.media_refs (the first maxItems {namespace, id}) and media_ref_state not-resolved (Stage A
+// resolves no referenced media).
+func mediaRefsRaw(raw map[string]any, refs []postbox.MediaRef) {
+	if len(refs) == 0 {
+		return
+	}
+	list := make([]any, 0, min(len(refs), maxItems))
+	for _, r := range refs[:min(len(refs), maxItems)] {
+		list = append(list, map[string]any{"namespace": int64(r.Namespace), "id": r.ID})
+	}
+	raw["media_refs"] = list
+	raw["media_ref_state"] = "not-resolved"
+}
+
+// setBodyFields states what CleanText did to the text (C4; restated from androidtelegram/message.go, F29).
+func setBodyFields(msg *message.Message, raw []byte) string {
+	cl := common.CleanText(raw, maxBody)
+	if len(cl.Flags) > 0 {
+		msg.BodyFlags = cl.Flags
+	}
+	if cl.Truncated {
+		t, n := true, int64(cl.TotalBytes)
+		msg.BodyTruncated, msg.BodyTotalBytes = &t, &n
+	}
+	if cl.RawB64 != "" || cl.RawSHA256 != "" {
+		n := int64(cl.RawLen)
+		msg.BodyRawB64, msg.BodyRawSHA256, msg.BodyRawLen = cl.RawB64, cl.RawSHA256, &n
+	}
+	if cl.Text != "" {
+		msg.TextSource = message.TextSourceText
+	}
+	return cl.Text
+}
+
+// mapMessage turns one t7 row into its message record (design 10.1, 11): the key with its parts, label and time; the
+// entry with its state (a stop keeps every field read before it and nothing after); the attributes and media with
+// their states, the attachments, the reply, edit and autoremove values; direction, kind, status, guid and the text as
+// Body. Participants and the thread title are the t2 join's (plan Task 8): until then the record is
+// participants_unknown with raw.sender_state absent. Every decode charges the job budget and is freed before the
+// mapping returns.
+func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]records.Record, error) {
+	place, err := rowrun.Where(m, row)
+	if err != nil {
+		return nil, err
+	}
+	raw := map[string]any{}
+	if fl := rowrun.DamageFlags(row); fl != nil {
+		raw["row_flags"] = fl
+	}
+	if e != nil {
+		raw["account"] = e.Account
+	}
+	kb, kst := blobCell(row, m.Column(tableMessages, "key"))
+	k, keyOK := keyRaw(raw, kb, kst)
+	var tm *records.Time
+	if keyOK {
+		tm = keyTime(raw, k)
+	}
+
+	bud := budgetOf(m)
+	o := postboxOpts(bud)
+	var r entryRead
+	var items []item
+	var md mediaOut
+	var times []records.NamedTime
+	vb, vst := blobCell(row, m.Column(tableMessages, "value"))
+	if vst != "" {
+		raw["value_cell_state"] = vst
+		r.en.Done = postbox.FType // nothing of the entry was read
+	} else {
+		raw["entry_len"] = int64(len(vb))
+		raw["entry_sha256"] = sha256Hex(vb)
+		if e != nil {
+			e.stats.entryDecodes++
+		}
+		r.en, r.err = postbox.ReadMessageEntry(vb, o)
+		defer func() {
+			if bud != nil {
+				bud.Free(r.en.Charged())
+			}
+		}()
+		entryRaw(raw, r)
+		if r.read(postbox.FForward) && r.en.Forward != nil {
+			forwardRaw(raw, r.en.Forward)
+		}
+		attrs, avals := readItems(r.en.Attributes, tab, o)
+		media, mvals := readItems(r.en.Media, tab, o)
+		defer func() {
+			for _, v := range append(avals, mvals...) {
+				v.Release()
+			}
+		}()
+		itemList(raw, "attributes", attrs)
+		entries := itemList(raw, "media", media)
+		items = append(attrs, media...)
+		if e != nil {
+			for _, it := range items {
+				e.stats.countItem(it)
+			}
+		}
+		times = mapAttributes(raw, attrs)
+		md = mapMedia(raw, media, entries, tab)
+		mediaRefsRaw(raw, r.en.MediaRefs)
+		entryState(raw, r, items)
+	}
+
+	dir := directionOf(r)
+	msg := message.Message{
+		Channel: channelTelegram, Direction: dir, Kind: kindOf(r, md),
+		Status:      statusOf(dir, r.en.Flags, k, keyOK),
+		Attachments: md.atts,
+		// the participants are the t2 join's (plan Task 8): until then they are unknown
+		ParticipantsUnknown: true,
+		Participants:        []message.Participant{},
+	}
+	raw["sender_state"] = senderAbsent
+	if keyOK {
+		msg.GUID = strconv.FormatInt(int64(k.Namespace), 10) + ":" + strconv.FormatInt(int64(k.ID), 10)
+		msg.Thread = threadOf(k)
+	}
+	body := ""
+	if r.read(postbox.FText) {
+		body = setBodyFields(&msg, r.en.Text)
+	}
+	msg.Raw = raw
+	ch := channelTelegram
+	if keyOK && postbox.SplitPeerID(k.PeerID).Namespace == 3 && postbox.SplitPeerID(k.PeerID).Canonical {
+		ch += " secret"
+	}
+	return []records.Record{{
+		Type: message.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator,
+		Range: &place.Range, Time: tm, Times: times, Body: body,
+		Summary: message.Summary(ch, dir, "", body),
+		Payload: msg.Payload(),
+	}}, nil
+}

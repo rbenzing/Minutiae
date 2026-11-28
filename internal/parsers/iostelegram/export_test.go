@@ -1,6 +1,11 @@
 package iostelegram
 
-import "io"
+import (
+	"context"
+	"io"
+
+	"github.com/rbenzing/minutiae/internal/parse"
+)
 
 // Exports for the external tests (plan 4I6 Task 6).
 
@@ -23,4 +28,39 @@ const (
 	UnitCallDuration        = unitCallDuration
 	UnitAutoremoveTimeout   = unitAutoremoveTimeout
 	UnitAutoremoveCountdown = unitAutoremoveCountdown
+	UnitForwardDate         = unitForwardDate
+	FileAttrKindFileName    = fileAttrKindFileName
 )
+
+// NamespaceLabel and PeerNamespaceLabel are the facts' namespace names (TestTelegramIOSFactsMatchTheCode).
+func NamespaceLabel(ns int32) string     { return namespaceLabel(ns) }
+func PeerNamespaceLabel(ns int32) string { return peerNamespaceLabel(ns) }
+
+// MapMessageRows maps rows with one t7 mapping and one store check, as Parse (gated, live true: an env) or the typed
+// pass would after its gate (live false: no env). It returns each row's error, the env's entry decodes (0 without an
+// env) and the store check's reads of t0 key 1 (ruling F16).
+func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []error, entryDecodes int64, versionReads int) {
+	var e *env
+	if live {
+		e = &env{Account: "1", stats: newCounters()}
+	}
+	sc := newStoreCheck(true)
+	mp := messageMapping(e, newTypeTable(), sc)
+	for _, r := range rows {
+		_, err := mp.Map(m, r)
+		errs = append(errs, err)
+	}
+	if e != nil {
+		entryDecodes = e.stats.entryDecodes
+	}
+	return errs, entryDecodes, sc.versionReads
+}
+
+// ParseCounters is Parse returning the run's entry decodes (TestTelegramIOSWorkCounters).
+func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes int64, err error) {
+	e, err := parseStore(ctx, in, out)
+	if e != nil {
+		entryDecodes = e.stats.entryDecodes
+	}
+	return entryDecodes, err
+}

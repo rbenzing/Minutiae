@@ -35,3 +35,57 @@ const unitAutoremoveTimeout = "seconds"
 
 // unitAutoremoveCountdown is facts.tsv unit.autoremove_countdown = seconds at 24638bc (submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift:76).
 const unitAutoremoveCountdown = "seconds"
+
+// unitForwardDate is facts.tsv unit.forward_date = seconds at 24638bc (submodules/TelegramCore/Sources/State/AccountViewTracker.swift:565).
+const unitForwardDate = "seconds"
+
+// fileAttrKindFileName is facts.tsv fileattr.kind.filename = 0 at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift:6).
+const fileAttrKindFileName = 0
+
+// namespaceMessage0 is facts.tsv namespace.message.0 = cloud at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:6).
+const namespaceMessage0 = "cloud"
+
+// namespaceMessage1 is facts.tsv namespace.message.1 = local at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:7).
+const namespaceMessage1 = "local"
+
+// namespaceMessage2 is facts.tsv namespace.message.2 = secret-incoming at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:8).
+const namespaceMessage2 = "secret-incoming"
+
+// namespaceMessage3 is facts.tsv namespace.message.3 = scheduled-cloud at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:9).
+const namespaceMessage3 = "scheduled-cloud"
+
+// namespaceMessage4 is facts.tsv namespace.message.4 = scheduled-local at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:10).
+const namespaceMessage4 = "scheduled-local"
+
+// namespaceMessage5 is facts.tsv namespace.message.5 = quick-reply-cloud at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:11).
+const namespaceMessage5 = "quick-reply-cloud"
+
+// namespaceMessage6 is facts.tsv namespace.message.6 = quick-reply-local at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:12).
+const namespaceMessage6 = "quick-reply-local"
+
+// namespaceMessage7 is facts.tsv namespace.message.7 = ephemeral-local at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:13).
+const namespaceMessage7 = "ephemeral-local"
+
+// namespaceMessage8 is facts.tsv namespace.message.8 = ephemeral-anchored at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:14).
+const namespaceMessage8 = "ephemeral-anchored"
+
+// namespaceMessage9 is facts.tsv namespace.message.9 = welcome-cloud at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:15).
+const namespaceMessage9 = "welcome-cloud"
+
+// namespaceMessage10 is facts.tsv namespace.message.10 = welcome-local at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:16).
+const namespaceMessage10 = "welcome-local"
+
+// namespacePeer0 is facts.tsv namespace.peer.0 = cloud-user at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:53).
+const namespacePeer0 = "cloud-user"
+
+// namespacePeer1 is facts.tsv namespace.peer.1 = cloud-group at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:54).
+const namespacePeer1 = "cloud-group"
+
+// namespacePeer2 is facts.tsv namespace.peer.2 = cloud-channel at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:55).
+const namespacePeer2 = "cloud-channel"
+
+// namespacePeer3 is facts.tsv namespace.peer.3 = secret-chat at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:56).
+const namespacePeer3 = "secret-chat"
+
+// namespacePeer7 is facts.tsv namespace.peer.7 = empty at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:57).
+const namespacePeer7 = "empty"

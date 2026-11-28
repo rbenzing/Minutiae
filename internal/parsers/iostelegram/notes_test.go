@@ -1,6 +1,8 @@
 package iostelegram_test
 
 import (
+	"maps"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -8,16 +10,17 @@ import (
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
+	"github.com/rbenzing/minutiae/internal/records"
 )
 
 // TestTelegramIOSStoreNotes (plan "Notes", rulings B9, F12, F14): tgios-main with its -wal gives every store note
 // with the census values of the oracle; unmapped_tables names t1 and t13 as found, never a table the parser reads,
-// counts or looks for, nor ft41's shadow tables. The run has no mapping step yet: it emits the notes and no error.
+// counts or looks for, nor ft41's shadow tables.
 func TestTelegramIOSStoreNotes(t *testing.T) {
 	f := parsertest.LoadFixture(t, "testdata", "tgios-main")
 	res := parseOf(t, variantFiles(t, "tgios-main", true), appRemote, appLogical)
-	if res.Err != nil || len(res.Records) != 0 {
-		t.Fatalf("Parse: %v, %d records", res.Err, len(res.Records))
+	if res.Err != nil {
+		t.Fatalf("Parse: %v", res.Err)
 	}
 	for _, k := range []string{
 		"header_verdict", "header_source", "reserved_bytes", "postbox_version", "account", "rows.t2", "rows.t7", "rows.t16",
@@ -50,8 +53,10 @@ func TestTelegramIOSStoreNotes(t *testing.T) {
 	}
 }
 
-// TestTelegramIOSTwoAccountsAreKeptApart (Review Focus 2, design 9.1): tgios-main bundled at account-1 and account-2 of
-// one container are two primaries, each matched by the app group glob, each its own job with its own account note.
+// TestTelegramIOSTwoAccountsAreKeptApart (Review Focus 2, design 9.1; extended in plan Task 7): tgios-main bundled at
+// account-1 and account-2 of one container are two primaries, each matched by the app group glob, each its own job with
+// its own account note; each job's records carry its own raw.account, and no record of one job equals the other's but
+// for the account: the two are never merged.
 func TestTelegramIOSTwoAccountsAreKeptApart(t *testing.T) {
 	h := parsertest.NewHarness(t)
 	p := iostelegram.Parser{}
@@ -60,6 +65,7 @@ func TestTelegramIOSTwoAccountsAreKeptApart(t *testing.T) {
 		t.Fatal(err)
 	}
 	files := variantFiles(t, "tgios-main", true)
+	var jobs [][]records.Record
 	for _, acct := range []string{"1", "2"} {
 		remote, logical := appPath(testUUID, acct)
 		if !g.Match(logical) {
@@ -69,5 +75,35 @@ func TestTelegramIOSTwoAccountsAreKeptApart(t *testing.T) {
 		if res.Err != nil || res.Notes["account"] != acct {
 			t.Errorf("account-%s: %v, note account %q", acct, res.Err, res.Notes["account"])
 		}
+		if len(res.Records) == 0 {
+			t.Fatalf("account-%s: no record", acct)
+		}
+		for _, r := range res.Records {
+			if got := rawOf(r)["account"]; got != acct {
+				t.Errorf("account-%s: %s carries raw.account %v", acct, r.Locator, got)
+			}
+		}
+		jobs = append(jobs, res.Records)
 	}
+	if len(jobs[0]) != len(jobs[1]) {
+		t.Fatalf("%d and %d records", len(jobs[0]), len(jobs[1]))
+	}
+	for i := range jobs[0] {
+		a, b := jobs[0][i].Payload, jobs[1][i].Payload
+		if reflect.DeepEqual(a, b) {
+			t.Errorf("record %d is equal in both jobs", i)
+		}
+		if !reflect.DeepEqual(withoutAccount(a), withoutAccount(b)) {
+			t.Errorf("record %d differs between the jobs beyond raw.account", i)
+		}
+	}
+}
+
+// withoutAccount is a payload without raw.account.
+func withoutAccount(p map[string]any) map[string]any {
+	out := maps.Clone(p)
+	raw := maps.Clone(rawOfPayload(p))
+	delete(raw, "account")
+	out["raw"] = raw
+	return out
 }

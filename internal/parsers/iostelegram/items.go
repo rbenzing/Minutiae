@@ -1,0 +1,380 @@
+package iostelegram
+
+import (
+	"encoding/binary"
+	"fmt"
+
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
+	"github.com/rbenzing/minutiae/internal/decode/ts"
+	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
+)
+
+// maxItems is the cap of raw.attributes and raw.media (plan "State vocabularies"): the list is cut there, with
+// <list>_total always and <list>_truncated when cut; every item past it is still read, counted and mapped.
+const maxItems = 64
+
+// The classes the message mapping reads by name (design 4.8). A class is named only by the type table, never by the
+// keys an object holds.
+const (
+	classReply      = "ReplyMessageAttribute"
+	classEdited     = "EditedMessageAttribute"
+	classAutoremove = "AutoremoveTimeoutMessageAttribute"
+	classFile       = "TelegramMediaFile"
+	classFileAttr   = "TelegramMediaFileAttribute"
+	classAction     = "TelegramMediaAction"
+)
+
+// item is one attribute or embedded media object of an entry: its index in its list, its class when the table names
+// it, its state, its hash (HasHash false when the value is too short to hold one) and, when decoded, its root view.
+type item struct {
+	Index        int
+	Class, State string
+	Hash         uint32
+	HasHash      bool
+	Obj          postbox.Object
+}
+
+// readItems checks every object of b with ReadRoot (nothing is materialised until a mapping asks for a key, B10) and
+// returns the items and the values to release (the caller releases them once the row is mapped). The state of an
+// item is decoded for a named class read whole, else the table's word (unknown-class, ambiguous, sealed), else the
+// stop's word; a stopped item keeps its hash and class name.
+func readItems(b [][]byte, tab typeTable, o postbox.Opts) ([]item, []*postbox.Value) {
+	out := make([]item, 0, len(b))
+	var vals []*postbox.Value
+	for i, v := range b {
+		val, root, err := postbox.ReadRoot(v, o)
+		if val != nil {
+			vals = append(vals, val)
+		}
+		it := item{Index: i}
+		// the hash of the root object whenever its bytes are there (bytes 3-6 after the field "_" of type Object)
+		if len(v) >= 7 && v[0] == 1 && v[1] == '_' && v[2] == byte(postbox.TObject) {
+			it.Hash, it.HasHash = binary.LittleEndian.Uint32(v[3:]), true
+		}
+		var st string
+		if it.HasHash {
+			it.Class, st = tab.classOf(it.Hash)
+		}
+		switch {
+		case err != nil:
+			it.State = errState(err)
+		case st != "":
+			it.State = st
+		default:
+			it.State, it.Obj = stateDecoded, root
+		}
+		out = append(out, it)
+	}
+	return out, vals
+}
+
+// itemEntry is the raw form of an item: {index, class (only when named), hash, state}.
+func itemEntry(it item) map[string]any {
+	e := map[string]any{"index": int64(it.Index), "state": it.State}
+	if it.HasHash {
+		e["hash"] = fmt.Sprintf("0x%08x", it.Hash)
+	}
+	if it.Class != "" {
+		e["class"] = it.Class
+	}
+	return e
+}
+
+// itemList states raw.<key> (the first maxItems entries), <key>_total and <key>_truncated for a non-empty list; it
+// returns the entries for the media extras.
+func itemList(raw map[string]any, key string, items []item) []map[string]any {
+	if len(items) == 0 {
+		return nil
+	}
+	entries := make([]map[string]any, len(items))
+	list := make([]any, 0, min(len(items), maxItems))
+	for i, it := range items {
+		entries[i] = itemEntry(it)
+		if i < maxItems {
+			list = append(list, entries[i])
+		}
+	}
+	raw[key] = list
+	raw[key+"_total"] = int64(len(items))
+	if len(items) > maxItems {
+		raw[key+"_truncated"] = true
+	}
+	return entries
+}
+
+// The field states of a mapped key (plan "State vocabularies", rulings Q13, T2c1, T5v1, T5s): copies that differ are
+// conflict and give no value; a key whose uniqueness or presence the view cannot decide (a stopped value, a sealed
+// object, a failed read) is undecided and gives no value; a key of another wire type is type-mismatch.
+const (
+	fieldConflict     = "conflict"
+	fieldUndecided    = "undecided"
+	fieldTypeMismatch = "type-mismatch"
+)
+
+// lookup reads key of type t from o through the find-by-key view: ok with the field when every copy agrees, else
+// absent (state "") or the field state. Nothing else of o is materialised.
+func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool) {
+	f, st, err := o.Find(key)
+	switch {
+	case err != nil:
+		return postbox.Field{}, fieldUndecided, false
+	case st == postbox.Absent:
+		return postbox.Field{}, "", false
+	case st == postbox.Conflict:
+		return postbox.Field{}, fieldConflict, false
+	case st == postbox.Unique || st == postbox.Agree:
+		if f.Type != t {
+			return postbox.Field{}, fieldTypeMismatch, false
+		}
+		return f, "", true
+	}
+	return postbox.Field{}, fieldUndecided, false // Undecided, UniquenessUndecided
+}
+
+// lookupInto is lookup that states a field state at raw[stateKey] (absent states nothing).
+func lookupInto(raw map[string]any, stateKey string, o postbox.Object, key string, t postbox.Type) (postbox.Field, bool) {
+	f, st, ok := lookup(o, key, t)
+	if st != "" {
+		raw[stateKey] = st
+	}
+	return f, ok
+}
+
+// attrOut collects what the attributes give: the raw values by key and the edit time.
+type attrOut struct {
+	raw   map[string]any
+	times []records.NamedTime
+}
+
+// timeEdited is the Times kind of a message's edit time.
+const timeEdited = "edited"
+
+// mapAttributes maps the decoded attributes (design 4.8, 10.1): ReplyMessageAttribute to raw.reply_to,
+// EditedMessageAttribute to raw.edit_date and edit_hidden (Times.edited while unitEditDate is seconds),
+// AutoremoveTimeoutMessageAttribute to raw.autoremove. Two attributes of one class that map to different values are
+// stated as raw.<key>_state conflict with no value: no copy is picked.
+func mapAttributes(raw map[string]any, items []item) []records.NamedTime {
+	got := map[string]attrOut{}
+	conflict := map[string]bool{}
+	for _, it := range items {
+		if it.State != stateDecoded {
+			continue
+		}
+		var key string
+		var o attrOut
+		switch it.Class {
+		case classReply:
+			key, o = "reply_to", replyOf(it.Obj)
+		case classEdited:
+			key, o = "edit_date", editOf(it.Obj)
+		case classAutoremove:
+			key, o = "autoremove", autoremoveOf(it.Obj)
+		default:
+			continue
+		}
+		// fmt prints maps in key order, so two outputs print alike exactly when they state the same values
+		if prev, seen := got[key]; seen && fmt.Sprint(prev.raw, prev.times) != fmt.Sprint(o.raw, o.times) {
+			conflict[key] = true
+		}
+		got[key] = o
+	}
+	var times []records.NamedTime
+	for key, o := range got {
+		if conflict[key] {
+			raw[key+"_state"] = fieldConflict
+			continue
+		}
+		for k, v := range o.raw {
+			raw[k] = v
+		}
+		times = append(times, o.times...)
+	}
+	return times
+}
+
+// replyOf is raw.reply_to of a ReplyMessageAttribute: i holds the namespace in its low 32 bits and the id above them,
+// p the peer (design 4.8).
+func replyOf(o postbox.Object) attrOut {
+	out := attrOut{raw: map[string]any{}}
+	i, ok := lookupInto(out.raw, "reply_to_state", o, "i", postbox.TInt64)
+	p, pok := lookupInto(out.raw, "reply_to_peer_state", o, "p", postbox.TInt64)
+	if !ok {
+		return out
+	}
+	rt := map[string]any{"namespace": int64(int32(uint32(i.Int))), "id": i.Int >> 32} //nolint:gosec // G115: the low 32 bits as the app reads them
+	if pok {
+		if a := peerAddress(p.Int); a != "" {
+			rt["peer"] = a
+		}
+	}
+	out.raw["reply_to"] = rt
+	return out
+}
+
+// editOf is raw.edit_date and edit_hidden of an EditedMessageAttribute, and Times.edited from d while unitEditDate is
+// seconds (P12): a sentinel or out-of-range d states raw.edit_date_status and gives no time (as
+// androidtelegram/message.go editTime).
+func editOf(o postbox.Object) attrOut {
+	out := attrOut{raw: map[string]any{}}
+	if d, ok := lookupInto(out.raw, "edit_date_state", o, "d", postbox.TInt32); ok {
+		out.raw["edit_date"] = d.Int
+		inst := rowrun.Seconds(d.Int)
+		switch {
+		case inst.Status != ts.StatusValid:
+			out.raw["edit_date_status"] = inst.Status.String()
+		case unitEditDate == "seconds":
+			out.times = []records.NamedTime{{Kind: timeEdited, Time: records.Time{T: inst.T, Basis: records.BasisUTC}}}
+		default:
+			out.raw["edit_date_unit"] = "unestablished"
+		}
+	}
+	if h, ok := lookupInto(out.raw, "edit_hidden_state", o, "h", postbox.TInt32); ok {
+		out.raw["edit_hidden"] = h.Int != 0
+	}
+	return out
+}
+
+// autoremoveOf is raw.autoremove of an AutoremoveTimeoutMessageAttribute: the timeout and the countdown start, raw
+// only, each with its unit from facts.tsv (design 10.5).
+func autoremoveOf(o postbox.Object) attrOut {
+	out := attrOut{raw: map[string]any{}}
+	ar := map[string]any{}
+	if t, ok := lookupInto(out.raw, "autoremove_timeout_state", o, "t", postbox.TInt32); ok {
+		ar["timeout"], ar["timeout_unit"] = t.Int, unitAutoremoveTimeout
+	}
+	if c, ok := lookupInto(out.raw, "autoremove_countdown_state", o, "c", postbox.TInt32); ok {
+		ar["countdown"], ar["countdown_unit"] = c.Int, unitAutoremoveCountdown
+	}
+	if len(ar) > 0 {
+		out.raw["autoremove"] = ar
+	}
+	return out
+}
+
+// mediaOut is what the embedded media give: the attachments and the first decoded TelegramMediaAction with a raw
+// value (its object), if any.
+type mediaOut struct {
+	atts      []message.Attachment
+	action    postbox.Object
+	hasAction bool
+}
+
+// mapMedia maps the decoded media items (design 10.1): a TelegramMediaFile is an attachment (fileOf) whose values are
+// also stated on its raw entry; a TelegramMediaAction states its _rawValue on its raw entry as action.
+func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab typeTable) mediaOut {
+	var out mediaOut
+	for i, it := range items {
+		if it.State != stateDecoded {
+			continue
+		}
+		switch it.Class {
+		case classFile:
+			a, extra := fileOf(raw, it.Obj, tab)
+			for k, v := range extra {
+				entries[i][k] = v
+			}
+			if a.Mime != "" || a.Size != nil || a.Name != "" {
+				out.atts = append(out.atts, a)
+			}
+		case classAction:
+			if rv, ok := lookupInto(raw, "action_state", it.Obj, "_rawValue", postbox.TInt32); ok {
+				entries[i]["action"] = rv.Int
+				if !out.hasAction {
+					out.action, out.hasAction = it.Obj, true
+				}
+			}
+		}
+	}
+	return out
+}
+
+// fileOf is the attachment of a TelegramMediaFile (design 4.8, 10.1): mime from mt (an identifier, never cut), size
+// from s64, or from s when s64 is absent, and the name of its one FileName attribute (two different names: no name,
+// raw.file_name_state conflict). The returned map holds the values for the item's raw entry (mime, size as stored,
+// name); the states go to raw (mime_state, size_state, file_name_state, text_flags). A negative stored size is kept on
+// the raw entry only (the contract's size is never negative). Nothing is ever a source_ref.
+func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attachment, map[string]any) {
+	var a message.Attachment
+	extra := map[string]any{}
+	if mt, ok := lookupInto(raw, "mime_state", o, "mt", postbox.TString); ok {
+		if s, ok := ident(raw, "mime", mt.Bytes); ok && s != "" {
+			a.Mime, extra["mime"] = s, s
+		}
+	}
+	size, hasSize := int64(0), false
+	s64, st, ok := lookup(o, "s64", postbox.TInt64)
+	switch {
+	case ok:
+		size, hasSize = s64.Int, true
+	case st != "":
+		raw["size_state"] = st
+	default:
+		if s, ok := lookupInto(raw, "size_state", o, "s", postbox.TInt32); ok {
+			size, hasSize = s.Int, true
+		}
+	}
+	if hasSize {
+		extra["size"] = size
+		if size >= 0 {
+			a.Size = &size
+		}
+	}
+	names, st := fileNames(o, tab)
+	switch {
+	case st != "":
+		raw["file_name_state"] = st
+	case len(names) == 1:
+		if n := cleanInto(raw, "media.name", names[0], maxName); n != "" {
+			a.Name, extra["name"] = n, n
+		}
+	case len(names) > 1:
+		raw["file_name_state"] = fieldConflict
+	}
+	return a, extra
+}
+
+// fileNames are the distinct names of the FileName attributes of a file's at list (kind fileAttrKindFileName, the
+// name in fn), in order; the state is undecided when the list or an element could not be read.
+func fileNames(o postbox.Object, tab typeTable) ([][]byte, string) {
+	at, st, ok := lookup(o, "at", postbox.TObjectArray)
+	if !ok {
+		return nil, st
+	}
+	var names [][]byte
+	for i := range at.Count {
+		el, err := at.Elem(i)
+		if err != nil {
+			return nil, fieldUndecided
+		}
+		if el.Obj.Sealed {
+			continue
+		}
+		if name, _ := tab.classOf(el.Obj.Hash); name != classFileAttr {
+			continue
+		}
+		kind, st, ok := lookup(el.Obj, "t", postbox.TInt32)
+		if st != "" && st != fieldTypeMismatch {
+			return nil, fieldUndecided
+		}
+		if !ok || kind.Int != fileAttrKindFileName {
+			continue
+		}
+		fn, st, ok := lookup(el.Obj, "fn", postbox.TString)
+		if st != "" && st != fieldTypeMismatch {
+			return nil, fieldUndecided
+		}
+		if !ok {
+			continue
+		}
+		dup := false
+		for _, n := range names {
+			dup = dup || string(n) == string(fn.Bytes)
+		}
+		if !dup {
+			names = append(names, fn.Bytes)
+		}
+	}
+	return names, ""
+}

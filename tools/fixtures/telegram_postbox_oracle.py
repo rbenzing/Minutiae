@@ -59,7 +59,8 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
     as having no name, phone or username.
   A raw time value that is not mapped into a record time states its unit (<key>_unit); a mapped one does not.
   Record order: the t7 records by rowid, then the t2 contacts by key (the mapping order of the parser). Warnings: the
-  per-row t2 warnings in that order, then the entry, object and peer summaries.
+  per-row t2 warnings in that order, then the reader's warning for each virtual table of the schema (its definition is
+  not parsed: schema-sql-unparsed), then the entry, object and peer summaries.
 """
 import argparse
 import hashlib
@@ -728,8 +729,11 @@ def view(db, wal):
     "t16": set(keys), "t0": {key: value}, "tables": [names in schema order], "rows": {table: n}}."""
     con = open_image(live_image(db, wal))
     try:
-        tables = [r[0] for r in con.execute("select name from sqlite_master where type = 'table' order by rowid")]
-        out = {"tables": tables, "rows": {}}
+        master = list(con.execute("select name, sql from sqlite_master where type = 'table' order by rowid"))
+        tables = [r[0] for r in master]
+        # a virtual table's definition is not parsed by the reader, which warns once for each (schema-sql-unparsed)
+        virtual = [n for n, sql in master if (sql or "").upper().startswith("CREATE VIRTUAL TABLE")]
+        out = {"tables": tables, "virtual": virtual, "rows": {}}
         for t in COUNTED_TABLES:
             if t in tables:
                 out["rows"][t] = con.execute("select count(*) from %s" % t).fetchone()[0]
@@ -1400,6 +1404,8 @@ def expect(db, wal, account):
     if user_warned > MAX_USER_WARNINGS:
         warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t2", "contains": "t2 user row has no name, phone or username: %d records, %d not warned one by one" % (
             user_warned, user_warned - MAX_USER_WARNINGS)})
+    for name in v["virtual"]:  # the reader's warnings, handed on when the mapping run ends (before the summaries)
+        warnings.append({"table": "", "rowid": 0, "contains": 'schema-sql-unparsed: the definition of "%s" is not parsed (virtual)' % name})
     bad = {s: n for s, n in entry_states.items() if s != "decoded"}
     if bad:
         warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t7", "contains": "telegram-ios-entry-undecoded: t7: %d records (%s)" % (

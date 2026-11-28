@@ -114,8 +114,11 @@ func (Parser) Meta() parse.Meta {
 	}
 }
 
-// Mappings are the typed pass's mappings: none yet (plan 4I6 Task 6; the t7 mapping follows).
-func (Parser) Mappings() []parse.TableMapping { return nil }
+// Mappings are the typed pass's mappings (plan P7, P8, P10, ruling B4): the t7 mapping with no env (a recovered row
+// joins nothing) and one store check of its own, which gates the live view and reads the version on the first row.
+func (Parser) Mappings() []parse.TableMapping {
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newStoreCheck(false))}
+}
 
 // refusal is a Probe answer that refuses: loud at the app path (the given status), not-applicable elsewhere.
 func refusal(app bool, status, reason string) parse.Applicability {
@@ -226,57 +229,67 @@ func gateError(g gateResult) error {
 // Parse gates the live view before anything opens it (P6, B7, B8, PL4) and states the verdict; a verdict that is not
 // plaintext is the matching error at the app path and rowrun's not-applicable form elsewhere. Then it opens the live
 // view, checks the signature and the version (the app path's errors, elsewhere not-applicable), labels the store
-// (P11), states the store in notes (place, account, version, label, census) and runs the mappings (none yet).
+// (P11), states the store in notes (place, account, version, label, census) and runs the t7 mapping through the
+// counting emitter (P13), whose counts it states last.
 func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) error {
+	_, err := parseStore(ctx, in, out)
+	return err
+}
+
+// parseStore is Parse, returning the env of the run (nil when no mapping ran) for the work counters.
+func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, error) {
 	if in == nil || out == nil || in.Primary.R == nil {
-		return rowrun.ErrNilInput
+		return nil, rowrun.ErrNilInput
 	}
 	files, err := filesOf(in)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	p := classifyPlace(in.Primary.Logical)
 	g, err := gateLive(ctx, in)
 	if err != nil {
-		return fmt.Errorf("%s: %w", Name, err)
+		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	writeGateNotes(out, g)
 	if g.Verdict != vPlaintext {
 		if p.app() {
-			return gateError(g)
+			return nil, gateError(g)
 		}
-		return notApplicable(ctx, out, gateReason(false, false, g).Reason)
+		return nil, notApplicable(ctx, out, gateReason(false, false, g).Reason)
 	}
 	out.Note("place", p.note())
 	out.Note("account", p.accountNote())
 	db, err := sqlitedb.Open(ctx, files, in.Budget)
 	if err != nil {
-		return fmt.Errorf("%s: %w", Name, err)
+		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	rep, err := census.Take(ctx, files, in.Budget, countSpecs())
 	if err != nil {
 		db.Release()
-		return fmt.Errorf("%s: %w", Name, err)
+		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	sv, err := checkStore(ctx, db, func() (bool, error) { return rep.SchemaSkipped > 0, nil })
 	db.Release()
 	switch {
 	case err != nil:
-		return fmt.Errorf("%s: %w", Name, err)
+		return nil, fmt.Errorf("%s: %w", Name, err)
 	case sv.Reason != "" && p.app():
-		return sv.Err
+		return nil, sv.Err
 	case sv.Reason != "":
-		return notApplicable(ctx, out, sv.reason(false))
+		return nil, notApplicable(ctx, out, sv.reason(false))
 	}
 	out.Note("postbox_version", strconv.FormatInt(int64(sv.Version), 10))
 	l, err := labelOf(in, p)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	l.note(out)
 	writeCensusNotes(out, rep)
-	if _, err := rowrun.Run(ctx, in, out, nil); err != nil {
-		return fmt.Errorf("%s: %w", Name, err)
+	e := &env{Account: p.accountNote(), stats: newCounters()}
+	ce := newCountingEmitter(out, &e.stats)
+	steps := []rowrun.Step{{Mapping: messageMapping(e, newTypeTable(), newStoreCheck(true))}}
+	if _, err := rowrun.Run(ctx, in, ce, steps); err != nil {
+		return e, fmt.Errorf("%s: %w", Name, err)
 	}
-	return nil
+	return e, ce.finish(ctx)
 }

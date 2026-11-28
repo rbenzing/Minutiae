@@ -1,0 +1,141 @@
+package iostelegram
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/records"
+)
+
+// The caps of the counts (plan "Notes, warnings, reasons", P13).
+const (
+	maxClassNote    = 1000 // the classes_seen note, in bytes
+	maxClassesShown = 64   // the classes named in classes_seen; the rest are other:<n>
+	maxClassesKept  = 4096 // the distinct classes counted one by one; past it an item counts as other (hostile input)
+)
+
+// counters are the work counters and the item counts of one Parse (P13, Q14: work counters only in Stage A). The
+// mapping counts every item, past the 64-item list cap too, so the counts are never those of the capped payload.
+type counters struct {
+	entryDecodes  int64            // t7 entries handed to the decoder
+	items         map[string]int64 // item state -> items
+	classes       map[string]int64 // class name, or unknown:0x<hash>, -> items
+	classOverflow int64            // items not counted by class: maxClassesKept was reached
+}
+
+func newCounters() counters {
+	return counters{items: map[string]int64{}, classes: map[string]int64{}}
+}
+
+// countItem counts one item's state and class.
+func (c *counters) countItem(it item) {
+	c.items[it.State]++
+	if !it.HasHash {
+		return
+	}
+	name := it.Class
+	if name == "" {
+		name = fmt.Sprintf("unknown:0x%08x", it.Hash)
+	}
+	if _, seen := c.classes[name]; !seen && len(c.classes) >= maxClassesKept {
+		c.classOverflow++
+		return
+	}
+	c.classes[name]++
+}
+
+// countingEmitter is the emitter of Parse (P13, as 4I4-P9): it hands every record on and counts raw.entry_state of
+// each t7 record; finish states the counts in notes and the counted warnings.
+type countingEmitter struct {
+	parse.Emitter
+	stats   *counters
+	entries map[string]int64
+}
+
+func newCountingEmitter(out parse.Emitter, stats *counters) *countingEmitter {
+	return &countingEmitter{Emitter: out, stats: stats, entries: map[string]int64{}}
+}
+
+// Emit counts the record's entry state, then hands it on.
+func (c *countingEmitter) Emit(ctx context.Context, r records.Record) error {
+	if raw, ok := r.Payload["raw"].(map[string]any); ok {
+		if st, ok := raw["entry_state"].(string); ok {
+			c.entries[st]++
+		}
+	}
+	return c.Emitter.Emit(ctx, r)
+}
+
+// countsText is "<state>:<n>,…" of the non-zero counts in the order of states, skipping the states in skip; total is
+// their sum.
+func countsText(counts map[string]int64, states []string, skip ...string) (text string, total int64) {
+	var parts []string
+	for _, s := range states {
+		if n := counts[s]; n > 0 && !slices.Contains(skip, s) {
+			parts = append(parts, s+":"+strconv.FormatInt(n, 10))
+			total += n
+		}
+	}
+	return strings.Join(parts, ","), total
+}
+
+// classesText is classes_seen: "<class>:<n>,…" by count, then name, at most maxClassesShown, then other:<n> for the
+// rest (and the items past maxClassesKept), cut at maxClassNote bytes.
+func (c *counters) classesText() string {
+	names := make([]string, 0, len(c.classes))
+	for n := range c.classes {
+		names = append(names, n)
+	}
+	slices.SortFunc(names, func(a, b string) int {
+		if c.classes[a] != c.classes[b] {
+			if c.classes[a] > c.classes[b] {
+				return -1
+			}
+			return 1
+		}
+		return strings.Compare(a, b)
+	})
+	var parts []string
+	other := c.classOverflow
+	for i, n := range names {
+		if i < maxClassesShown {
+			parts = append(parts, n+":"+strconv.FormatInt(c.classes[n], 10))
+		} else {
+			other += c.classes[n]
+		}
+	}
+	if other > 0 {
+		parts = append(parts, "other:"+strconv.FormatInt(other, 10))
+	}
+	return noteList(parts, maxClassNote)
+}
+
+// finish states the counts (plan "Notes, warnings, reasons"): the notes entry_states, object_states and classes_seen,
+// and one counted warning for the entries not decoded and one for the items neither decoded nor sealed.
+func (c *countingEmitter) finish(ctx context.Context) error {
+	es, _ := countsText(c.entries, entryStates())
+	c.Note("entry_states", es) // at most seven states: far below the note cap
+	if ost, _ := countsText(c.stats.items, itemStates()); ost != "" {
+		c.Note("object_states", ost)
+	}
+	if cs := c.stats.classesText(); cs != "" {
+		c.Note("classes_seen", cs)
+	}
+	if text, n := countsText(c.entries, entryStates(), stateDecoded); n > 0 {
+		reason := "telegram-ios-entry-undecoded: " + tableMessages + ": " + strconv.FormatInt(n, 10) + " records (" + text + ")"
+		if err := c.Warn(ctx, "sqlite:table="+tableMessages, reason); err != nil {
+			return err
+		}
+	}
+	if text, n := countsText(c.stats.items, itemStates(), stateDecoded, itemSealed); n > 0 {
+		reason := "telegram-ios-object-undecoded: " + strconv.FormatInt(n, 10) + " items (" + text + ")"
+		if err := c.Warn(ctx, "sqlite:table="+tableMessages, reason); err != nil {
+			return err
+		}
+	}
+	return nil
+}

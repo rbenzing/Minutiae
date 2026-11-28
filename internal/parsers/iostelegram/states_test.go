@@ -1,0 +1,241 @@
+package iostelegram_test
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
+	"github.com/rbenzing/minutiae/internal/records"
+)
+
+// byID is the hostile t7 record whose key's id is id.
+func byID(t *testing.T, res parsertest.Result, id int64) records.Record {
+	t.Helper()
+	for _, r := range res.Records {
+		if v, ok := asInt(rawOf(r)["id"]); ok && v == id {
+			return r
+		}
+	}
+	t.Fatalf("no t7 record of id %d", id)
+	return records.Record{}
+}
+
+// asInt reads a raw number as the mapping states it (int64) or as a stored payload reads back (json.Number).
+func asInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case interface{ Int64() (int64, error) }:
+		x, err := n.Int64()
+		return x, err == nil
+	}
+	return 0, false
+}
+
+// entryFieldKeys are the raw keys each entry field gives, in wire order (design 4.7, 11).
+var entryFieldKeys = []struct {
+	field string
+	keys  []string
+}{
+	{"type", nil},
+	{"stable_id", []string{"stable_id"}},
+	{"stable_version", []string{"stable_version"}},
+	{"data_flags", []string{"data_flags"}},
+	{"globally_unique_id", []string{"globally_unique_id"}},
+	{"global_tags", []string{"global_tags"}},
+	{"grouping_key", []string{"grouping_key"}},
+	{"group_stable_id", []string{"group_stable_id"}},
+	{"local_tags", []string{"local_tags"}},
+	{"thread_id", []string{"thread_id"}},
+	{"flags", []string{"flags", "flag_labels"}},
+	{"tags", []string{"tags"}},
+	{"forward", []string{"forward"}},
+	{"author", []string{"author"}},
+	{"text", nil},
+	{"attributes", []string{"attributes", "attributes_total", "attributes_truncated"}},
+	{"media", []string{"media", "media_total", "media_truncated"}},
+	{"media_refs", []string{"media_refs", "media_ref_state"}},
+	{"custom_tags", []string{"custom_tag_count"}},
+}
+
+// TestTelegramIOSEntryStatesArePinned (design 10.1, plan "State vocabularies", Task 4's hostile rows): an undecodable
+// entry still yields its record from the key, with its states: X101-X121 (cuts of X100) truncated with the field the
+// read stopped in and where it begins, as the oracle states; X1 unknown-entry-type; X2-X4 an item malformed and the
+// entry partial; X5 cap; X6 64 items listed of 65 with attributes_truncated; X7 the item cap and the entry partial; X8
+// key_state malformed with no time, guid or thread; X14, X15 timestamp_status sentinel and no time. Every record keeps
+// entry_len and entry_sha256.
+func TestTelegramIOSEntryStatesArePinned(t *testing.T) {
+	f := parsertest.LoadFixture(t, "testdata", "tgios-hostile")
+	res := runVariant(t, "tgios-hostile")
+	oracle := map[int64]map[string]any{}
+	for _, w := range f.Expect.Records {
+		if w.Table == "t7" {
+			oracle[w.Rowid] = rawOfPayload(w.Payload)
+		}
+	}
+	for id := int64(101); id <= 121; id++ {
+		r := byID(t, res, id)
+		raw, want := rawOf(r), oracle[rowidOf(r)]
+		if raw["entry_state"] != "truncated" {
+			t.Errorf("X%d: entry_state %v, want truncated", id, raw["entry_state"])
+		}
+		gotOff, _ := asInt(raw["entry_stop_offset"])
+		wantOff, _ := asInt(want["entry_stop_offset"])
+		if raw["entry_stop_field"] != want["entry_stop_field"] || gotOff != wantOff || raw["entry_stop_field"] == nil {
+			t.Errorf("X%d: stop %v at %v, the oracle %v at %v", id, raw["entry_stop_field"], raw["entry_stop_offset"], want["entry_stop_field"], want["entry_stop_offset"])
+		}
+	}
+	if raw := rawOf(byID(t, res, 1)); raw["entry_state"] != "unknown-entry-type" || raw["entry_stop_field"] != "type" {
+		t.Errorf("X1: %v at %v", raw["entry_state"], raw["entry_stop_field"])
+	}
+	for _, id := range []int64{2, 3, 4, 7} {
+		raw := rawOf(byID(t, res, id))
+		items := itemsOf(t, raw, "attributes")
+		want := "malformed"
+		if id == 7 {
+			want = "cap"
+		}
+		if len(items) != 1 || items[0]["state"] != want || raw["entry_state"] != "partial" {
+			t.Errorf("X%d: attributes %v, entry_state %v, want one %s item and partial", id, items, raw["entry_state"], want)
+		}
+	}
+	if raw := rawOf(byID(t, res, 5)); raw["entry_state"] != "cap" || raw["entry_stop_field"] != "attributes" {
+		t.Errorf("X5: %v at %v", raw["entry_state"], raw["entry_stop_field"])
+	}
+	raw := rawOf(byID(t, res, 6))
+	total, _ := asInt(raw["attributes_total"])
+	if n := len(itemsOf(t, raw, "attributes")); n != 64 || total != 65 || raw["attributes_truncated"] != true {
+		t.Errorf("X6: %d items listed, total %v, truncated %v", n, raw["attributes_total"], raw["attributes_truncated"])
+	}
+	var x8 records.Record
+	for _, r := range res.Records {
+		if rawOf(r)["key_state"] == "malformed" {
+			x8 = r
+		}
+	}
+	if x8.Payload == nil {
+		t.Fatal("no record states key_state malformed (X8)")
+	}
+	if _, guid := x8.Payload["guid"]; guid || x8.Time != nil || x8.Payload["thread"] != nil {
+		t.Errorf("X8: guid %v, time %v, thread %v", x8.Payload["guid"], x8.Time, x8.Payload["thread"])
+	}
+	for _, id := range []int64{14, 15} {
+		r := byID(t, res, id)
+		if rawOf(r)["timestamp_status"] != "sentinel" || r.Time != nil {
+			t.Errorf("X%d: timestamp_status %v, time %v", id, rawOf(r)["timestamp_status"], r.Time)
+		}
+	}
+	for _, r := range res.Records {
+		raw := rawOf(r)
+		if _, ok := raw["entry_len"]; !ok || raw["entry_sha256"] == nil {
+			t.Errorf("%s: entry_len %v, entry_sha256 %v", r.Locator, raw["entry_len"], raw["entry_sha256"])
+		}
+	}
+}
+
+// TestTelegramIOSNoFieldAfterStop (design 10.1, plan "State vocabularies"): a record of a stopped entry holds no raw
+// key of the field the read stopped in or of any field after it, and no Body when the stop is at or before the text.
+func TestTelegramIOSNoFieldAfterStop(t *testing.T) {
+	res := runVariant(t, "tgios-hostile")
+	for id := int64(101); id <= 121; id++ {
+		r := byID(t, res, id)
+		raw := rawOf(r)
+		stop, _ := raw["entry_stop_field"].(string)
+		at := slices.IndexFunc(entryFieldKeys, func(f struct {
+			field string
+			keys  []string
+		},
+		) bool {
+			return f.field == stop
+		})
+		if at < 0 {
+			t.Errorf("X%d: entry_stop_field %q is no entry field", id, stop)
+			continue
+		}
+		for _, f := range entryFieldKeys[at:] {
+			for _, k := range f.keys {
+				if _, ok := raw[k]; ok {
+					t.Errorf("X%d: stopped in %s, raw holds %s", id, stop, k)
+				}
+			}
+		}
+		textAt := slices.IndexFunc(entryFieldKeys, func(f struct {
+			field string
+			keys  []string
+		},
+		) bool {
+			return f.field == "text"
+		})
+		if at <= textAt && (r.Body != "" || r.Payload["text_source"] != nil) {
+			t.Errorf("X%d: stopped in %s, Body %q", id, stop, r.Body)
+		}
+	}
+}
+
+// stateVocabulary is every value a raw.<key>_state may take (plan "State vocabularies", rulings T2c1, T5v1, T5p, T5s),
+// by key; a key not listed is a value's field state.
+var stateVocabulary = map[string][]string{
+	"entry_state":        {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget"},
+	"state":              {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"}, // an item's
+	"key_state":          {"malformed", "undecided"},
+	"peer_state":         {"max", "non-canonical", "unknown-namespace"},
+	"peer_class_state":   {"no-peer-row", "blob-undecided", "not-joined-recovered"},
+	"thread_title_state": {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
+	"counterparty_state": {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
+	"sender_state":       {"absent"},
+	"file_name_state":    {"conflict", "undecided"},
+	"media_ref_state":    {"not-resolved"},
+	"value_cell_state":   {"null", "type-mismatch", "undecided"},
+	"contact_row_state":  {"undecided", "table-absent", "not-joined-recovered"},
+	"reason_state":       {"not-recorded"},
+	"address_state":      {"not-user-dialog"},
+	"live_key_state":     {"present", "absent", "undecided"},
+}
+
+// fieldStates are the states of a value's field (raw.<field>_state, ruling Q13, T2c1, T5v1).
+var fieldStates = []string{"conflict", "too-long", "type-mismatch", "undecided"}
+
+// checkStates walks the keys of m that end in _state (and every nested object and list) against the vocabulary.
+func checkStates(t *testing.T, where string, m map[string]any) {
+	t.Helper()
+	for k, v := range m {
+		switch x := v.(type) {
+		case map[string]any:
+			checkStates(t, where+"."+k, x)
+		case []any:
+			for i, e := range x {
+				if sub, ok := e.(map[string]any); ok {
+					checkStates(t, fmt.Sprintf("%s.%s[%d]", where, k, i), sub)
+				}
+			}
+		}
+		if k != "state" && !strings.HasSuffix(k, "_state") {
+			continue
+		}
+		s, _ := v.(string)
+		allowed, listed := stateVocabulary[k]
+		if !listed {
+			allowed = fieldStates
+		}
+		if !slices.Contains(allowed, s) {
+			t.Errorf("%s.%s = %v, not in the vocabulary %v", where, k, v, allowed)
+		}
+	}
+}
+
+// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10): every raw.*_state value
+// (and every item state) of every record of every tgios variant Parse maps lies in the vocabulary.
+func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
+	n := 0
+	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted"} {
+		for _, r := range runVariant(t, v).Records {
+			checkStates(t, v+" "+r.Locator, rawOf(r))
+			n++
+		}
+	}
+	if n == 0 {
+		t.Fatal("no record was checked")
+	}
+}
