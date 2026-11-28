@@ -180,24 +180,26 @@ func fakeInput() *parse.Input {
 type mappingUnderTest struct {
 	m    parse.TableMapping
 	live bool
+	in   *parse.Input // the input its band check was done for: every MapContext of the mapping names it
 }
 
 // mappingsUnderTest are the typed pass's three mappings (a nil env, 4I4-P6: a recovered row joins nothing) and the
-// live ones (an empty guard, one constructor table as Parse builds it). Both run over a band check already done: the
-// fake input has no reader to open, and the check itself is pinned by TestTelegramTypedPassRefusesAnOutOfBandStore
-// (ruling B4); here the mappings' decode is under test.
+// live ones (an empty guard, one constructor table as Parse builds it). Both run over a band check already done for one
+// fake input (mappingUnderTest.in), which has no reader to open; the check itself is pinned by the typed-pass tests
+// of recover_test.go (ruling B4), and here the mappings' decode is under test.
 func mappingsUnderTest() []mappingUnderTest {
 	tab := newTable()
 	e := &env{Account: "0"}
-	bc := checkedBand()
+	in := fakeInput()
+	bc := checkedBand(in)
 	out := []mappingUnderTest{}
 	for _, m := range typedMappings(bc) {
-		out = append(out, mappingUnderTest{m: m})
+		out = append(out, mappingUnderTest{m: m, in: in})
 	}
 	return append(out,
-		mappingUnderTest{messageMapping(e, tab, tableMessages, bc), true},
-		mappingUnderTest{messageMapping(e, tab, tableMessagesV2, bc), true},
-		mappingUnderTest{userMapping(e, tab, bc), true},
+		mappingUnderTest{messageMapping(e, tab, tableMessages, bc), true, in},
+		mappingUnderTest{messageMapping(e, tab, tableMessagesV2, bc), true, in},
+		mappingUnderTest{userMapping(e, tab, bc), true, in},
 	)
 }
 
@@ -219,7 +221,7 @@ func cellOf(cols []parse.ColumnSpec, cells []cell, name string) cell {
 func checkMapped(t testing.TB, mt mappingUnderTest, join joinOutcome, cells []cell) {
 	t.Helper()
 	mp := mt.m
-	ctx := mapCtx{in: fakeInput(), table: mp.Table, cols: mp.Columns, join: join, hit: cells}
+	ctx := mapCtx{in: mt.in, table: mp.Table, cols: mp.Columns, join: join, hit: cells}
 	recs, err := mp.Map(ctx, fakeRow{table: mp.Table, cells: cells})
 	if err != nil {
 		var re *rowrun.RowError
@@ -361,7 +363,7 @@ func cellsFrom(n int, kinds, nums, texts, blob []byte) []cell {
 func TestMapRowsGoodRowsMapAndHostileCellsAreContained(t *testing.T) {
 	for _, mt := range mappingsUnderTest() {
 		mp := mt.m
-		recs, err := mp.Map(mapCtx{in: fakeInput(), table: mp.Table, cols: mp.Columns}, fakeRow{table: mp.Table, cells: goodCells(mp)})
+		recs, err := mp.Map(mapCtx{in: mt.in, table: mp.Table, cols: mp.Columns}, fakeRow{table: mp.Table, cells: goodCells(mp)})
 		if err != nil || len(recs) != 1 || (mp.Table != tableUsers && (recs[0].Time == nil || recs[0].Body != "hi")) {
 			t.Fatalf("%s (live %v): a good row did not map to its record: %v %+v", mp.Table, mt.live, err, recs)
 		}

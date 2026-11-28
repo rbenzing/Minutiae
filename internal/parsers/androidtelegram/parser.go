@@ -414,7 +414,7 @@ func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) err
 		e.Guard = *lv.Guard
 	}
 	ce := newCountingEmitter(out)
-	bc := checkedBand() // checkLiveView checked the signature and the band before this point
+	bc := checkedBand(in) // checkLiveView checked the signature and the band of in before this point
 	steps := []rowrun.Step{
 		{Mapping: messageMapping(e, tab, tableMessages, bc), Optional: true},
 		{Mapping: messageMapping(e, tab, tableMessagesV2, bc), Optional: true},

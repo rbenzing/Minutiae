@@ -13,29 +13,40 @@ import (
 // bandCheck is the check every mapping runs before it decodes a row (plan 4I6, ruling B4): the live view of the
 // mapping's input must hold the signature and a user version in the band 64-181, as Parse requires before any mapping
 // runs. With a -wal or -journal companion Probe defers every schema finding to Parse, so the typed pass, which runs
-// no Parse, would otherwise decode the recovered rows of an out-of-band store under the band's conventions. It runs
-// once and its answer is kept: one bandCheck per Mappings() call, shared by its three mappings, so every row of every
-// mapping returns it before any decode. Parse, which checked the live view itself, passes a check already done.
+// no Parse, would otherwise decode the recovered rows of an out-of-band store under the band's conventions. One
+// bandCheck serves one Mappings() call, shared by its three mappings, so every row of every mapping returns its answer
+// before any decode; Parse, which checked the live view itself, passes a check already done for its input.
+//
+// The answer is computed once per input and kept with the input it was computed for (in): a row whose MapContext
+// names another input computes it again, never reuses a verdict about another store. A Mappings() slice serves one
+// job and is driven from one goroutine (recrun.Run and rowrun.Run map rows in turn), so the check holds no lock.
+//
+// Two costs follow from the MapContext, which carries no context.Context of its own (PL3: rowrun, recrun and sqlitedb
+// stay unchanged): the check opens a second view of the database under context.Background(), so a cancel of the job
+// takes effect only once the check has returned (its reads are bounded: page 1, the schema and, for a schema read in
+// part, one census); and that open charges the input's budget a second time while the runner's own view is open, so
+// under a tight budget the check fails with the budget error, a fatal error of the run, never an unmapped or skipped
+// row.
 type bandCheck struct {
+	in   *parse.Input // the input the kept answer is about
 	done bool
 	err  error
 }
 
-// checkedBand is the check of one Parse call: done, with no refusal (checkLiveView already ran).
-func checkedBand() *bandCheck { return &bandCheck{done: true} }
+// checkedBand is the check of one Parse call over in: done, with no refusal (checkLiveView already ran on in).
+func checkedBand(in *parse.Input) *bandCheck { return &bandCheck{in: in, done: true} }
 
-// check is the kept answer: nil when the store may be decoded, a *rowrun.RowError naming the refusal (the reason of
-// Probe for the same finding), else the error of the open or the read as it came (a fact about this run, never a
-// verdict).
+// check is the kept answer for the input of m: nil when the store may be decoded, a *rowrun.RowError naming the
+// refusal (the reason of Probe for the same finding), else the error of the open or the read as it came (a fact
+// about this run, never a verdict). An input other than the one the kept answer is about is checked anew.
 func (c *bandCheck) check(m parse.MapContext) error {
-	if !c.done {
-		c.err, c.done = c.run(m), true
+	if in := m.Input(); !c.done || in != c.in {
+		c.in, c.err, c.done = in, c.run(in), true
 	}
 	return c.err
 }
 
-func (c *bandCheck) run(m parse.MapContext) error {
-	in := m.Input()
+func (c *bandCheck) run(in *parse.Input) error {
 	if in == nil || in.Primary.R == nil {
 		return rowrun.Unmappable("the mapping context has no input")
 	}
