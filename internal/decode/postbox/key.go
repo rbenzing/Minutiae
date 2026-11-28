@@ -29,6 +29,15 @@ func ParseMessageKey(k []byte) (MessageKey, error) {
 	}, nil
 }
 
+// Bytes is the 20-byte big-endian key of the message (the inverse of ParseMessageKey).
+func (k MessageKey) Bytes() []byte {
+	b := make([]byte, 0, keySize)
+	b = binary.BigEndian.AppendUint64(b, uint64(k.PeerID))    //nolint:gosec // G115: the wire int64
+	b = binary.BigEndian.AppendUint32(b, uint32(k.Namespace)) //nolint:gosec // G115: the wire int32
+	b = binary.BigEndian.AppendUint32(b, uint32(k.Timestamp)) //nolint:gosec // G115: the wire int32
+	return binary.BigEndian.AppendUint32(b, uint32(k.ID))     //nolint:gosec // G115: the wire int32
+}
+
 // PeerID is a packed peer id split by design section 4.4 (PB/Peer.swift:148-181,195-236): the
 // low 32 id bits at bit 0, the namespace (3 bits) at bit 32, the high id bits at bit 35. A value
 // whose top 32 bits are 0x7fffffff with low 32 bits 0 is namespace .max (Max; ID is 0). In namespace 3 (secret chat)

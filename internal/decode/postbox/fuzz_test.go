@@ -26,6 +26,7 @@ func FuzzPostboxValue(f *testing.F) {
 	f.Add(append(fields().str("a", "t").root(1), 1, 2, 3))
 	f.Add(fields().raw("a", TObjectArray, le32(0x7fffffff)).root(1))
 	f.Add(fields().i32("a", 1).raw("b", 99).root(1))
+	f.Add(fields().bin("b", []byte{1, 2}).i32("b", 7).null("k").null("a").i32("a", 1).root(1))
 	sentinels := []error{
 		ErrTruncated, ErrBadKeyLength, ErrBadType, ErrNegativeLength, ErrCount, ErrDepth,
 		ErrSteps, ErrTooLarge, ErrNoBudget, ErrInternal, ErrRoot,
@@ -66,6 +67,24 @@ func FuzzPostboxValue(f *testing.F) {
 				t.Fatalf("%s: sealed object references its body", o.Path)
 			}
 			for _, k := range fuzzKeys {
+				for ty := TInt32; ty <= TBytesArray; ty++ {
+					tf, tst, err := o.FindTyped(k, ty)
+					if err != nil {
+						sentinel(t, "FindTyped", err)
+						continue
+					}
+					switch tst {
+					case Unique, Agree:
+						if tf.Type != ty {
+							t.Fatalf("%s: FindTyped(%v) returned a %v", tf.Path, ty, tf.Type)
+						}
+						inside(tf, tf.Offset+2+len(k)+4)
+					default:
+						if tf.Offset != 0 || tf.Bytes != nil || tf.Type != 0 {
+							t.Fatalf("%s: FindTyped %v returned a value", tf.Path, tst)
+						}
+					}
+				}
 				fd, st, err := o.Find(k)
 				if err != nil {
 					sentinel(t, "Find", err)
@@ -195,6 +214,84 @@ func FuzzPostboxKeyAndPeer(f *testing.F) {
 		}
 		if p.Max && p.Namespace != 7 {
 			t.Fatalf("%#x: max in namespace %d", n, p.Namespace)
+		}
+	})
+}
+
+// FuzzPostboxMediaEntry (design section 4.2): ReadMediaEntry never panics; every error is an
+// *Error wrapping one sentinel; Object lies inside the input with cap == len; a count is stated
+// only with a Direct entry.
+func FuzzPostboxMediaEntry(f *testing.F) {
+	obj := fields().i32("a", 1).root(0x1234)
+	f.Add(directEntry(obj, 3))
+	f.Add(directEntry(obj))
+	f.Add(append(directEntry(obj, 1), 9))
+	f.Add(referenceEntry(1000002, 0, 7, 1700000000))
+	f.Add(referenceEntry(1, 0, 1, 1)[:19])
+	f.Add([]byte{})
+	f.Add([]byte{2})
+	f.Add(cat([]byte{0}, le32(0xFFFFFFFF)))
+	f.Fuzz(func(t *testing.T, in []byte) {
+		e, err := ReadMediaEntry(in)
+		if err != nil {
+			var pe *Error
+			if !errors.As(err, &pe) || (pe.Err != ErrTruncated && pe.Err != ErrKind && pe.Err != ErrNegativeLength) {
+				t.Fatalf("unexpected error %v", err)
+			}
+			if pe.Offset < 0 || pe.Offset > len(in) {
+				t.Fatalf("offset %d of %d", pe.Offset, len(in))
+			}
+		}
+		if e.HasRefCount && e.Kind != MediaDirect {
+			t.Fatalf("count on kind %v", e.Kind)
+		}
+		if len(e.Object) > 0 {
+			if e.Kind != MediaDirect || len(in) < 5+len(e.Object) || &e.Object[0] != &in[5] || cap(e.Object) != len(e.Object) {
+				t.Fatalf("Object is not the input at 5")
+			}
+		}
+	})
+}
+
+// FuzzPostboxReadState (design section 4.3): ReadPeerReadStates never panics; every error is an
+// *Error wrapping one sentinel; it returns at most len/25 states, each charged 96 bytes, and the
+// budget holds exactly Charged() until the caller frees it.
+func FuzzPostboxReadState(f *testing.F) {
+	in := MessageIndex{PeerID: 1000002, ID: 40, Timestamp: 1700000000}
+	e0, e1 := kind0(0, 10, 11, 12, 3, 1), kind1(1, in, in, 4, 2)
+	f.Add(states(e0, e1))
+	f.Add(states(e1, e0)[:4+53+24])
+	f.Add(states(e0, e0))
+	f.Add(append(states(e0), 7))
+	f.Add(cat(le32(0x7fffffff), make([]byte, 60)))
+	f.Add([]byte{})
+	bad := kind0(1, 0, 0, 0, 0, 0)
+	bad[4] = 2
+	f.Add(states(e0, bad))
+	f.Fuzz(func(t *testing.T, v []byte) {
+		bud := open()
+		r, err := ReadPeerReadStates(v, Opts{Budget: bud})
+		if err != nil {
+			var pe *Error
+			if !errors.As(err, &pe) || (pe.Err != ErrTruncated && pe.Err != ErrKind && pe.Err != ErrNegativeLength &&
+				pe.Err != ErrCount && pe.Err != ErrNoBudget) {
+				t.Fatalf("unexpected error %v", err)
+			}
+		}
+		if len(r.States) > len(v)/25 {
+			t.Fatalf("%d states from %d bytes", len(r.States), len(v))
+		}
+		for _, s := range r.States {
+			if s.Kind > 1 {
+				t.Fatalf("state of kind %d", s.Kind)
+			}
+		}
+		if r.Charged() != 96*int64(len(r.States)) || bud.held != r.Charged() {
+			t.Fatalf("charged %d for %d states, budget holds %d", r.Charged(), len(r.States), bud.held)
+		}
+		bud.Free(r.Charged())
+		if bud.held != 0 {
+			t.Fatalf("after the free the budget holds %d", bud.held)
 		}
 	})
 }

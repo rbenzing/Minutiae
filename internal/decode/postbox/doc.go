@@ -39,6 +39,33 @@
 //     (0xF7CA7FD2), blocks read little-endian (PB/Coding.swift:26-30,32-39,436; MM:31-82,96-102).
 //     TypeHash is written from the published algorithm.
 //
+// The app's typed read (PB/Coding.swift:945-1050, facts.tsv lookup.typed and lookup.nil) matches
+// a key and its type, skips a same-key copy of another type and ends as absent on a same-key Nil
+// copy. Object.FindTyped follows it (typed.go): another type's copy is ignored and stated with
+// FlagMixedTypeKey, a Nil copy alone is NilFirst, and a Nil copy beside a typed copy is Conflict
+// with FlagNilAndValue, since which one the app reads depends on its cursor (plan 4I6b ruling A3).
+//
+// Binary records (plan 4I6b design sections 4.2 and 4.3; facts.tsv at tools/fixtures/schemas/
+// telegram-ios, pin 24638bc). They are not PostboxEncoder values and are read by fixed layouts:
+//
+//   - A t6 value (PB/MessageMediaTable.swift) is a type byte, then for a Direct entry (0) an int32
+//     length, the medium's stored value of that length and an int32 reference count (:152-164,
+//     read :42-47; the app reads the count only when it changes it, :77-87, :190-193), or for a
+//     Reference entry (1) the index of the one message that embeds the medium: peer int64,
+//     namespace, id and timestamp int32, 21 bytes with the type byte (:133-147, read :48-58).
+//     ReadMediaEntry (media.go); another type byte is ErrKind.
+//   - A t6 key is a MediaId as 12 bytes, namespace int32 then id int64, big-endian
+//     (PB/MessageMediaTable.swift:28-32): MediaKey. A MediaId inside a value is the same two
+//     fields little-endian (PB/Media.swift:21): ParseMediaID.
+//   - A t14 value (PB/MessageHistoryReadStateTable.swift) is an int32 entry count (:46-47), then
+//     per namespace an int32 namespace, a kind byte and, for kind 0, max incoming read id, max
+//     outgoing read id, max known id, count and flags as int32 (25 bytes, :50-71) or, for kind 1,
+//     the max incoming and max outgoing read indexes (timestamp int32, peer int64, namespace and
+//     id int32 each), count and flags (53 bytes, :73-99, ruling A5). Flags bit 0 is marked-unread.
+//     The app reads any kind other than 0 as index-based but writes only 0 and 1 (:56, :72, :529,
+//     :542): ReadPeerReadStates (readstate.go) refuses another kind with ErrKind.
+//   - A t7 key is MessageKey.Bytes: peer int64, namespace, timestamp and id int32, big-endian.
+//
 // ReadRoot checks a whole value once (value.go): every length and count against the bytes of
 // the enclosing object, every type byte, the nesting against MaxDepth, the fields of an object
 // against MaxFields, the elements of an array against MaxElements and the work against

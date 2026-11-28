@@ -38,6 +38,12 @@ var (
 	// ErrKeySize: a message key that is not exactly 20 bytes. Declared is 20 and Remaining the
 	// bytes given.
 	ErrKeySize = errors.New("postbox: message key is not 20 bytes")
+	// ErrKind: a t6 media entry type or a t14 read-state kind other than 0 and 1, the only ones
+	// the app writes (plan 4I6b, ruling PL4).
+	ErrKind = errors.New("postbox: entry kind is not 0 or 1")
+	// ErrMediaIDSize: a MediaId that is not exactly 12 bytes. Declared is 12 and Remaining the
+	// bytes given.
+	ErrMediaIDSize = errors.New("postbox: media id is not 12 bytes")
 )
 
 // Error is the one error type of this package: the sentinel, the offset in the value where the

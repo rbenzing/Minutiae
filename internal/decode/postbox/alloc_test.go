@@ -9,7 +9,8 @@ import (
 // Design section 7 and section 14: a declared length or count never drives an allocation, and
 // the check materialises nothing (plan P5). A 64-byte value declaring a 2^30-byte string, a
 // 64-byte value declaring a 100,000-element array and a value of 4,096 fields: ReadRoot
-// allocates less than 4 KiB for each.
+// allocates less than 4 KiB for each. A 64-byte t14 value declaring 2^31-1 read states and a
+// 64-byte t6 value declaring a 2^30-byte object allocate less than 4 KiB too (plan 4I6b Task 3).
 func TestPostboxNeverAllocatesFromDeclaredSize(t *testing.T) {
 	pad := make([]byte, 64)
 	strBomb := fields().raw("s", TString, le32(1<<30)).root(1)
@@ -54,6 +55,37 @@ func TestPostboxNeverAllocatesFromDeclaredSize(t *testing.T) {
 		}
 		if allocs := testing.AllocsPerRun(n, run); allocs > 8 {
 			t.Errorf("%s: ReadRoot allocated %v times per run, want <= 8", c.name, allocs)
+		}
+	}
+	t14 := cat(le32(0x7fffffff), make([]byte, 60))
+	t6 := cat([]byte{0}, le32(1<<30), make([]byte, 59))
+	if len(t14) != 64 || len(t6) != 64 {
+		t.Fatalf("t14 %d bytes, t6 %d bytes, want 64", len(t14), len(t6))
+	}
+	others := []struct {
+		name string
+		run  func() error
+		want error
+	}{
+		{"t14 2^31-1 states", func() error { _, err := ReadPeerReadStates(t14, o); return err }, ErrCount},
+		{"t6 2^30 object", func() error { _, err := ReadMediaEntry(t6); return err }, ErrTruncated},
+	}
+	for _, c := range others {
+		run := func() {
+			if err := c.run(); !errors.Is(err, c.want) {
+				t.Fatalf("%s: %v, want %v", c.name, err, c.want)
+			}
+		}
+		const n = 100
+		var before, after runtime.MemStats
+		runtime.GC()
+		runtime.ReadMemStats(&before)
+		for range n {
+			run()
+		}
+		runtime.ReadMemStats(&after)
+		if per := (after.TotalAlloc - before.TotalAlloc) / n; per >= 4<<10 {
+			t.Errorf("%s: allocated %d bytes per run, want < 4 KiB", c.name, per)
 		}
 	}
 }

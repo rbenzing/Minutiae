@@ -58,6 +58,16 @@ const (
 	FlagTrailingBytes
 	// FlagEntryTailUnknown: bytes follow the custom tags of a message entry (on Entry.EFlags).
 	FlagEntryTailUnknown
+	// FlagMixedTypeKey: FindTyped passed a copy of the key whose type is neither the type asked
+	// for nor Nil; the app's typed read skips such a copy (design section 4.6), so FindTyped
+	// ignores it and states it.
+	FlagMixedTypeKey
+	// FlagNilAndValue: the key has a Nil copy and a copy of the type asked for; which one the
+	// app reads depends on its cursor, so FindTyped returns Conflict (ruling A3).
+	FlagNilAndValue
+	// FlagDuplicateNamespace: a read-state namespace occurs twice in one t14 value (on
+	// ReadStates.Flags).
+	FlagDuplicateNamespace
 )
 
 // Opts carries the caller's budget, charged for every returned Field, and the seal: an object
@@ -93,9 +103,13 @@ const (
 	// value is returned and nothing is charged; a caller maps it as a conflict-undecided state.
 	// Copies that differ before the stop are Conflict.
 	UniquenessUndecided
+	// NilFirst: FindTyped found a Nil copy of the key and no copy of the type asked for: the app's
+	// typed lookup ends on the Nil copy as absent (PB/Coding.swift:979-981, facts.tsv lookup.nil).
+	// No value is returned and nothing is charged. Find never returns it.
+	NilFirst
 )
 
-var foundNames = [...]string{"absent", "unique", "agree", "conflict", "undecided", "uniqueness-undecided"}
+var foundNames = [...]string{"absent", "unique", "agree", "conflict", "undecided", "uniqueness-undecided", "nil-first"}
 
 // String names the state.
 func (f Found) String() string {
@@ -558,38 +572,16 @@ func (o Object) Find(key string) (f Field, st Found, err error) {
 		}
 	}()
 	b := v.buf
-	start := int(o.body)
-	end := start + o.Len
-	limit := min(end, v.stop)
 	first, firstTo, firstEnd, copies := -1, 0, 0, 0
-	conflict, cut, steps := false, false, 0
-	for off := start; off < end; {
-		steps++
-		if off >= limit || steps > MaxSteps {
-			cut = true
-			break
+	conflict := false
+	cut := o.scan(key, func(off, to, next int) {
+		copies++
+		if first < 0 {
+			first, firstTo, firstEnd = off, to, next
+		} else if !bytes.Equal(b[firstTo:firstEnd], b[to:next]) {
+			conflict = true
 		}
-		kl := int(b[off])
-		if kl >= 0x80 || limit-off < kl+2 {
-			cut = true
-			break
-		}
-		to := off + 1 + kl
-		next, ok := skip(b, Type(b[to]), to+1, limit, &steps)
-		if !ok {
-			cut = true
-			break
-		}
-		if kl == len(key) && string(b[off+1:to]) == key {
-			copies++
-			if first < 0 {
-				first, firstTo, firstEnd = off, to, next
-			} else if !bytes.Equal(b[firstTo:firstEnd], b[to:next]) {
-				conflict = true
-			}
-		}
-		off = next
-	}
+	})
 	switch {
 	case conflict:
 		return Field{}, Conflict, nil
@@ -600,21 +592,58 @@ func (o Object) Find(key string) (f Field, st Found, err error) {
 	case cut:
 		return Field{}, UniquenessUndecided, nil
 	}
-	path := o.Path + "." + key
-	if e := v.charge(path, first); e != nil {
+	return v.found(o.Path+"."+key, key, first, firstTo, firstEnd, copies)
+}
+
+// scan rescans the object's field headers (the object is not sealed and not the zero Object),
+// calling visit with the field offset, the type byte's offset and the value's end for every
+// field whose key is key. It reports whether the view stopped before the object's end (the
+// check stopped inside it, or MaxSteps was passed).
+func (o Object) scan(key string, visit func(off, to, next int)) (cut bool) {
+	v := o.v
+	b := v.buf
+	start := int(o.body)
+	end := start + o.Len
+	limit := min(end, v.stop)
+	steps := 0
+	for off := start; off < end; {
+		steps++
+		if off >= limit || steps > MaxSteps {
+			return true
+		}
+		kl := int(b[off])
+		if kl >= 0x80 || limit-off < kl+2 {
+			return true
+		}
+		to := off + 1 + kl
+		next, ok := skip(b, Type(b[to]), to+1, limit, &steps)
+		if !ok {
+			return true
+		}
+		if kl == len(key) && string(b[off+1:to]) == key {
+			visit(off, to, next)
+		}
+		off = next
+	}
+	return false
+}
+
+// found charges and fills the field at off (type byte at to, value ending at end) of copies
+// equal copies: Unique for one, Agree with FlagDuplicateKey for more. A refusal is ErrNoBudget.
+func (v *Value) found(path, key string, off, to, end, copies int) (Field, Found, error) {
+	if e := v.charge(path, off); e != nil {
 		return Field{}, Undecided, e
 	}
-	f = Field{Key: key, Path: path, Offset: first, Type: Type(b[firstTo])}
-	v.fill(&f, firstTo+1, firstEnd)
+	f := Field{Key: key, Path: path, Offset: off, Type: Type(v.buf[to])}
+	v.fill(&f, to+1, end)
 	if key == "" {
 		f.Flags |= FlagEmptyKey
 	}
-	st = Unique
 	if copies > 1 {
-		st = Agree
 		f.Flags |= FlagDuplicateKey
+		return f, Agree, nil
 	}
-	return f, st, nil
+	return f, Unique, nil
 }
 
 // Elem reads element i of an Int32Array, Int64Array, ObjectArray, StringArray or BytesArray
