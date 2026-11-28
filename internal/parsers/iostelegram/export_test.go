@@ -105,3 +105,36 @@ func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Re
 	}
 	return recs, errs
 }
+
+// TypedMappings is Mappings() with its store check exposed: the typed pass's mappings (gated nil) and the check's
+// reads of t0 key 1 so far (plan 4I6b Task 1, ruling F16: asserted without an env).
+func TypedMappings() (ms []parse.TableMapping, versionReads func() int) {
+	sc := newStoreCheck(nil)
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), sc)}, func() int { return sc.versionReads }
+}
+
+// MapTypedRows maps rows as the typed pass does (no env, a store check with gated nil, which gates the input of m and
+// opens its second view): each row's error and the check's reads of t0 key 1.
+func MapTypedRows(m parse.MapContext, rows []parse.Row) (errs []error, versionReads int) {
+	sc := newStoreCheck(nil)
+	mp := messageMapping(nil, newTypeTable(), sc)
+	for _, r := range rows {
+		_, err := mp.Map(m, r)
+		errs = append(errs, err)
+	}
+	return errs, sc.versionReads
+}
+
+// The header sources of a gate result (TestTelegramIOSUndecidedReasonNamesTheCause).
+const (
+	SourceMain    = sourceMain
+	SourceWAL     = sourceWAL
+	SourceMainWAL = sourceMainWAL
+)
+
+// UndecidedReasons are the three wordings of an undecided gate result (G6): Probe's reason, Parse's error at the app
+// path and the gate's Probe answer at the app path.
+func UndecidedReasons(source string, failed []string, disagree bool) (reason, parseErr, probeReason string) {
+	g := gateResult{Verdict: vUndecided, Failed: failed, Reserved: -1, Source: source, Disagree: disagree}
+	return reasonUndecided(g), gateError(g).Error(), gateReason(true, false, g).Reason
+}

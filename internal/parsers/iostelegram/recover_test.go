@@ -262,10 +262,13 @@ func gunzipEntry(t *testing.T, text string) []byte {
 	return nil
 }
 
-// liveCtx is a fakeCtx whose input holds a db artifact, so rowrun.Where places a row.
+// liveCtx is a fakeCtx whose input holds a db artifact, so rowrun.Where places a row. With files set the input is
+// those files at the app path (the primary and its -wal, readable), so a typed-pass store check can gate it and open
+// its second view (plan 4I6b Task 1).
 type liveCtx struct {
 	*fakeCtx
-	lin *parse.Input // made on the first Input call and kept: one input per context (final review F1)
+	files map[string][]byte
+	lin   *parse.Input // made on the first Input call and kept: one input per context (final review F1)
 }
 
 func (c *liveCtx) Input() *parse.Input {
@@ -273,6 +276,14 @@ func (c *liveCtx) Input() *parse.Input {
 		c.lin = &parse.Input{
 			Budget:    parse.NewBudget(1 << 20).View(),
 			Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}},
+		}
+		if db, ok := c.files["db"]; ok {
+			c.lin.Budget = parse.NewBudget(1 << 30).View()
+			c.lin.Primary = parse.Artifact{ID: "a1", Logical: appLogical, Size: int64(len(db)), R: bytes.NewReader(db)}
+			c.lin.Artifacts["db"] = c.lin.Primary
+			if w, ok := c.files["wal"]; ok {
+				c.lin.Artifacts["wal"] = parse.Artifact{ID: "a2", Logical: appLogical + "-wal", Size: int64(len(w)), R: bytes.NewReader(w)}
+			}
 		}
 	}
 	return c.lin

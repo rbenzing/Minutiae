@@ -360,3 +360,32 @@ func TestTelegramIOSGateTakesTheNewestCommittedPageOne(t *testing.T) {
 		})
 	}
 }
+
+// TestTelegramIOSUndecidedReasonNamesTheCause (plan 4I6b Task 1, G6): an undecided gate result is worded by its
+// cause, never with an empty "(failed: )". Over every header source, with and without failed rules and with and
+// without a main/WAL disagreement, Probe's reason, Parse's error and the gate's Probe answer name the failed rules
+// when there are some ("(failed: H2,P3)"), else the main/WAL disagreement for a result of both images, else the
+// missing page-1 image. A store whose rules fail is still refused with its failed rules by the typed pass
+// (TestTelegramIOSTypedPassRunsTheGate).
+func TestTelegramIOSUndecidedReasonNamesTheCause(t *testing.T) {
+	for _, src := range []string{iostelegram.SourceMain, iostelegram.SourceWAL, iostelegram.SourceMainWAL, ""} {
+		for _, failed := range [][]string{nil, {"H2", "P3"}} {
+			for _, disagree := range []bool{false, true} {
+				reason, perr, probe := iostelegram.UndecidedReasons(src, failed, disagree)
+				for _, s := range []string{reason, perr, probe} {
+					name := src + "/" + strings.Join(failed, ",") + "/" + map[bool]string{false: "agree", true: "disagree"}[disagree]
+					switch {
+					case strings.HasSuffix(s, "(failed: )"):
+						t.Errorf("%s: %q ends in an empty failed list", name, s)
+					case len(failed) > 0 && !strings.Contains(s, "(failed: H2,P3)"):
+						t.Errorf("%s: %q does not name the failed rules", name, s)
+					case len(failed) == 0 && (src == iostelegram.SourceMainWAL || disagree) && !strings.Contains(s, "disagree"):
+						t.Errorf("%s: %q does not name the main/WAL disagreement", name, s)
+					case len(failed) == 0 && src == "" && !disagree && !strings.Contains(s, "no page-1 image"):
+						t.Errorf("%s: %q does not name the missing page-1 image", name, s)
+					}
+				}
+			}
+		}
+	}
+}

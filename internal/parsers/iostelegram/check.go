@@ -2,22 +2,34 @@ package iostelegram
 
 import (
 	"context"
+	"fmt"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 )
 
 // storeCheck is the check every ios.telegram mapping runs before it decodes a row (plan P7, P8, ruling B4): unless
-// Parse already gated the live view of the mapping's input (gated), the gate over that input, then the Postbox
-// version of t0 key 1 (and nothing else of t0: key 2 is never read, ruling C5). One storeCheck serves one Parse call
-// or one Mappings() call, shared by their mappings, so every row of every mapping returns its answer before any
-// decode. versionReads counts the reads of t0 key 1 (ruling F16: asserted without an env).
+// Parse already gated and checked the live view of the mapping's input (gated), the gate over that input and the
+// table signature and version of a second view of it (plan 4I6b Task 1, design 6.1, ruling Q3: with a -wal or
+// -journal companion Probe defers the signature to Parse, and the typed pass runs no Parse); then the Postbox version
+// of t0 key 1 through the mapping context (and nothing else of t0: key 2 is never read, ruling C5). One storeCheck
+// serves one Parse call or one Mappings() call, shared by their mappings, so every row of every mapping returns its
+// answer before any decode. versionReads counts the reads of t0 key 1 through the mapping context (ruling F16:
+// asserted without an env).
 //
 // The answer is computed once per input and kept with the input it was computed for (in), as is the once-per-run
 // live-key note (liveNoted): a row whose MapContext names another input computes the answer again and may note
 // again, never reuses a verdict about another store (final review F1, the androidtelegram band check's precedent).
 // A storeCheck serves one job and is driven from one goroutine (rowrun.Run and recrun.Run map rows in turn), so it
 // holds no lock.
+//
+// Two costs follow from the MapContext, which carries no context.Context of its own (PL3: rowrun, recrun and sqlitedb
+// stay unchanged): the typed pass's second view is opened under context.Background(), so a cancel of the job takes
+// effect only once the check has returned (its reads are bounded: page 1, the schema, the signature tables'
+// definitions, t0 key 1 and, for a schema read in part, one census); and that open charges the input's budget a
+// second time while the runner's own view is open, so under a tight budget the check fails with the budget error, a
+// fatal error of the run, never an unmapped or skipped row.
 type storeCheck struct {
 	gated        *parse.Input // the input Parse gated before it opened it; nil for the typed pass
 	in           *parse.Input // the input the kept answer is about
@@ -28,13 +40,13 @@ type storeCheck struct {
 }
 
 // newStoreCheck is the check of one Parse call over gated (Parse gated that input's live view before it opened it)
-// or, with gated nil, of one Mappings() call (the typed pass gates each input on its first row).
+// or, with gated nil, of one Mappings() call (the typed pass gates and checks each input on its first row).
 func newStoreCheck(gated *parse.Input) *storeCheck { return &storeCheck{gated: gated} }
 
 // check is the kept answer for the input of m: nil when the store may be decoded, a *rowrun.RowError when it may not
-// (a verdict that is not plaintext, a version other than postboxVersionRead, an undecided version), else the error of
-// the gate or of the read as it came (a fact about this run, never a verdict). An input other than the one the kept
-// answer is about is checked anew.
+// (a verdict that is not plaintext, a signature that is not the pin's, a version other than postboxVersionRead, an
+// undecided version), else the error of the gate, the open or the read as it came (a fact about this run, never a
+// verdict). An input other than the one the kept answer is about is checked anew.
 func (s *storeCheck) check(m parse.MapContext) error {
 	if in := m.Input(); !s.done || in != s.in {
 		s.in, s.liveNoted = in, false
@@ -44,18 +56,29 @@ func (s *storeCheck) check(m parse.MapContext) error {
 }
 
 func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
-	if s.gated == nil || in != s.gated {
+	typed := s.gated == nil || in != s.gated
+	want := int32(postboxVersionRead)
+	if typed {
 		if in == nil || in.Primary.R == nil {
 			return rowrun.Unmappable("the mapping context has no input")
 		}
+		app := classifyPlace(in.Primary.Logical).app()
 		// a MapContext carries no context of its own; the gate's reads are bounded (112 bytes and one WAL scan)
 		g, err := gateLive(context.Background(), in)
 		if err != nil {
 			return err
 		}
 		if g.Verdict != vPlaintext {
-			return rowrun.Unmappable("%s", gateReason(classifyPlace(in.Primary.Logical).app(), false, g).Reason)
+			return rowrun.Unmappable("%s", gateReason(app, false, g).Reason)
 		}
+		sv, err := secondView(in)
+		if err != nil {
+			return err
+		}
+		if sv.Reason != "" {
+			return rowrun.Unmappable("%s", sv.reason(app))
+		}
+		want = sv.Version
 	}
 	s.versionReads++
 	row, found, err := m.Get(tableMeta, 1)
@@ -74,8 +97,33 @@ func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
 	switch {
 	case !isBlob || !ok:
 		return rowrun.Unmappable("%s", reasonVersionUndecided)
+	case typed && v != want:
+		// the second view read another version of the same store: two reads that disagree decide none
+		return rowrun.Unmappable("%s", reasonVersionUndecided)
 	case v != postboxVersionRead:
 		return rowrun.Unmappable("%s", reasonVersion(v))
 	}
 	return nil
+}
+
+// secondView checks the table signature and the version of a second view of in, as Parse does (plan 4I6b Task 1),
+// and releases it before returning: the verdict, else the error of the open or the read (wrapped with the parser's
+// name; a fact about this run, fatal to it).
+func secondView(in *parse.Input) (storeVerdict, error) {
+	files, err := filesOf(in)
+	if err != nil {
+		return storeVerdict{}, err
+	}
+	// a MapContext carries no context of its own; the reads are bounded by the input's budget
+	ctx := context.Background()
+	db, err := sqlitedb.Open(ctx, files, in.Budget)
+	if err != nil {
+		return storeVerdict{}, fmt.Errorf("%s: %w", Name, err)
+	}
+	defer db.Release() // released before the first row is mapped: check returns before the mapping decodes
+	sv, err := checkStore(ctx, db, censusPartial(ctx, files, in.Budget))
+	if err != nil {
+		return storeVerdict{}, fmt.Errorf("%s: %w", Name, err)
+	}
+	return sv, nil
 }

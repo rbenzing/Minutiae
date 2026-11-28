@@ -20,7 +20,7 @@ import (
 // Identity of the parser (plan P1).
 const (
 	Name    = "ios.telegram"
-	Version = "1.0.0"
+	Version = "1.1.0"
 )
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
@@ -69,9 +69,21 @@ func reasonEncrypted(reserve int) string {
 	return "Telegram Postbox store is SQLCipher-encrypted (plaintext header, reserve " + strconv.Itoa(reserve) + "): sub-project 10"
 }
 
-func reasonUndecided(failed []string) string {
-	return "header undecided: the store header is neither plaintext SQLite nor the SQLCipher plaintext-header shape (failed: " +
-		strings.Join(failed, ",") + ")"
+// undecidedDetail is the cause of an undecided gate result (plan 4I6b Task 1, G6): the failed rules when there are
+// some, else the main/WAL disagreement for a result of both images, else the missing page-1 image.
+func undecidedDetail(g gateResult) string {
+	switch {
+	case len(g.Failed) > 0:
+		return "failed: " + strings.Join(g.Failed, ",")
+	case g.Disagree || g.Source == sourceMainWAL:
+		return "the main file's page 1 and the WAL's newest committed page 1 disagree"
+	}
+	return "no page-1 image"
+}
+
+func reasonUndecided(g gateResult) string {
+	return "header undecided: the store header is neither plaintext SQLite nor the SQLCipher plaintext-header shape (" +
+		undecidedDetail(g) + ")"
 }
 
 func reasonNotPlaintext(v verdict) string {
@@ -116,7 +128,8 @@ func (Parser) Meta() parse.Meta {
 }
 
 // Mappings are the typed pass's mappings (plan P7, P8, P10, ruling B4): the t7 mapping with no env (a recovered row
-// joins nothing) and one store check of its own, which gates the live view and reads the version on the first row.
+// joins nothing) and one store check of its own, which on the first row gates the live view, checks the table
+// signature and the version of a second view of it (plan 4I6b Task 1) and reads the version.
 func (Parser) Mappings() []parse.TableMapping {
 	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newStoreCheck(nil))}
 }
@@ -145,7 +158,7 @@ func gateReason(app, companion bool, g gateResult) parse.Applicability {
 	case vEncryptedHint:
 		return parse.Applicability{Status: parse.Encrypted, Reason: reasonEncryptedHint}
 	case vUndecided:
-		return parse.Applicability{Status: parse.UnsupportedSchema, Reason: reasonUndecided(g.Failed)}
+		return parse.Applicability{Status: parse.UnsupportedSchema, Reason: reasonUndecided(g)}
 	}
 	if companion {
 		return parse.Applicability{Status: parse.UnsupportedSchema, Reason: reasonCompanionOnly}
@@ -216,13 +229,7 @@ func gateError(g gateResult) error {
 	case vEncryptedHint:
 		return fmt.Errorf("%w (no SQLite header, high entropy)", ErrEncryptedStore)
 	case vUndecided:
-		if len(g.Failed) == 0 {
-			if g.Source == sourceMainWAL {
-				return fmt.Errorf("%w (the main file's page 1 and the WAL's newest committed page 1 disagree)", ErrHeaderUndecided)
-			}
-			return fmt.Errorf("%w (no page-1 image)", ErrHeaderUndecided)
-		}
-		return fmt.Errorf("%w (failed: %s)", ErrHeaderUndecided, strings.Join(g.Failed, ","))
+		return fmt.Errorf("%w (%s)", ErrHeaderUndecided, undecidedDetail(g))
 	}
 	return ErrNotSQLite
 }

@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
 	"github.com/rbenzing/minutiae/internal/parse"
 )
 
@@ -214,6 +215,23 @@ func (s storeVerdict) reason(app bool) string {
 		return reasonNotTelegram
 	}
 	return s.Reason
+}
+
+// censusPartial is the lazy answer to "was the schema read only in part": one census of files, taken when first
+// asked and kept (restated from androidtelegram/band.go for the typed pass's second view, plan 4I6b Task 1).
+func censusPartial(ctx context.Context, files sqlitedb.Files, budget sqlitedb.Budget) func() (bool, error) {
+	var part *bool
+	return func() (bool, error) {
+		if part == nil {
+			rep, err := census.Take(ctx, files, budget, nil)
+			if err != nil {
+				return false, err
+			}
+			p := rep.SchemaSkipped > 0
+			part = &p
+		}
+		return *part, nil
+	}
 }
 
 // filesOf is the bundle of the input: the store and its companions (no -shm: it is never read).
