@@ -34,6 +34,10 @@ func TestTelegramIOSStoreNotes(t *testing.T) {
 			t.Errorf("note %s = %q, oracle %q", k, got, want)
 		}
 	}
+	// plan 4I6b Task 4 (ruling PL2): the filler rows became the scenario's MR1-MR8 and RS1-RS5
+	if res.Notes["rows.t6"] != "8" || res.Notes["rows.t14"] != "5" {
+		t.Errorf("rows.t6 %q, rows.t14 %q, want 8 and 5", res.Notes["rows.t6"], res.Notes["rows.t14"])
+	}
 	if _, ok := res.Notes["rows.t4"]; ok {
 		t.Error("rows.t4 is stated: tgios-main has no t4")
 	}

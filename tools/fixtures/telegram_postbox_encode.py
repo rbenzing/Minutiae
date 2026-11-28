@@ -1,12 +1,19 @@
 """PostboxEncoder values, message entries, keys and PeerIds (plan 4I6, Task 4).
 
 Written from design sections 4.4-4.7 and the pinned facts in schemas/telegram-ios (typehashes.tsv,
-keys.tsv); it reads no Go code and shares nothing with the Go decoder. Value integers are little-endian
+keys.tsv); it reads no Go code and shares nothing with the Go decoder. Plan 4I6b Task 4 adds the t6 media entries,
+the t14 read states, the t4 index rows and the MediaId (facts.tsv layout.t6.*, layout.t14.*, layout.t4.*,
+layout.media_id at the pin). Value integers are little-endian
 (native on the devices), key integers big-endian. Used only by telegram_ios.py.
 
 An object is a plain, JSON-able spec so the generator's SCENARIOS can hold literals:
 
     {"cls": "TelegramUser" | <int hash>, "f": [[key, type, value], ...], "codable": False}
+
+A field may carry a fourth item "unchecked": the hostile and mixed-type rows write a key in a type keys.tsv does not
+give it (plan 4I6b M55: a count written as Int32 and as String). "hash" (an int) replaces the class hash on the wire
+while the keys are still checked against "cls" (plan 4I6b M52: a site-typed element whose stored hash is another
+class's).
 
 type is one of i32 i64 bool double str obj i32a i64a objs objd bytes nil stra bytesa. A bytes value is a hex
 string, or {"root": <object spec>} (the encode-codable form: a root object stored in a Data value); objs is a list
@@ -124,10 +131,12 @@ def obj_body(spec):
     """The body of an object spec: its fields in order."""
     cls = spec["cls"]
     out = bytearray()
-    for key, typ, val in spec["f"]:
+    for field in spec["f"]:
+        key, typ, val = field[:3]
+        unchecked = field[3:] == ["unchecked"] or field[3:] == ("unchecked",)
         known = KEYS.get((cls, key)) if isinstance(cls, str) else None
         # an optional key may be written as Nil (design 10.4: "bi present and not Nil"); any other type must match
-        if known is not None and known != FACT_TYPE[typ] and typ != "nil":
+        if known is not None and known != FACT_TYPE[typ] and typ != "nil" and not unchecked:
             raise ValueError("%s.%s is %s in keys.tsv, not %s" % (cls, key, known, FACT_TYPE[typ]))
         if spec.get("codable") and typ == "nil":
             raise ValueError("the Codable adapter omits a nil optional, it never writes Nil")
@@ -138,7 +147,8 @@ def obj_body(spec):
 def obj_wire(spec):
     """hash + length + body, the form of an Object value and of an array element."""
     body = obj_body(spec)
-    return u32(class_hash(spec["cls"])) + i32(len(body)) + body
+    h = spec["hash"] if spec.get("hash") is not None else class_hash(spec["cls"])
+    return u32(h) + i32(len(body)) + body
 
 
 def root(spec):
@@ -286,3 +296,58 @@ def truncation_points(offs):
         if end - start >= 2:
             cuts.append(start + 1)
     return sorted(set(cuts))
+
+
+# ---------------------------------------------------------------- t6, t14, t4 and the MediaId (plan 4I6b, design 4.2-4.5)
+
+def media_id(ns, ident):
+    """A MediaId inside a value (facts.tsv layout.media_id): namespace int32 then id int64, little-endian, 12 bytes."""
+    return struct.pack("<iq", ns, ident)
+
+
+def media_key(ns, ident):
+    """The 12-byte t6 key (facts.tsv layout.t6.key): namespace int32 then id int64, big-endian."""
+    return struct.pack(">iq", ns, ident)
+
+
+def t6_direct(spec, ref_count):
+    """A Direct t6 entry (facts.tsv layout.t6.direct): type 0, the root object's int32 length, the root, the int32
+    message reference count, little-endian."""
+    obj = root(spec)
+    return bytes([0]) + i32(len(obj)) + obj + i32(ref_count)
+
+
+def t6_reference(peer_id, ns, mid, ts):
+    """A MessageReference t6 entry (facts.tsv layout.t6.reference, 21 bytes): type 1, then the index of the message
+    whose entry embeds the medium: peer int64, namespace, id, timestamp int32, little-endian."""
+    return bytes([1]) + struct.pack("<qiii", peer_id, ns, mid, ts)
+
+
+def read_state_id(ns, max_in, max_out, max_known, count, flags=0):
+    """A kind-0 (id-based) t14 entry (facts.tsv layout.t14.entry.kind0, 25 bytes)."""
+    return struct.pack("<ib", ns, 0) + struct.pack("<iiiii", max_in, max_out, max_known, count, flags)
+
+
+def read_state_index(ns, max_in, max_out, count, flags=0):
+    """A kind-1 (index-based) t14 entry (facts.tsv layout.t14.entry.kind1, 53 bytes, ruling A5); max_in and max_out are
+    message indexes (timestamp, peer, namespace, id)."""
+    def index(ix):
+        ts, p, n, mid = ix
+        return struct.pack("<iqii", ts, p, n, mid)
+    return struct.pack("<ib", ns, 1) + index(max_in) + index(max_out) + struct.pack("<ii", count, flags)
+
+
+def read_states(entries, count=None):
+    """A t14 value: the int32 entry count (count overrides it for a hostile row), then the entries' bytes."""
+    return i32(len(entries) if count is None else count) + b"".join(entries)
+
+
+def index_key(peer_id, ns, mid):
+    """The 16-byte t4 key (facts.tsv layout.t4.key): peer int64, namespace, id int32, big-endian."""
+    return struct.pack(">qii", peer_id, ns, mid)
+
+
+def index_value(incoming, ts):
+    """A t4 value (facts.tsv layout.t4.value, for the generator only, ruling A1): flags int8 (bit 0 clear: a message;
+    bit 1 incoming), the timestamp int32 little-endian."""
+    return bytes([2 if incoming else 0]) + i32(ts)

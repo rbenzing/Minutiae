@@ -18,8 +18,13 @@ is keyed by row) and testdata/headers/headers.expect.json (the gate verdict of e
 the two shapes without the magic is stated here, ENTROPY_HINT, ruling F13). Every row of the plan's scenario table is
 also checked against the oracle's records (check_scenario), so the oracle and the scenario agree.
 
-All data is fictional. Key material of K1-K8 is patterns ("TGIOS-KEYMATERIAL-<n>") and 32-byte 0xA5 runs that the
-tests search for in every output.
+All data is fictional. Key material of K1-K8 (and K9-K14 of plan 4I6b) is patterns ("TGIOS-KEYMATERIAL-<n>") and
+32-byte 0xA5 runs that the tests search for in every output.
+
+Plan 4I6b Task 4 adds the plan's "Fixture scenario additions" (M30-M37, M40-M57, MR1-MR8 in t6, RS1-RS5 in t14,
+X40-X51) and the app-faithful variant tgios-securedelete, whose deletes set secure_delete as the app does
+(SecureDelete, facts.tsv secure.*); tgios-deleted stays a non-app-faithful stress variant (secure_delete off for every
+delete).
 """
 import argparse
 import gzip
@@ -179,11 +184,162 @@ msg("C4", U2, media=[call(9004)])
 msg("C5", U2, out=True, media=[call(9005, reason=1, video=True)])
 msg("C6", GROUP, media=[call(9006, reason=0)])
 
+# ---------------------------------------------------------------- plan 4I6b "Fixture scenario additions" (Task 4)
+# Referenced media (M30-M37 beside M19's ref), media detail (M40-M49), entities and reactions (M50-M55), read state
+# (M56, M57). Their t6 rows are MR1-MR8 and their t14 rows RS1-RS5 (below the peers); K9-K14 are key-material patterns
+# in keys never read.
+
+
+def mid(ns, i):
+    """A MediaId value (facts.tsv layout.media_id) as hex."""
+    return E.media_id(ns, i).hex()
+
+
+def cloud_res(n):
+    """A cloud resource whose file reference is key material n (K9, K11, K14): never read, only resource_present."""
+    return O("CloudFileMediaResource", ("d", "i32", 2), ("fr", "bytes", keybytes(n)))
+
+
+def rep(w, h, n, extra=()):
+    return O("TelegramMediaImageRepresentation", ("dx", "i32", w), ("dy", "i32", h), ("hv", "bool", False), ("ip", "bool", False),
+             ("r", "obj", cloud_res(n)), *extra)
+
+
+def fname(n):
+    return O("TelegramMediaFileAttribute", ("t", "i32", 0), ("fn", "str", n))
+
+
+def media_file(ns, i, mt, size, name=None):
+    """A TelegramMediaFile with its MediaId i (the key a Reference's embedded medium is matched by)."""
+    return O("TelegramMediaFile", ("i", "bytes", mid(ns, i)), ("mt", "str", mt), ("s64", "i64", size),
+             ("at", "objs", [fname(name)] if name else []))
+
+
+def ent(start, end, kind, *extra):
+    return O("MessageTextEntity", ("start", "i32", start), ("end", "i32", end), ("_rawValue", "i32", kind), *extra)
+
+
+def entities_attr(ents):
+    return O("TextEntitiesMessageAttribute", ("entities", "objs", ents))
+
+
+def reaction(*value, c=1, cord=None):
+    f = list(value) + [("c", "i32", c)]
+    if cord is not None:
+        f.append(("cord", "i32", cord))
+    return O("MessageReaction", *f)
+
+
+def text_of(n, words):
+    """n bytes of ASCII text: words repeated and cut."""
+    out = (words * (n // len(words) + 1))[:n]
+    if len(out.encode("utf-8")) != n:
+        raise SystemExit("text_of: not %d bytes" % n)
+    return out
+
+
+# the type-specific keys of a MessageTextEntity (design 4.8): Pre, TextUrl, TextMention, BlockQuote, CustomEmoji,
+# FormattedDate, Custom
+ENTITY_EXTRA = {9: [("language", "str", "go")], 10: [("url", "str", "fixture.invalid/link")], 11: [("peerId", "i64", uid(1000002))],
+                14: [("cl", "bool", True)], 18: [("f", "i64", 5000000002)], 19: [("format", "i32", 1), ("date", "i32", D + 7)],
+                0x7FFFFFFF: [("type", "i32", 3)]}
+ENTITY_TYPES = list(range(1, 21)) + [0x7FFFFFFF, 99]
+DICE, THUMBS, FIRE, HEART = "\U0001f3b2", "\U0001f44d", "\U0001f525", "❤"
+
+msg("M30", U2, text="Referenced media, embedded elsewhere", refs=[(0, 556)])
+msg("M31", U2, text="Embeds the notes", media=[media_file(0, 556, "text/plain", 512, "notes.txt")])
+msg("M32", U2, text="Ref with no media row", refs=[(0, 557)])
+msg("M33", U2, text="Ref to an absent message", refs=[(0, 558)])
+msg("M34", U2, text="Ref to a message without that medium", refs=[(0, 559)])
+msg("M35", U2, text="Ref to itself", refs=[(0, 560)])
+msg("M36", U2, text="Three refs", refs=[(0, 561), (0, 561), (0, 555)])
+msg("M37", U2, text="Referenced image", refs=[(0, 563)])
+msg("M40", U2, text="Image", media=[O("TelegramMediaImage", ("i", "bytes", mid(0, 700)), ("r", "objs", [
+    rep(90, 90, 9), rep(320, 320, 9),
+    # the th double key (facts.tsv dupkey.TelegramMediaImageRepresentation.th): Bytes, then the Int32 type hint
+    rep(1280, 960, 9, extra=[("th", "bytes", keybytes(9)), ("th", "i32", 1), ("prf", "bytes", keybytes(9))])]),
+    ("itd", "bytes", keybytes(10)), ("fl", "i32", 3), ("rf", "bytes", keybytes(9)), ("em", "bytes", keybytes(9)),
+    ("vid", "obj", O("TelegramMediaImage.VideoRepresentation", ("dx", "i32", 640), ("dy", "i32", 640), ("r", "obj", cloud_res(9)))))])
+msg("M41", U2, text="Map", media=[O("TelegramMediaMap", ("la", "double", 37.7749), ("lo", "double", -122.4194), ("hdg", "i32", 90),
+                                      ("acc", "double", 15.5), ("bt", "i32", 900),
+                                      ("ve", "obj", O("MapVenue", ("ti", "str", "Fixture Cafe"), ("ad", "str", "1 Example St"),
+                                                      ("pr", "str", "fixture-provider"), ("id", "str", "v-1"), ("ty", "str", "cafe"))),
+                                      # ruling T2d: adr is decoded through a closure and not mapped in 4I6b
+                                      ("adr", "obj", O("MapGeoAddress", ("gp_co", "str", "US"), ("gp_sta", "str", "CA"),
+                                                       ("gp_ci", "str", "Example City"), ("gp_str", "str", "Example Street"))))])
+msg("M42", U2, text="Map at zero", media=[O("TelegramMediaMap", ("la", "double", 0.0), ("lo", "double", 0.0))])
+VCARD = text_of(300, "BEGIN:VCARD VERSION:3.0 FN:Dana Example TEL:+1 555 000 0007 END:VCARD ")
+msg("M43", U2, text="Contact", media=[O("TelegramMediaContact", ("n.f", "str", "Dana"), ("n.l", "str", "Example"),
+                                          ("pn", "str", "+1 555 000 0007"), ("p", "i64", uid(1000007)), ("vc", "str", VCARD))])
+msg("M44", U2, text="Dice", media=[O("TelegramMediaDice", ("e", "str", DICE), ("v", "i32", 4), ("gos", "bytes", keybytes(13)),
+                                       ("goa", "bytes", keybytes(13)))])
+msg("M45", U2, text="Story", media=[O("TelegramMediaStory", ("pid", "i64", uid(1000002)), ("sid", "i32", 42), ("mns", "bool", True))])
+msg("M46", U2, text="Pending webpage", media=[O("TelegramMediaWebpage", ("i", "bytes", mid(0, 800)), ("ct", "i32", 0),
+                                                  ("pendingDate", "i32", D + 5), ("pendingUrl", "str", "fixture.invalid/a"))])
+msg("M47", U2, text="Loaded webpage", media=[O("TelegramMediaWebpage", ("i", "bytes", mid(0, 801)), ("ct", "i32", 1),
+                                                 ("u", "str", "fixture.invalid/article"), ("d", "str", "fixture.invalid"), ("ty", "str", "article"),
+                                                 ("ws", "str", "Fixture Site"), ("ti", "str", "Fixture title"),
+                                                 ("tx", "str", text_of(5000, "Fixture description text for the loaded webpage. ")),
+                                                 ("au", "str", "Fixture Author"), ("du", "i32", 30),
+                                                 ("im", "obj", O("TelegramMediaImage", ("i", "bytes", mid(0, 802)), ("r", "objs", [rep(800, 600, 11)]))),
+                                                 ("ipd", "bytes", keybytes(11)), ("ip", "bytes", keybytes(11)))])
+
+
+def poll(kind, extra=()):
+    """M48 and M49 (ruling T2a: poll detail is 4I6c's; the rows stay as media whose detail is not mapped). The opaque
+    ids carry key material K12: an option's id is the pattern then its distinguishing byte, compared as bytes."""
+    oid = [(pat(12) + bytes([n])).hex() for n in (1, 2)]
+    return O("TelegramMediaPoll", ("i", "bytes", keybytes(12)), ("pb", "i32", 1),
+             ("kn", "obj", O("TelegramMediaPollKind", ("_v", "i32", kind), ("m", "i32", 1))), ("t", "str", "Fixture question?"),
+             ("te", "objs", [ent(0, 7, 6)]),
+             ("os", "objs", [O("TelegramMediaPollOption", ("t", "str", "Yes"), ("i", "bytes", oid[0]), ("et", "objs", [ent(0, 3, 7)])),
+                             O("TelegramMediaPollOption", ("t", "str", "No"), ("i", "bytes", oid[1]), ("et", "objs", []))]),
+             ("rs", "obj", O("TelegramMediaPollResults", ("v", "objs", [
+                 O("TelegramMediaPollOptionVoters", ("i", "bytes", oid[0]), ("c", "i32", 3)),
+                 O("TelegramMediaPollOptionVoters", ("i", "bytes", oid[1]), ("c", "i32", 1))]),
+                 ("t", "i32", 4), ("rv", "i64a", [uid(1000002), uid(1000003)]))),
+             ("ic", "i32", 0), ("dd", "i32", D + 86400), *extra)
+
+
+msg("M48", U2, text="Poll", media=[poll(0)])
+msg("M49", U2, text="Quiz", media=[poll(1, extra=[("ca", "bytes", keybytes(12))])])
+msg("M50", U2, text=text_of(70, "Every entity type in one text. "),
+    attrs=[entities_attr([ent(i * 3, i * 3 + 2, k, *ENTITY_EXTRA.get(k, ())) for i, k in enumerate(ENTITY_TYPES)])])
+msg("M51", U2, text="Two entity lists", attrs=[entities_attr([ent(0, 3, 6)]), entities_attr([ent(0, 3, 7)])])
+_wrong = dict(ent(0, 3, 6), hash=E.murmur3_32(b"NotAnEntity"))  # the element's stored hash is another class's (design 6.3)
+msg("M52", U2, text="Wrong element hash", attrs=[entities_attr([ent(4, 8, 7), _wrong])])
+msg("M53", U2, text="Reactions", attrs=[
+    O("ReactionsMessageAttribute", ("vl", "bool", True), ("tg", "bool", False),
+      ("r", "objs", [reaction(("v", "str", THUMBS), c=3, cord=0), reaction(("cfid", "i64", 5000000001), c=1),
+                     reaction(("star", "i64", 0), c=2)]),
+      ("rp", "objs", [O("ReactionsMessageAttribute.RecentPeer", ("v", "str", THUMBS), ("l", "i32", 0), ("u", "i32", 0), ("my", "i32", 0),
+                        ("p", "i64", uid(1000002)), ("ts", "i32", D + 50)),
+                      O("ReactionsMessageAttribute.RecentPeer", ("cfid", "i64", 5000000001), ("l", "i32", 1), ("u", "i32", 1), ("my", "i32", 1),
+                        ("p", "i64", SELF), ("ts", "i32", D + 51))]),
+      ("tp", "objs", [O("ReactionsMessageAttribute.TopPeer", ("p", "i64", uid(1000003)), ("c", "i32", 2), ("t", "bool", True),
+                        ("m", "bool", False), ("anon", "bool", False))])),
+    # ruling T2d: the pending reaction's val is a field object decoded through a closure, not mapped in 4I6b
+    O("PendingReactionsMessageAttribute", ("reac", "objs", [
+        O("PendingReactionsMessageAttribute.PendingReaction", ("val", "obj", O("MessageReaction.Reaction", ("v", "str", HEART))),
+          ("sa", "i64", 0))]))])
+msg("M54", U2, text="A reaction with no value", attrs=[O("ReactionsMessageAttribute", ("vl", "bool", False), ("tg", "bool", False),
+                                                          ("r", "objs", [reaction(c=1)]))])
+msg("M55", U2, text="Mixed-type and nil copies", attrs=[O("ReactionsMessageAttribute", ("vl", "bool", False), ("tg", "bool", False), ("r", "objs", [
+    O("MessageReaction", ("v", "nil", None), ("v", "str", FIRE), ("c", "i32", 5), ("c", "str", "5", "unchecked"))]))])
+# M56 (Review Focus 3): M5's timestamp and a larger id in the same dialog and namespace, so its index is above RS2's
+# marks by the id alone. The plan's "id one above M5's" would give M18's MessageId (0:2) a second message; the id the
+# generator assigns (4) keeps the tie broken by the id.
+msg("M56", GROUP, author=U2, text="After the group read mark", ts=SCENARIOS["M5"]["ts"])
+msg("M57", U2, ns=1, text="Local namespace message")  # ruling F7: incoming, in a namespace RS1 has no state for
+
 peer_row("U1", "t2", SELF, user(1000001, "Owner", p="15550000001", fl=0x155))
 peer_row("U2", "t2", U2, user(1000002, "Alice", "Example", "alice_ex", "15550000002", fl=0x0AA, extra=[
     ("ah", "i64", struct.unpack("<q", b"TGIOS-AH")[0]),
     ("cd", "bytes", {"root": O("TelegramMediaFile", ("mt", "str", "image/png"), ("r", "obj", secret_resource(6)), codable=True)}),
-    ("ci", "bytes", {"root": O("TelegramMediaImage", ("r", "obj", secret_resource(7)), codable=True)})]))
+    # K7 (ruling T2b): TelegramMediaImage.r is an object array of representations (keys.tsv); the key sits in a
+    # representation's resource
+    ("ci", "bytes", {"root": O("TelegramMediaImage", ("r", "objs", [O("TelegramMediaImageRepresentation", ("dx", "i32", 90), ("dy", "i32", 90),
+                                                                        ("r", "obj", secret_resource(7)))]), codable=True)})]))
 # U3 and U9 (fix round 1 of Task 9, ruling T9c): a Nil bi and a Nil ah are decided as not present
 peer_row("U3", "t2", uid(1000003), user(1000003, "Bob", extra=[("bi", "nil", None)]))
 peer_row("U4", "t2", uid(1000004), user(1000004, "", "Solo"))
@@ -209,8 +365,55 @@ SCENARIOS["K5"] = {"in": "M15", "form": "CloudFileMediaResource access hash a an
 SCENARIOS["K6"] = {"in": "U2", "form": "encode-codable Bytes cd: TelegramMediaFile roots a SecretFileEncryptionKey"}
 SCENARIOS["K7"] = {"in": "U2", "form": "encode-codable Bytes ci: TelegramMediaImage roots a SecretFileEncryptionKey"}
 
+
+
+def index_of(name):
+    """(timestamp, peer, namespace, id) of a scenario message: its MessageIndex."""
+    r = SCENARIOS[name]
+    return (r["ts"], r["peer"], r["ns"], r["id"])
+
+
+def media_row(name, ns, i, value):
+    SCENARIOS[name] = {"table": "t6", "key": E.media_key(ns, i).hex(), "value": value.hex()}
+
+
+def ref_to(name):
+    ts, p, ns, i = index_of(name)
+    return E.t6_reference(p, ns, i, ts)
+
+
+media_row("MR1", 0, 555, E.t6_direct(media_file(0, 555, "application/zip", 4096, "archive.zip"), 2))
+media_row("MR2", 0, 556, ref_to("M31"))
+media_row("MR3", 0, 558, E.t6_reference(U2, 0, 999, D + 999))  # no t7 row has this index
+media_row("MR4", 0, 559, ref_to("M31"))
+media_row("MR5", 0, 560, ref_to("M35"))
+media_row("MR6", 0, 561, E.t6_direct(media_file(0, 561, "audio/ogg", 1000), 1))
+media_row("MR7", 0, 562, E.t6_direct(media_file(0, 562, "image/gif", 2000, "unreferenced.gif"), 1))
+media_row("MR8", 0, 563, E.t6_direct(O("TelegramMediaImage", ("i", "bytes", mid(0, 563)), ("r", "objs", [rep(640, 480, 14)]), ("fl", "i32", 0)), 1))
+
+
+def read_row(name, key, value):
+    SCENARIOS[name] = {"table": "t14", "key": key, "value": value.hex()}
+
+
+_id = {n: SCENARIOS[n]["id"] for n in ("M1", "M3", "M4", "M23", "M24")}
+read_row("RS1", U2, E.read_states([E.read_state_id(0, _id["M3"], _id["M1"], _id["M4"], 1)]))
+read_row("RS2", GROUP, E.read_states([E.read_state_index(0, index_of("M5"), index_of("M5"), 0, flags=1)]))
+read_row("RS3", SECRET, E.read_states([struct.pack("<ib", 0, 2) + bytes(20)]))  # kind 2: no pinned writer writes it
+read_row("RS4", COMMUNITY, E.read_states([E.read_state_id(0, 3, 2, 4, 1), E.read_state_id(0, 5, 2, 6, 0)]))
+read_row("RS5", SELF, E.read_states([E.read_state_id(0, _id["M24"], _id["M23"], _id["M24"], 0)]))
+SCENARIOS["K9"] = {"in": "M40", "form": "representation and video resources, th Bytes, prf, rf and em"}
+SCENARIOS["K10"] = {"in": "M40", "form": "TelegramMediaImage.itd"}
+SCENARIOS["K11"] = {"in": "M47", "form": "the webpage image's resource, ipd and ip"}
+SCENARIOS["K12"] = {"in": "M48, M49", "form": "poll i, option i, quiz ca"}
+SCENARIOS["K13"] = {"in": "M44", "form": "dice gos and goa"}
+SCENARIOS["K14"] = {"in": "MR8", "form": "the t6 Direct image's representation resource"}
+
 MSG_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t7"]
 PEER_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t2"]
+MEDIA_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t6"]
+READ_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t14"]
+STAGE_B = ()  # the plan 4I6b oracle features switched on: reserved here, wired by Task 5, extended by Tasks 6-10
 
 
 def entry_of(r):
@@ -262,10 +465,10 @@ def base_store(rows=None, peers=None, version=25, t7="rowid"):
         "t0": [(2, value_of(SCENARIOS["K8"]))],
         "t1": [(bytes.fromhex(k), bytes.fromhex(v)) for k, v in SCENARIOS["K1"]["rows"]],
         "t2": [(SCENARIOS[n]["key"], value_of(SCENARIOS[n])) for n in peers],
-        "t6": [(b"\x00\x00\x00%c" % i, b"TGIOS-FILLER-t6-%d" % i) for i in (1, 2, 3)],
+        "t6": [(bytes.fromhex(SCENARIOS[n]["key"]), bytes.fromhex(SCENARIOS[n]["value"])) for n in MEDIA_ROWS],
         "t7r": [(key_of(SCENARIOS[n]), entry_of(SCENARIOS[n])[0]) for n in rows],
         "t13": [(SCENARIOS["K2"]["key"], value_of(SCENARIOS["K2"]))],
-        "t14": [(b"\x00\x00\x00%c" % i, b"TGIOS-FILLER-t14-%d" % i) for i in (1, 2)],
+        "t14": [(SCENARIOS[n]["key"], bytes.fromhex(SCENARIOS[n]["value"])) for n in READ_ROWS],
         "t16": [(E.peer_key8(p), b"") for p in SCENARIOS["T16"]["peers"]],
         "ft41": [("c1", "i1", "fixture search text", "tag")],
     }
@@ -285,19 +488,21 @@ def create_db(path, st):
     con.execute(ddl("int64", 0))
     con.execute(ddl("binary", 1))
     con.execute(ddl("int64", 2))
+    if "t4" in st:  # tgios-securedelete only (ruling A1: t4 is generated, never read)
+        con.execute(ddl("binary.compact", 4))
     con.execute(ddl("binary", 6))
     if st["t7"] == "rowid":
         con.execute(ddl("binary", 7))
     elif st["t7"] == "compact":
         con.execute(ddl("binary.compact", 7))
     con.execute(ddl("int64", 13))
-    con.execute(ddl("binary", 14))
+    con.execute(ddl("int64", 14))  # facts.tsv table.keytype.t14 int64: the packed peer (ruling PF-F8')
     con.execute(ddl("binary.compact", 16))
     con.execute(ddl("fts", 41))
     if st["version"] is not None:
         con.execute("insert into t0(key, value) values (1, ?)", (struct.pack("<i", st["version"]),))
-    for tab, key in (("t0", "t0"), ("t1", "t1"), ("t2", "t2"), ("t6", "t6"), ("t13", "t13"), ("t14", "t14"), ("t16", "t16")):
-        for k, v in st[key]:
+    for tab in ("t0", "t1", "t2", "t4", "t6", "t13", "t14", "t16"):
+        for k, v in st.get(tab, ()):
             con.execute("insert into %s(key, value) values (?, ?)" % tab, (k, v))
     if st["t7"]:
         for k, v in st["t7r"]:
@@ -322,11 +527,56 @@ os._exit(0)
 
 def wal_child(path, work, statements):
     """Runs the statements in a child that dies with os._exit (no close, no checkpoint): its WAL is what a killed
-    writer leaves. Each statement outside BEGIN..COMMIT is one committed frame set."""
+    writer leaves. Each statement outside BEGIN..COMMIT is one committed frame set. The connection opens with
+    secure_delete off; a statement list built by SecureDelete sets it per delete as the app does (design 4.4), while
+    the other variants leave it off for every delete (tgios-deleted: a non-app-faithful stress variant)."""
     sfile = os.path.join(work, "stmts.json")
     with open(sfile, "w", encoding="utf-8") as f:
         json.dump(["pragma wal_autocheckpoint = 0", "pragma secure_delete = off"] + statements, f)
     subprocess.run([sys.executable, "-c", CHILD, path, sfile], check=True)
+
+
+# ---------------------------------------------------------------- the app's secure_delete (design 4.4, ruling A4)
+
+def secure_flags():
+    """table -> the secure flag every remove site of that table passes at the pin (facts.tsv secure.t4.*, secure.t6.*,
+    secure.t7.*, secure.t14.*, secure.ft41.*): t4, t6 and t14 false, t7 and ft41 true. Sites of one table that disagree
+    stop the generator, and so does a secure.pragma other than set-when-differs."""
+    with open(os.path.join(E.SCHEMAS, "facts.tsv"), encoding="utf-8") as f:
+        rows = [line.rstrip("\n").split("\t") for line in f][1:]
+    out, pragma = {}, None
+    for r in rows:
+        if not r[0].startswith("secure.") or r[2] != "24638bc":
+            continue
+        if r[0] == "secure.pragma":
+            pragma = r[1]
+            continue
+        tab, on = r[0].split(".")[1], {"true": True, "false": False}[r[1]]
+        if out.setdefault(tab, on) != on:
+            raise SystemExit("facts.tsv: the remove sites of %s disagree on secure" % tab)
+    if pragma != "set-when-differs" or set(out) != {"t4", "t6", "t7", "t14", "ft41"}:
+        raise SystemExit("facts.tsv: the secure_delete model is not pinned (%s, %s)" % (pragma, sorted(out)))
+    return out
+
+
+SECURE = secure_flags()
+
+
+class SecureDelete:
+    """The connection's secure_delete cache (facts.tsv secure.pragma: SqliteValueBox.remove runs PRAGMA
+    secure_delete=<secure> only when secure differs from its last setting, false at open; fullTextRemove likewise). A
+    set (an insert, or an upsert of an existing key) calls no remove and leaves the pragma as it is, so an in-place t7
+    rewrite after a t4 or t6 delete frees the old cell with the pragma off."""
+
+    def __init__(self):
+        self.on = False  # the cache at open
+
+    def delete(self, table, key):
+        out = []
+        if SECURE[table] != self.on:
+            self.on = SECURE[table]
+            out.append("pragma secure_delete = %d" % self.on)
+        return out + ["delete from %s where key = %s" % (table, hexlit(key))]
 
 
 def wal_sum(data, s1, s2, big):
@@ -410,10 +660,14 @@ def exp_of(name, files):
 # ---------------------------------------------------------------- variants
 
 def variant_main(work):
-    """Every row of the scenario; the last four t7 rows (M22-M24 and C6) are in the WAL, so the store is main + -wal."""
+    """Every row of the scenario; the last four t7 rows of plan 4I6 (M22-M24 and C6) are in the WAL, so the store is
+    main + -wal. Plan 4I6b's message rows follow them in one WAL frame set, so the rowids of the plan 4I6 rows stay as
+    they were (t7 rowids follow the insert order); their t6 and t14 rows are in the main file."""
     late = ["M22", "M23", "M24", "C6"]
-    st = base_store([n for n in MSG_ROWS if n not in late])
+    stage_a = MSG_ROWS[:MSG_ROWS.index("C6") + 1]
+    st = base_store([n for n in stage_a if n not in late])
     stmts = [ins("t7", key_of(SCENARIOS[n]), entry_of(SCENARIOS[n])[0]) for n in late]
+    stmts += ["begin"] + [ins("t7", key_of(SCENARIOS[n]), entry_of(SCENARIOS[n])[0]) for n in MSG_ROWS if n not in stage_a] + ["commit"]
     files = with_wal(work, st, stmts)
     return files, exp_of("tgios-main", files)
 
@@ -488,6 +742,65 @@ def variant_walonly(work):
     frames = [(n + 1, p, len(pages) if n == len(pages) - 1 else 0) for n, p in enumerate(pages)]
     files = {"db": b"", "wal": wal_write(PAGE, frames)}
     return files, exp_of("tgios-walonly", files)
+
+
+# tgios-securedelete (plan 4I6b Task 4, design 7.2, rulings A4, F9, F25): user 1000005's SD1-SD6, text TGIOS-SD-<n>,
+# each with its t4 row; SD3 refers to its own t6 Direct row (0, 600), SD5's earlier entry to (0, 601). Defined after
+# MSG_ROWS, so tgios-main holds none of them.
+SD_PEER = uid(1000005)
+for _n in range(1, 7):
+    msg("SD%d" % _n, SD_PEER, text="TGIOS-SD-%d" % _n, refs=[(0, 600)] if _n == 3 else [(0, 601)] if _n == 5 else [])
+SD5_MEDIUM = media_file(0, 602, "text/plain", 64, "sd5-rewritten-" + "x" * 300 + ".txt")  # larger than SD1, SD2 and SD5 together
+
+
+def sd_index(r):
+    return E.index_key(r["peer"], r["ns"], r["id"]), E.index_value(not r["out"], r["ts"])
+
+
+def variant_securedelete(work):
+    """Deletes as the app makes them (SecureDelete: facts.tsv secure.pragma; secure.t4.1-2, secure.t6.1-4 false;
+    secure.t7.1-2 true), t4 before t7 (removeMessages). Checkpointed: SD1 and SD2 deleted together (their t4 rows
+    with the pragma off, their t7 rows with it on); then SD5's medium changed: its t6 row (0, 601) deleted (the pragma
+    goes off) and its t7 entry rewritten in place by an upsert, which calls no remove, so its earlier cell is freed
+    with the pragma off. In the WAL only (inserted after the last checkpoint, F9): SD3 with its t6 row and SD4, then
+    each deleted. SD6 stays live. The t7 rows are inserted SD1, SD2, SD5, SD6, so the cells lie in that order from the
+    end of the page down: the freed SD1 and SD2 cells and then SD5's earlier cell join one free block, and SD5's
+    rewrite, larger than that block, is placed in the unallocated gap, so no freed cell is overwritten by a later
+    write: what the main file keeps of them is what the pragma left."""
+    sd = {n: SCENARIOS["SD%d" % n] for n in range(1, 7)}
+    early5 = entry_of(sd[5])[0]
+    late5 = entry_of(dict(sd[5], refs=[], media=[SD5_MEDIUM]))[0]
+    if len(late5) <= sum(len(entry_of(sd[n])[0]) + 8 for n in (1, 2, 5)):
+        raise SystemExit("tgios-securedelete: SD5's rewrite must be larger than the freed cells of SD1, SD2 and SD5")
+    st = base_store([], ["U1", "U5"])
+    order = (1, 2, 5, 6)
+    st["t7r"] = [(key_of(sd[n]), entry_of(sd[n])[0]) for n in order]
+    st["t4"] = [sd_index(sd[n]) for n in order]
+    st["t6"] = [(E.media_key(0, 601), E.t6_direct(media_file(0, 601, "text/plain", 32, "sd5.txt"), 1))]
+    st["t14"] = []
+    path = os.path.join(work, "store.db")
+    create_db(path, st)
+    app = SecureDelete()
+    stmts = ["begin"]
+    stmts += app.delete("t4", sd_index(sd[1])[0]) + app.delete("t4", sd_index(sd[2])[0])
+    stmts += app.delete("t7", key_of(sd[1])) + app.delete("t7", key_of(sd[2])) + ["commit", "begin"]
+    stmts += app.delete("t6", E.media_key(0, 601))
+    stmts += ["update t7 set value = %s where key = %s" % (hexlit(late5), hexlit(key_of(sd[5]))), "commit"]
+    con = sqlite3.connect(path, isolation_level=None)
+    con.execute("pragma secure_delete = off")  # the state the app's cache holds at open
+    for q in stmts:
+        con.execute(q)
+    con.execute("pragma wal_checkpoint(truncate)")
+    con.close()
+    app = SecureDelete()  # a new connection: the cache is false again
+    stmts = ["begin", ins("t7", key_of(sd[3]), entry_of(sd[3])[0]), ins("t4", *sd_index(sd[3])),
+             ins("t6", E.media_key(0, 600), E.t6_direct(media_file(0, 600, "application/pdf", 128, "sd3.pdf"), 1)),
+             ins("t7", key_of(sd[4]), entry_of(sd[4])[0]), ins("t4", *sd_index(sd[4])), "commit"]
+    stmts += ["begin"] + app.delete("t4", sd_index(sd[3])[0]) + app.delete("t6", E.media_key(0, 600)) + app.delete("t7", key_of(sd[3])) + ["commit"]
+    stmts += ["begin"] + app.delete("t4", sd_index(sd[4])[0]) + app.delete("t7", key_of(sd[4])) + ["commit"]
+    wal_child(path, work, stmts)
+    files = {"db": read(path), "wal": wal_normalize(read(path + "-wal"))}
+    return files, exp_of("tgios-securedelete", files)
 
 
 # the hostile rows (X1-X15, X100 and its cuts X101...); each is a row of SCENARIOS with its key and value literally
@@ -571,6 +884,43 @@ def hostile_rows():
                                  ("X25", 25, act(("dr", "i32", 2), ("d", "i32", -5)), D + 25),
                                  ("X26", 26, act(("dr", "i32", 2), ("d", "i32", 30)), 0)):
         rows.append((name, "t7", E.message_key(U2, 0, ts, mid), E.message_entry(200 + mid, flags=4, text="", media=[media])[0]))
+    rows += stage_b_hostile_rows()
+    return rows
+
+
+def stage_b_hostile_rows():
+    """Plan 4I6b's hostile rows: X40-X45 are this variant's only t6 rows (ruling F23), X46 a t14 row beside RS1-RS5,
+    X47-X51 t7 rows. Each t6 row but X45 is named by one message (X40m-X44m, ids 40-44); X46m (id 46) is a message of
+    X46's peer. Message ids stay below 100 (X100 and its cuts own 100 and above)."""
+    rows = []
+    small = media_file(0, 9000, "text/plain", 1, "x.txt")
+
+    def t6(name, i, value, key=None):
+        rows.append((name, "t6", key if key is not None else E.media_key(0, i), value))
+
+    def t7(name, mid, peer=U2, **kw):
+        rows.append((name, "t7", E.message_key(peer, 0, D + mid, mid), E.message_entry(300 + mid, flags=4, text="x", **kw)[0]))
+
+    obj = E.root(small)
+    t6("X40", 9040, bytes([2]) + bytes(20))  # entry type 2
+    t6("X41", 9041, bytes([0]) + E.i32(len(obj) + 100) + obj + E.i32(1))  # the Direct length runs past the end
+    t6("X42", 9042, bytes([0]) + E.i32(len(obj)) + obj)  # no reference count
+    t6("X43", 9043, E.t6_direct(small, 1) + bytes([0]) + b"trail")  # trailing bytes
+    t6("X44", 9044, "TGIOS-X44-not-a-blob")  # a TEXT value
+    t6("X45", None, E.t6_direct(small, 1), key=bytes([0, 0, 0, 45]))  # a 4-byte key, named by no message
+    for k in range(40, 45):
+        t7("X%dm" % k, k, media_refs=[(0, 9000 + k)])
+    x46 = uid(1000046)
+    rows.append(("X46", "t14", x46, E.read_states([E.read_state_id(0, 1, 1, 1, 0)], count=3)))  # a count past the bytes
+    t7("X46m", 46, peer=x46)
+    t7("X47", 47, media=[E.root(O("TelegramMediaMap", ("la", "double", float("nan")), ("lo", "double", float("inf"))))])
+    t7("X48", 48, attributes=[E.root(entities_attr([ent(0, 1, 6) for _ in range(257)]))])
+    t7("X49", 49, attributes=[E.root(O("ReactionsMessageAttribute", ("vl", "bool", False), ("tg", "bool", False),
+                                       ("r", "objs", [reaction(("cfid", "i64", 6000000000 + i)) for i in range(65)])))])
+    t7("X50", 50, media=[E.root(O("TelegramMediaPoll", ("pb", "i32", 0), ("kn", "obj", O("TelegramMediaPollKind", ("_v", "i32", 0), ("m", "i32", 0))),
+                                  ("t", "str", "Many options?"),
+                                  ("os", "objs", [O("TelegramMediaPollOption", ("t", "str", "o%d" % i), ("i", "bytes", "%02x" % i)) for i in range(65)])))])
+    t7("X51", 51, attributes=[E.root(entities_attr([ent(-1, 2, 6), ent(5, 3, 7)]))])
     return rows
 
 
@@ -582,12 +932,15 @@ def variant_hostile(work):
     st = base_store([], [])
     st["t7r"] = [(k, v) for _, t, k, v in rows if t == "t7"]
     st["t2"] = [(k, v) for _, t, k, v in rows if t == "t2"]
+    st["t6"] = [(k, v) for _, t, k, v in rows if t == "t6"]  # X40-X45 only (ruling F23)
+    st["t14"] = st["t14"] + [(k, v) for _, t, k, v in rows if t == "t14"]  # RS1-RS5 and X46
     st["t16"] = st["t16"] + [(b"", b"")]  # M2 of Task 9's fix round: a key that is not 8 bytes names no peer
     return single(work, st, "tgios-hostile")
 
 
 for _name, _t, _k, _v in hostile_rows():  # the hostile rows as literals (their bytes, hex)
-    SCENARIOS[_name] = {"table": _t, "key": _k.hex() if _t == "t7" else _k, "value_hex": _v.hex()}
+    SCENARIOS[_name] = dict({"table": _t, "key": _k.hex() if isinstance(_k, bytes) else _k},
+                            **({"value_text": _v} if isinstance(_v, str) else {"value_hex": _v.hex()}))
 
 
 def recover_expect(variant, files):
@@ -628,7 +981,7 @@ def check_scenario(exp):
         return [(p["role"], p["address"]) for p in pl(name)["participants"]]
 
     types = [x["type"] for x in exp["records"]]
-    need("all", (types.count("message"), types.count("call"), types.count("contact")) == (24, 6, 7), "24 messages, 6 calls, 7 contacts")
+    need("all", (types.count("message"), types.count("call"), types.count("contact")) == (50, 6, 7), "50 messages, 6 calls, 7 contacts")
     u2 = [("to", "user:1000002")]
     need("M1", parts("M1") == u2 and pl("M1")["status"] == "sent" and pl("M1")["guid"] == "0:1" and rec["M1"]["time"] == P.iso(D + 1), "out, sent, guid 0:1, D+1")
     need("M2", parts("M2") == [("from", "user:1000002")] and pl("M2")["status"] == "received" and pl("M2")["thread"]["group"] is False, "from the dialog, received, not a group")
@@ -682,7 +1035,7 @@ def check_scenario(exp):
 
 VARIANTS = {"tgios-main": variant_main, "tgios-deleted": variant_deleted, "tgios-v24": variant_v24,
             "tgios-noversion": variant_noversion, "tgios-nosig": variant_nosig, "tgios-sigmismatch": variant_sigmismatch,
-            "tgios-walonly": variant_walonly, "tgios-hostile": variant_hostile}
+            "tgios-walonly": variant_walonly, "tgios-hostile": variant_hostile, "tgios-securedelete": variant_securedelete}
 
 # ---------------------------------------------------------------- header fixtures (design 5; synthetic only)
 

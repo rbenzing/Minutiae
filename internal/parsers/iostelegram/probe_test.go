@@ -228,10 +228,11 @@ func TestTelegramIOSGateReadsWALPageOne(t *testing.T) {
 	}
 	wal := files["wal"]
 	const slot = 24 + 4096
-	if len(wal) != 32+18*slot {
-		t.Fatalf("the walonly WAL is %d bytes, want 18 slots (page 1 first, the commit last)", len(wal))
+	const slots = 21 // the base store's pages since plan 4I6b Task 4 (its t6 and t14 scenario rows and messages)
+	if len(wal) != 32+slots*slot {
+		t.Fatalf("the walonly WAL is %d bytes, want %d slots (page 1 first, the commit last)", len(wal), slots)
 	}
-	cut := map[string][]byte{"db": files["db"], "wal": wal[:32+17*slot]}
+	cut := map[string][]byte{"db": files["db"], "wal": wal[:32+(slots-1)*slot]}
 	if res := parseOf(t, cut, appRemote, appLogical); !errors.Is(res.Err, iostelegram.ErrHeaderUndecided) {
 		t.Errorf("uncommitted page 1: %v, want ErrHeaderUndecided", res.Err)
 	}

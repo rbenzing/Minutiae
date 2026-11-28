@@ -62,8 +62,8 @@ func hostileFacts(t *testing.T, exp parsertest.Expect) {
 }
 
 // TestTelegramIOSOracleFacts pins the oracle's output against the plan's scenario (plan 4I6 Task 5, design 15): every
-// variant has an expect.json whose file hashes match the committed files; tgios-main expects 24 message (M1-M24),
-// 6 call (C1-C6) and 7 contact (U1-U6, U9) records; the four refused variants expect no record (ruling F8: their errors
+// variant has an expect.json whose file hashes match the committed files; tgios-main expects 50 message (M1-M24 and,
+// since plan 4I6b Task 4, M30-M37 and M40-M57), 6 call (C1-C6) and 7 contact (U1-U6, U9) records; the four refused variants expect no record (ruling F8: their errors
 // are asserted by Task 6's tests); headers.expect.json gives each header shape its verdict (ruling F13: the Go side,
 // TestTelegramIOSGateVerdicts, is Task 6's).
 func TestTelegramIOSOracleFacts(t *testing.T) {
@@ -76,8 +76,8 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 			}
 			switch v {
 			case "tgios-main":
-				if n["message"] != 24 || n["call"] != 6 || n["contact"] != 7 || len(f.Expect.Records) != 37 {
-					t.Errorf("records by type %v, want 24 message, 6 call, 7 contact", n)
+				if n["message"] != 50 || n["call"] != 6 || n["contact"] != 7 || len(f.Expect.Records) != 63 {
+					t.Errorf("records by type %v, want 50 message, 6 call, 7 contact", n)
 				}
 			case "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch":
 				if len(f.Expect.Records) != 0 {

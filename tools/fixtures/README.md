@@ -3728,6 +3728,28 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
       py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
       py -3 -I tools/fixtures/telegram_postbox_oracle.py --self-test   # prints ok
 
+- Telegram iOS Stage B fixtures (plan 4I6b Task 4; design §7.2; rulings Q2, A1, A4, B4, F7, F9, F23, F25, PL2, T2a,
+  T2b, T2d): the encoder adds the `t6` Direct and Reference entries, the `t14` read states of both kinds, the `t4` key
+  and value and the MediaId (`facts.tsv` `layout.*` at the pin), an element hash chosen apart from its class (`"hash"`
+  in an object spec) and a field written in a type `keys.tsv` does not give it (a fourth item `"unchecked"`). The
+  generator adds the plan's "Fixture scenario additions": M30-M37 and M40-M57 (their `t7` rows follow M22-M24 and C6 in
+  the `-wal` of `tgios-main`, so the plan 4I6 rowids stay), `t6` rows MR1-MR8 and `t14` rows RS1-RS5 in place of the
+  filler rows of every variant built from `base_store` (`t14` is created with `ddl.int64` and the packed peer as key,
+  `facts.tsv` `table.keytype.t14`), key material K9-K14 in keys never read, `tgios-hostile`'s X40-X51 (its `t6` holds
+  X40-X45 only; its `t14` holds RS1-RS5 and X46) and U2's `ci` image with its representations as an object array
+  (`keys.tsv` `TelegramMediaImage.r`). The poll rows (M48, M49, X50) stay media whose detail is not mapped (ruling T2a),
+  and the map `adr` and pending-reaction `val` are generated but not mapped (ruling T2d). `STAGE_B` names the oracle
+  features switched on (empty until Task 5). The variant `tgios-securedelete` (user 1000005, SD1-SD6, text
+  `TGIOS-SD-<n>`, each with its `t4` row; `t4` exists in this variant only, `WITHOUT ROWID`) deletes as the app does
+  (design §4.4): `SecureDelete` keeps the connection's `secure_delete` cache, false at open, and sets the pragma before a
+  remove only when the remove site's flag differs (`facts.tsv` `secure.pragma`; `secure.t4.*`, `secure.t6.*`,
+  `secure.t14.*` false, `secure.t7.*`, `secure.ft41.*` true); an insert or an upsert calls no remove. `t4` removes run
+  before `t7` removes. SD1 and SD2 are deleted and checkpointed, so the main file keeps their freed `t4` keys and none of
+  their text; SD5's medium changes (its `t6` row deleted, which turns the pragma off) and its entry is rewritten in place,
+  so its earlier entry stays in the main file's free space; SD3 (with its own `t6` Direct row, which its entry refers
+  to) and SD4 are inserted after the last checkpoint and deleted in the WAL only; SD6 stays live. `tgios-deleted` is a
+  non-app-faithful stress variant: `secure_delete` off for every delete.
+
 - Telegram iOS oracle (plan 4I6 Task 5; design §4.4-§4.7, §5, §10, §15; rulings B5, F8, F13): `telegram_postbox_oracle.py`
   is a second Postbox reader written from the design and the facts (`typehashes.tsv`, `facts.tsv` at the pin), not from
   the encoder or the Go decoder; it imports only `argparse`, `hashlib`, `json`, `math`, `os`, `sqlite3`, `struct` and

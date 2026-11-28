@@ -5,10 +5,12 @@ import (
 	"compress/gzip"
 	"database/sql"
 	"encoding/binary"
+	"errors"
 	"io"
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -23,7 +25,7 @@ import (
 
 const factsPath = "../../../tools/fixtures/schemas/telegram-ios/facts.tsv"
 
-var engineVariants = []string{"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-hostile"}
+var engineVariants = []string{"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-hostile", "tgios-securedelete"}
 
 func gunzip(t *testing.T, path string) []byte {
 	t.Helper()
@@ -80,6 +82,38 @@ func ddlForms(t *testing.T) map[string]string {
 	return forms
 }
 
+// pinnedForms is the ddl.* form of t4, t6 and t14 from their facts.tsv rows at the pin: table.keytype.<t> (int64 or
+// binary) and table.compact.<t> (rowid, or without-rowid for the .compact form).
+func pinnedForms(t *testing.T) map[string]string {
+	t.Helper()
+	raw, err := os.ReadFile(factsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, compact := map[string]string{}, map[string]string{}
+	for _, line := range strings.Split(string(raw), "\n") {
+		f := strings.Split(line, "\t")
+		if len(f) < 3 || f[2] != "24638bc" {
+			continue
+		}
+		if tab, ok := strings.CutPrefix(f[0], "table.keytype."); ok {
+			key[tab] = f[1]
+		}
+		if tab, ok := strings.CutPrefix(f[0], "table.compact."); ok {
+			compact[tab] = f[1]
+		}
+	}
+	out := map[string]string{}
+	for _, tab := range []string{"t4", "t6", "t14"} {
+		form := key[tab]
+		if compact[tab] == "without-rowid" {
+			form += ".compact"
+		}
+		out[tab] = form
+	}
+	return out
+}
+
 func masterSQL(t *testing.T, db *sql.DB, table string) (string, bool) {
 	t.Helper()
 	var s string
@@ -118,10 +152,22 @@ func blobRows(t *testing.T, db *sql.DB, q string) [][]byte {
 // design 12 sits in the two tables the parser never requests).
 func TestTelegramIOSFixtureSchemas(t *testing.T) {
 	forms := ddlForms(t)
+	pinned := pinnedForms(t)
+	if pinned["t4"] != "binary.compact" || pinned["t6"] != "binary" || pinned["t14"] != "int64" {
+		t.Fatalf("facts.tsv gives the forms %v (t4 binary.compact, t6 binary, t14 int64 at the pin)", pinned)
+	}
 	for _, v := range engineVariants {
 		t.Run(v, func(t *testing.T) {
 			db := openVariant(t, v)
-			want := map[string]string{"t0": forms["int64"], "t2": forms["int64"], "t7": forms["binary"], "t16": forms["binary.compact"]}
+			want := map[string]string{
+				"t0": forms["int64"], "t2": forms["int64"], "t7": forms["binary"], "t16": forms["binary.compact"],
+				"t6": forms[pinned["t6"]], "t14": forms[pinned["t14"]], // plan 4I6b Task 4: the facts' compaction and key type
+			}
+			if v == "tgios-securedelete" {
+				want["t4"] = forms[pinned["t4"]] // WITHOUT ROWID; t4 exists in this variant only
+			} else if _, ok := masterSQL(t, db, "t4"); ok {
+				t.Error("t4 exists outside tgios-securedelete")
+			}
 			if v == "tgios-sigmismatch" {
 				want["t7"] = forms["binary.compact"] // created against its pin
 			}
@@ -153,6 +199,14 @@ func TestTelegramIOSFixtureSchemas(t *testing.T) {
 			default:
 				if len(ver) != 1 || !bytes.Equal(ver[0], []byte{0x19, 0, 0, 0}) {
 					t.Errorf("t0 key 1 = %x, want 19000000", ver)
+				}
+			}
+			if v == "tgios-main" {
+				// the scenario rows MR1-MR8 and RS1-RS5 (plan 4I6b "Fixture scenario additions")
+				for tab, n := range map[string]int{"t6": 8, "t14": 5} {
+					if got := len(blobRows(t, db, "select value from "+tab)); got != n {
+						t.Errorf("%s holds %d rows, want %d", tab, got, n)
+					}
 				}
 			}
 			// K1 and K2 (design 12): key material in t1 and t13 of every store
@@ -189,8 +243,8 @@ func TestTelegramIOSFixtureValuesDecode(t *testing.T) {
 	o := postbox.Opts{Budget: noBudget{}, Sealed: func(h uint32) bool { return sealed[h] }}
 	db := openVariant(t, "tgios-main")
 	entries := blobRows(t, db, "select value from t7")
-	if len(entries) != 30 {
-		t.Fatalf("t7 holds %d rows, want 30 (M1-M24, C1-C6)", len(entries))
+	if len(entries) != 56 {
+		t.Fatalf("t7 holds %d rows, want 56 (M1-M24, C1-C6, M30-M37, M40-M57)", len(entries))
 	}
 	for i, v := range entries {
 		e, err := postbox.ReadMessageEntry(v, o)
@@ -211,6 +265,178 @@ func TestTelegramIOSFixtureValuesDecode(t *testing.T) {
 		if _, root, err := postbox.ReadRoot(v, o); err != nil || root.Flags&postbox.FlagTrailingBytes != 0 {
 			t.Errorf("t2 row %d: %v (flags %v)", i, err, root.Flags)
 		}
+	}
+	mediaValuesDecode(t, db, o)
+	readStatesDecode(t, db, o)
+}
+
+// mediaValuesDecode (plan 4I6b Task 4): every t6 row of tgios-main (MR1-MR8) reads by ReadMediaEntry to the kind the
+// scenario gives its key, whole and without trailing bytes; a Direct medium's root object checks.
+func mediaValuesDecode(t *testing.T, db *sql.DB, o postbox.Opts) {
+	t.Helper()
+	want := map[int64]postbox.MediaKind{
+		555: postbox.MediaDirect, 556: postbox.MediaReference, 558: postbox.MediaReference, 559: postbox.MediaReference,
+		560: postbox.MediaReference, 561: postbox.MediaDirect, 562: postbox.MediaDirect, 563: postbox.MediaDirect,
+	}
+	rows, err := db.Query("select key, value from t6")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	seen := map[int64]bool{}
+	for rows.Next() {
+		var k, v []byte
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		if len(k) != 12 || binary.BigEndian.Uint32(k) != 0 {
+			t.Errorf("t6 key %x is not a namespace-0 media key", k)
+			continue
+		}
+		id := int64(binary.BigEndian.Uint64(k[4:])) //nolint:gosec // G115: the wire int64
+		kind, ok := want[id]
+		if !ok {
+			t.Errorf("t6 key %x is not a scenario row", k)
+			continue
+		}
+		seen[id] = true
+		e, err := postbox.ReadMediaEntry(v)
+		if err != nil || e.Kind != kind || e.Flags != 0 {
+			t.Errorf("t6 (0, %d): kind %d flags %v err %v, want kind %d", id, e.Kind, e.Flags, err, kind)
+			continue
+		}
+		if kind == postbox.MediaDirect {
+			if !e.HasRefCount {
+				t.Errorf("t6 (0, %d): no reference count", id)
+			}
+			if _, root, err := postbox.ReadRoot(e.Object, o); err != nil || root.Flags&postbox.FlagTrailingBytes != 0 {
+				t.Errorf("t6 (0, %d): the medium does not check: %v", id, err)
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != len(want) {
+		t.Errorf("t6 holds the scenario rows %v, want %d", seen, len(want))
+	}
+}
+
+// readStatesDecode (plan 4I6b Task 4): every t14 row of tgios-main reads by ReadPeerReadStates as the scenario gives
+// it: RS1 (user 1000002) and RS5 (self) one id-based state, RS2 (group 2000001) one index-based state, RS3 (secret chat
+// 4000001) ErrKind, RS4 (community 3000002) two namespace-0 states flagged FlagDuplicateNamespace.
+func readStatesDecode(t *testing.T, db *sql.DB, o postbox.Opts) {
+	t.Helper()
+	pack := func(ns int32, id int64) int64 { return postbox.PeerID{Namespace: ns, ID: id}.Pack() }
+	rs1, rs2, rs3, rs4, rs5 := pack(0, 1000002), pack(1, 2000001), pack(3, 4000001), pack(2, 3000002), pack(0, 1000001)
+	rows, err := db.Query("select key, value from t14")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	seen := 0
+	for rows.Next() {
+		var k int64
+		var v []byte
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		seen++
+		r, err := postbox.ReadPeerReadStates(v, o)
+		o.Budget.Free(r.Charged())
+		switch k {
+		case rs1, rs5:
+			if err != nil || len(r.States) != 1 || r.States[0].Kind != 0 || r.States[0].Namespace != 0 || r.Flags != 0 {
+				t.Errorf("t14 %d: %+v, %v, want one id-based namespace-0 state", k, r, err)
+			}
+		case rs2:
+			if err != nil || len(r.States) != 1 || r.States[0].Kind != 1 || !r.States[0].MarkedUnread() || r.Flags != 0 {
+				t.Errorf("t14 %d: %+v, %v, want one index-based state marked unread", k, r, err)
+			}
+		case rs3:
+			if !errors.Is(err, postbox.ErrKind) {
+				t.Errorf("t14 %d: %v, want ErrKind", k, err)
+			}
+		case rs4:
+			if err != nil || len(r.States) != 2 || r.Flags&postbox.FlagDuplicateNamespace == 0 {
+				t.Errorf("t14 %d: %+v, %v, want two states flagged FlagDuplicateNamespace", k, r, err)
+			}
+		default:
+			t.Errorf("t14 key %d is not a scenario row", k)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if seen != 5 {
+		t.Errorf("t14 holds %d rows, want 5 (RS1-RS5)", seen)
+	}
+}
+
+// TestTelegramIOSSecureDeleteFixture (plan 4I6b Task 4, design 7.2, rulings A4 and F9): tgios-securedelete deletes as
+// the app does (facts.tsv secure.pragma, secure.t4.*, secure.t6.*, secure.t7.*): the t4 rows of SD1 and SD2 were freed
+// with secure_delete off, so the main file still holds their 16-byte keys, and their t7 rows with it on, so it holds
+// none of their text; SD3 and SD4 were written after the last checkpoint and deleted in the WAL, so only the -wal holds
+// them; SD5 was rewritten in place (an upsert, no remove) right after a t6 delete turned the pragma off, so its earlier
+// entry stays in the main file outside any live cell; SD6 is live.
+func TestTelegramIOSSecureDeleteFixture(t *testing.T) {
+	main := gunzip(t, filepath.Join("testdata", "tgios-securedelete.db.gz"))
+	wal := gunzip(t, filepath.Join("testdata", "tgios-securedelete.db-wal.gz"))
+	db := openVariant(t, "tgios-securedelete")
+	peer := postbox.PeerID{Namespace: 0, ID: 1000005}.Pack()
+	t4key := func(id int32) []byte {
+		k := binary.BigEndian.AppendUint64(nil, uint64(peer)) //nolint:gosec // G115: the packed peer's bits
+		k = binary.BigEndian.AppendUint32(k, 0)
+		return binary.BigEndian.AppendUint32(k, uint32(id)) //nolint:gosec // G115: the wire int32
+	}
+	liveT4 := blobRows(t, db, "select key from t4")
+	for _, id := range []int32{1, 2} {
+		k := t4key(id)
+		if !bytes.Contains(main, k) {
+			t.Errorf("SD%d: the main file lacks its 16-byte t4 key %x (freed with secure_delete off)", id, k)
+		}
+		if slices.ContainsFunc(liveT4, func(b []byte) bool { return bytes.Equal(b, k) }) {
+			t.Errorf("SD%d: its t4 key is live", id)
+		}
+	}
+	for _, n := range []string{"1", "2", "3", "4"} {
+		if bytes.Contains(main, []byte("TGIOS-SD-"+n)) {
+			t.Errorf("the main file holds TGIOS-SD-%s", n)
+		}
+	}
+	for _, n := range []string{"3", "4"} {
+		if !bytes.Contains(wal, []byte("TGIOS-SD-"+n)) {
+			t.Errorf("the -wal lacks TGIOS-SD-%s", n)
+		}
+	}
+	live := blobRows(t, db, "select value from t7")
+	if len(live) != 2 {
+		t.Errorf("t7 holds %d live rows, want 2 (SD5, SD6)", len(live))
+	}
+	has := func(s string) bool {
+		return slices.ContainsFunc(live, func(b []byte) bool { return bytes.Contains(b, []byte(s)) })
+	}
+	if !has("TGIOS-SD-6") || !has("TGIOS-SD-5") {
+		t.Error("SD5 or SD6 is not live")
+	}
+	// SD5's earlier entry: its text, no attribute, no medium, one media ref (0, 601) to the t6 row deleted before it
+	early := binary.LittleEndian.AppendUint32(nil, 10)
+	early = append(early, "TGIOS-SD-5"...)
+	early = binary.LittleEndian.AppendUint32(early, 0)
+	early = binary.LittleEndian.AppendUint32(early, 0)
+	early = binary.LittleEndian.AppendUint32(early, 1)
+	early = binary.LittleEndian.AppendUint32(early, 0)
+	early = binary.LittleEndian.AppendUint64(early, 601)
+	if !bytes.Contains(main, early) {
+		t.Error("the main file lacks SD5's earlier entry")
+	}
+	for tab, q := range map[string]string{"t7": "select value from t7", "t6": "select value from t6", "t4": "select value from t4"} {
+		if slices.ContainsFunc(blobRows(t, db, q), func(b []byte) bool { return bytes.Contains(b, early) }) {
+			t.Errorf("a live %s value holds SD5's earlier entry", tab)
+		}
+	}
+	if len(blobRows(t, db, "select value from t6")) != 0 {
+		t.Error("t6 holds a live row: SD3's and SD5's media rows were deleted")
 	}
 }
 
