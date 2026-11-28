@@ -151,39 +151,57 @@ type attrOut struct {
 // timeEdited is the Times kind of a message's edit time.
 const timeEdited = "edited"
 
-// mapAttributes maps the decoded attributes (design 4.8, 10.1): ReplyMessageAttribute to raw.reply_to,
+// attrKey is the raw key a mapped attribute class gives ("" for a class the mapping does not read).
+func attrKey(class string) string {
+	switch class {
+	case classReply:
+		return "reply_to"
+	case classEdited:
+		return "edit_date"
+	case classAutoremove:
+		return "autoremove"
+	}
+	return ""
+}
+
+// mapAttributes maps the attributes (design 4.8, 10.1): ReplyMessageAttribute to raw.reply_to,
 // EditedMessageAttribute to raw.edit_date and edit_hidden (Times.edited while unitEditDate is seconds),
-// AutoremoveTimeoutMessageAttribute to raw.autoremove. Two attributes of one class that map to different values are
-// stated as raw.<key>_state conflict with no value: no copy is picked.
+// AutoremoveTimeoutMessageAttribute to raw.autoremove. No copy is ever picked (rulings Q13, T2c1): when an attribute of
+// a mapped class was not decoded (its value could differ), the key is raw.<key>_state undecided with no value and no
+// time; two decoded attributes of one class that map to different values are raw.<key>_state conflict with none.
 func mapAttributes(raw map[string]any, items []item) []records.NamedTime {
 	got := map[string]attrOut{}
-	conflict := map[string]bool{}
+	state := map[string]string{}
 	for _, it := range items {
-		if it.State != stateDecoded {
+		key := attrKey(it.Class)
+		if key == "" {
 			continue
 		}
-		var key string
+		if it.State != stateDecoded {
+			state[key] = fieldUndecided
+			continue
+		}
 		var o attrOut
 		switch it.Class {
 		case classReply:
-			key, o = "reply_to", replyOf(it.Obj)
+			o = replyOf(it.Obj)
 		case classEdited:
-			key, o = "edit_date", editOf(it.Obj)
-		case classAutoremove:
-			key, o = "autoremove", autoremoveOf(it.Obj)
+			o = editOf(it.Obj)
 		default:
-			continue
+			o = autoremoveOf(it.Obj)
 		}
 		// fmt prints maps in key order, so two outputs print alike exactly when they state the same values
-		if prev, seen := got[key]; seen && fmt.Sprint(prev.raw, prev.times) != fmt.Sprint(o.raw, o.times) {
-			conflict[key] = true
+		if prev, seen := got[key]; seen && state[key] == "" && fmt.Sprint(prev.raw, prev.times) != fmt.Sprint(o.raw, o.times) {
+			state[key] = fieldConflict
 		}
 		got[key] = o
 	}
+	for key, st := range state {
+		raw[key+"_state"] = st
+	}
 	var times []records.NamedTime
 	for key, o := range got {
-		if conflict[key] {
-			raw[key+"_state"] = fieldConflict
+		if state[key] != "" {
 			continue
 		}
 		for k, v := range o.raw {
@@ -205,9 +223,7 @@ func replyOf(o postbox.Object) attrOut {
 	}
 	rt := map[string]any{"namespace": int64(int32(uint32(i.Int))), "id": i.Int >> 32} //nolint:gosec // G115: the low 32 bits as the app reads them
 	if pok {
-		if a := peerAddress(p.Int); a != "" {
-			rt["peer"] = a
-		}
+		peerInto(rt, "peer", p.Int)
 	}
 	out.raw["reply_to"] = rt
 	return out
@@ -279,7 +295,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 				out.atts = append(out.atts, a)
 			}
 		case classAction:
-			if rv, ok := lookupInto(raw, "action_state", it.Obj, "_rawValue", postbox.TInt32); ok {
+			if rv, ok := lookupInto(entries[i], "action_state", it.Obj, "_rawValue", postbox.TInt32); ok {
 				entries[i]["action"] = rv.Int
 				if !out.hasAction {
 					out.action, out.hasAction = it.Obj, true
@@ -291,15 +307,17 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 }
 
 // fileOf is the attachment of a TelegramMediaFile (design 4.8, 10.1): mime from mt (an identifier, never cut), size
-// from s64, or from s when s64 is absent, and the name of its one FileName attribute (two different names: no name,
-// raw.file_name_state conflict). The returned map holds the values for the item's raw entry (mime, size as stored,
-// name); the states go to raw (mime_state, size_state, file_name_state, text_flags). A negative stored size is kept on
-// the raw entry only (the contract's size is never negative). Nothing is ever a source_ref.
+// from s64, or from s when s64 is absent, and the name of its one FileName attribute. The returned map is the item's
+// raw entry additions: its values (mime, size as stored, name) and its states (mime_state with mime_len and
+// mime_sha256, size_state, file_name_state: conflict for two names, type-mismatch or undecided when the at list cannot
+// give one), so the states of one file never overwrite another's (ruling T7d). A cleaned name is named in
+// raw.text_flags. A negative stored size is kept on the raw entry only (the contract's size is never negative).
+// Nothing is ever a source_ref.
 func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attachment, map[string]any) {
 	var a message.Attachment
 	extra := map[string]any{}
-	if mt, ok := lookupInto(raw, "mime_state", o, "mt", postbox.TString); ok {
-		if s, ok := ident(raw, "mime", mt.Bytes); ok && s != "" {
+	if mt, ok := lookupInto(extra, "mime_state", o, "mt", postbox.TString); ok {
+		if s, ok := ident(extra, "mime", mt.Bytes); ok && s != "" {
 			a.Mime, extra["mime"] = s, s
 		}
 	}
@@ -309,9 +327,9 @@ func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attach
 	case ok:
 		size, hasSize = s64.Int, true
 	case st != "":
-		raw["size_state"] = st
+		extra["size_state"] = st
 	default:
-		if s, ok := lookupInto(raw, "size_state", o, "s", postbox.TInt32); ok {
+		if s, ok := lookupInto(extra, "size_state", o, "s", postbox.TInt32); ok {
 			size, hasSize = s.Int, true
 		}
 	}
@@ -324,19 +342,22 @@ func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attach
 	names, st := fileNames(o, tab)
 	switch {
 	case st != "":
-		raw["file_name_state"] = st
+		extra["file_name_state"] = st
 	case len(names) == 1:
 		if n := cleanInto(raw, "media.name", names[0], maxName); n != "" {
 			a.Name, extra["name"] = n, n
 		}
 	case len(names) > 1:
-		raw["file_name_state"] = fieldConflict
+		extra["file_name_state"] = fieldConflict
 	}
 	return a, extra
 }
 
 // fileNames are the distinct names of the FileName attributes of a file's at list (kind fileAttrKindFileName, the
-// name in fn), in order; the state is undecided when the list or an element could not be read.
+// name in fn), in order. The state says why the list gives no name (fix round 1 I3): the state of the at key;
+// undecided for an element that cannot be read or is sealed (its body is never read, so its class is unknown); for a
+// FileName attribute, type-mismatch when its t or fn has another wire type, undecided when either is undecidable,
+// conflict when fn's copies differ. The first such element decides.
 func fileNames(o postbox.Object, tab typeTable) ([][]byte, string) {
 	at, st, ok := lookup(o, "at", postbox.TObjectArray)
 	if !ok {
@@ -345,25 +366,24 @@ func fileNames(o postbox.Object, tab typeTable) ([][]byte, string) {
 	var names [][]byte
 	for i := range at.Count {
 		el, err := at.Elem(i)
-		if err != nil {
+		if err != nil || el.Obj.Sealed {
 			return nil, fieldUndecided
-		}
-		if el.Obj.Sealed {
-			continue
 		}
 		if name, _ := tab.classOf(el.Obj.Hash); name != classFileAttr {
 			continue
 		}
 		kind, st, ok := lookup(el.Obj, "t", postbox.TInt32)
-		if st != "" && st != fieldTypeMismatch {
+		switch {
+		case st == fieldTypeMismatch:
+			return nil, fieldTypeMismatch
+		case st != "":
 			return nil, fieldUndecided
-		}
-		if !ok || kind.Int != fileAttrKindFileName {
+		case !ok || kind.Int != fileAttrKindFileName:
 			continue
 		}
 		fn, st, ok := lookup(el.Obj, "fn", postbox.TString)
-		if st != "" && st != fieldTypeMismatch {
-			return nil, fieldUndecided
+		if st != "" {
+			return nil, st
 		}
 		if !ok {
 			continue

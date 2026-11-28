@@ -4,12 +4,14 @@ import (
 	"strconv"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/decode/ts"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
+	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
 // env is what a live parse gives a mapping (P9): the account of the path and the work counters. A nil *env is the
@@ -114,12 +116,31 @@ func blobCell(row parse.Row, col int) ([]byte, string) {
 	case col < 0 || !rowrun.StateOf(row, col).Known():
 		return nil, fieldUndecided
 	case row.IsNull(col):
-		return nil, "null"
+		return nil, cellNull
 	}
 	if b, ok := row.Blob(col); ok {
 		return b, ""
 	}
 	return nil, fieldTypeMismatch
+}
+
+// valueCellRaw states a t7 value cell that holds no BLOB (ruling T7a): raw.entry_state is null, type-mismatch or
+// undecided; entry_len is stated whenever the stored length of a text or blob is known, entry_sha256 whenever its
+// bytes were read whole.
+func valueCellRaw(raw map[string]any, row parse.Row, col int, state string) {
+	raw["entry_state"] = state
+	r, ok := row.(sqlitedb.Row)
+	if !ok || col < 0 {
+		return
+	}
+	v := r.Value(col)
+	if v.Kind != sqlitefile.KindText && v.Kind != sqlitefile.KindBlob {
+		return
+	}
+	raw["entry_len"] = v.Len
+	if !v.Omitted && !v.Clipped && !v.Unread && int64(len(v.Bytes)) == v.Len {
+		raw["entry_sha256"] = sha256Hex(v.Bytes)
+	}
 }
 
 // keyRaw states the message key (design 4.4, 10.1, 11): its parts, the namespace's label and time basis, the peer
@@ -302,7 +323,8 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 	var times []records.NamedTime
 	vb, vst := blobCell(row, m.Column(tableMessages, "value"))
 	if vst != "" {
-		raw["value_cell_state"] = vst
+		// the value cell is not an entry (ruling T7a): its state is the entry's, with what is known of its bytes
+		valueCellRaw(raw, row, m.Column(tableMessages, "value"), vst)
 		r.en.Done = postbox.FType // nothing of the entry was read
 	} else {
 		raw["entry_len"] = int64(len(vb))

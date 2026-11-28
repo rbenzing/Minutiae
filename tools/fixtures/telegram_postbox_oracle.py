@@ -95,7 +95,9 @@ MIN_ELEMENT = {T_I32A: 4, T_I64A: 8, T_OBJS: 8, T_OBJD: 16, T_STRA: 4, T_BYTESA:
 KIND_STATE = {"truncated": "truncated", "bad-key-length": "malformed", "bad-type": "malformed",
               "negative-length": "malformed", "root": "malformed", "count": "cap", "depth": "cap", "steps": "cap",
               "too-large": "cap", "entry-type": "unknown-entry-type"}
-ENTRY_STATES = ("decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget")
+# the last three state a t7 value cell that holds no BLOB (ruling T7a)
+ENTRY_STATES = ("decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null",
+                "type-mismatch", "undecided")
 ITEM_STATES = ("decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget")
 FLAG_NAMES = (("trailing-bytes", "trailing"), ("duplicate-key", "dup"), ("bool-nonbinary", "bool"), ("empty-key", "empty"))
 ENTRY_FIELDS = ("type", "stable_id", "stable_version", "data_flags", "globally_unique_id", "global_tags", "grouping_key",
@@ -900,6 +902,27 @@ def peer_address(n, env, raw=None, state_key=None):
     return None
 
 
+def peer_into(m, role, n, env):
+    """The peer packed as n under role in m (ruling T7d): its address, or its packed id at <role>_packed with the
+    key's peer-state words (<p>_state max | non-canonical; a canonical peer without an address form: <p>_namespace_label
+    from facts, else <p>_state unknown-namespace); <p> is <role>_peer, or peer for the role peer."""
+    a = peer_address(n, env)
+    if a:
+        m[role] = a
+        return
+    p = "peer" if role == "peer" else role + "_peer"
+    m[role + "_packed"] = n
+    ns, _, mx, canon = split_peer(n)
+    if mx:
+        m[p + "_state"] = "max"
+    elif not canon:
+        m[p + "_state"] = "non-canonical"
+    elif FACTS.get("namespace.peer.%d" % ns):
+        m[p + "_namespace_label"] = FACTS["namespace.peer.%d" % ns]
+    else:
+        m[p + "_state"] = "unknown-namespace"
+
+
 # ---------------------------------------------------------------- the entry raw
 
 
@@ -911,8 +934,8 @@ def item_state(it):
 
 
 def item_list(raw, key, items, out_states):
-    """raw.<key> [{index, class, hash, state, ...}] (64 at most), <key>_total; returns the decoded items
-    [(class, Obj)]."""
+    """raw.<key> [{index, class, hash, state, ...}] (64 at most), <key>_total; returns every item as
+    (class or None, Obj, entry, state)."""
     entries, decoded = [], []
     for i, it in enumerate(items):
         o, stop, _ = read_root(it)
@@ -928,8 +951,7 @@ def item_list(raw, key, items, out_states):
             cls, st = None, KIND_STATE[stop.kind]
         e["state"] = st
         out_states[st] = out_states.get(st, 0) + 1
-        if st == "decoded":
-            decoded.append((cls, o, e))
+        decoded.append((cls, o, e, st))
         entries.append(e)
     if items:
         raw[key] = entries[:MAX_ITEMS]
@@ -970,6 +992,13 @@ def entry_raw(raw, env, key, value, item_states):
         st = time_status(ts)
         if st:
             raw["timestamp_status"] = st
+    if value is None or isinstance(value, (str, int, float)):
+        # a value cell that holds no BLOB (ruling T7a): its state is the entry's, with the length and digest of a text
+        raw["entry_state"] = "null" if value is None else "type-mismatch"
+        if isinstance(value, str):
+            tb = value.encode("utf-8")
+            raw["entry_len"], raw["entry_sha256"] = len(tb), hashlib.sha256(tb).hexdigest()
+        return k, Entry(), [], []
     b = bytes(value)
     raw["entry_len"], raw["entry_sha256"] = len(b), hashlib.sha256(b).hexdigest()
     e = read_entry(b)
@@ -987,21 +1016,15 @@ def entry_raw(raw, env, key, value, item_states):
     if f.get("forward"):
         fw, out = f["forward"], {}
         if fw["author"]:
-            a = peer_address(fw["author"], env)
-            if a:
-                out["author"] = a
+            peer_into(out, "author", fw["author"], env)
         out["date"] = fw["date"]
         out["date_unit"] = unit("forward_date")
         if "source" in fw:
-            a = peer_address(fw["source"], env)
-            if a:
-                out["source"] = a
+            peer_into(out, "source", fw["source"], env)
         if "source_message" in fw:
             p, ns, mid = fw["source_message"]
             sm = {"namespace": ns, "id": mid}
-            a = peer_address(p, env)
-            if a:
-                sm["peer"] = a
+            peer_into(sm, "peer", p, env)
             out["source_message"] = sm
         if "author_signature" in fw:
             out["author_signature"] = clean(fw["author_signature"], MAX_NAME)
@@ -1021,6 +1044,8 @@ def entry_raw(raw, env, key, value, item_states):
         raw["media_ref_state"] = "not-resolved"
     if "custom_tags" in f:
         raw["custom_tag_count"] = f["custom_tags"]
+    if "entry-tail-unknown" in e.flags:
+        raw["entry_tail_state"] = "undecided"  # bytes after the custom tags (ruling T7c)
     if e.stop is not None:
         raw["entry_state"] = KIND_STATE[e.stop[2]]
         raw["entry_stop_field"], raw["entry_stop_offset"] = e.stop[0], e.stop[1]
@@ -1031,77 +1056,145 @@ def entry_raw(raw, env, key, value, item_states):
     return k, e, attrs, media
 
 
+ATTR_KEYS = {"ReplyMessageAttribute": "reply_to", "EditedMessageAttribute": "edit_date",
+             "AutoremoveTimeoutMessageAttribute": "autoremove"}
+
+
+def attr_out(cls, o, env):
+    """(raw values, times) one decoded attribute of a mapped class gives."""
+    out, times = {}, {}
+    if cls == "ReplyMessageAttribute":
+        i, p = val(o, "i", T_I64), val(o, "p", T_I64)
+        if i is not None:
+            ns = struct.unpack("<i", struct.pack("<I", i & 0xFFFFFFFF))[0]
+            rt = {"namespace": ns, "id": i >> 32}
+            if p is not None:
+                peer_into(rt, "peer", p, env)
+            out["reply_to"] = rt
+    elif cls == "EditedMessageAttribute":
+        d, h = val(o, "d", T_I32), val(o, "h", T_I32)
+        if d is not None:
+            out["edit_date"] = d
+            st = time_status(d)
+            if st:
+                out["edit_date_status"] = st
+            elif unit("edit_date") == "seconds":
+                times["edited"] = iso(d)
+            else:
+                out["edit_date_unit"] = "unestablished"
+        if h is not None:
+            out["edit_hidden"] = h != 0
+    else:
+        t, c = val(o, "t", T_I32), val(o, "c", T_I32)
+        ar = {}
+        if t is not None:
+            ar["timeout"], ar["timeout_unit"] = t, unit("autoremove_timeout")
+        if c is not None:
+            ar["countdown"], ar["countdown_unit"] = c, unit("autoremove_countdown")
+        if ar:
+            out["autoremove"] = ar
+    return out, times
+
+
 def map_attributes(raw, attrs, env, times):
     """The mapped attribute keys (design 4.8): reply_to, edit_date/edit_hidden (Times.edited while the unit is
-    seconds), autoremove."""
-    for cls, o, _ in attrs:
-        if cls == "ReplyMessageAttribute":
-            i, p = val(o, "i", T_I64), val(o, "p", T_I64)
-            if i is not None:
-                ns = struct.unpack("<i", struct.pack("<I", i & 0xFFFFFFFF))[0]
-                rt = {"namespace": ns, "id": i >> 32}
-                if p is not None:
-                    a = peer_address(p, env)
-                    if a:
-                        rt["peer"] = a
-                raw["reply_to"] = rt
-        elif cls == "EditedMessageAttribute":
-            d, h = val(o, "d", T_I32), val(o, "h", T_I32)
-            if d is not None:
-                raw["edit_date"] = d
-                st = time_status(d)
-                if st:
-                    raw["edit_date_status"] = st
-                elif unit("edit_date") == "seconds":
-                    times["edited"] = iso(d)
-                else:
-                    raw["edit_date_unit"] = "unestablished"
-            if h is not None:
-                raw["edit_hidden"] = h != 0
-        elif cls == "AutoremoveTimeoutMessageAttribute":
-            t, c = val(o, "t", T_I32), val(o, "c", T_I32)
-            ar = {}
-            if t is not None:
-                ar["timeout"], ar["timeout_unit"] = t, unit("autoremove_timeout")
-            if c is not None:
-                ar["countdown"], ar["countdown_unit"] = c, unit("autoremove_countdown")
-            if ar:
-                raw["autoremove"] = ar
+    seconds), autoremove. No copy is picked (Q13, T2c1, fix round 1 I4): an attribute of a mapped class that is not
+    decoded makes its key <key>_state undecided with no value; two decoded ones that differ make it conflict."""
+    got, state = {}, {}
+    for cls, o, _, st in attrs:
+        key = ATTR_KEYS.get(cls)
+        if key is None:
+            continue
+        if st != "decoded":
+            state[key] = "undecided"
+            continue
+        out = attr_out(cls, o, env)
+        if key in got and got[key] != out and key not in state:
+            state[key] = "conflict"
+        got[key] = out
+    for key, st in state.items():
+        raw[key + "_state"] = st
+    for key, (out, t) in got.items():
+        if key not in state:
+            raw.update(out)
+            times.update(t)
+
+
+def file_names(o):
+    """(distinct FileName names in order, state): the state of the at key; undecided for a sealed element (never
+    walked); for a FileName attribute, type-mismatch for t or fn of another wire type, undecided for t undecidable or
+    in conflict, fn's own state otherwise (fix round 1 I3). The first such element decides."""
+    g = get(o, "at", T_OBJS)
+    if g[0] == "absent":
+        return [], None
+    if g[0] != "ok":
+        return [], FIND_STATE[g[0]]
+    names = []
+    for at in g[1]:
+        if at.sealed:
+            return [], "undecided"
+        if class_of(at.hash)[0] != "TelegramMediaFileAttribute":
+            continue
+        t = get(at, "t", T_I32)
+        if t[0] == "type":
+            return [], "type-mismatch"
+        if t[0] in ("conflict", "undecided"):
+            return [], "undecided"
+        if t[0] != "ok" or t[1] != int(fact("fileattr.kind.filename")):
+            continue
+        fn = get(at, "fn", T_STR)
+        if fn[0] not in ("ok", "absent"):
+            return [], FIND_STATE[fn[0]]
+        if fn[0] == "ok" and fn[1] not in names:
+            names.append(fn[1])
+    return names, None
 
 
 def map_media(raw, media):
     """Attachments of the embedded TelegramMediaFile items, the media item extras, the action of a
-    TelegramMediaAction; returns (attachments, action Obj or None)."""
+    TelegramMediaAction; returns (attachments, action Obj or None). A media item's states are on its own entry
+    (ruling T7d)."""
     atts, action = [], None
-    for cls, o, e in media:
+    for cls, o, e, st in media:
+        if st != "decoded":
+            continue
         if cls == "TelegramMediaFile":
             a = {}
             mt = get(o, "mt", T_STR)
-            if mt[0] == "ok" and ident(raw, "mime", mt[1]):
-                a["mime"] = e["mime"] = ident(raw, "mime", mt[1])
+            if mt[0] == "ok":
+                m = ident(e, "mime", mt[1])
+                if m:
+                    a["mime"] = e["mime"] = m
+            elif mt[0] != "absent":
+                e["mime_state"] = FIND_STATE[mt[0]]
             s64, s = get(o, "s64", T_I64), get(o, "s", T_I32)
             if s64[0] == "ok":
-                a["size"] = e["size"] = s64[1]
+                e["size"] = s64[1]
+            elif s64[0] != "absent":
+                e["size_state"] = FIND_STATE[s64[0]]
             elif s[0] == "ok":
-                a["size"] = e["size"] = s[1]
-            names = set()
-            for at in (val(o, "at", T_OBJS) or []):
-                if at.sealed or class_of(at.hash)[0] != "TelegramMediaFileAttribute":
-                    continue
-                if val(at, "t", T_I32) == int(fact("fileattr.kind.filename")) and val(at, "fn", T_STR) is not None:
-                    names.add(val(at, "fn", T_STR))
-            if len(names) == 1:
-                a["name"] = e["name"] = clean(names.pop(), MAX_NAME)
+                e["size"] = s[1]
+            elif s[0] != "absent":
+                e["size_state"] = FIND_STATE[s[0]]
+            if "size" in e and e["size"] >= 0:
+                a["size"] = e["size"]
+            names, nst = file_names(o)
+            if nst:
+                e["file_name_state"] = nst
+            elif len(names) == 1:
+                a["name"] = e["name"] = clean(names[0], MAX_NAME)
             elif len(names) > 1:
-                raw["file_name_state"] = "conflict"
+                e["file_name_state"] = "conflict"
             if a:
                 atts.append(a)
         elif cls == "TelegramMediaAction":
-            rv = val(o, "_rawValue", T_I32)
-            if rv is not None:
-                e["action"] = rv
+            g = get(o, "_rawValue", T_I32)
+            if g[0] == "ok":
+                e["action"] = g[1]
                 if action is None:
                     action = o
+            elif g[0] != "absent":
+                e["action_state"] = FIND_STATE[g[0]]
     return atts, action
 
 
@@ -1385,7 +1478,7 @@ def expect(db, wal, account):
     env = Env(v, account)
     recs, warnings, entry_states, item_states, user_warned = [], [], {}, {}, 0
     for rowid, key, value in v["t7"]:
-        rec = map_t7(rowid, bytes(key), bytes(value), env, item_states)
+        rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), env, item_states)
         st = rec["payload"]["raw"]["entry_state"]
         entry_states[st] = entry_states.get(st, 0) + 1
         recs.append(rec)
@@ -1436,7 +1529,7 @@ def expect(db, wal, account):
 def recovered(rowid, key, value, live_keys, file):
     """The typed-pass record of a recovered t7 row (P10, B5): env None, no join, raw.live_key_state by its own key
     against the live t7 keys (live_keys: a set of bytes, or None when undecidable)."""
-    rec = map_t7(rowid, bytes(key), bytes(value), None, {}, file)
+    rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), None, {}, file)
     raw = rec["payload"]["raw"]
     if live_keys is None:
         raw["live_key_state"] = "undecided"

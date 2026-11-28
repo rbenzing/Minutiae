@@ -19,10 +19,17 @@ const (
 	stateBudget           = "budget"
 )
 
-// entryStates are the words of raw.entry_state in vocabulary order (the order of the entry_states note).
+// entryStates are the words of raw.entry_state in vocabulary order (the order of the entry_states note); the last
+// three state a value cell that holds no BLOB (ruling T7a).
 func entryStates() []string {
-	return []string{stateDecoded, statePartial, stateTruncated, stateMalformed, stateUnknownEntryType, stateCap, stateBudget}
+	return []string{
+		stateDecoded, statePartial, stateTruncated, stateMalformed, stateUnknownEntryType, stateCap, stateBudget,
+		cellNull, fieldTypeMismatch, fieldUndecided,
+	}
 }
+
+// cellNull is the state of a NULL cell.
+const cellNull = "null"
 
 // itemStates are the words of an item's state in vocabulary order (the order of the object_states note).
 func itemStates() []string {
@@ -172,7 +179,7 @@ func entryRaw(raw map[string]any, r entryRead) {
 		raw["custom_tag_count"] = int64(en.CustomTags)
 	}
 	if en.EFlags&postbox.FlagEntryTailUnknown != 0 {
-		raw["entry_flags"] = "entry-tail-unknown"
+		raw["entry_tail_state"] = fieldUndecided // bytes after the custom tags (ruling T7c)
 	}
 }
 

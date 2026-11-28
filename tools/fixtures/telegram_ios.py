@@ -621,7 +621,7 @@ def check_scenario(exp):
     need("M14", r14.get("reply_to") == {"peer": "user:1000002", "namespace": 0, "id": 1} and rec["M14"]["times"] == {"edited": P.iso(D + 60)}
          and r14.get("autoremove", {}).get("timeout") == 86400, "reply, edit, autoremove")
     need("M15", pl("M15").get("attachments") == [{"mime": "application/pdf", "size": 1048576, "name": "report.pdf"}] and pl("M15")["kind"] == "media", "file")
-    need("M16", pl("M16").get("attachments") == [{"mime": "text/plain", "size": 2048}] and pl("M16")["raw"].get("file_name_state") == "conflict", "two names")
+    need("M16", pl("M16").get("attachments") == [{"mime": "text/plain", "size": 2048}] and pl("M16")["raw"]["media"][0].get("file_name_state") == "conflict", "two names")
     need("M17", [(a["state"], a.get("class")) for a in pl("M17")["raw"]["attributes"]] == [
         ("unknown-class", None), ("decoded", "WasScheduledMessageAttribute"), ("unknown-class", None), ("decoded", "ViewCountMessageAttribute")], "attribute states")
     need("M18", pl("M18")["kind"] == "system" and rec["M18"]["type"] == "message", "service message")
