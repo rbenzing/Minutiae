@@ -136,6 +136,18 @@ func TestTelegramIOSContactsFromUserRows(t *testing.T) {
 	if x17["value_state"] != "truncated" || hs[1000017].Payload["names"] != nil || hs[1000017].Payload["phones"] != nil {
 		t.Errorf("X17: value_state %v, names %v, phones %v", x17["value_state"], hs[1000017].Payload["names"], hs[1000017].Payload["phones"])
 	}
+	// final review F3 (ruling T9g): X27 stops after two differing fn copies read whole: the given name is conflict (a
+	// copy past the stop cannot make them agree) with duplicate-key, and every other mapped key is undecided
+	x27 := rawOf(hs[1000027])
+	if x27["given_name_state"] != "conflict" || x27["value_flags"] != "duplicate-key" || x27["value_state"] != "truncated" || hs[1000027].Payload["names"] != nil {
+		t.Errorf("X27 (stopped after differing copies): given_name_state %v, value_flags %v, value_state %v, names %v",
+			x27["given_name_state"], x27["value_flags"], x27["value_state"], hs[1000027].Payload["names"])
+	}
+	for _, k := range []string{"family_name_state", "phone_state", "username_state", "flags_state", "bot_state", "access_hash_state"} {
+		if x27[k] != "undecided" {
+			t.Errorf("X27: %s = %v, want undecided", k, x27[k])
+		}
+	}
 
 	// ruling T9b: identity only from a canonical key of the user namespace; a TelegramUser elsewhere keeps its names
 	for _, c := range []struct {

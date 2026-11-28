@@ -73,7 +73,7 @@ func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []err
 	if live {
 		e = newEnv("1", budgetOf(m))
 	}
-	sc := newStoreCheck(true)
+	sc := newStoreCheck(m.Input())
 	mp := messageMapping(e, newTypeTable(), sc)
 	for _, r := range rows {
 		_, err := mp.Map(m, r)
@@ -98,7 +98,7 @@ func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (ent
 // MapRecoveredRows maps rows as the typed pass does once its store check passed (no env: a recovered row joins
 // nothing): each row's records and error.
 func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
-	mp := messageMapping(nil, newTypeTable(), newStoreCheck(true))
+	mp := messageMapping(nil, newTypeTable(), newStoreCheck(m.Input()))
 	for _, r := range rows {
 		got, err := mp.Map(m, r)
 		recs, errs = append(recs, got), append(errs, err)

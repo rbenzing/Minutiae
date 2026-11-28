@@ -553,6 +553,11 @@ def hostile_rows():
         rows.append((name, "t2", key, E.root(O("TelegramUser", ("i", "i64", key), ("fn", "str", fn)))))
     rows.append(("X21", "t2", uid(1000021), E.root(O("TelegramUser", ("i", "i64", uid(1000021)), ("fn", "str", "Twin"),
                                                      ("zz", "i32", 1), ("zz", "i32", 2)))))
+    # X27 (final review F3, ledger T9g): a TelegramUser whose read stops after two differing fn copies: the copies read
+    # whole before the stop already differ, so the given name is conflict; every other mapped key is undecided
+    body = (E.field_head("i", E.T_I64) + E.i64(uid(1000027)) + E.field_head("fn", E.T_STR) + E.lenbytes(b"Ann")
+            + E.field_head("fn", E.T_STR) + E.lenbytes(b"Bea") + E.field_head("ln", E.T_STR) + E.i32(100) + b"Tr")
+    rows.append(("X27", "t2", uid(1000027), E.field_head("_", E.T_OBJ) + E.u32(E.class_hash("TelegramUser")) + E.i32(len(body)) + body))
 
     def act(*fields, tail=b""):
         # tail: raw field bytes the encoder's key-type check would refuse (X23: vc of another wire type)

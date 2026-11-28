@@ -263,13 +263,19 @@ func gunzipEntry(t *testing.T, text string) []byte {
 }
 
 // liveCtx is a fakeCtx whose input holds a db artifact, so rowrun.Where places a row.
-type liveCtx struct{ *fakeCtx }
+type liveCtx struct {
+	*fakeCtx
+	lin *parse.Input // made on the first Input call and kept: one input per context (final review F1)
+}
 
 func (c *liveCtx) Input() *parse.Input {
-	return &parse.Input{
-		Budget:    parse.NewBudget(1 << 20).View(),
-		Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}},
+	if c.lin == nil {
+		c.lin = &parse.Input{
+			Budget:    parse.NewBudget(1 << 20).View(),
+			Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}},
+		}
 	}
+	return c.lin
 }
 
 // locRow is a fakeRow with a locator.

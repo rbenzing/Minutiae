@@ -48,8 +48,9 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
     address author_peer_state or author_peer_namespace_label (T8e);
     attributes and media: top-level lists of {index, class (only when named), hash "0x%08x", state} (64 at most, with
     <list>_total always and <list>_truncated when cut), a media item adding mime, size, name of a file and action of a
-    TelegramMediaAction; reply_to {peer, namespace, id}; edit_date, edit_hidden; autoremove {timeout, timeout_unit,
-    countdown, countdown_unit}; media_refs [{namespace, id}] with media_ref_state not-resolved; custom_tag_count; and the
+    TelegramMediaAction; attachments_total (the attachments in all, whenever there is one) and attachments_truncated
+    when more than 64 (the payload lists the first 64); reply_to {peer, namespace, id}; edit_date, edit_hidden;
+    autoremove {timeout, timeout_unit, countdown, countdown_unit}; media_refs [{namespace, id}] with media_ref_state not-resolved; custom_tag_count; and the
     join states of the plan (thread_title_state, counterparty_state, peer_class_state, sender_state, sender_basis,
     author_conflict, secret_chat, file_name_state).
   call raw: the message raw without the participant and thread states, then call_id, reason, video, label_reason |
@@ -66,8 +67,9 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
     record, a row warning), value_flags (trailing-bytes on the root, and duplicate-key when a mapped key holds several
     copies: the keys the parser does not map are never looked at, ruling T9e), value_state when the root
     did not read whole, and <field>_state beside given_name, family_name, phone, username, flags, bot, access_hash:
-    conflict (copies differ) | type-mismatch (present with another wire type) | undecided (the root's read stopped:
-    every key is undecided, ruling T2c1) | too-long (phone, username). A contact with any such state is never warned
+    conflict (copies differ, in a root whose read stopped too when they are among the fields read whole, with
+    duplicate-key, ruling T9g) | type-mismatch (present with another wire type) | undecided (the root's read stopped:
+    every other key is undecided, ruling T2c1) | too-long (phone, username). A contact with any such state is never warned
     as having no name, phone or username.
   A raw time value that is not mapped into a record time states its unit (<key>_unit); a mapped one does not.
   t16 keys that are not 8-byte BLOBs name no peer and are counted in the last warning
@@ -239,15 +241,19 @@ class Obj:
 
     def find(self, key):
         """("absent",) | ("ok", type, value) | ("conflict",) | ("undecided",): duplicates count only when every copy is
-        byte-equal. In a stopped object every key is undecided: one not among the fields read may lie past the stop,
-        and one among them may have a differing copy past it (ledger ruling T2c1: uniqueness undecided, no value)."""
-        if self.stopped or self.sealed:  # a sealed object is never walked: every key is undecided (plan P5)
+        byte-equal. Two copies that differ are a conflict wherever they lie, so in a stopped object too, among the
+        fields read whole before the stop (a copy past the stop cannot make them agree). Otherwise every key of a
+        stopped object is undecided: one not among the fields read may lie past the stop, and one among them may have
+        a differing copy past it (ledger ruling T2c1: uniqueness undecided, no value)."""
+        if self.sealed:  # a sealed object is never walked: every key is undecided (plan P5)
             return ("undecided",)
         hits = [(t, v, enc) for k, t, v, enc in self.fields if k == key.encode("utf-8")]
-        if not hits:
-            return ("absent",)
         if any((t, enc) != (hits[0][0], hits[0][2]) for t, _, enc in hits):
             return ("conflict",)
+        if self.stopped:
+            return ("undecided",)
+        if not hits:
+            return ("absent",)
         return ("ok", hits[0][0], hits[0][1])
 
 
@@ -701,14 +707,16 @@ def page_one_images(db, wal):
 
 def live_gate(db, wal):
     """The verdict of the live view (P6): each image's, their common verdict when both exist and agree, else
-    undecided; and the source note (main, wal, main+wal)."""
+    undecided with disagree set and no reserve (no one image's byte 20 speaks for a pair that disagrees: its
+    header_verdict reads "undecided (main and wal disagree)" and it states no reserved_bytes); and the source note
+    (main, wal, main+wal)."""
     main, walp = page_one_images(db, wal)
     size = len(db) if db is not None else 0
     gm = gate(main, size) if main is not None else None
     gw = gate(walp, size) if walp is not None else None
     if gm and gw:
         same = gm["verdict"] == gw["verdict"]
-        return (gm if same else {"verdict": "undecided", "failed": [], "reserved": gm["reserved"]}), "main+wal"
+        return (gm if same else {"verdict": "undecided", "failed": [], "reserved": None, "disagree": True}), "main+wal"
     if gm:
         return gm, "main"
     if gw:
@@ -1238,7 +1246,11 @@ def map_media(raw, media):
             elif g[0] != "absent":
                 e["action_state"] = FIND_STATE[g[0]]
                 undecided = True
-    return atts, action, undecided
+    if atts:  # the attachments are cut at 64, counted always and flagged when cut (every cap is counted)
+        raw["attachments_total"] = len(atts)
+        if len(atts) > MAX_ITEMS:
+            raw["attachments_truncated"] = True
+    return atts[:MAX_ITEMS], action, undecided
 
 
 # ---------------------------------------------------------------- records (design 10)
@@ -1461,9 +1473,14 @@ def map_t2(key, peer, env, file="any"):
     if peer.state != "decoded":
         raw["value_state"] = peer.state
     flags = set(peer.flags)
-    if o is not None and not o.stopped and not o.sealed:  # copies of the keys the mapping reads (ruling T9e)
+    if o is not None and not o.sealed:  # copies of the keys the mapping reads (ruling T9e)
         for k in ("fn", "ln", "p", "un", "fl", "bi", "ah"):
-            if sum(1 for fk, _, _, _ in o.fields if fk == k.encode("utf-8")) > 1:
+            if o.stopped:
+                # a stopped object shows several copies only as a conflict among the fields read whole (T9g); copies
+                # that agree there may still meet a differing one past the stop, so their count is not decided
+                if o.find(k) == ("conflict",):
+                    flags.add("duplicate-key")
+            elif sum(1 for fk, _, _, _ in o.fields if fk == k.encode("utf-8")) > 1:
                 flags.add("duplicate-key")
     if flags:
         raw["value_flags"] = flag_list(flags)

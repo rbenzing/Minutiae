@@ -47,10 +47,18 @@ type fakeCtx struct {
 	match   func(table, col string, key parse.JoinKey) ([]parse.Row, error)
 	keys    []parse.JoinKey
 	notes   [][2]string
+	in      *parse.Input // made on the first Input call and kept: one input per context (final review F1)
 }
 
-func (c *fakeCtx) Input() *parse.Input { return &parse.Input{Budget: parse.NewBudget(1 << 20).View()} }
-func (c *fakeCtx) Note(k, v string)    { c.notes = append(c.notes, [2]string{k, v}) }
+func (c *fakeCtx) Input() *parse.Input {
+	if c.in == nil {
+		c.in = &parse.Input{Budget: parse.NewBudget(1 << 20).View()}
+	}
+	return c.in
+}
+
+func (c *fakeCtx) Note(k, v string) { c.notes = append(c.notes, [2]string{k, v}) }
+
 func (c *fakeCtx) Column(table, col string) int {
 	switch {
 	case table == "t0" && col == "value", table == "t7" && col == "value":
@@ -148,11 +156,17 @@ func (e *typedEmitter) Progress(int64, int64) {}
 // from androidtelegram/recover_test.go): recrun.Run with the parser's mappings and claims, and its error.
 func typedRunFiles(t *testing.T, files map[string][]byte) (*typedEmitter, error) {
 	t.Helper()
+	return typedRunMappings(t, files, iostelegram.Parser{}.Mappings())
+}
+
+// typedRunMappings is typedRunFiles with the given mappings (a slice kept across runs: final review F1).
+func typedRunMappings(t *testing.T, files map[string][]byte, ms []parse.TableMapping) (*typedEmitter, error) {
+	t.Helper()
 	h := parsertest.NewHarness(t)
 	p := iostelegram.Parser{}
 	b := bundleOf(h, files, appRemote, appLogical)
 	e := &typedEmitter{notes: map[string]string{}}
-	_, err := recrun.Run(t.Context(), b.Input(h, p, false), e, p.Mappings(), p.Meta().Claims)
+	_, err := recrun.Run(t.Context(), b.Input(h, p, false), e, ms, p.Meta().Claims)
 	if e.live != 0 {
 		t.Errorf("the typed pass emitted %d live records", e.live)
 	}
@@ -189,6 +203,33 @@ func TestTelegramIOSTypedPassChecksTheVersion(t *testing.T) {
 			if r != want {
 				t.Errorf("%s: unmapped reason %q, want %q", variant, r, want)
 			}
+		}
+	}
+}
+
+// TestTelegramIOSTypedPassCheckIsKeyedToItsInput (final review F1, the androidtelegram precedent): the store check's
+// kept answer is about the input it was computed for. One Mappings() slice driven over tgios-v24 and then over
+// tgios-deleted refuses every recovered row of the first ("Postbox version 24") and maps the second's: a verdict about
+// one store is never reused for another.
+func TestTelegramIOSTypedPassCheckIsKeyedToItsInput(t *testing.T) {
+	ms := iostelegram.Parser{}.Mappings()
+	first, err := typedRunMappings(t, variantFiles(t, "tgios-v24", true), ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(first.recs) != 0 || len(first.reasons) == 0 {
+		t.Fatalf("tgios-v24: %d records, %d unmapped rows; want 0 records and some unmapped rows", len(first.recs), len(first.reasons))
+	}
+	second, err := typedRunMappings(t, variantFiles(t, "tgios-deleted", true), ms)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(second.recs) == 0 {
+		t.Errorf("tgios-deleted after tgios-v24 on the same mappings: no recovered record; unmapped %q", second.reasons)
+	}
+	for _, r := range second.reasons {
+		if strings.Contains(r, "Postbox version") {
+			t.Errorf("tgios-deleted: unmapped %q: the verdict about tgios-v24 was reused", r)
 		}
 	}
 }

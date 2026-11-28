@@ -118,7 +118,7 @@ func (Parser) Meta() parse.Meta {
 // Mappings are the typed pass's mappings (plan P7, P8, P10, ruling B4): the t7 mapping with no env (a recovered row
 // joins nothing) and one store check of its own, which gates the live view and reads the version on the first row.
 func (Parser) Mappings() []parse.TableMapping {
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newStoreCheck(false))}
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newStoreCheck(nil))}
 }
 
 // refusal is a Probe answer that refuses: loud at the app path (the given status), not-applicable elsewhere.
@@ -317,7 +317,7 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 		}
 	}
 	ce := newCountingEmitter(out, &e.stats)
-	tab, sc := newTypeTable(), newStoreCheck(true)
+	tab, sc := newTypeTable(), newStoreCheck(in)
 	steps := []rowrun.Step{{Mapping: messageMapping(e, tab, sc)}, {Mapping: peerMapping(e, tab, sc)}}
 	if _, err := rowrun.Run(ctx, in, ce, steps); err != nil {
 		return e, fmt.Errorf("%s: %w", Name, err)

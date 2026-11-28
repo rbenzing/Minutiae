@@ -83,18 +83,17 @@ func itemEntry(it item) map[string]any {
 }
 
 // itemList states raw.<key> (the first maxItems entries), <key>_total and <key>_truncated for a non-empty list; it
-// returns the entries for the media extras.
+// returns the listed entries for the media extras: at most maxItems, an entry past the cap is never built (final
+// review F4).
 func itemList(raw map[string]any, key string, items []item) []map[string]any {
 	if len(items) == 0 {
 		return nil
 	}
-	entries := make([]map[string]any, len(items))
-	list := make([]any, 0, min(len(items), maxItems))
-	for i, it := range items {
+	entries := make([]map[string]any, min(len(items), maxItems))
+	list := make([]any, len(entries))
+	for i, it := range items[:len(entries)] {
 		entries[i] = itemEntry(it)
-		if i < maxItems {
-			list = append(list, entries[i])
-		}
+		list[i] = entries[i]
 	}
 	raw[key] = list
 	raw[key+"_total"] = int64(len(items))
@@ -292,9 +291,14 @@ type mediaOut struct {
 }
 
 // mapMedia maps the decoded media items (design 10.1): a TelegramMediaFile is an attachment (fileOf) whose values are
-// also stated on its raw entry; a TelegramMediaAction states its _rawValue on its raw entry as action.
+// also stated on its raw entry; a TelegramMediaAction states its _rawValue on its raw entry as action. entries holds
+// the listed items only (itemList: the first maxItems), so an item past the cap states nothing on a raw entry, yet
+// every item is still read: an action past the cap still decides the call, a file past it is still counted. The
+// attachments are cut at maxItems with raw.attachments_total always and raw.attachments_truncated when cut (final
+// review F4: every cap is counted).
 func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab typeTable) mediaOut {
 	var out mediaOut
+	var attsTotal int64
 	for i, it := range items {
 		if it.State != stateDecoded {
 			out.actionUndecided = out.actionUndecided || it.Class == classAction
@@ -303,24 +307,39 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 		switch it.Class {
 		case classFile:
 			a, extra := fileOf(raw, it.Obj, tab)
-			for k, v := range extra {
-				entries[i][k] = v
+			if i < len(entries) {
+				for k, v := range extra {
+					entries[i][k] = v
+				}
 			}
 			if a.Mime != "" || a.Size != nil || a.Name != "" {
-				out.atts = append(out.atts, a)
+				attsTotal++
+				if len(out.atts) < maxItems {
+					out.atts = append(out.atts, a)
+				}
 			}
 		case classAction:
 			rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
 			switch {
 			case ok:
-				entries[i]["action"] = rv.Int
+				if i < len(entries) {
+					entries[i]["action"] = rv.Int
+				}
 				if !out.hasAction {
 					out.action, out.actionRaw, out.hasAction = it.Obj, rv.Int, true
 				}
 			case st != "":
-				entries[i]["action_state"] = st
+				if i < len(entries) {
+					entries[i]["action_state"] = st
+				}
 				out.actionUndecided = true
 			}
+		}
+	}
+	if attsTotal > 0 {
+		raw["attachments_total"] = attsTotal
+		if attsTotal > maxItems {
+			raw["attachments_truncated"] = true
 		}
 	}
 	return out

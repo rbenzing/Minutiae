@@ -36,11 +36,15 @@ func rowNoteTables() []string {
 const shadowPrefix = tableText + "_"
 
 // writeGateNotes states the gate's verdict (design 5): header_verdict (with the failed rules of an undecided
-// verdict), header_source (the image the verdict comes from, when there was one) and reserved_bytes (byte 20, when
-// the rules ran).
+// verdict, or "main and wal disagree" for a main/WAL pair whose verdicts differ), header_source (the image the verdict
+// comes from, when there was one) and reserved_bytes (byte 20, when the rules ran on the one image the verdict is
+// about; never for a pair that disagrees, as no one image's byte speaks for it: final review F5).
 func writeGateNotes(out parse.Emitter, g gateResult) {
 	v := string(g.Verdict)
-	if len(g.Failed) > 0 {
+	switch {
+	case g.Disagree:
+		v += " (main and wal disagree)"
+	case len(g.Failed) > 0:
 		v += " (failed: " + strings.Join(g.Failed, ",") + ")"
 	}
 	out.Note("header_verdict", v)

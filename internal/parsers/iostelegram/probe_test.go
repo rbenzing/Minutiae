@@ -246,19 +246,25 @@ func TestTelegramIOSGateReadsWALPageOne(t *testing.T) {
 
 // TestTelegramIOSWALPageOneIsGatedToo (Review Focus 3, ruling PL4): tgios-main's main file beside a Go-built -wal
 // whose committed page-1 frame has byte 72 = 1 (P3 fails: undecided) disagrees with the main file's plaintext page 1:
-// the pair is undecided and never parsed. The same -wal with page 1 unchanged gives main+wal, plaintext.
+// the pair is undecided and never parsed, with header_verdict "undecided (main and wal disagree)" and no reserved_bytes
+// note, the two images' reserve bytes differing (final review F5: the note never states one image of a pair that
+// disagrees). The same -wal with page 1 unchanged gives main+wal, plaintext.
 func TestTelegramIOSWALPageOneIsGatedToo(t *testing.T) {
 	main := variantFiles(t, "tgios-main", false)["db"]
 	page1 := bytes.Clone(main[:4096])
 	pages := uint32(len(main) / 4096)
 	bad := bytes.Clone(page1)
 	bad[72] = 1
+	bad[20] = 12 // a reserve the main file's page 1 does not have
 	res := parseOf(t, map[string][]byte{"db": main, "wal": buildWAL(4096, pages, walFrame{page: 1, image: bad})}, appRemote, appLogical)
 	if !errors.Is(res.Err, iostelegram.ErrHeaderUndecided) {
 		t.Errorf("a WAL page 1 that is undecided: %v, want ErrHeaderUndecided", res.Err)
 	}
-	if res.Notes["header_source"] != "main+wal" || res.Notes["header_verdict"] != "undecided" || len(res.Records) != 0 {
+	if res.Notes["header_source"] != "main+wal" || res.Notes["header_verdict"] != "undecided (main and wal disagree)" || len(res.Records) != 0 {
 		t.Errorf("notes %v, %d records", res.Notes, len(res.Records))
+	}
+	if r, ok := res.Notes["reserved_bytes"]; ok {
+		t.Errorf("main and wal disagree: reserved_bytes %q, one image's alone", r)
 	}
 	res = parseOf(t, map[string][]byte{"db": main, "wal": buildWAL(4096, pages, walFrame{page: 1, image: page1})}, appRemote, appLogical)
 	if res.Err != nil || res.Notes["header_source"] != "main+wal" || res.Notes["header_verdict"] != "plaintext" {

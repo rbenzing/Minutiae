@@ -46,6 +46,38 @@ func TestTelegramIOSCapsAreCountedNeverSilent(t *testing.T) {
 		t.Errorf("classes_seen counts %d items, want 65: %q", sum, note)
 	}
 
+	// 65 attachments then an action past the cap (final review F4): raw.media lists 64 with media_total 66 and
+	// media_truncated, the attachments are cut at 64 with raw.attachments_total 65 and raw.attachments_truncated, and
+	// the action item past every cap is still read (a phone call is still a call)
+	var files [][]byte
+	for i := range 65 {
+		files = append(files, pbRoot(pbObj("TelegramMediaFile", pbStr("mt", fmt.Sprintf("text/x-cap%02d", i)))))
+	}
+	mrecs, _ := goRecords(t,
+		insertT7(msgKey(peerUser, 1), blobLit(pbEntry(4, nil, "", nil, files, nil))),
+		insertT7(msgKey(peerUser, 2), blobLit(pbEntry(4, nil, "", nil, files[:64], nil))),
+	)
+	mraw := rawOf(mrecs[1])
+	if n, _ := asInt(mraw["media_total"]); n != 65 || mraw["media_truncated"] != true || len(itemsOf(t, mraw, "media")) != 64 {
+		t.Errorf("65 files: media_total %v, media_truncated %v, %d listed", mraw["media_total"], mraw["media_truncated"], len(itemsOf(t, mraw, "media")))
+	}
+	atts, _ := mrecs[1].Payload["attachments"].([]any)
+	if n, _ := asInt(mraw["attachments_total"]); n != 65 || mraw["attachments_truncated"] != true || len(atts) != 64 {
+		t.Errorf("65 files: attachments_total %v, attachments_truncated %v, %d attachments", mraw["attachments_total"], mraw["attachments_truncated"], len(atts))
+	}
+	full := rawOf(mrecs[2])
+	if atts, _ := mrecs[2].Payload["attachments"].([]any); len(atts) != 64 || full["attachments_truncated"] != nil {
+		t.Errorf("64 files: %d attachments, attachments_truncated %v", len(atts), full["attachments_truncated"])
+	}
+	if n, _ := asInt(full["attachments_total"]); n != 64 {
+		t.Errorf("64 files: attachments_total %v", full["attachments_total"])
+	}
+	call := pbRoot(pbObj("TelegramMediaAction", pbI32("_rawValue", 14))) // the phone-call raw value of facts.tsv
+	crecs, _ := goRecords(t, insertT7(msgKey(peerUser, 3), blobLit(pbEntry(4, nil, "", nil, append(append([][]byte(nil), files...), call), nil))))
+	if crecs[3].Type != "call" {
+		t.Errorf("a phone-call action past the media cap: record type %s, want call", crecs[3].Type)
+	}
+
 	// 1,001 entries that stop at their first field
 	var sb strings.Builder
 	sb.WriteString("INSERT INTO t7 VALUES ")

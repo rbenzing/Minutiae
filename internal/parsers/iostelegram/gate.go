@@ -48,13 +48,16 @@ func ruleNames() [11]string {
 
 // gateResult is one verdict: the rules that failed (stated for undecided only, in table order), byte 20 (-1 when the
 // rules did not run: H1 failed or the image was short), the page size of bytes 16-17 (0 when H2 fails or the rules did
-// not run) and the image it came from (sourceMain, sourceWAL, sourceMainWAL, or "" when there was none).
+// not run) and the image it came from (sourceMain, sourceWAL, sourceMainWAL, or "" when there was none). Disagree is
+// set for a main/WAL pair whose verdicts differ: the verdict is undecided, and Reserved is -1, as no one image's byte
+// 20 speaks for the pair (final review F5).
 type gateResult struct {
 	Verdict  verdict
 	Failed   []string
 	Reserved int
 	PageSize int
 	Source   string
+	Disagree bool
 }
 
 // headerPageSize decodes bytes 16-17: a power of two 512..32768, or 1 for 65536; 0 for anything else.
@@ -199,7 +202,7 @@ func gateLive(ctx context.Context, in *parse.Input) (gateResult, error) {
 			mg.Source = sourceMainWAL
 			return mg, nil
 		}
-		return gateResult{Verdict: vUndecided, Reserved: mg.Reserved, PageSize: mg.PageSize, Source: sourceMainWAL}, nil
+		return gateResult{Verdict: vUndecided, Reserved: -1, PageSize: mg.PageSize, Source: sourceMainWAL, Disagree: true}, nil
 	case page1:
 		return mg, nil
 	case found:

@@ -43,6 +43,17 @@ func hostileFacts(t *testing.T, exp parsertest.Expect) {
 	if x17rec == nil || x17rec["value_state"] != "truncated" || x17rec["given_name_state"] != "undecided" {
 		t.Errorf("X17 raw %v, want value_state truncated and given_name_state undecided", x17rec)
 	}
+	// final review F3 (ruling T9g): the oracle, like the view, answers conflict for differing copies read whole before
+	// a stop (X27), never undecided
+	var x27rec map[string]any
+	for _, r := range exp.Records {
+		if r.Table == "t2" && r.Rowid == 1000027 {
+			x27rec, _ = r.Payload["raw"].(map[string]any)
+		}
+	}
+	if x27rec == nil || x27rec["given_name_state"] != "conflict" || x27rec["value_flags"] != "duplicate-key" || x27rec["family_name_state"] != "undecided" {
+		t.Errorf("X27 raw %v, want given_name_state conflict, value_flags duplicate-key, family_name_state undecided", x27rec)
+	}
 	for _, w := range exp.Warnings {
 		if w.Table == "t2" && w.Rowid == x17 {
 			t.Errorf("X17 is warned (%q): its names are undecided, not absent", w.Contains)
