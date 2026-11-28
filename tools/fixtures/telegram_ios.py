@@ -1108,7 +1108,7 @@ def check_stage_b(exp, features, need, pl, rec):
              "duplicate ref stated once")
         need("M37", states("M37") == ["resolved-direct"] and refs("M37")[0].get("class") == "TelegramMediaImage" and "attachments" not in pl("M37"),
              "a referenced image is no attachment")
-        need("notes", exp["notes"].get("t6_unreferenced") == "1", "MR7 unreferenced")
+        need("notes", exp["notes"].get("t6_unreferenced") == "1" and "t6_unreferenced_bound" not in exp["notes"], "MR7 unreferenced, an exact count")
     if "site-elements" in features:
         ents = raw["M50"].get("entities", [])
         labels = [P.FACTS.get("entity.type.%d" % k, "unknown:%d" % k) for k in ENTITY_TYPES]

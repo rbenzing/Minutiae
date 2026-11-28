@@ -233,8 +233,9 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 			t.Fatalf("the budget holds %d bytes after the mapping", used)
 		}
 		if err != nil {
+			// a row error, or a budget refusal of the media ref check (fatal to a run, ruling T6c)
 			var re *rowrun.RowError
-			if !errors.As(err, &re) {
+			if !errors.As(err, &re) && !errors.Is(err, parse.ErrBudget) {
 				t.Fatalf("error %v", err)
 			}
 			return

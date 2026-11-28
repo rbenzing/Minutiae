@@ -88,9 +88,11 @@ func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []err
 }
 
 // MapLiveRows maps rows with one t7 mapping, one store check and one env, as Parse would after its gate (plan 4I6b
-// Task 6): each row's records and error; the env's caches are released after the last row.
-func MapLiveRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
+// Task 6), the env's schema read in part when schemaPartial: each row's records and error; the env's caches are
+// released after the last row.
+func MapLiveRows(m parse.MapContext, rows []parse.Row, schemaPartial bool) (recs [][]records.Record, errs []error) {
 	e := newEnv("1", budgetOf(m), defaultMediaCap)
+	e.schemaPartial = schemaPartial
 	defer e.release()
 	mp := messageMapping(e, newTypeTable(), newStoreCheck(m.Input()))
 	for _, r := range rows {

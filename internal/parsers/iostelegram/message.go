@@ -34,6 +34,7 @@ type env struct {
 	lookupNoted    bool
 	unreferenced   int64
 	unrefUndecided bool
+	refsIncomplete bool // a live t7 value cell was not an entry, or a live entry stopped before its refs (T6d)
 }
 
 // newEnv is the env of one live run: its peer, media and embedding caches charge b (the last two keep at most
@@ -375,6 +376,9 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, sc *st
 		// the value cell is not an entry (ruling T7a): its state is the entry's, with what is known of its bytes
 		valueCellRaw(raw, row, m.Column(tableMessages, "value"), vst)
 		r.en.Done = postbox.FType // nothing of the entry was read
+		if e != nil {
+			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)
+		}
 	} else {
 		raw["entry_len"] = int64(len(vb))
 		raw["entry_sha256"] = sha256Hex(vb)
@@ -408,9 +412,17 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, sc *st
 		}
 		times = mapAttributes(raw, attrs, j)
 		md = mapMedia(raw, media, entries, tab)
+		if e != nil && !r.read(postbox.FMediaRefs) {
+			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)
+		}
 		if _, call := md.phoneCall(); call {
 			mediaRefsRaw(raw, r.en.MediaRefs) // a call carries none of the message-level mappings (plan 4I6b P5)
-		} else if ratts := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, detailCtx{tab: tab, j: j, raw: raw, label: "media_refs"}); len(ratts) > 0 {
+			nameRefs(e, r.en.MediaRefs)       // yet the t6 rows it names are referenced (ruling T6d)
+		} else {
+			ratts, err := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, detailCtx{tab: tab, j: j, raw: raw, label: "media_refs"})
+			if err != nil {
+				return nil, err
+			}
 			// a resolved file is an attachment as an embedded one, after the embedded ones (design 6.4)
 			md.addAttachments(raw, ratts)
 		}

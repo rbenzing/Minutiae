@@ -355,7 +355,7 @@ func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opt
 	}
 	switch media {
 	case mediaPresent:
-		out.Note(noteT6Unreferenced, e.unreferencedNote())
+		e.unreferencedNotes(out, rep)
 	case mediaUndecided:
 		out.Note(noteT6Unreferenced, noteUndecided)
 	}

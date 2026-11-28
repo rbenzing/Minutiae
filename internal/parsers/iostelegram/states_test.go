@@ -217,7 +217,7 @@ var fieldStates = []string{"conflict", "too-long", "type-mismatch", "undecided"}
 var refStateVocabulary = []string{
 	"resolved-direct", "resolved-embedded", "no-media-row", "ambiguous-row", "media-table-absent", "embedding-message-absent",
 	"embedded-media-absent", "self-reference", "duplicate-ref", "not-joined-recovered", "undecided",
-	"null", "type-mismatch", "unknown-kind", "truncated", "malformed", "budget",
+	"null", "type-mismatch", "unknown-kind", "truncated", "malformed",
 }
 
 // checkStates walks the keys of m that end in _state (and every nested object and list) against the vocabulary.

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
@@ -231,7 +232,7 @@ func TestTelegramIOSMediaRefStatesArePinned(t *testing.T) {
 		}, "media-table-absent"},
 	} {
 		m := &fakeCtx{version: []byte{0x19, 0, 0, 0}, match: c.match}
-		recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row})
+		recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row}, false)
 		if errs[0] != nil || len(recs[0]) != 1 {
 			t.Fatalf("%s: %v, %d records", name, errs[0], len(recs[0]))
 		}
@@ -254,7 +255,7 @@ func TestTelegramIOSMediaRefStatesArePinned(t *testing.T) {
 		}
 		return nil, errors.New("unexpected lookup")
 	}}
-	recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row, other})
+	recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row, other}, false)
 	for i, r := range recs {
 		if errs[i] != nil || len(r) != 1 {
 			t.Fatalf("row %d: %v, %d records", i, errs[i], len(r))
@@ -340,9 +341,10 @@ func TestTelegramIOSMediaCacheCapRepeatsLookups(t *testing.T) {
 	}
 }
 
-// TestTelegramIOSUnreferencedMediaAreCounted (B2, Q8): Parse adds one step over t6 that emits no record and states the
-// live t6 rows no live message names in the note t6_unreferenced: 1 on tgios-main (MR7) and 1 on tgios-hostile (X45,
-// whose 4-byte key no message can name); a budget that refuses the charge of the set of named keys makes the note
+// TestTelegramIOSUnreferencedMediaAreCounted (B2, Q8; fix round 1 ruling T6d): Parse adds one step over t6 that emits
+// no record and states the live t6 rows no live message names in the note t6_unreferenced: 1 on tgios-main (MR7, an
+// exact count) and 1 on tgios-hostile (X45, whose 4-byte key no message can name), with t6_unreferenced_bound upper
+// there because some of its entries stop before their refs; a budget that refuses the charge of the set of named keys makes the note
 // undecided, never a number. The step emits no record (the records are the oracle's). Recovered t6 rows stay generic:
 // t6 is not claimed, so the typed pass over tgios-securedelete, whose WAL frames hold deleted t6 rows, types t7 rows
 // only (PASSES ON ARRIVAL: the claim list is t7 alone; mutation: claim t6).
@@ -352,6 +354,10 @@ func TestTelegramIOSUnreferencedMediaAreCounted(t *testing.T) {
 		res := runVariant(t, v)
 		if res.Notes["t6_unreferenced"] != "1" {
 			t.Errorf("%s: t6_unreferenced %q, want 1", v, res.Notes["t6_unreferenced"])
+		}
+		// ruling T6d: tgios-hostile's entries that stop before their refs make its count an upper bound
+		if want := map[string]string{"tgios-main": "", "tgios-hostile": "upper"}[v]; res.Notes["t6_unreferenced_bound"] != want {
+			t.Errorf("%s: t6_unreferenced_bound %q, want %q", v, res.Notes["t6_unreferenced_bound"], want)
 		}
 		if len(res.Records) != len(f.Expect.Records) {
 			t.Errorf("%s: %d records, the oracle states %d: the t6 step emits none", v, len(res.Records), len(f.Expect.Records))
@@ -379,6 +385,93 @@ func TestTelegramIOSUnreferencedMediaAreCounted(t *testing.T) {
 	for i, f := range e.facts {
 		if !strings.Contains(f.Locator, "t7") || e.recs[i].Type != "message" {
 			t.Errorf("typed record %d at %s of type %s: only t7 rows are typed", i, f.Locator, e.recs[i].Type)
+		}
+	}
+}
+
+// TestTelegramIOSMediaRefCheckRefusalIsFatal (fix round 1 I-1, ruling T6c, the 4I6 T13 rule of the contact key set):
+// when the budget refuses the duplicate check of a live message's refs, the mapping returns the budget error, fatal
+// to the run, and states no ref.
+func TestTelegramIOSMediaRefCheckRefusalIsFatal(t *testing.T) {
+	refs := make([][2]int64, 1000)
+	for i := range refs {
+		refs[i] = [2]int64{0, int64(1000 + i)}
+	}
+	m := &fakeCtx{version: []byte{0x19, 0, 0, 0}, in: &parse.Input{
+		Budget: parse.NewBudget(40000).View(), Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}},
+	}}
+	row := fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 9), refEntry("x", nil, refs...)}}
+	recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row}, false)
+	if !errors.Is(errs[0], parse.ErrBudget) || len(recs[0]) != 0 {
+		t.Errorf("%v, %d records; want the budget error and no record", errs[0], len(recs[0]))
+	}
+	if len(m.keys) != 0 {
+		t.Errorf("%d lookups after the refusal, want none", len(m.keys))
+	}
+}
+
+// TestTelegramIOSCallRefsNameTheirMedia (fix round 1 I-2, ruling T6d): a phone call's refs resolve nothing, yet the
+// t6 row a call names is referenced: of a Go-built store's two t6 rows, the one only a call names is not counted in
+// t6_unreferenced, the other is (1, an exact count with no bound note).
+func TestTelegramIOSCallRefsNameTheirMedia(t *testing.T) {
+	call := pbRoot(pbObj("TelegramMediaAction", pbI32("_rawValue", iostelegram.ActionRawPhoneCall)))
+	direct := blobLit(cat([]byte{0}, le32(len(fileWith())), fileWith(), le32(1)))
+	recs, res := goRecords(t,
+		"CREATE TABLE t6 (key BLOB PRIMARY KEY, value BLOB)",
+		insertT7(msgKey(peerUser, 1), blobLit(refEntry("", [][]byte{call}, [2]int64{0, 900}))),
+		"INSERT INTO t6 VALUES ("+blobLit(t6Key(900))+", "+direct+")",
+		"INSERT INTO t6 VALUES ("+blobLit(t6Key(901))+", "+direct+")",
+	)
+	if r, ok := recs[1]; !ok || r.Type != "call" {
+		t.Fatalf("the call row gives %v", recs)
+	}
+	if res.Notes["t6_unreferenced"] != "1" || res.Notes["t6_unreferenced_bound"] != "" {
+		t.Errorf("t6_unreferenced %q, bound %q; want 1 and no bound", res.Notes["t6_unreferenced"], res.Notes["t6_unreferenced_bound"])
+	}
+}
+
+// TestTelegramIOSMediaRefEdgeStates (fix round 1 M-2): over a mapping context, a Reference whose embedding t7 lookup
+// gives two rows is ambiguous-row; a missing t6 is media-table-absent while the schema was read whole and undecided
+// (with the lookup state) when it was read in part; an embedding message whose medium's i is not a 12-byte MediaId
+// makes the ref undecided, never embedded-media-absent.
+func TestTelegramIOSMediaRefEdgeStates(t *testing.T) {
+	row := fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 7), refEntry("x", nil, [2]int64{0, 800})}}
+	reference := fakeRow{table: "t6", cells: [][]byte{t6Key(800), t6Reference(peerUser, 3, 1700000003)}}
+	badID := pbRoot(pbObj("TelegramMediaFile", pbField("i", postbox.TBytes, cat(le32(5), []byte{1, 2, 3, 4, 5}))))
+	embedding := fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 3), refEntry("e", [][]byte{badID})}}
+	noT6 := func(string, string, parse.JoinKey) ([]parse.Row, error) {
+		return nil, fmt.Errorf("t6: %w", sqlitedb.ErrNoSuchTable)
+	}
+	for _, c := range []struct {
+		name    string
+		match   func(table, col string, key parse.JoinKey) ([]parse.Row, error)
+		partial bool
+		want    string
+		lookup  bool
+	}{
+		{"two embedding rows", func(table, _ string, _ parse.JoinKey) ([]parse.Row, error) {
+			if table == "t6" {
+				return []parse.Row{reference}, nil
+			}
+			return []parse.Row{embedding, embedding}, nil
+		}, false, "ambiguous-row", false},
+		{"no t6, schema whole", noT6, false, "media-table-absent", false},
+		{"no t6, schema in part", noT6, true, "undecided", true},
+		{"embedded i not a MediaId", func(table, _ string, _ parse.JoinKey) ([]parse.Row, error) {
+			if table == "t6" {
+				return []parse.Row{reference}, nil
+			}
+			return []parse.Row{embedding}, nil
+		}, false, "undecided", false},
+	} {
+		m := &fakeCtx{version: []byte{0x19, 0, 0, 0}, match: c.match}
+		recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row}, c.partial)
+		if errs[0] != nil || len(recs[0]) != 1 {
+			t.Fatalf("%s: %v, %d records", c.name, errs[0], len(recs[0]))
+		}
+		raw := rawOf(recs[0][0])
+		if got := refStates(t, recs[0][0]); !slices.Equal(got, []string{c.want}) || (raw["media_refs_lookup_state"] == "undecided") != c.lookup {
+			t.Errorf("%s: ref states %v, lookup state %v; want [%s], lookup state %v", c.name, got, raw["media_refs_lookup_state"], c.want, c.lookup)
 		}
 	}
 }

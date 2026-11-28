@@ -2146,14 +2146,23 @@ def map_resolved(o, stop, e, env, features):
 
 
 def unreferenced_media(v, env):
-    """The note t6_unreferenced (B2, Q8): the live t6 rows whose key no live t7 row names in its media_refs (a key
-    that is not a 12-byte BLOB can never be named, so it counts)."""
-    named = set()
+    """The note t6_unreferenced (B2, Q8) and its certainty (plan 4I6b Task 6 fix round 1, ruling T6d): the live t6
+    rows whose key no live t7 row names in its media_refs (a key that is not a 12-byte BLOB can never be named, so it
+    counts; a phone call's refs name keys too), and whether that count is an upper bound: True when a live t7 value is
+    not a BLOB or a live entry stopped before its media_refs (the keys such a message names are unknown). The oracle
+    reads the store whole, so its count is never undecided."""
+    named, upper = set(), False
     for _, _, val in v["t7"]:
-        if isinstance(val, (bytes, memoryview)):
-            for ns, i in read_entry(bytes(val)).f.get("media_refs", []):
-                named.add(media_key(ns, i))
-    return sum(len(vals) for key, vals in env.t6.items() if not (isinstance(key, bytes) and len(key) == 12 and key in named))
+        if not isinstance(val, (bytes, memoryview)):
+            upper = True
+            continue
+        f = read_entry(bytes(val)).f
+        if "media_refs" not in f:
+            upper = True
+        for ns, i in f.get("media_refs", []):
+            named.add(media_key(ns, i))
+    n = sum(len(vals) for key, vals in env.t6.items() if not (isinstance(key, bytes) and len(key) == 12 and key in named))
+    return n, upper
 
 
 # ---------------------------------------------------------------- entities and reactions (design 6.3, 6.6, 6.7)
@@ -2546,7 +2555,10 @@ def expect(db, wal, account, features=()):
     if env.contacts_state:
         notes["contacts"] = env.contacts_state
     if "media-refs" in features and env.t6 is not None:
-        notes["t6_unreferenced"] = str(unreferenced_media(v, env))
+        n, upper = unreferenced_media(v, env)
+        notes["t6_unreferenced"] = str(n)
+        if upper:  # the companion note of a count that may be too high (ruling T6d)
+            notes["t6_unreferenced_bound"] = "upper"
     return {"notes": notes, "records": recs, "warnings": warnings}
 
 

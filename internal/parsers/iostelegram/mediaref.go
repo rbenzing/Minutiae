@@ -3,12 +3,14 @@ package iostelegram
 import (
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"strconv"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
@@ -26,7 +28,7 @@ const defaultMediaCap = 100_000
 
 // The states of a media ref (plan "State vocabularies", design 6.4). A t6 value cell that holds no BLOB states its
 // cell word (null, type-mismatch, undecided) and an entry the reader stops in its stop word (unknown-kind, truncated,
-// malformed, budget).
+// malformed).
 const (
 	refResolvedDirect   = "resolved-direct"
 	refResolvedEmbedded = "resolved-embedded"
@@ -523,20 +525,26 @@ func resolveRef(m parse.MapContext, e *env, ref postbox.MediaRef, k postbox.Mess
 // the resolved files in ref order. A ref equal to an earlier one is duplicate-ref and looks nothing up; the typed
 // pass (a nil env) states every ref not-joined-recovered and looks nothing up. The list holds the first maxItems refs
 // (media_refs_total and media_refs_truncated when cut); every ref is resolved and counted. Every key the message names
-// joins the env's set of named t6 keys (B2).
-func resolveRefs(m parse.MapContext, raw map[string]any, k postbox.MessageKey, keyOK bool, refs []postbox.MediaRef, e *env, dc detailCtx) []message.Attachment {
+// joins the env's set of named t6 keys (B2). The duplicate check of a live message is charged to the budget; a
+// refusal is returned, fatal to the run (ruling T6c, the 4I6 T13 rule of the contact key set), never a ref state.
+func resolveRefs(m parse.MapContext, raw map[string]any, k postbox.MessageKey, keyOK bool, refs []postbox.MediaRef, e *env, dc detailCtx) ([]message.Attachment, error) {
 	if len(refs) == 0 {
-		return nil
+		return nil, nil
+	}
+	if e != nil {
+		bud := budgetOf(m)
+		if bud == nil {
+			return nil, fmt.Errorf("%s: the media ref check: %w", Name, postbox.ErrNoBudget)
+		}
+		seenCost := int64(len(refs)) * refSeenCost
+		if err := bud.Alloc(seenCost); err != nil {
+			return nil, fmt.Errorf("%s: the media ref check: %w", Name, err)
+		}
+		defer bud.Free(seenCost)
 	}
 	list := make([]any, 0, min(len(refs), maxItems))
 	var atts []message.Attachment
 	counted, resolvedN, failed := 0, 0, false
-	bud := budgetOf(m)
-	seenCost := int64(len(refs)) * refSeenCost
-	refused := e != nil && (bud == nil || bud.Alloc(seenCost) != nil)
-	if e != nil && !refused {
-		defer bud.Free(seenCost)
-	}
 	seen := map[postbox.MediaRef]struct{}{}
 	for i, ref := range refs {
 		ent := map[string]any{"namespace": int64(ref.Namespace), "id": ref.ID}
@@ -548,10 +556,6 @@ func resolveRefs(m parse.MapContext, raw map[string]any, k postbox.MessageKey, k
 			seen[ref] = struct{}{}
 			counted++
 			ent["state"] = joinNotJoined
-		case refused:
-			// the distinct refs of this message cannot be charged: none is looked up
-			counted++
-			ent["state"] = stateBudget
 		default:
 			seen[ref] = struct{}{}
 			counted++
@@ -601,7 +605,18 @@ func resolveRefs(m parse.MapContext, raw map[string]any, k postbox.MessageKey, k
 	if failed {
 		raw["media_refs_lookup_state"] = fieldUndecided
 	}
-	return atts
+	return atts, nil
+}
+
+// nameRefs adds the keys a phone call's refs name to the env's set of named t6 keys (ruling T6d), with no lookup: a
+// call resolves no referenced media, yet a t6 row it names is referenced.
+func nameRefs(e *env, refs []postbox.MediaRef) {
+	if e == nil {
+		return
+	}
+	for _, ref := range refs {
+		e.refKeys.add(string(postbox.MediaKey(ref)))
+	}
 }
 
 // splitMarks splits a comma-joined text_flags value.
@@ -626,7 +641,8 @@ func mediaColumns() []parse.ColumnSpec {
 
 // mediaTableMapping is the t6 step of Parse (B2, Q8): it emits no record and counts the live t6 rows whose key no
 // live message names (a key that is not a 12-byte BLOB can never be named, so it counts); a key cell the database does
-// not vouch for makes the count undecided. Every row first returns the store check's answer.
+// not vouch for, or a row the reader flagged as damaged, makes the count undecided (ruling T6d). Every row first
+// returns the store check's answer.
 func mediaTableMapping(e *env, sc *storeCheck) parse.TableMapping {
 	return parse.TableMapping{Table: tableMedia, Columns: mediaColumns(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 		if err := sc.check(m); err != nil {
@@ -634,7 +650,7 @@ func mediaTableMapping(e *env, sc *storeCheck) parse.TableMapping {
 		}
 		kb, st := blobCell(row, m.Column(tableMedia, "key"))
 		switch {
-		case st == fieldUndecided:
+		case st == fieldUndecided || rowrun.DamageFlags(row) != nil:
 			e.unrefUndecided = true
 		case st != "" || len(kb) != 12 || !e.refKeys.has(string(kb)):
 			e.unreferenced++
@@ -643,13 +659,38 @@ func mediaTableMapping(e *env, sc *storeCheck) parse.TableMapping {
 	}}
 }
 
-// unreferencedNote is the value of t6_unreferenced: the count, or undecided when the set of named keys was refused
-// by the budget or a key cell was not readable.
-func (e *env) unreferencedNote() string {
-	if e.refKeys.undecided || e.unrefUndecided {
-		return noteUndecided
+// The certainty of t6_unreferenced (ruling T6d): beside a count that may be too high, the companion note
+// t6_unreferenced_bound is upper.
+const (
+	noteT6UnreferencedBound = "t6_unreferenced_bound"
+	boundUpper              = "upper"
+)
+
+// unreferencedNotes states t6_unreferenced with its certainty (ruling T6d): undecided, with no number, when the set of
+// named keys was refused by the budget, the census could not count t6 whole (its own walk of t6 lost pages or cells,
+// the contactsStateOf pattern) or the t6 step met a key it could not read or a damaged row; else the count, with
+// t6_unreferenced_bound upper when the named keys may be incomplete (the census could not count t7 whole, a live t7
+// value cell was not an entry, or a live entry stopped before its refs: a key such a message names is unknown, so a
+// row counted as unreferenced may be named); else the exact count.
+func (e *env) unreferencedNotes(out parse.Emitter, rep census.Report) {
+	t6Lost, t7Lost := false, false
+	for _, c := range rep.Counts {
+		switch {
+		case c.Unreadable == "":
+		case c.Table == tableMedia:
+			t6Lost = true
+		case c.Table == tableMessages:
+			t7Lost = true
+		}
 	}
-	return strconv.FormatInt(e.unreferenced, 10)
+	if e.refKeys.undecided || e.unrefUndecided || t6Lost {
+		out.Note(noteT6Unreferenced, noteUndecided)
+		return
+	}
+	out.Note(noteT6Unreferenced, strconv.FormatInt(e.unreferenced, 10))
+	if e.refsIncomplete || t7Lost {
+		out.Note(noteT6UnreferencedBound, boundUpper)
+	}
 }
 
 // secondViewError is a failure of the typed pass's second view (ruling T1c-M3): the error of its open or its read,
