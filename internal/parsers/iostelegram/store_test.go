@@ -46,7 +46,7 @@ func (c *rangeReader) touched(from, to int64) bool {
 
 // goStore writes a small Postbox store with the engine (the pinned DDL of facts.tsv ddl.*, t16 WITHOUT ROWID), t0
 // key 1 = version 25, then the extra statements, in a rollback journal (no WAL), and returns its bytes.
-func goStore(t *testing.T, extra ...string) []byte {
+func goStore(t testing.TB, extra ...string) []byte {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "store.db")
 	db, err := sql.Open("sqlite", p)

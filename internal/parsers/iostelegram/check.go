@@ -16,6 +16,7 @@ type storeCheck struct {
 	gated, done  bool
 	err          error
 	versionReads int
+	liveNoted    bool // the typed pass noted a failed live-key lookup (ruling T10e: once per run)
 }
 
 // newStoreCheck is the check of one Parse call (gated true: Parse gated the live view before it opened it) or of one

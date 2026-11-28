@@ -1,8 +1,6 @@
 package iostelegram
 
-import (
-	"github.com/rbenzing/minutiae/internal/parse"
-)
+import "github.com/rbenzing/minutiae/internal/parse"
 
 // Typed recovery (design 13, plan P7, P8, P10, rulings B4, B5, PL1): ios.telegram claims t7 only, so the host's typed
 // pass, ios.telegram.recover, maps the recovered t7 rows with the same code and no env: a recovered row decodes its
@@ -29,15 +27,25 @@ func claimsOf(tables []string) []parse.TableClaim {
 	return out
 }
 
-// liveKeyState is raw.live_key_state of a recovered t7 row (design 13, plan P10; 4I4 T2/T8/T9: identity from the
-// row's own key, never a join): present when live t7 holds a row whose key equals the row's own key bytes, absent when
-// the lookup decides that none does, else undecided. Every lookup error is undecided, never returned: an undecidable key (sqlitedb.ErrKeyUndecidable), the
-// index cap, the budget or a failed context; a failure of the context itself is still caught by the host after the
-// row (recrun checks the context's error before it emits).
-func liveKeyState(m parse.MapContext, key []byte) string {
+// noteLiveKeyUndecided is the note that states why live-key lookups failed (ruling T10e).
+const noteLiveKeyUndecided = "live_key_undecided." + tableMessages + ".key"
+
+// liveKeyState is raw.live_key_state of a recovered t7 row (design 13, plan P10; 4I4 T2/T8/T9: identity from the row's
+// own key, never a join): present when live t7 holds a row whose key equals the row's own key bytes, absent when the
+// lookup decides that none does, else undecided. A lookup error is undecided, never returned: an undecidable key
+// (sqlitedb.ErrKeyUndecidable), a t7.key index that could not be built (its cap, the budget, damage) or any other
+// failure; a failure of the context itself is still caught by the host after the row (recrun checks the context's
+// error before it emits). The first failure of a run is stated in the note live_key_undecided.t7.key with its cause
+// (ruling T10e, the androidtelegram precedent), once per storeCheck (one per Mappings() call); the note names the
+// error only, never the key's bytes.
+func liveKeyState(m parse.MapContext, sc *storeCheck, key []byte) string {
 	rows, err := m.Match(tableMessages, "key", parse.JoinKey{Kind: parse.JoinBlob, S: string(key), Class: parse.ClassBlob})
 	switch {
 	case err != nil:
+		if sc != nil && !sc.liveNoted {
+			sc.liveNoted = true
+			m.Note(noteLiveKeyUndecided, "the live "+tableMessages+".key lookup failed: "+err.Error())
+		}
 		return liveKeyUndecided
 	case len(rows) > 0:
 		return liveKeyPresent

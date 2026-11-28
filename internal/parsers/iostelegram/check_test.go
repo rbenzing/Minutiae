@@ -46,10 +46,11 @@ type fakeCtx struct {
 	gets    int
 	match   func(table, col string, key parse.JoinKey) ([]parse.Row, error)
 	keys    []parse.JoinKey
+	notes   [][2]string
 }
 
 func (c *fakeCtx) Input() *parse.Input { return &parse.Input{Budget: parse.NewBudget(1 << 20).View()} }
-func (c *fakeCtx) Note(string, string) {}
+func (c *fakeCtx) Note(k, v string)    { c.notes = append(c.notes, [2]string{k, v}) }
 func (c *fakeCtx) Column(table, col string) int {
 	switch {
 	case table == "t0" && col == "value", table == "t7" && col == "value":

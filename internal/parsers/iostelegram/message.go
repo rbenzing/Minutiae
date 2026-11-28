@@ -108,7 +108,7 @@ func messageMapping(e *env, tab typeTable, sc *storeCheck) parse.TableMapping {
 		if err := sc.check(m); err != nil {
 			return nil, err
 		}
-		return mapMessage(m, row, e, tab)
+		return mapMessage(m, row, e, tab, sc)
 	}}
 }
 
@@ -309,8 +309,9 @@ func setBodyFields(msg *message.Message, raw []byte) string {
 // entry with its state (a stop keeps every field read before it and nothing after); the attributes and media with
 // their states, the attachments, the reply, edit and autoremove values; direction, kind, status, guid and the text as
 // Body; the participants, the thread title and the join states of the t2 peer join (participantsOf; the typed pass, a
-// nil e, joins nothing). Every decode charges the job budget and is freed before the mapping returns.
-func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]records.Record, error) {
+// nil e, joins nothing, and states raw.live_key_state, noting a failed lookup once on sc). Every decode charges the job
+// budget and is freed before the mapping returns.
+func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, sc *storeCheck) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
 		return nil, err
@@ -329,7 +330,7 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 		// no BLOB cannot be looked up
 		raw["live_key_state"] = liveKeyUndecided
 		if kst == "" {
-			raw["live_key_state"] = liveKeyState(m, kb)
+			raw["live_key_state"] = liveKeyState(m, sc, kb)
 		}
 	}
 	var tm *records.Time

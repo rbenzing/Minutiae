@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/binary"
+	"encoding/hex"
 	"errors"
 	"os"
 	"path/filepath"
@@ -212,16 +213,30 @@ func TestTelegramIOSRecoveredLiveKeyState(t *testing.T) {
 		c := &liveCtx{fakeCtx: &fakeCtx{version: []byte{0x19, 0, 0, 0}, match: func(string, string, parse.JoinKey) ([]parse.Row, error) {
 			return nil, answer
 		}}}
-		recs, errs := iostelegram.MapRecoveredRows(c, []parse.Row{locRow{fakeRow{table: "t7", cells: [][]byte{key, entry}}}})
-		if errs[0] != nil || len(recs[0]) != 1 {
-			t.Fatalf("%s: %d records, error %v: the row must be mapped", name, len(recs[0]), errs[0])
-		}
-		if st := rawOf(recs[0][0])["live_key_state"]; st != "undecided" {
-			t.Errorf("%s: live_key_state %v, want undecided", name, st)
+		row := locRow{fakeRow{table: "t7", cells: [][]byte{key, entry}}}
+		recs, errs := iostelegram.MapRecoveredRows(c, []parse.Row{row, row})
+		for i := range errs {
+			if errs[i] != nil || len(recs[i]) != 1 {
+				t.Fatalf("%s: row %d: %d records, error %v: the row must be mapped", name, i, len(recs[i]), errs[i])
+			}
+			if st := rawOf(recs[i][0])["live_key_state"]; st != "undecided" {
+				t.Errorf("%s: row %d: live_key_state %v, want undecided", name, i, st)
+			}
 		}
 		want := parse.JoinKey{Kind: parse.JoinBlob, S: string(key), Class: parse.ClassBlob}
-		if len(c.keys) != 1 || c.keys[0] != want {
-			t.Errorf("%s: Match keys %+v, want one BLOB key of the row's own key", name, c.keys)
+		if len(c.keys) != 2 || c.keys[0] != want {
+			t.Errorf("%s: Match keys %+v, want the row's own BLOB key once per row", name, c.keys)
+		}
+		// ruling T10e: the failed lookup is stated once per run with its cause, never with the key's bytes
+		if len(c.notes) != 1 || c.notes[0][0] != "live_key_undecided.t7.key" || !strings.Contains(c.notes[0][1], answer.Error()) {
+			t.Errorf("%s: notes %q, want one live_key_undecided.t7.key note naming %q", name, c.notes, answer.Error())
+		}
+		for _, n := range c.notes {
+			for _, form := range []string{string(key), hex.EncodeToString(key), strings.ToUpper(hex.EncodeToString(key)), base64.StdEncoding.EncodeToString(key)} {
+				if strings.Contains(n[1], form) {
+					t.Errorf("%s: note %q holds the key's bytes", name, n[1])
+				}
+			}
 		}
 	}
 }
@@ -265,7 +280,8 @@ func (locRow) Locator() (string, bool) { return "sqlite:table=t7;rowid=1", true 
 // TestTelegramIOSTypedPassRunsTheGate (plan P7, rulings B7, PL1): the typed pass gates the live view on its first row
 // before anything is decoded. tgios-deleted with byte 72 of the main file's page 1 set to 1 (P3 fails, E2 does not
 // hold either: the reader opens it, the gate says undecided) maps none of its recovered rows: every delivered row is
-// unmapped with the "header undecided" reason. tgios-walonly (a zero-byte main file and a -wal holding every page) is
+// unmapped with the "header undecided" reason whose failed rules name P3. tgios-deleted's WAL holds no frame of page 1
+// (its header_source is main), so the verdict is the main image's by the rules, never a main/WAL mismatch. tgios-walonly (a zero-byte main file and a -wal holding every page) is
 // gated plaintext from its WAL image, but the shared reader refuses to open an empty main file (ruling T6w: no shared
 // reader change in this leg), so recrun.Run's own open fails loudly before any row is delivered: never an empty
 // success.
@@ -285,8 +301,9 @@ func TestTelegramIOSTypedPassRunsTheGate(t *testing.T) {
 		t.Fatal("no recovered row was delivered")
 	}
 	for _, r := range e.reasons {
-		if !strings.HasPrefix(r, "header undecided: ") {
-			t.Errorf("unmapped reason %q, want the header undecided reason", r)
+		_, failed, _ := strings.Cut(r, "(failed: ")
+		if !strings.HasPrefix(r, "header undecided: ") || !slices.Contains(strings.Split(strings.TrimSuffix(failed, ")"), ","), "P3") {
+			t.Errorf("unmapped reason %q, want the header undecided reason naming P3 (byte 72)", r)
 		}
 	}
 
