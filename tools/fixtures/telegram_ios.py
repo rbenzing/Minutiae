@@ -4,6 +4,8 @@
     py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --check
     py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
     py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
+    py -3 -I tools/fixtures/telegram_ios.py --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
+        --out <scratch>                                 # oracle self-test over the committed fixtures (plan 4I6b P5)
 
 Needs Python 3 with its bundled sqlite3 (FTS5) only. Every value is written by telegram_postbox_encode.py from the
 pinned facts in schemas/telegram-ios; every random byte comes from random.Random(4006). A WAL written by the engine
@@ -28,6 +30,7 @@ delete).
 """
 import argparse
 import gzip
+import hashlib
 import json
 import os
 import random
@@ -413,7 +416,10 @@ MSG_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t7"]
 PEER_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t2"]
 MEDIA_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t6"]
 READ_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t14"]
-STAGE_B = ()  # the plan 4I6b oracle features switched on: reserved here, wired by Task 5, extended by Tasks 6-10
+# The plan 4I6b oracle features whose expectations are written (P5): telegram_postbox_oracle.FEATURES names them
+# (media-refs, site-elements, media-detail-1, media-detail-2, read-state). A feature task's only oracle change is one
+# name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
+STAGE_B = ()
 
 
 def entry_of(r):
@@ -651,9 +657,9 @@ def exp_of(name, files):
     if verdict["verdict"] != "plaintext":
         raise SystemExit("%s: the oracle's gate gives %s" % (name, verdict))
     if name not in REFUSED:
-        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT))
+        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, STAGE_B))
         if name == "tgios-main":
-            check_scenario(exp)
+            check_scenario(exp, STAGE_B)
     return exp
 
 
@@ -757,6 +763,15 @@ def sd_index(r):
     return E.index_key(r["peer"], r["ns"], r["id"]), E.index_value(not r["out"], r["ts"])
 
 
+def cell_bound(key, value):
+    """An upper bound of the size of a table b-tree leaf cell of a t7 row (the SQLite file format): the payload size
+    and rowid varints (9 bytes each at most), a record header of three serial types (one byte for its size, one for
+    the rowid alias NULL, nine at most for each BLOB), the key and the value; no overflow page at these sizes."""
+    if len(key) + len(value) + 21 > PAGE - 35:
+        raise SystemExit("cell_bound: the row would overflow its page")
+    return 9 + 9 + 1 + 1 + 9 + 9 + len(key) + len(value)
+
+
 def variant_securedelete(work):
     """Deletes as the app makes them (SecureDelete: facts.tsv secure.pragma; secure.t4.1-2, secure.t6.1-4 false;
     secure.t7.1-2 true), t4 before t7 (removeMessages). Checkpointed: SD1 and SD2 deleted together (their t4 rows
@@ -770,7 +785,7 @@ def variant_securedelete(work):
     sd = {n: SCENARIOS["SD%d" % n] for n in range(1, 7)}
     early5 = entry_of(sd[5])[0]
     late5 = entry_of(dict(sd[5], refs=[], media=[SD5_MEDIUM]))[0]
-    if len(late5) <= sum(len(entry_of(sd[n])[0]) + 8 for n in (1, 2, 5)):
+    if len(late5) + 20 <= sum(cell_bound(key_of(sd[n]), entry_of(sd[n])[0]) for n in (1, 2)) + cell_bound(key_of(sd[5]), early5):
         raise SystemExit("tgios-securedelete: SD5's rewrite must be larger than the freed cells of SD1, SD2 and SD5")
     st = base_store([], ["U1", "U5"])
     order = (1, 2, 5, 6)
@@ -792,6 +807,8 @@ def variant_securedelete(work):
         con.execute(q)
     con.execute("pragma wal_checkpoint(truncate)")
     con.close()
+    if early5 not in read(path):  # the layout guard above, checked on the bytes: no later write overwrote the cell
+        raise SystemExit("tgios-securedelete: the main file lost SD5's earlier entry")
     app = SecureDelete()  # a new connection: the cache is false again
     stmts = ["begin", ins("t7", key_of(sd[3]), entry_of(sd[3])[0]), ins("t4", *sd_index(sd[3])),
              ins("t6", E.media_key(0, 600), E.t6_direct(media_file(0, 600, "application/pdf", 128, "sd3.pdf"), 1)),
@@ -800,6 +817,20 @@ def variant_securedelete(work):
     stmts += ["begin"] + app.delete("t4", sd_index(sd[4])[0]) + app.delete("t7", key_of(sd[4])) + ["commit"]
     wal_child(path, work, stmts)
     files = {"db": read(path), "wal": wal_normalize(read(path + "-wal"))}
+    # the typed recovery registry (plan 4I6b Task 5, ruling A4): t7 rowids follow the insert order SD1, SD2, SD5, SD6
+    # (1-4), then SD3 and SD4 after the largest rowid (5, 6); SD5's in-place rewrite keeps rowid 3. Every version
+    # stored is written; the deleted ones and SD5's earlier entry are wanted (SD1 and SD2 were secure-deleted and
+    # checkpointed, so the main file should give neither back).
+    rowid = {1: 1, 2: 2, 5: 3, 6: 4, 3: 5, 4: 6}
+    live = {bytes(k): r for r, k, _ in P.view(files["db"], files["wal"])["t7"]}
+    if live != {key_of(sd[5]): 3, key_of(sd[6]): 4}:
+        raise SystemExit("tgios-securedelete: the live t7 rowids are not SD5 3 and SD6 4")
+    scen = RECOVER_SCENARIOS["tgios-securedelete"] = C.Scenario(CLAIMED)
+    scen.columns["t7"] = ["key", "value"]
+    scen.write("t7", [(rowid[n], {"key": key_of(sd[n]), "value": entry_of(sd[n])[0]}) for n in (1, 2, 5, 6, 3, 4)])
+    scen.write("t7", [(rowid[5], {"key": key_of(sd[5]), "value": late5})])
+    scen.want("t7", [(rowid[n], {"key": key_of(sd[n]), "value": entry_of(sd[n])[0]}) for n in (1, 2, 3, 4)])
+    scen.want("t7", [(rowid[5], {"key": key_of(sd[5]), "value": early5})])
     return files, exp_of("tgios-securedelete", files)
 
 
@@ -949,14 +980,15 @@ def recover_expect(variant, files):
     live = P.live_t7_keys(files["db"], files.get("wal"))
 
     def expect_fn(table, d, env, file):
-        return P.recovered(d["rowid"], d["key"], d["value"], live, file)
+        return P.recovered(d["rowid"], d["key"], d["value"], live, file, STAGE_B)
 
     return C.recover_oracle(variant, files, RECOVER_SCENARIOS[variant], lambda f: None, expect_fn)
 
 
-def check_scenario(exp):
+def check_scenario(exp, features=()):
     """The plan's scenario table, row by row, against the oracle's records of tgios-main: the oracle states what the
-    scenario says (and nothing of the key material)."""
+    scenario says (and nothing of the key material). The checks follow the plan 4I6b features named (F18): a row a
+    feature maps is checked in its Stage A form while the feature is off and in its Stage B form once it is on."""
     by = {}
     for n in MSG_ROWS:
         r = SCENARIOS[n]
@@ -1006,8 +1038,9 @@ def check_scenario(exp):
     need("M17", [(a["state"], a.get("class")) for a in pl("M17")["raw"]["attributes"]] == [
         ("unknown-class", None), ("decoded", "WasScheduledMessageAttribute"), ("unknown-class", None), ("decoded", "ViewCountMessageAttribute")], "attribute states")
     need("M18", pl("M18")["kind"] == "system" and rec["M18"]["type"] == "message", "service message")
-    need("M19", pl("M19")["kind"] == "media" and pl("M19")["raw"].get("media_refs") == [{"namespace": 0, "id": 555}]
-         and pl("M19")["raw"].get("media_ref_state") == "not-resolved", "referenced media")
+    if "media-refs" not in features:
+        need("M19", pl("M19")["kind"] == "media" and pl("M19")["raw"].get("media_refs") == [{"namespace": 0, "id": 555}]
+             and pl("M19")["raw"].get("media_ref_state") == "not-resolved", "referenced media")
     need("M20", pl("M20")["raw"]["entry_state"] == "decoded" and "thread_id" not in pl("M20")["raw"], "old layout")
     need("M21", pl("M21")["raw"].get("custom_tag_count") == 2, "two custom tags")
     need("M22", pl("M22")["raw"].get("namespace_label") == "scheduled-cloud" and pl("M22")["raw"].get("time_basis") == "scheduled" and pl("M22")["status"] == "queued", "scheduled")
@@ -1026,11 +1059,150 @@ def check_scenario(exp):
     need("U4", pl("U4").get("names") == {"family": "Solo"} and pl("U4").get("display_name") == "Solo", "empty given name")
     need("U5", {"table": "t2", "rowid": SCENARIOS["U5"]["key"], "contains": "t2 user row has no name, phone or username"} in exp["warnings"], "warned")
     need("U6", pl("U6")["raw"].get("bot") is True, "bot")
+    check_stage_b(exp, features, need, pl, rec)
     text = json.dumps(exp, sort_keys=True)
     for pattern in ("TGIOS-K", "a5a5a5a5", "pa" + "Wl" * 4, "TGIOS-AH"):
         need("K", pattern not in text, "no key material: " + pattern)
     if bad:
         raise SystemExit("the oracle disagrees with the scenario:\n" + "\n".join(bad))
+
+
+def check_stage_b(exp, features, need, pl, rec):
+    """The plan 4I6b scenario rows (M19, M30-M57) for each feature named (P5); a feature not named leaves its keys
+    out. The literals the parser must take from facts.tsv (entity labels, units, image flags, webpage content forms)
+    are read from it here too."""
+    raw = {n: pl(n)["raw"] for n in rec}
+    off_keys = {"media-refs": ("media_refs_lookup_state",),
+                "site-elements": ("entities", "entities_state", "reactions_results", "reactions_state", "pending_reactions"),
+                "read-state": ("read_state", "read_basis", "read_marks", "read_by_peer")}
+    for f, keys in off_keys.items():
+        if f not in features:
+            need("off:" + f, not any(k in r for r in raw.values() for k in keys), "no key of the feature")
+    if "media-refs" not in features:
+        need("off:media-refs", not any("state" in e for r in raw.values() for e in r.get("media_refs", [])), "no ref state")
+    if "read-state" not in features:
+        need("off:read-state", not any("read" in pl(n) for n in rec), "no read")
+    if "media-detail-1" not in features:
+        need("off:media-detail-1", "image_id" not in raw["M40"]["media"][0] and "latitude" not in raw["M41"]["media"][0], "no detail")
+    if "media-detail-2" not in features:
+        need("off:media-detail-2", "content_state" not in raw["M46"]["media"][0], "no webpage detail")
+
+    def refs(n):
+        return raw[n].get("media_refs", [])
+
+    def states(n):
+        return [e.get("state") for e in refs(n)]
+
+    if "media-refs" in features:
+        r19 = refs("M19")
+        need("M19", states("M19") == ["resolved-direct"] and r19[0].get("source") == "t6" and r19[0].get("ref_count") == 2
+             and r19[0].get("class") == "TelegramMediaFile" and raw["M19"].get("media_ref_state") == "resolved"
+             and pl("M19").get("attachments") == [{"mime": "application/zip", "size": 4096, "name": "archive.zip"}], "MR1 resolved-direct")
+        m31 = SCENARIOS["M31"]
+        r30 = refs("M30")
+        need("M30", states("M30") == ["resolved-embedded"] and r30[0].get("source") == "t6-embedded"
+             and (r30[0].get("embedding_peer"), r30[0].get("embedding_namespace"), r30[0].get("embedding_id"), r30[0].get("embedding_timestamp"))
+             == ("user:1000002", 0, m31["id"], m31["ts"])
+             and pl("M30").get("attachments") == [{"mime": "text/plain", "size": 512, "name": "notes.txt"}], "resolved through M31")
+        need("M31", pl("M31").get("attachments") == [{"mime": "text/plain", "size": 512, "name": "notes.txt"}], "its own attachment")
+        need("M32", states("M32") == ["no-media-row"] and raw["M32"].get("media_ref_state") == "none-resolved", "no media row")
+        need("M33", states("M33") == ["embedding-message-absent"], "embedding message absent")
+        need("M34", states("M34") == ["embedded-media-absent"], "no medium 559 in M31")
+        need("M35", states("M35") == ["self-reference"] and "attachments" not in pl("M35"), "self-reference")
+        need("M36", states("M36") == ["resolved-direct", "duplicate-ref", "resolved-direct"] and raw["M36"].get("media_ref_state") == "resolved"
+             and pl("M36").get("attachments") == [{"mime": "audio/ogg", "size": 1000}, {"mime": "application/zip", "size": 4096, "name": "archive.zip"}],
+             "duplicate ref stated once")
+        need("M37", states("M37") == ["resolved-direct"] and refs("M37")[0].get("class") == "TelegramMediaImage" and "attachments" not in pl("M37"),
+             "a referenced image is no attachment")
+        need("notes", exp["notes"].get("t6_unreferenced") == "1", "MR7 unreferenced")
+    if "site-elements" in features:
+        ents = raw["M50"].get("entities", [])
+        labels = [P.FACTS.get("entity.type.%d" % k, "unknown:%d" % k) for k in ENTITY_TYPES]
+        by = {e.get("type"): e for e in ents}
+        need("M50", [e.get("type") for e in ents] == labels and labels[-1] == "unknown:99"
+             and all(e.get("element_hash_state") == "match" for e in ents)
+             and raw["M50"].get("entities_total") == 22 and raw["M50"].get("entities_offset_unit") == P.fact("entity.offset_unit")
+             and by.get("text-url", {}).get("url") == "fixture.invalid/link" and by.get("text-mention", {}).get("mention") == "user:1000002"
+             and by.get("pre", {}).get("language") == "go" and by.get("custom-emoji", {}).get("custom_emoji_id") == "5000000002"
+             and (by.get("formatted-date", {}).get("date"), by.get("formatted-date", {}).get("date_unit")) == (D + 7, P.unit("entity_date"))
+             and by.get("block-quote", {}).get("collapsed") is True, "every entity type labelled from facts.tsv")
+        need("M51", raw["M51"].get("entities_state") == "conflict" and "entities" not in raw["M51"], "two differing entity lists")
+        e52 = raw["M52"].get("entities", [])
+        need("M52", len(e52) == 2 and e52[1].get("state") == "element-hash-mismatch" and "type" not in e52[1]
+             and e52[0].get("element_hash_state") == "match", "an element of another hash maps nothing")
+        r53 = raw["M53"]
+        res53, rec53, top53 = r53.get("reactions_results", []), r53.get("reactions_recent", []), r53.get("reactions_top", [])
+        need("M53", [(x.get("value"), x.get("count")) for x in res53] == [("emoji:" + THUMBS, 3), ("custom:5000000001", 1), ("paid", 2)]
+             and res53[0].get("chosen_order") == 0 and r53.get("reactions_recent_total") == 2
+             and [x.get("peer") for x in rec53] == ["user:1000002", "user:1000001"]
+             and [x.get("time_unit") for x in rec53] == [P.unit("reaction_time")] * 2
+             and all(x.get("element_hash_state") == "unverified-rendering" for x in rec53 + top53)
+             and r53.get("reactions_top_total") == 1 and top53[0].get("peer") == "user:1000003"
+             and r53.get("reactions_can_view_list") is True and r53.get("reactions_is_tags") is False
+             and r53.get("pending_reactions_total") == 1 and r53.get("pending_state") == "local-not-sent", "reactions")
+        need("M54", [x.get("value_state") for x in raw["M54"].get("reactions_results", [])] == ["undecided"], "no reaction value")
+        x55 = (raw["M55"].get("reactions_results") or [{}])[0]
+        need("M55", x55.get("value_state") == "conflict" and x55.get("count") == 5 and x55.get("value_flags") == "mixed-type-key,nil-and-value",
+             "mixed-type and nil copies")
+    if "media-detail-1" in features:
+        m40 = raw["M40"]["media"][0]
+        need("M40", (m40.get("image_id_namespace"), m40.get("image_id"), m40.get("representations_total"), m40.get("largest_width"),
+                     m40.get("largest_height")) == (0, 700, 3, 1280, 960)
+             and m40.get("has_video") is True and m40.get("flags") == 3
+             and m40.get("flag_labels") == ",".join(P.fact("image.flag.%d" % b) for b in (0, 1)) and m40.get("resource_present") is True
+             and "attachments" not in pl("M40"), "image detail")
+        m41 = raw["M41"]["media"][0]
+        need("M41", (m41.get("latitude"), m41.get("longitude"), m41.get("heading"), m41.get("accuracy_m"), m41.get("live_period"),
+                     m41.get("live_period_unit")) == (37.7749, -122.4194, 90, 15.5, 900, P.unit("map_live_period"))
+             and (m41.get("venue_title"), m41.get("venue_address"), m41.get("venue_provider"), m41.get("venue_id"), m41.get("venue_type"))
+             == ("Fixture Cafe", "1 Example St", "fixture-provider", "v-1", "cafe") and not any(k.startswith("geo_") for k in m41),
+             "map detail (no geo address, ruling T2d)")
+        m42 = raw["M42"]["media"][0]
+        need("M42", m42.get("latitude") == 0 and m42.get("longitude") == 0 and "coordinate_state" not in m42, "0,0 is a place")
+        m43 = raw["M43"]["media"][0]
+        need("M43", (m43.get("first_name"), m43.get("last_name"), m43.get("phone"), m43.get("peer"), m43.get("vcard_len"))
+             == ("Dana", "Example", "+1 555 000 0007", "user:1000007", 300)
+             and m43.get("vcard_sha256") == hashlib.sha256(VCARD.encode()).hexdigest(), "contact detail")
+        m44 = raw["M44"]["media"][0]
+        need("M44", (m44.get("emoji"), m44.get("value")) == (DICE, 4), "dice detail")
+        m45 = raw["M45"]["media"][0]
+        need("M45", (m45.get("peer"), m45.get("story_id"), m45.get("is_mention")) == ("user:1000002", 42, True), "story detail")
+        if "media-refs" in features:
+            r37 = refs("M37")[0]
+            need("M37", (r37.get("image_id"), r37.get("largest_width"), r37.get("largest_height"), r37.get("resource_present"))
+                 == (563, 640, 480, True), "the referenced image's detail on its ref")
+    if "media-detail-2" in features:
+        m46 = raw["M46"]["media"][0]
+        need("M46", (m46.get("webpage_id"), m46.get("content_state"), m46.get("pending_url"), m46.get("pending_date"), m46.get("pending_date_unit"))
+             == (800, P.fact("webpage.content.0"), "fixture.invalid/a", D + 5, P.unit("webpage_pending_date")), "pending webpage")
+        m47 = raw["M47"]["media"][0]
+        need("M47", m47.get("content_state") == P.fact("webpage.content.1") and len(m47.get("description", "").encode()) == 4096
+             and m47.get("text_flags") == "description" and (m47.get("has_image"), m47.get("has_file"), m47.get("has_story")) == (True, False, False)
+             and (m47.get("url"), m47.get("display_url"), m47.get("site_name"), m47.get("duration_unit"))
+             == ("fixture.invalid/article", "fixture.invalid", "Fixture Site", P.unit("webpage_duration")), "loaded webpage")
+        need("M48", not any(k in raw["M48"]["media"][0] for k in ("poll_kind", "question")), "poll detail is 4I6c's (ruling T2a)")
+    if "read-state" in features:
+        def rd(n):
+            return pl(n).get("read")
+
+        need("M2", rd("M2") is True and raw["M2"].get("read_basis") == "peer-read-state" and raw["M2"].get("read_marks", {}).get("kind") == "id",
+             "RS1 read")
+        need("M3", rd("M3") is True, "RS1 read")
+        need("M4", rd("M4") is False, "RS1 unread")
+        need("M1", rd("M1") is None and raw["M1"].get("read_by_peer") is True, "outgoing, read by the peer")
+        need("M11", rd("M11") is None and raw["M11"].get("read_by_peer") is False, "outgoing, not read by the peer")
+        need("M5", rd("M5") is True and raw["M5"].get("read_marks", {}).get("marked_unread") is True, "RS2 index-based, marked unread")
+        need("M18", rd("M18") is False, "after RS2's mark")
+        need("M56", rd("M56") is False, "the index tie broken by the id (Review Focus 3)")
+        need("M24", rd("M24") is True, "RS5")
+        for n in ("M22", "M57"):
+            need(n, rd(n) is None and raw[n].get("read_state") == "no-namespace-state", "no state for the namespace (Review Focus 2)")
+        for n in ("M6", "M7"):
+            need(n, rd(n) is None and raw[n].get("read_state") == "no-read-state-row", "no t14 row")
+        need("M10", raw["M10"].get("read_state") == "unknown-kind", "RS3 kind 2")
+        need("M8", raw["M8"].get("read_state") == "conflict", "RS4 namespace twice")
+        need("C", not any(k.startswith("read") for n in ("C1", "C2", "C3", "C4", "C5", "C6") for k in list(pl(n)) + list(raw[n])),
+             "calls take no read state")
 
 
 VARIANTS = {"tgios-main": variant_main, "tgios-deleted": variant_deleted, "tgios-v24": variant_v24,
@@ -1174,17 +1346,57 @@ def check():
     print("deterministic headers", sorted(h1))
 
 
+TESTDATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
+                        "internal", "parsers", "iostelegram", "testdata")
+
+
+def features_self_test(features, out, testdata=TESTDATA, names=None):
+    """The oracle self-test of plan 4I6b (P5): the expectations of the committed fixtures with the named oracle
+    features, written to out as <variant>.expect.json (a scratch directory: nothing committed is written). Each
+    variant's files must be the ones its committed expect.json pins; tgios-main is checked against the scenario table
+    for those features (check_scenario). The refused variants and tgios-walonly state no record and are skipped."""
+    features = P.check_features(features)
+    os.makedirs(out, exist_ok=True)
+    for name in names or [n for n in VARIANTS if n not in REFUSED and n != "tgios-walonly"]:
+        with open(os.path.join(testdata, name + ".expect.json"), encoding="utf-8") as f:
+            exp = json.load(f)
+        files = {}
+        for role, suffix in (("db", ".db.gz"), ("wal", ".db-wal.gz")):
+            path = os.path.join(testdata, name + suffix)
+            if os.path.exists(path):
+                with gzip.open(path, "rb") as f:
+                    files[role] = f.read()
+        if {r: hashlib.sha256(d).hexdigest() for r, d in files.items()} != exp["generator"]["files"]:
+            raise SystemExit("%s: the committed files do not match %s.expect.json" % (name, name))
+        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, features))
+        if name == "tgios-main":
+            check_scenario(exp, features)
+        exp["oracle_features"] = list(features)
+        with open(os.path.join(out, name + ".expect.json"), "w", encoding="utf-8", newline="\n") as f:
+            json.dump(exp, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+            f.write("\n")
+        print("self-test", name, len(exp["records"]), "records, features", ",".join(features) or "-")
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--headers", help="write testdata/headers/<name>.bin.gz into this directory")
     ap.add_argument("--check", action="store_true")
+    ap.add_argument("--features", help="comma-separated oracle features: the self-test, written to --out")
+    ap.add_argument("--out", help="the scratch directory of --features")
+    ap.add_argument("--testdata", default=TESTDATA, help="the committed fixtures --features reads")
+    ap.add_argument("--variant", nargs="*", help="the variants --features reads (default: every one with records)")
     a = ap.parse_args(argv)
+    if a.features is not None:
+        if not a.out:
+            ap.error("--features needs --out (a scratch directory)")
+        features_self_test([f for f in a.features.split(",") if f], a.out, a.testdata, a.variant)
     if a.headers:
         write_headers(a.headers)
     if a.check:
         check()
-    if not (a.headers or a.check):
-        ap.error("--headers <dir> or --check")
+    if not (a.headers or a.check or a.features is not None):
+        ap.error("--headers <dir>, --check or --features <list> --out <dir>")
 
 
 if __name__ == "__main__":

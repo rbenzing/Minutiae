@@ -3765,3 +3765,16 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   the oracle's own estimate). `check_scenario` asserts every row of the plan's scenario table against the oracle's
   records of `tgios-main` and that no key-material pattern reaches them. The records name the account `9876543210`:
   the Go tests bundle each store under `account-9876543210`.
+
+- Telegram iOS oracle, Stage B (plan 4I6b Task 5; design §6.3-§6.8, §7.3; P2, P5; ruling B3): the oracle gains
+  independent readers of the `t6` entry, the `t14` read states, the app's typed lookup and the site-typed arrays
+  (`sites.tsv`), with the same import list, and the mappings of the five features `media-refs`, `site-elements`,
+  `media-detail-1`, `media-detail-2` (webpage only; poll detail is 4I6c's, ruling T2a) and `read-state`.
+  `expect(db, wal, account, features)` and `recovered(..., features)` map a feature only when it is named; the
+  generator's `STAGE_B` names the ones whose expectations are committed (empty after Task 5, one name added by each of
+  Tasks 6-10), and `check_scenario` checks each scenario row in the form its features give. `tgios-securedelete` gets
+  its typed recovery oracle (`RECOVER_SCENARIOS`; rowids SD1, SD2, SD5, SD6 1-4, SD3 5, SD4 6). The self-test writes the
+  expectations of the committed fixtures with any features to a scratch directory (nothing committed is written):
+
+      py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata --variant tgios-deleted tgios-securedelete
+      py -3 -I -B tools/fixtures/telegram_ios.py --features media-refs,site-elements,media-detail-1,media-detail-2,read-state --out <scratch>/oracle

@@ -132,8 +132,11 @@ def obj_body(spec):
     cls = spec["cls"]
     out = bytearray()
     for field in spec["f"]:
+        if len(field) not in (3, 4) or (len(field) == 4 and field[3] != "unchecked"):
+            # a fourth item is only the "unchecked" marker (a key of another wire type, written on purpose)
+            raise ValueError("%s: a field is (key, type, value[, \"unchecked\"]), not %r" % (cls, field))
         key, typ, val = field[:3]
-        unchecked = field[3:] == ["unchecked"] or field[3:] == ("unchecked",)
+        unchecked = len(field) == 4
         known = KEYS.get((cls, key)) if isinstance(cls, str) else None
         # an optional key may be written as Nil (design 10.4: "bi present and not Nil"); any other type must match
         if known is not None and known != FACT_TYPE[typ] and typ != "nil" and not unchecked:

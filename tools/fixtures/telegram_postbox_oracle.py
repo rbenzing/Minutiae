@@ -78,6 +78,14 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
   per-row t2 warnings in that order, then the reader's warning for each virtual table of the schema (its definition is
   not parsed: schema-sql-unparsed), then the summaries: the no-name users past the first 1,000, the entries, the
   objects, the peers and the malformed t16 keys.
+
+Plan 4I6b (Task 5; design 4.2-4.9, 6.3-6.8, 7.3; the plan's P2-P11 and state vocabularies) adds independent readers
+of the t6 entry, the t14 read states, the app's typed lookup and the site-typed arrays, and the mappings they feed.
+expect(db, wal, account, features) and recovered(..., features) apply a mapping only when its feature is named
+(FEATURES: media-refs, site-elements, media-detail-1, media-detail-2, read-state; the generator's STAGE_B names the
+ones whose expectations are committed, P5). Stage B detail is flat scalar keys on a raw list item and every list sits
+at the top of raw (P2: the payload depth bound); each function below states its keys and states. The typed pass (env
+None) maps a recovered row's own bytes and states every join not-joined-recovered (P7).
 """
 import argparse
 import hashlib
@@ -749,6 +757,10 @@ def open_image(img):
     return con
 
 
+def _cell(v):
+    return bytes(v) if isinstance(v, memoryview) else v
+
+
 def view(db, wal):
     """The live rows the parser reads, and the schema: {"t7": [(rowid, key, value)], "t2": [(key, value)],
     "t16": set(keys), "t0": {key: value}, "tables": [names in schema order], "rows": {table: n}}."""
@@ -768,6 +780,13 @@ def view(db, wal):
         out["t16"] = None if keys is None else {bytes(k) for k in keys if isinstance(k, bytes) and len(k) == 8}
         out["t16_malformed"] = 0 if keys is None else sum(1 for k in keys if not (isinstance(k, bytes) and len(k) == 8))
         out["t0"] = {r[0]: r[1] for r in con.execute("select key, value from t0 where key = 1")} if "t0" in tables else {}
+        # plan 4I6b: the t6 rows by key (a list: a damaged unique index could give two), the t14 rows by key
+        out["t6"] = None
+        if "t6" in tables:
+            out["t6"] = {}
+            for k, val in con.execute("select key, value from t6 order by rowid"):
+                out["t6"].setdefault(bytes(k) if isinstance(k, (bytes, memoryview)) else k, []).append(_cell(val))
+        out["t14"] = {r[0]: _cell(r[1]) for r in con.execute("select key, value from t14")} if "t14" in tables else None
     finally:
         con.close()
     return out
@@ -873,13 +892,17 @@ class Peer:
 
 
 class Env:
-    """The live joins (P9): t2 by packed id, t16 keys, the account; None is the typed pass."""
+    """The live joins (P9): t2 by packed id, t16 keys, the account; None is the typed pass. Plan 4I6b adds the live
+    t6 rows by key, the live t7 rows by key (a Reference's embedding message) and the t14 rows by packed peer."""
 
     def __init__(self, v, account):
         self.account = account
         self.peers = {k: Peer(val) for k, val in v["t2"]}
         self.contacts = v["t16"]
         self.contacts_state = None if v["t16"] is not None else "table-absent"
+        self.t6 = v.get("t6")
+        self.t7 = {bytes(k): _cell(val) for _, k, val in v["t7"]}
+        self.t14 = v.get("t14")
 
 
 def get(o, key, typ):
@@ -1199,58 +1222,78 @@ def file_names(o):
     return names, None
 
 
-def map_media(raw, media):
+def map_media(raw, media, env=None, features=()):
     """Attachments of the embedded TelegramMediaFile items, the media item extras, the action of a
-    TelegramMediaAction; returns (attachments, action Obj or None). A media item's states are on its own entry
-    (ruling T7d)."""
+    TelegramMediaAction; returns (every attachment, action Obj or None, action undecided). A media item's states are
+    on its own entry (ruling T7d). Plan 4I6b: with media-detail-1 or media-detail-2 each decoded medium of a mapped
+    class adds its flat detail to its entry (medium_detail)."""
     atts, action, undecided = [], None, False
     for cls, o, e, st in media:
         if st != "decoded":
             undecided = undecided or cls == "TelegramMediaAction"
             continue
-        if cls == "TelegramMediaFile":
-            a = {}
-            mt = get(o, "mt", T_STR)
-            if mt[0] == "ok":
-                m = ident(e, "mime", mt[1])
-                if m:
-                    a["mime"] = e["mime"] = m
-            elif mt[0] != "absent":
-                e["mime_state"] = FIND_STATE[mt[0]]
-            s64, s = get(o, "s64", T_I64), get(o, "s", T_I32)
-            if s64[0] == "ok":
-                e["size"] = s64[1]
-            elif s64[0] != "absent":
-                e["size_state"] = FIND_STATE[s64[0]]
-            elif s[0] == "ok":
-                e["size"] = s[1]
-            elif s[0] != "absent":
-                e["size_state"] = FIND_STATE[s[0]]
-            if "size" in e and e["size"] >= 0:
-                a["size"] = e["size"]
-            names, nst = file_names(o)
-            if nst:
-                e["file_name_state"] = nst
-            elif len(names) == 1:
-                a["name"] = e["name"] = clean(names[0], MAX_NAME)
-            elif len(names) > 1:
-                e["file_name_state"] = "conflict"
-            if a:
-                atts.append(a)
-        elif cls == "TelegramMediaAction":
-            g = get(o, "_rawValue", T_I32)
-            if g[0] == "ok":
-                e["action"] = g[1]
-                if action is None:
-                    action = o
-            elif g[0] != "absent":
-                e["action_state"] = FIND_STATE[g[0]]
+        a, act = medium_item(cls, o, e, env, features)
+        if a is not None:
+            atts.append(a)
+        if act is not None:
+            if act == "undecided":
                 undecided = True
+            elif action is None:
+                action = o
     if atts:  # the attachments are cut at 64, counted always and flagged when cut (every cap is counted)
-        raw["attachments_total"] = len(atts)
-        if len(atts) > MAX_ITEMS:
-            raw["attachments_truncated"] = True
-    return atts[:MAX_ITEMS], action, undecided
+        attachments_totals(raw, atts)
+    return atts, action, undecided
+
+
+def attachments_totals(raw, atts):
+    raw["attachments_total"] = len(atts)
+    if len(atts) > MAX_ITEMS:
+        raw["attachments_truncated"] = True
+
+
+def medium_item(cls, o, e, env, features):
+    """The extras of one decoded medium on its entry e: a file's mime, size and name (and its attachment), an
+    action's _rawValue, and the plan 4I6b detail of the features named. Returns (attachment or None, None | "ok" |
+    "undecided" for an action)."""
+    if cls == "TelegramMediaFile":
+        a = {}
+        mt = get(o, "mt", T_STR)
+        if mt[0] == "ok":
+            m = ident(e, "mime", mt[1])
+            if m:
+                a["mime"] = e["mime"] = m
+        elif mt[0] != "absent":
+            e["mime_state"] = FIND_STATE[mt[0]]
+        s64, s = get(o, "s64", T_I64), get(o, "s", T_I32)
+        if s64[0] == "ok":
+            e["size"] = s64[1]
+        elif s64[0] != "absent":
+            e["size_state"] = FIND_STATE[s64[0]]
+        elif s[0] == "ok":
+            e["size"] = s[1]
+        elif s[0] != "absent":
+            e["size_state"] = FIND_STATE[s[0]]
+        if "size" in e and e["size"] >= 0:
+            a["size"] = e["size"]
+        names, nst = file_names(o)
+        if nst:
+            e["file_name_state"] = nst
+        elif len(names) == 1:
+            a["name"] = e["name"] = clean(names[0], MAX_NAME)
+        elif len(names) > 1:
+            e["file_name_state"] = "conflict"
+        return (a or None), None
+    if cls == "TelegramMediaAction":
+        g = get(o, "_rawValue", T_I32)
+        if g[0] == "ok":
+            e["action"] = g[1]
+            return None, "ok"
+        if g[0] != "absent":
+            e["action_state"] = FIND_STATE[g[0]]
+            return None, "undecided"
+        return None, None
+    medium_detail(cls, o, e, env, features)
+    return None, None
 
 
 # ---------------------------------------------------------------- records (design 10)
@@ -1261,8 +1304,9 @@ def record(table, rowid, typ, time, time_end, times, body, summary, payload, fil
             "time_end": time_end, "times": times, "deleted": False, "summary": summary, "body": body, "payload": payload}
 
 
-def map_t7(rowid, key, value, env, item_states, file="any"):
-    """The message or call record of one t7 row (design 10.1-10.3)."""
+def map_t7(rowid, key, value, env, item_states, file="any", features=()):
+    """The message or call record of one t7 row (design 10.1-10.3); features: the plan 4I6b mappings to apply (a
+    subset of FEATURES; a call carries none of the message-level ones)."""
     raw = {}
     times = {}
     k, e, attrs, media = entry_raw(raw, env, key, value, item_states)
@@ -1270,13 +1314,21 @@ def map_t7(rowid, key, value, env, item_states, file="any"):
     flags = f.get("flags")
     direction = "unknown" if flags is None else ("in" if flags & 4 else "out")
     map_attributes(raw, attrs, env, times)
-    atts, action, action_undecided = map_media(raw, media)
+    atts, action, action_undecided = map_media(raw, media, env, features)
     time = None
     if k is not None and not time_status(k[2]) and unit("key_timestamp") == "seconds":
         time = iso(k[2])
     if action is not None and val(action, "_rawValue", T_I32) == int(fact("action.raw.phone_call")):
         return map_call(rowid, k, raw, action, direction, time, file)
     # kind (design 10.1): needs the media and refs read whole
+    if "media-refs" in features and f.get("media_refs"):
+        ref_atts = resolve_refs(raw, k, f["media_refs"], env, features)
+        if ref_atts:  # a resolved file adds to attachments as an embedded one, after the embedded ones (design 6.4)
+            atts = atts + ref_atts
+            attachments_totals(raw, atts)
+    if "site-elements" in features:
+        entities_raw(raw, attrs, env)
+        reactions_raw(raw, attrs, env)
     if "media_refs" not in f:
         kind = "unknown"
     elif action is not None:
@@ -1309,7 +1361,11 @@ def map_t7(rowid, key, value, env, item_states, file="any"):
         if body:
             p["text_source"] = "text"
     if atts:
-        p["attachments"] = atts
+        p["attachments"] = atts[:MAX_ITEMS]
+    if "read-state" in features:
+        read = read_raw(raw, k, direction, env)
+        if read is not None:
+            p["read"] = read
     p["raw"] = raw
     cp = parts[0]["address"] if parts else ""
     summary = message_summary("telegram secret" if secret else "telegram", direction, cp, body or "")
@@ -1566,11 +1622,863 @@ def map_t2(key, peer, env, file="any"):
     return record("t2", key, "contact", None, None, {}, body, contact_summary(display, phones, ims), p, file), warn
 
 
+# ---------------------------------------------------------------- plan 4I6b Stage B (design 4.2-4.9, 6.3-6.8; P2-P11)
+# Written from the design, the plan's calls and vocabularies and the rows of facts.tsv, keys.tsv, sites.tsv and
+# typehashes.tsv (plan 4I6b Task 5); no Go code was read. Each mapping applies only when its feature is named (P5).
+
+FEATURES = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
+MAX_ENTITIES = 256
+MAX_TEXT = 4 << 10  # descriptions, titles (C4)
+T6_DIRECT, T6_REFERENCE = 0, 1  # facts.tsv layout.t6.direct type:int8=0, layout.t6.reference type:int8=1
+T6_REFERENCE_LEN = 21
+T14_KIND_LEN = {0: 25, 1: 53}  # facts.tsv layout.t14.entry.kind0 ;25, kind1 ;53 (ruling A5)
+RESOLVED = ("resolved-direct", "resolved-embedded")
+STAGE_B_FLAGS = ("trailing-bytes", "mixed-type-key", "nil-and-value", "duplicate-key")
+
+
+def check_features(features):
+    features = tuple(features)
+    for f in features:
+        if f not in FEATURES:
+            raise SystemExit("unknown oracle feature %r (known: %s)" % (f, ",".join(FEATURES)))
+    return features
+
+
+def _load_class_rows():
+    """class -> (hash, rendering, status) of every typehashes.tsv row."""
+    _, rows = _tsv("typehashes.tsv")
+    return {r[0]: (int(r[1], 16), r[2], r[3]) for r in rows}
+
+
+def _load_sites():
+    """(container, key) -> element class of the sites.tsv rows present at the pin (P3)."""
+    _, rows = _tsv("sites.tsv")
+    return {(r[0], r[1]): r[2] for r in rows if r[3].endswith("@" + PIN)}
+
+
+CLASS_ROWS = _load_class_rows()
+SITES = _load_sites()
+
+
+def element_state(container, key, stored):
+    """(element class, state) of one element of a site-typed array (design 6.3, Q4): the site's class; its stored hash
+    against the class's row: equal -> match; a nested-unverified rendering -> unverified-rendering whatever the stored
+    hash (the rendering of a nested name is from memory, so the hash cannot be checked; the app ignores it, design
+    4.7); else element-hash-mismatch. A container without a pinned site row -> no-site (never mapped)."""
+    el = SITES.get((container, key))
+    if el is None or el not in CLASS_ROWS:
+        return None, "no-site"
+    h, rendering, _ = CLASS_ROWS[el]
+    if rendering == "nested-unverified":
+        return el, "unverified-rendering"
+    return el, ("match" if stored == h else "element-hash-mismatch")
+
+
+def find_typed(o, key, typ):
+    """The app's typed lookup (design 4.6, facts.tsv lookup.typed, lookup.nil) over a whole object, never one copy
+    picked: (kind, value, flags) with kind ok | absent | conflict | undecided. Copies of another non-Nil type are
+    ignored (flag mixed-type-key); a Nil copy with no copy of typ is absent (NilFirst); a Nil copy and a copy of typ
+    are conflict (flag nil-and-value); copies of typ that differ are conflict, agreeing ones ok (flag duplicate-key
+    when more than one). A sealed object, or one whose read stopped, answers undecided unless its copies read whole
+    already conflict."""
+    flags = set()
+    if o is None:
+        return "absent", None, flags
+    if o.sealed:
+        return "undecided", None, flags
+    kb = key.encode("utf-8")
+    copies = [(t, v, enc) for k, t, v, enc in o.fields if k == kb]
+    typed = [(v, enc) for t, v, enc in copies if t == typ]
+    nils = [t for t, _, _ in copies if t == T_NIL]
+    if any(t not in (typ, T_NIL) for t, _, _ in copies):
+        flags.add("mixed-type-key")
+    if len(typed) > 1:
+        flags.add("duplicate-key")
+    if typed and nils:
+        flags.add("nil-and-value")
+        return "conflict", None, flags
+    if any(enc != typed[0][1] for _, enc in typed):
+        return "conflict", None, flags
+    if o.stopped:
+        return "undecided", None, flags
+    if not typed:
+        return "absent", None, flags
+    return "ok", typed[0][0], flags
+
+
+class Keys:
+    """Reads the keys of one object onto one flat output item: <out>_state for a key the view cannot give (conflict,
+    undecided), and the flags gathered for value_flags (STAGE_B_FLAGS order) when done."""
+
+    def __init__(self, item):
+        self.item, self.flags = item, set()
+
+    def get(self, o, key, typ, out):
+        kind, v, fl = find_typed(o, key, typ)
+        self.flags |= fl
+        if kind == "ok":
+            return v
+        if kind in ("conflict", "undecided"):
+            self.item[out + "_state"] = kind
+        return None
+
+    def present(self, o, key, typ, out):
+        """A presence key: True when a copy of typ is there, False when none is (NilFirst included)."""
+        kind, _, fl = find_typed(o, key, typ)
+        self.flags |= fl
+        if kind in ("conflict", "undecided"):
+            self.item[out + "_state"] = kind
+            return None
+        return kind == "ok"
+
+    def done(self):
+        add_flags(self.item, self.flags)
+
+
+def add_flags(item, flags):
+    have = set(item["value_flags"].split(",")) if item.get("value_flags") else set()
+    have |= set(flags)
+    if have:
+        item["value_flags"] = ",".join(n for n in STAGE_B_FLAGS if n in have)
+
+
+def gofloat(x):
+    """A double as Go's encoding/json writes it: an integral value has no fraction (0, not 0.0)."""
+    return int(x) if x.is_integer() and abs(x) < 1e21 else x
+
+
+def double_hex(o, key):
+    """The 8 stored bytes of a double key as one hex number (the IEEE bits, most significant first)."""
+    for k, t, _, enc in o.fields:
+        if k == key.encode("utf-8") and t == T_DOUBLE:
+            return enc[::-1].hex()
+    return None
+
+
+def clean_cut(item, flag, b, limit):
+    """CleanText at limit for the valid UTF-8 texts the fixtures hold: cut on a rune boundary past limit bytes, the
+    cut text named flag in item.text_flags (comma-joined, sorted). Any other text is refused (never guessed)."""
+    b = bytes(b)
+    try:
+        s = b.decode("utf-8")
+    except UnicodeDecodeError:
+        raise SystemExit("the oracle states only valid UTF-8 texts")
+    if "\x00" in s:
+        raise SystemExit("the oracle states no text with a NUL")
+    if len(b) > limit:
+        cut = limit
+        while cut > 0 and (b[cut] & 0xC0) == 0x80:
+            cut -= 1
+        s = b[:cut].decode("utf-8")
+        names = set(item["text_flags"].split(",")) if item.get("text_flags") else set()
+        item["text_flags"] = ",".join(sorted(names | {flag}))
+    return s
+
+
+def text_key(item, keys, o, key, out, limit):
+    v = keys.get(o, key, T_STR, out)
+    if v is not None:
+        t = clean_cut(item, out, v, limit)
+        if t:
+            item[out] = t
+
+
+def ident_key(item, keys, o, key, out):
+    v = keys.get(o, key, T_STR, out)
+    if v is not None:
+        t = ident(item, out, v)
+        if t:
+            item[out] = t
+
+
+def media_id(b):
+    """(namespace, id) of a 12-byte MediaId (facts.tsv layout.media_id: int32le, int64le), else None."""
+    if b is None or len(b) != 12:
+        return None
+    return struct.unpack("<iq", bytes(b))
+
+
+# ---------------------------------------------------------------- media detail (design 6.5, P2: flat keys)
+
+
+def medium_detail(cls, o, item, env, features):
+    """The flat detail of one decoded medium of a mapped class on its item (media-detail-1: image, map, contact, dice,
+    story; media-detail-2: webpage; poll detail is 4I6c's, ruling T2a). Never asked for: a resource object (only
+    resource_present), itd, th (ruling A3), rf, prf, em, ipd, ip, gos, goa, the map's adr and pnr (ruling T2d)."""
+    keys = Keys(item)
+    if "media-detail-1" in features:
+        if cls == "TelegramMediaImage":
+            image_detail(o, item, keys)
+        elif cls == "TelegramMediaMap":
+            map_detail(o, item, keys)
+        elif cls == "TelegramMediaContact":
+            text_key(item, keys, o, "n.f", "first_name", MAX_NAME)
+            text_key(item, keys, o, "n.l", "last_name", MAX_NAME)
+            ident_key(item, keys, o, "pn", "phone")
+            p = keys.get(o, "p", T_I64, "peer")
+            if p is not None:
+                peer_into(item, "peer", p, env)
+            vc = keys.get(o, "vc", T_STR, "vcard")
+            if vc is not None:
+                item["vcard_len"], item["vcard_sha256"] = len(vc), hashlib.sha256(vc).hexdigest()
+        elif cls == "TelegramMediaDice":
+            text_key(item, keys, o, "e", "emoji", MAX_NAME)
+            v = keys.get(o, "v", T_I32, "value")
+            if v is not None:
+                item["value"] = v
+        elif cls == "TelegramMediaStory":
+            p = keys.get(o, "pid", T_I64, "peer")
+            if p is not None:
+                peer_into(item, "peer", p, env)
+            sid = keys.get(o, "sid", T_I32, "story_id")
+            if sid is not None:
+                item["story_id"] = sid
+            m = keys.get(o, "mns", T_BOOL, "is_mention")
+            if m is not None:
+                item["is_mention"] = m != 0
+    if "media-detail-2" in features and cls == "TelegramMediaWebpage":
+        webpage_detail(o, item, keys)
+    keys.done()
+
+
+def image_detail(o, item, keys):
+    """image_id_namespace, image_id; representations_total; largest_width, largest_height (the representation of the
+    largest dx*dy among those read whole: a decoded TelegramMediaImageRepresentation element with dx and dy; ties
+    keep the first; largest_state undecided when there are representations and none is read whole); has_video (vid
+    present); flags and flag_labels (facts image.flag.<bit>); resource_present (some representation read whole has
+    an r object). No attachment (Q9)."""
+    mid = keys.get(o, "i", T_BYTES, "image_id")
+    if mid is not None:
+        m = media_id(mid)
+        if m is None:
+            item["image_id_state"] = "malformed"
+        else:
+            item["image_id_namespace"], item["image_id"] = m
+    reps = keys.get(o, "r", T_OBJS, "representations")
+    if reps is not None:
+        item["representations_total"] = len(reps)
+        best, res = None, False
+        for r in reps:
+            if r.sealed or class_of(r.hash) != ("TelegramMediaImageRepresentation", "decoded"):
+                continue
+            if find_typed(r, "r", T_OBJ)[0] == "ok":
+                res = True
+            dxk, dxv, _ = find_typed(r, "dx", T_I32)
+            dyk, dyv, _ = find_typed(r, "dy", T_I32)
+            if dxk != "ok" or dyk != "ok":
+                continue
+            if best is None or dxv * dyv > best[0] * best[1]:
+                best = (dxv, dyv)
+        if best is not None:
+            item["largest_width"], item["largest_height"] = best
+        elif reps:
+            item["largest_state"] = "undecided"
+        item["resource_present"] = res
+    hv = keys.present(o, "vid", T_OBJ, "has_video")
+    if hv is not None:
+        item["has_video"] = hv
+    fl = keys.get(o, "fl", T_I32, "flags")
+    if fl is not None:
+        item["flags"] = fl
+        labels = [FACTS["image.flag.%d" % b] for b in range(32) if fl & (1 << b) and "image.flag.%d" % b in FACTS]
+        if labels:
+            item["flag_labels"] = ",".join(labels)
+
+
+def map_detail(o, item, keys):
+    """latitude, longitude as stored (never rounded); NaN, an infinity or a value outside +-90/+-180 -> coordinate_state
+    invalid and latitude_hex/longitude_hex of the 8 stored bytes, no double; accuracy_m, heading, live_period with
+    live_period_unit (facts unit.map_live_period); venue_title, venue_address, venue_provider, venue_id, venue_type from
+    a decoded MapVenue (else venue_state class-mismatch). Q10: nothing leaves raw."""
+    la = keys.get(o, "la", T_DOUBLE, "latitude")
+    lo = keys.get(o, "lo", T_DOUBLE, "longitude")
+    bad = any(v is not None and not math.isfinite(v) for v in (la, lo)) or (la is not None and abs(la) > 90) or (
+        lo is not None and abs(lo) > 180)
+    if bad:
+        item["coordinate_state"] = "invalid"
+        for v, key, out in ((la, "la", "latitude"), (lo, "lo", "longitude")):
+            if v is not None:
+                item[out + "_hex"] = double_hex(o, key)
+    else:
+        if la is not None:
+            item["latitude"] = gofloat(la)
+        if lo is not None:
+            item["longitude"] = gofloat(lo)
+    acc = keys.get(o, "acc", T_DOUBLE, "accuracy_m")
+    if acc is not None:
+        if math.isfinite(acc):
+            item["accuracy_m"] = gofloat(acc)
+        else:
+            item["accuracy_m_state"], item["accuracy_m_hex"] = "invalid", double_hex(o, "acc")
+    h = keys.get(o, "hdg", T_I32, "heading")
+    if h is not None:
+        item["heading"] = h
+    bt = keys.get(o, "bt", T_I32, "live_period")
+    if bt is not None:
+        item["live_period"], item["live_period_unit"] = bt, unit("map_live_period")
+    ve = keys.get(o, "ve", T_OBJ, "venue")
+    if ve is not None:
+        if ve.sealed or class_of(ve.hash) != ("MapVenue", "decoded"):
+            item["venue_state"] = "class-mismatch"
+        else:
+            text_key(item, keys, ve, "ti", "venue_title", MAX_TEXT)
+            text_key(item, keys, ve, "ad", "venue_address", MAX_TEXT)
+            ident_key(item, keys, ve, "pr", "venue_provider")
+            ident_key(item, keys, ve, "id", "venue_id")
+            ident_key(item, keys, ve, "ty", "venue_type")
+
+
+def webpage_detail(o, item, keys):
+    """webpage_id_namespace, webpage_id; content_state (facts webpage.content.0 for ct 0, webpage.content.1 for any
+    other; ct not readable -> content_state_state and nothing more); pending: pending_url, pending_date with
+    pending_date_unit; loaded: url, display_url, type (identifiers, never cut), site_name, author (1 KiB), title,
+    description (4 KiB, cut and named in the item's text_flags), duration with duration_unit, has_image, has_file,
+    has_story (presence only: im, fi and stry are never walked)."""
+    mid = keys.get(o, "i", T_BYTES, "webpage_id")
+    if mid is not None:
+        m = media_id(mid)
+        if m is None:
+            item["webpage_id_state"] = "malformed"
+        else:
+            item["webpage_id_namespace"], item["webpage_id"] = m
+    ct = keys.get(o, "ct", T_I32, "content_state")
+    if ct is None:
+        item.setdefault("content_state_state", "undecided")
+        return
+    item["content_state"] = fact("webpage.content.0") if ct == 0 else fact("webpage.content.1")
+    if ct == 0:
+        ident_key(item, keys, o, "pendingUrl", "pending_url")
+        d = keys.get(o, "pendingDate", T_I32, "pending_date")
+        if d is not None:
+            item["pending_date"], item["pending_date_unit"] = d, unit("webpage_pending_date")
+        return
+    ident_key(item, keys, o, "u", "url")
+    ident_key(item, keys, o, "d", "display_url")
+    ident_key(item, keys, o, "ty", "type")
+    text_key(item, keys, o, "ws", "site_name", MAX_NAME)
+    text_key(item, keys, o, "ti", "title", MAX_TEXT)
+    text_key(item, keys, o, "tx", "description", MAX_TEXT)
+    text_key(item, keys, o, "au", "author", MAX_NAME)
+    du = keys.get(o, "du", T_I32, "duration")
+    if du is not None:
+        item["duration"], item["duration_unit"] = du, unit("webpage_duration")
+    for key, out in (("im", "has_image"), ("fi", "has_file"), ("stry", "has_story")):
+        v = keys.present(o, key, T_OBJ, out)
+        if v is not None:
+            item[out] = v
+
+
+# ---------------------------------------------------------------- referenced media through t6 (design 6.4, P9-P11)
+
+
+def media_key(ns, i):
+    """The 12-byte t6 key (facts.tsv layout.t6.key: namespace int32be, id int64be)."""
+    return struct.pack(">iq", ns, i)
+
+
+def read_media_entry(v):
+    """A t6 value (facts.tsv layout.t6.direct, layout.t6.reference): ("direct", object bytes, ref_count or None,
+    trailing) | ("reference", (peer, namespace, id, timestamp), trailing) | ("stop", word) with the word
+    truncated | malformed | unknown-kind (an entry type no pinned writer writes, ruling T3a). A Direct entry whose
+    length and object read resolves without its count (P9)."""
+    b = bytes(v)
+    if not b:
+        return ("stop", "truncated")
+    if b[0] == T6_DIRECT:
+        if len(b) < 5:
+            return ("stop", "truncated")
+        ln = struct.unpack_from("<i", b, 1)[0]
+        if ln < 0:
+            return ("stop", "malformed")
+        if 5 + ln > len(b):
+            return ("stop", "truncated")
+        rest = b[5 + ln:]
+        rc = struct.unpack_from("<i", rest, 0)[0] if len(rest) >= 4 else None
+        return ("direct", b[5:5 + ln], rc, len(rest) > 4)
+    if b[0] == T6_REFERENCE:
+        if len(b) < T6_REFERENCE_LEN:
+            return ("stop", "truncated")
+        return ("reference", struct.unpack_from("<qiii", b, 1), len(b) > T6_REFERENCE_LEN)
+    return ("stop", "unknown-kind")
+
+
+def describe_medium(o, stop, entry):
+    """class, hash and item_state of a resolved medium on its ref entry (the media item fields of entry_raw)."""
+    if o is not None:
+        cls, st = class_of(o.hash)
+        entry["hash"] = "0x%08x" % o.hash
+        if cls is not None:
+            entry["class"] = cls
+        if stop is not None:
+            st = KIND_STATE[stop.kind]
+    else:
+        cls, st = None, KIND_STATE[stop.kind]
+    entry["item_state"] = st
+    return cls, st
+
+
+def resolve_refs(raw, k, refs, env, features):
+    """raw.media_refs with a state per ref (design 6.4 under P2 and the plan's vocabulary), raw.media_ref_state, and
+    the attachments of the resolved files in ref order. Per ref, in order: a ref equal to an earlier one ->
+    duplicate-ref (no lookup, nothing mapped); the typed pass -> not-joined-recovered; t6 absent ->
+    media-table-absent; no row -> no-media-row; two rows -> ambiguous-row; a value that is no BLOB -> null |
+    type-mismatch; an entry stop -> its word. A Direct entry -> resolved-direct, source t6, ref_count (or
+    ref_count_state truncated), value_flags trailing-bytes for bytes past the count; its object is described (class,
+    hash, item_state) and mapped as an embedded medium. A Reference -> the embedding_* keys of its index
+    (embedding_peer an address, or the packed id with embedding_peer_state), then: the message's own index ->
+    self-reference (no lookup); its t7 row absent -> embedding-message-absent; present: the decoded medium whose i
+    (12-byte MediaId) equals the ref -> resolved-embedded, source t6-embedded, mapped; none -> embedded-media-absent,
+    or undecided when the embedding entry's media were not read whole, a medium was not read whole or its i is
+    unreadable, or two media match. One hop: a Reference never leads to another t6 read. media_refs lists the first 64
+    refs (media_refs_total and media_refs_truncated when more); every ref is resolved and counted. media_ref_state:
+    resolved (every ref that is not a duplicate), partial, none-resolved, or not-joined-recovered.
+    raw.media_refs_lookup_state undecided only for a lookup that failed (never in a committed fixture: the oracle reads
+    the store whole)."""
+    entries, atts, seen = [], [], set()
+    for ns, i in refs:
+        e = {"namespace": ns, "id": i}
+        entries.append(e)
+        if (ns, i) in seen:
+            e["state"] = "duplicate-ref"
+            continue
+        seen.add((ns, i))
+        if env is None:
+            e["state"] = NOT_JOINED
+            continue
+        a = resolve_ref(e, k, ns, i, env, features)
+        if a is not None:
+            atts.append(a)
+    raw["media_refs"] = entries[:MAX_ITEMS]
+    if len(entries) > MAX_ITEMS:
+        raw["media_refs_total"], raw["media_refs_truncated"] = len(entries), True
+    if env is None:
+        raw["media_ref_state"] = NOT_JOINED
+        return []
+    counted = [e["state"] for e in entries if e["state"] != "duplicate-ref"]
+    n = sum(1 for s in counted if s in RESOLVED)
+    raw["media_ref_state"] = "resolved" if n == len(counted) else ("none-resolved" if n == 0 else "partial")
+    return atts
+
+
+def resolve_ref(e, k, ns, i, env, features):
+    if env.t6 is None:
+        e["state"] = "media-table-absent"
+        return None
+    rows = env.t6.get(media_key(ns, i), [])
+    if not rows:
+        e["state"] = "no-media-row"
+        return None
+    if len(rows) > 1:
+        e["state"] = "ambiguous-row"
+        return None
+    v = rows[0]
+    if v is None or isinstance(v, (str, int, float)):
+        e["state"] = "null" if v is None else "type-mismatch"
+        return None
+    r = read_media_entry(v)
+    if r[0] == "stop":
+        e["state"] = r[1]
+        return None
+    if r[0] == "direct":
+        _, obj, rc, trailing = r
+        e["state"], e["source"] = "resolved-direct", "t6"
+        if rc is None:
+            e["ref_count_state"] = "truncated"
+        else:
+            e["ref_count"] = rc
+        if trailing:
+            add_flags(e, {"trailing-bytes"})
+        o, stop, _ = read_root(obj)
+        return map_resolved(o, stop, e, env, features)
+    _, (peer, rns, rid, rts), trailing = r
+    if trailing:
+        add_flags(e, {"trailing-bytes"})
+    a = peer_address(peer, env, e, "embedding_peer_class_state")
+    if a:
+        e["embedding_peer"] = a
+    else:
+        e["embedding_peer"] = peer
+        peer_state_into(e, "embedding_peer", peer)
+    e["embedding_namespace"], e["embedding_id"], e["embedding_timestamp"] = rns, rid, rts
+    if k is not None and (k[0], k[1], k[2], k[3]) == (peer, rns, rts, rid):
+        e["state"] = "self-reference"  # the app returns .Embed there: a stored self-reference is not the pinned writer's
+        return None
+    ev = env.t7.get(struct.pack(">qiii", peer, rns, rts, rid))
+    if ev is None:
+        e["state"] = "embedding-message-absent"
+        return None
+    found, undecided = [], False
+    if not isinstance(ev, bytes):
+        undecided = True
+    else:
+        emb = read_entry(ev)
+        if "media" not in emb.f:
+            undecided = True
+        else:
+            for it in emb.f["media"]:
+                o, stop, _ = read_root(it)
+                if o is None or stop is not None or o.sealed:
+                    undecided = True
+                    continue
+                kind, b, _ = find_typed(o, "i", T_BYTES)
+                if kind == "absent":
+                    continue
+                m = media_id(b) if kind == "ok" else None
+                if m is None:
+                    undecided = True
+                elif m == (ns, i):
+                    found.append(o)
+    if len(found) == 1 and not undecided:
+        e["state"], e["source"] = "resolved-embedded", "t6-embedded"
+        return map_resolved(found[0], None, e, env, features)
+    e["state"] = "undecided" if (undecided or found) else "embedded-media-absent"
+    return None
+
+
+def map_resolved(o, stop, e, env, features):
+    """A resolved medium on its ref entry, as an embedded medium: class, hash, item_state, then a decoded medium's
+    extras (a file's mime, size, name and its attachment) and the detail of the features named."""
+    cls, st = describe_medium(o, stop, e)
+    if st != "decoded":
+        return None
+    a, _ = medium_item(cls, o, e, env, features)
+    return a
+
+
+def unreferenced_media(v, env):
+    """The note t6_unreferenced (B2, Q8): the live t6 rows whose key no live t7 row names in its media_refs (a key
+    that is not a 12-byte BLOB can never be named, so it counts)."""
+    named = set()
+    for _, _, val in v["t7"]:
+        if isinstance(val, (bytes, memoryview)):
+            for ns, i in read_entry(bytes(val)).f.get("media_refs", []):
+                named.add(media_key(ns, i))
+    return sum(len(vals) for key, vals in env.t6.items() if not (isinstance(key, bytes) and len(key) == 12 and key in named))
+
+
+# ---------------------------------------------------------------- entities and reactions (design 6.3, 6.6, 6.7)
+
+
+def site_items(o, container, key, env, build):
+    """(entries, None) of the elements of a site-typed array, (None, state) when the array key cannot be read, (None,
+    None) when it is absent. Each entry is {index, element_hash_state, ...build's keys}, or {index, state
+    element-hash-mismatch | no-site, hash} with nothing of the element mapped."""
+    kind, elems, _ = find_typed(o, key, T_OBJS)
+    if kind in ("conflict", "undecided"):
+        return None, kind
+    if kind == "absent":
+        return None, None
+    out = []
+    for n, el in enumerate(elems):
+        _, st = element_state(container, key, el.hash)
+        if st in ("element-hash-mismatch", "no-site"):
+            out.append({"index": n, "state": st, "hash": "0x%08x" % el.hash})
+            continue
+        item = {"index": n, "element_hash_state": st}
+        keys = Keys(item)
+        build(el, item, keys, env)
+        keys.done()
+        out.append(item)
+    return out, None
+
+
+def entity_item(el, item, keys, env):
+    """One MessageTextEntity (design 4.8, 6.6): type (facts entity.type.<n>, else unknown:<n>; type_state when the
+    view cannot give _rawValue, undecided when it is absent), start and end as stored (range_state invalid for a
+    negative or reversed range), url (TextUrl, never cut), mention (TextMention: an address, else mention_packed with
+    mention_peer_state), language (Pre), custom_emoji_id (CustomEmoji, decimal), date with date_unit (FormattedDate),
+    collapsed (BlockQuote). No text is sliced by an entity."""
+    t = keys.get(el, "_rawValue", T_I32, "type")
+    if t is not None:
+        item["type"] = FACTS.get("entity.type.%d" % t) or "unknown:%d" % t
+    elif "type_state" not in item:
+        item["type_state"] = "undecided"
+    s = keys.get(el, "start", T_I32, "start")
+    e = keys.get(el, "end", T_I32, "end")
+    if s is not None:
+        item["start"] = s
+    if e is not None:
+        item["end"] = e
+    if (s is not None and s < 0) or (e is not None and e < 0) or (s is not None and e is not None and s > e):
+        item["range_state"] = "invalid"
+    if t == 9:
+        text_key(item, keys, el, "language", "language", MAX_NAME)
+    elif t == 10:
+        ident_key(item, keys, el, "url", "url")
+    elif t == 11:
+        p = keys.get(el, "peerId", T_I64, "mention")
+        if p is not None:
+            peer_into(item, "mention", p, env)
+    elif t == 14:
+        c = keys.get(el, "cl", T_BOOL, "collapsed")
+        if c is not None:
+            item["collapsed"] = c != 0
+    elif t == 18:
+        f = keys.get(el, "f", T_I64, "custom_emoji_id")
+        if f is not None:
+            item["custom_emoji_id"] = str(f)
+    elif t == 19:
+        d = keys.get(el, "date", T_I32, "date")
+        if d is not None:
+            item["date"], item["date_unit"] = d, unit("entity_date")
+
+
+def _attr_lists(attrs, cls_name, build):
+    """The built values of the decoded attributes of one class, and the state that bars them: undecided (one not
+    decoded, or its array unreadable) or conflict (two that differ, the 4I6 I4 rule)."""
+    got, state = [], None
+    for cls, o, _, st in attrs:
+        if cls != cls_name:
+            continue
+        if st != "decoded":
+            state = "undecided"
+            continue
+        v, bad = build(o)
+        if bad:
+            state = state or bad
+            continue
+        got.append(v)
+    if state is None and any(x != got[0] for x in got):
+        state = "conflict"
+    return got, state
+
+
+def _put_list(raw, key, items, cap=MAX_ITEMS):
+    """A site list read whole: <key>_total (0 included), the first cap entries, <key>_truncated when cut."""
+    if items is None:
+        return
+    raw[key + "_total"] = len(items)
+    if items:
+        raw[key] = items[:cap]
+    if len(items) > cap:
+        raw[key + "_truncated"] = True
+
+
+def entities_raw(raw, attrs, env):
+    """raw.entities from the TextEntitiesMessageAttribute items (design 6.6): at most 256, raw.entities_total,
+    raw.entities_truncated when cut, raw.entities_offset_unit (facts entity.offset_unit) beside a non-empty list. An
+    attribute not decoded or whose array the view cannot give -> raw.entities_state undecided; two whose lists differ
+    -> conflict; then no list."""
+
+    def build(o):
+        items, bad = site_items(o, "TextEntitiesMessageAttribute", "entities", env, entity_item)
+        return items or [], bad
+
+    got, state = _attr_lists(attrs, "TextEntitiesMessageAttribute", build)
+    if state is not None:
+        raw["entities_state"] = state
+    elif got:
+        _put_list(raw, "entities", got[0], MAX_ENTITIES)
+        if got[0]:
+            raw["entities_offset_unit"] = fact("entity.offset_unit")
+
+
+def reaction_value(el, item, keys):
+    """value emoji:<cleaned v> | paid (star present) | custom:<cfid>, in that order (design 4.8); a key the view cannot
+    give -> value_state conflict | undecided; none of them -> value_state undecided."""
+    for key, typ in (("v", T_STR), ("star", T_I64), ("cfid", T_I64)):
+        kind, v, fl = find_typed(el, key, typ)
+        keys.flags |= fl
+        if kind in ("conflict", "undecided"):
+            item["value_state"] = kind
+            return
+        if kind == "ok":
+            item["value"] = ("emoji:" + clean_cut(item, "value", v, MAX_NAME)) if key == "v" else (
+                "paid" if key == "star" else "custom:%d" % v)
+            return
+    item["value_state"] = "undecided"
+
+
+def result_item(el, item, keys, env):
+    reaction_value(el, item, keys)
+    c = keys.get(el, "c", T_I32, "count")
+    if c is not None:
+        item["count"] = c
+    kind, v, fl = find_typed(el, "cord", T_I32)
+    keys.flags |= fl
+    if kind == "absent":
+        kind, v, fl = find_typed(el, "s", T_I32)  # the legacy chosen order (design 4.8)
+        keys.flags |= fl
+    if kind == "ok":
+        item["chosen_order"] = v
+    elif kind != "absent":
+        item["chosen_order_state"] = kind
+
+
+def recent_item(el, item, keys, env):
+    reaction_value(el, item, keys)
+    p = keys.get(el, "p", T_I64, "peer")
+    if p is not None:
+        peer_into(item, "peer", p, env)
+    for key, out in (("l", "large"), ("u", "unseen"), ("my", "mine")):
+        v = keys.get(el, key, T_I32, out)
+        if v is not None:
+            item[out] = v != 0
+    ts = keys.get(el, "ts", T_I32, "time")
+    if ts is not None:
+        item["time"], item["time_unit"] = ts, unit("reaction_time")
+
+
+def top_item(el, item, keys, env):
+    p = keys.get(el, "p", T_I64, "peer")
+    if p is not None:
+        peer_into(item, "peer", p, env)
+    c = keys.get(el, "c", T_I32, "count")
+    if c is not None:
+        item["count"] = c
+    for key, out in (("t", "top"), ("m", "mine"), ("anon", "anonymous")):
+        v = keys.get(el, key, T_BOOL, out)
+        if v is not None:
+            item[out] = v != 0
+
+
+def pending_item(el, item, keys, env):
+    """A pending reaction is listed; its value is not mapped (ruling T2d: val is a field object decoded through a
+    closure)."""
+
+
+def reactions_raw(raw, attrs, env):
+    """From a decoded ReactionsMessageAttribute (design 6.7 under P2): raw.reactions_results ({index,
+    element_hash_state, value | value_state, count, chosen_order}), raw.reactions_recent ({index, element_hash_state,
+    value, peer, large, unseen, mine, time, time_unit}), raw.reactions_top ({index, element_hash_state, peer, count,
+    top, mine, anonymous}), each at most 64 with <list>_total and <list>_truncated, raw.reactions_can_view_list (vl),
+    raw.reactions_is_tags (tg); two that differ -> raw.reactions_state conflict, one not decoded -> undecided. A
+    PendingReactionsMessageAttribute gives raw.pending_reactions ({index, element_hash_state}, the value not mapped,
+    ruling T2d) and raw.pending_state local-not-sent, never merged into the results. No peer becomes a participant."""
+
+    def build(o):
+        out = {}
+        keys = Keys(out)
+        for key in ("r", "rp", "tp"):
+            items, bad = site_items(o, "ReactionsMessageAttribute", key, env,
+                                    {"r": result_item, "rp": recent_item, "tp": top_item}[key])
+            if bad:
+                return None, bad
+            out[key] = items
+        for key, name in (("vl", "reactions_can_view_list"), ("tg", "reactions_is_tags")):
+            v = keys.get(o, key, T_BOOL, name)
+            if v is not None:
+                out[name] = v != 0
+        return out, None
+
+    got, state = _attr_lists(attrs, "ReactionsMessageAttribute", build)
+    if state is not None:
+        raw["reactions_state"] = state
+    elif got:
+        r = dict(got[0])
+        for key, name in (("r", "reactions_results"), ("rp", "reactions_recent"), ("tp", "reactions_top")):
+            _put_list(raw, name, r.pop(key))
+        raw.update(r)
+
+    def pending(o):
+        items, bad = site_items(o, "PendingReactionsMessageAttribute", "reac", env, pending_item)
+        return items or [], bad
+
+    got, state = _attr_lists(attrs, "PendingReactionsMessageAttribute", pending)
+    if state is not None:
+        raw["pending_reactions_state"] = state
+    elif got:
+        _put_list(raw, "pending_reactions", got[0])
+        raw["pending_state"] = "local-not-sent"
+
+
+# ---------------------------------------------------------------- read state from t14 (design 4.3, 6.8; P10, F12)
+
+
+def read_states(v):
+    """The states of one t14 value (facts.tsv layout.t14.entry.kind0/kind1): ("ok", {namespace: state | "conflict"})
+    or ("stop", word) with the word undecided (no BLOB, a short value, a count past the bytes at 25 bytes per entry, a
+    cut entry) or unknown-kind (a kind no pinned writer writes, ruling T3a); any stop states every message of the peer
+    (F12), whatever states were read before it. A namespace twice -> conflict for that namespace only. Bytes past the
+    last entry are not stated."""
+    if not isinstance(v, bytes) or len(v) < 4:
+        return ("stop", "undecided")
+    n = struct.unpack_from("<i", v, 0)[0]
+    if n < 0 or n * T14_KIND_LEN[0] > len(v) - 4:
+        return ("stop", "undecided")
+    at, out = 4, {}
+    for _ in range(n):
+        if at + 5 > len(v):
+            return ("stop", "undecided")
+        ns, kind = struct.unpack_from("<ib", v, at)
+        if kind not in T14_KIND_LEN:
+            return ("stop", "unknown-kind")
+        if at + T14_KIND_LEN[kind] > len(v):
+            return ("stop", "undecided")
+        if kind == 0:
+            mi, mo, mk, cnt, fl = struct.unpack_from("<iiiii", v, at + 5)
+            st = {"kind": "id", "max_incoming_id": mi, "max_outgoing_id": mo, "max_known_id": mk, "unread_count": cnt,
+                  "marked_unread": fl & 1 != 0}
+        else:
+            its, ipeer, ins, iid, ots, opeer, ons, oid, cnt, fl = struct.unpack_from("<iqiiiqiiii", v, at + 5)
+            st = {"kind": "index", "max_incoming": {"timestamp": its, "namespace": ins, "id": iid, "peer": ipeer},
+                  "max_outgoing": {"timestamp": ots, "namespace": ons, "id": oid, "peer": opeer},
+                  "unread_count": cnt, "marked_unread": fl & 1 != 0}
+        out[ns] = "conflict" if ns in out else st
+        at += T14_KIND_LEN[kind]
+    return ("ok", out)
+
+
+def is_read(st, k, outgoing):
+    """The app's predicate (facts.tsv read.predicate.id, read.predicate.index; order.message_index): id-based mark >= id;
+    index-based mark >= the message's index in (timestamp, namespace, id, packed peer) order."""
+    if st["kind"] == "id":
+        return st["max_outgoing_id" if outgoing else "max_incoming_id"] >= k[3]
+    m = st["max_outgoing" if outgoing else "max_incoming"]
+    return (m["timestamp"], m["namespace"], m["id"], m["peer"]) >= (k[2], k[1], k[3], k[0])
+
+
+def read_raw(raw, k, direction, env):
+    """Message.read and the read keys (design 6.8 under P2, Q5, Q6): the typed pass -> read_state
+    not-joined-recovered; a key that is not 20 bytes or whose peer is not canonical (or .max) -> nothing (no peer to
+    look up); no t14 table -> no-read-state-table; no row for the peer -> no-read-state-row; a value that stops ->
+    its word; no state for the message's namespace -> no-namespace-state (the app reads it as unread: never asserted);
+    a namespace twice -> conflict; a decided state with the direction not read -> undecided. Else read_basis
+    peer-read-state and read_marks (an object at level 3; an index mark is {timestamp, namespace, id, peer} with the
+    packed peer); incoming -> read (returned), outgoing -> raw.read_by_peer with no read. marked_unread never changes
+    read."""
+    if env is None:
+        raw["read_state"] = NOT_JOINED
+        return None
+    if k is None:
+        return None
+    _, _, mx, canon = split_peer(k[0])
+    if mx or not canon:
+        return None
+    if env.t14 is None:
+        raw["read_state"] = "no-read-state-table"
+        return None
+    if k[0] not in env.t14:
+        raw["read_state"] = "no-read-state-row"
+        return None
+    r = read_states(env.t14[k[0]])
+    if r[0] == "stop":
+        raw["read_state"] = r[1]
+        return None
+    st = r[1].get(k[1])
+    if st is None:
+        raw["read_state"] = "no-namespace-state"
+        return None
+    if st == "conflict":
+        raw["read_state"] = "conflict"
+        return None
+    if direction not in ("in", "out"):
+        raw["read_state"] = "undecided"
+        return None
+    raw["read_basis"], raw["read_marks"] = "peer-read-state", dict(st)
+    if direction == "out":
+        raw["read_by_peer"] = is_read(st, k, True)
+        return None
+    return is_read(st, k, False)
+
+
 # ---------------------------------------------------------------- the expect.json of a variant
 
 
-def expect(db, wal, account):
-    """{notes, records, warnings} of a variant the parser reads (gate plaintext, version 25)."""
+def expect(db, wal, account, features=()):
+    """{notes, records, warnings} of a variant the parser reads (gate plaintext, version 25); features: the plan 4I6b
+    mappings to apply, each only when named (P5)."""
+    features = check_features(features)
     if db is not None and len(db) == 0:
         # ruling T6w: a zero-byte main file with a WAL is gated but not parsed (the reader refuses to open an empty
         # main file, and the parser propagates that error): no record, no warning, no note is expected
@@ -1585,7 +2493,8 @@ def expect(db, wal, account):
     env = Env(v, account)
     recs, warnings, entry_states, item_states, user_warned = [], [], {}, {}, 0
     for rowid, key, value in v["t7"]:
-        rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), env, item_states)
+        rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), env, item_states,
+                     features=features)
         st = rec["payload"]["raw"]["entry_state"]
         entry_states[st] = entry_states.get(st, 0) + 1
         recs.append(rec)
@@ -1636,13 +2545,20 @@ def expect(db, wal, account):
         notes["unmapped_tables"] = note_list(unmapped)
     if env.contacts_state:
         notes["contacts"] = env.contacts_state
+    if "media-refs" in features and env.t6 is not None:
+        notes["t6_unreferenced"] = str(unreferenced_media(v, env))
     return {"notes": notes, "records": recs, "warnings": warnings}
 
 
-def recovered(rowid, key, value, live_keys, file):
+def recovered(rowid, key, value, live_keys, file, features=()):
     """The typed-pass record of a recovered t7 row (P10, B5): env None, no join, raw.live_key_state by its own key
-    against the live t7 keys (live_keys: a set of bytes, or None when undecidable)."""
-    rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), None, {}, file)
+    against the live t7 keys (live_keys: a set of bytes, or None when undecidable). Plan 4I6b P7: the row's own bytes
+    are mapped as live (media detail, entities, reactions) and every join is stated not-joined-recovered. The record
+    states recovered provenance and the live-key state, never a deletion (ruling A4: a row recovered from the main file
+    may be an earlier version of a live message)."""
+    features = check_features(features)
+    rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), None, {}, file,
+                 features=features)
     raw = rec["payload"]["raw"]
     if live_keys is None:
         raw["live_key_state"] = "undecided"
@@ -1700,7 +2616,48 @@ def self_test():
     assert peer.state == "truncated" and peer.cls == "TelegramUser"
     rec, warn = map_t2(1000017, peer, None)
     assert not warn and rec["payload"]["raw"]["given_name_state"] == "undecided" and "names" not in rec["payload"]
+    stage_b_self_test()
     print("ok")
+
+
+def stage_b_self_test():
+    """The plan 4I6b readers against the facts they restate and on hand-made values."""
+    for key, prefix in (("layout.t6.direct", "type:int8=%d," % T6_DIRECT), ("layout.t6.reference", "type:int8=%d," % T6_REFERENCE)):
+        if not fact(key).startswith(prefix):
+            raise SystemExit("facts.tsv %s is %s, the oracle reads %s" % (key, fact(key), prefix))
+    if not fact("layout.t6.reference").endswith(";%d" % T6_REFERENCE_LEN):
+        raise SystemExit("facts.tsv layout.t6.reference: not %d bytes" % T6_REFERENCE_LEN)
+    for kind, n in T14_KIND_LEN.items():
+        if not fact("layout.t14.entry.kind%d" % kind).endswith(";%d" % n):
+            raise SystemExit("facts.tsv layout.t14.entry.kind%d: not %d bytes" % (kind, n))
+    if fact("layout.t6.key") != "namespace:int32be,id:int64be;12" or fact("layout.media_id") != "namespace:int32le,id:int64le":
+        raise SystemExit("facts.tsv layout.t6.key or layout.media_id is not the layout the oracle reads")
+    if (fact("order.message_index"), fact("read.predicate.id"), fact("read.predicate.index"), fact("read.no_state")) != (
+            "timestamp,namespace,id,peer", "max_read_id>=id", "max_read_index>=index", "unread"):
+        raise SystemExit("facts.tsv: the read predicate is not the one the oracle applies")
+    if (fact("lookup.typed"), fact("lookup.nil")) != ("key-and-type", "absent"):
+        raise SystemExit("facts.tsv: the typed lookup is not the one the oracle applies")
+    # the typed lookup: a Nil copy alone is absent, a Nil and a value conflict, another type is skipped
+    o = Obj(0, 0)
+    o.fields = [(b"a", T_NIL, None, b""), (b"b", T_NIL, None, b""), (b"b", T_STR, b"x", b"\x01\x00\x00\x00x"),
+                (b"c", T_I32, 5, b"\x05\x00\x00\x00"), (b"c", T_STR, b"5", b"\x01\x00\x00\x005")]
+    assert find_typed(o, "a", T_STR)[0] == "absent"
+    assert find_typed(o, "b", T_STR)[:1] == ("conflict",) and "nil-and-value" in find_typed(o, "b", T_STR)[2]
+    assert find_typed(o, "c", T_I32)[:2] == ("ok", 5) and find_typed(o, "c", T_I32)[2] == {"mixed-type-key"}
+    # t6 entries: a Direct without its count still resolves (P9); a kind no writer writes is unknown-kind
+    obj = b"\x01_\x05" + struct.pack("<Ii", 1, 0)
+    assert read_media_entry(b"\x00" + struct.pack("<i", len(obj)) + obj) == ("direct", obj, None, False)
+    assert read_media_entry(b"\x02" + bytes(20)) == ("stop", "unknown-kind")
+    assert read_media_entry(b"\x01" + bytes(19)) == ("stop", "truncated")
+    # t14: a count past the bytes is undecided; a namespace twice is conflict
+    st0 = struct.pack("<ib", 0, 0) + struct.pack("<iiiii", 3, 1, 4, 1, 1)
+    assert read_states(struct.pack("<i", 2) + st0) == ("stop", "undecided")
+    assert read_states(struct.pack("<i", 2) + st0 + st0)[1] == {0: "conflict"}
+    ok = read_states(struct.pack("<i", 1) + st0)[1][0]
+    assert ok["marked_unread"] is True and is_read(ok, (0, 0, 0, 3), False) and not is_read(ok, (0, 0, 0, 4), False)
+    st1 = struct.pack("<ib", 0, 1) + struct.pack("<iqii", 100, 9, 0, 5) * 2 + struct.pack("<ii", 0, 0)
+    idx = read_states(struct.pack("<i", 1) + st1)[1][0]
+    assert is_read(idx, (9, 0, 100, 5), False) and not is_read(idx, (9, 0, 100, 6), False)  # the tie on the timestamp
 
 
 def main(argv):

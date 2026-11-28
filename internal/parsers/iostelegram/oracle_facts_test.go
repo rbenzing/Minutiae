@@ -2,16 +2,23 @@ package iostelegram_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 )
 
-// variants are the committed fixtures of plan 4I6 Task 4, each with the expectation Task 5's oracle writes.
-var variants = []string{"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly", "tgios-hostile"}
+// variants are the committed fixtures of plan 4I6 Task 4 (and plan 4I6b Task 4's app-faithful tgios-securedelete,
+// ruling F14), each with the expectation Task 5's oracle writes.
+var variants = []string{
+	"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly", "tgios-hostile",
+	"tgios-securedelete",
+}
 
 // headerVerdict is one entry of testdata/headers/headers.expect.json: the oracle's design-5 verdict of a header
 // shape, the rules that failed (stated for undecided only) and byte 20 (only when the rules ran).
@@ -79,6 +86,11 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 				if n["message"] != 50 || n["call"] != 6 || n["contact"] != 7 || len(f.Expect.Records) != 63 {
 					t.Errorf("records by type %v, want 50 message, 6 call, 7 contact", n)
 				}
+			case "tgios-securedelete":
+				// SD5 and SD6 are live (SD1-SD4 deleted), beside U1 and U5 (plan 4I6b Task 4)
+				if n["message"] != 2 || n["contact"] != 2 || len(f.Expect.Records) != 4 {
+					t.Errorf("records by type %v, want 2 message, 2 contact", n)
+				}
 			case "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch":
 				if len(f.Expect.Records) != 0 {
 					t.Errorf("%d records, want none: the parser refuses this store", len(f.Expect.Records))
@@ -101,9 +113,12 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 			}
 		})
 	}
-	if _, err := os.Stat(filepath.Join("testdata", "tgios-deleted.recover.expect.json")); err != nil {
-		t.Errorf("tgios-deleted has no typed recovery oracle: %v", err)
+	for _, v := range []string{"tgios-deleted", "tgios-securedelete"} {
+		if _, err := os.Stat(filepath.Join("testdata", v+".recover.expect.json")); err != nil {
+			t.Errorf("%s has no typed recovery oracle: %v", v, err)
+		}
 	}
+	stageBOracleFacts(t)
 	raw, err := os.ReadFile(filepath.Join("testdata", "headers", "headers.expect.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -140,5 +155,153 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 	}
 	if c := got["cipher"]; c.Reserved == nil || *c.Reserved != 80 {
 		t.Errorf("cipher: reserved %v, want 80", c.Reserved)
+	}
+}
+
+// stageBFeatures are the plan 4I6b oracle features (P5), in the order Tasks 6-10 switch them on.
+var stageBFeatures = []string{"media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state"}
+
+// pythonForOracle is a Python 3 interpreter (python3, python or py -3), or false when none is usable.
+func pythonForOracle() ([]string, bool) {
+	for _, c := range [][]string{{"python3"}, {"python"}, {"py", "-3"}} {
+		path, err := exec.LookPath(c[0])
+		if err != nil {
+			continue
+		}
+		args := append(append([]string(nil), c[1:]...), "-I", "-c", "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")
+		if exec.Command(path, args...).Run() == nil { //nolint:gosec // path comes from LookPath
+			return append([]string{path}, c[1:]...), true
+		}
+	}
+	return nil, false
+}
+
+// stageBOracleFacts (plan 4I6b Task 5, design 7.3, P5): the oracle's self-test over all five Stage B features writes,
+// for tgios-main, the referenced-media states of the scenario (M30 resolved-embedded, M32 no-media-row, M35
+// self-reference, M36 duplicate-ref), M50's 21 entity types labelled from facts.tsv and unknown:99, and read by the
+// app's predicate as facts.tsv pins it (M2 read, M4 unread, M22 no-namespace-state, M56 unread by the index order); the
+// t6 entry kinds it reads are the facts.tsv layouts. Skipped only without a Python 3 interpreter.
+func stageBOracleFacts(t *testing.T) {
+	t.Helper()
+	const pin = "24638bc"
+	for key, want := range map[string]string{
+		"read.predicate.id": "max_read_id>=id", "read.predicate.index": "max_read_index>=index", "read.no_state": "unread",
+		"order.message_index": "timestamp,namespace,id,peer",
+	} {
+		if got := factRows(t, key)[pin]; got != want {
+			t.Errorf("facts.tsv %s is %q, the oracle's predicate reads %q", key, got, want)
+		}
+	}
+	for key, prefix := range map[string]string{"layout.t6.direct": "type:int8=0,", "layout.t6.reference": "type:int8=1,"} {
+		if got := factRows(t, key)[pin]; !strings.HasPrefix(got, prefix) {
+			t.Errorf("facts.tsv %s is %q, want the entry kind %s", key, got, prefix)
+		}
+	}
+	py, ok := pythonForOracle()
+	if !ok {
+		t.Log("no usable Python 3 (python3, python or py -3): the oracle self-test is skipped")
+		return
+	}
+	dir := t.TempDir()
+	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")
+	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--features", strings.Join(stageBFeatures, ","), "--out", dir,
+		"--variant", "tgios-main")
+	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
+		t.Fatalf("the oracle self-test: %v: %s", err, out)
+	}
+	raw, err := os.ReadFile(filepath.Join(dir, "tgios-main.expect.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var exp struct {
+		Features []string `json:"oracle_features"`
+		Records  []struct {
+			Type    string         `json:"type"`
+			Body    *string        `json:"body"`
+			Payload map[string]any `json:"payload"`
+		} `json:"records"`
+	}
+	if err := json.Unmarshal(raw, &exp); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(exp.Features, stageBFeatures) {
+		t.Errorf("the self-test ran features %v, want %v", exp.Features, stageBFeatures)
+	}
+	byBody := map[string]map[string]any{}
+	for _, r := range exp.Records {
+		if r.Type == "message" && r.Body != nil {
+			byBody[*r.Body] = r.Payload
+		}
+	}
+	msg := func(row, body string) (map[string]any, map[string]any) {
+		p := byBody[body]
+		if p == nil {
+			t.Fatalf("%s (%q): no message in the self-test's records", row, body)
+		}
+		r, _ := p["raw"].(map[string]any)
+		return p, r
+	}
+	refStates := func(r map[string]any) []string {
+		var out []string
+		refs, _ := r["media_refs"].([]any)
+		for _, e := range refs {
+			m, _ := e.(map[string]any)
+			out = append(out, fmt.Sprint(m["state"]))
+		}
+		return out
+	}
+	for _, c := range []struct {
+		row, body string
+		want      []string
+	}{
+		{"M30", "Referenced media, embedded elsewhere", []string{"resolved-embedded"}},
+		{"M32", "Ref with no media row", []string{"no-media-row"}},
+		{"M35", "Ref to itself", []string{"self-reference"}},
+		{"M36", "Three refs", []string{"resolved-direct", "duplicate-ref", "resolved-direct"}},
+	} {
+		if _, r := msg(c.row, c.body); !slices.Equal(refStates(r), c.want) {
+			t.Errorf("%s: ref states %v, want %v", c.row, refStates(r), c.want)
+		}
+	}
+	// M50: every entity type of the scenario, labelled from facts.tsv entity.type.<n>; 99 has no row
+	_, m50 := msg("M50", strings.Repeat("Every entity type in one text. ", 3)[:70]) // text_of(70, ...) of the generator
+	ents, _ := m50["entities"].([]any)
+	var labels []string
+	for _, n := range append(func() []int {
+		var a []int
+		for i := 1; i <= 20; i++ {
+			a = append(a, i)
+		}
+		return a
+	}(), 2147483647) {
+		l := factRows(t, fmt.Sprintf("entity.type.%d", n))[pin]
+		if l == "" {
+			t.Fatalf("facts.tsv has no entity.type.%d at the pin", n)
+		}
+		labels = append(labels, l)
+	}
+	if len(ents) != 22 {
+		t.Fatalf("M50: %d entities, want 22", len(ents))
+	}
+	for i, e := range ents {
+		m, _ := e.(map[string]any)
+		want := "unknown:99"
+		if i < len(labels) {
+			want = labels[i]
+		}
+		if m["type"] != want || m["element_hash_state"] != "match" {
+			t.Errorf("M50 entity %d: type %v (%v), want %s, match", i, m["type"], m["element_hash_state"], want)
+		}
+	}
+	for _, c := range []struct {
+		row, body string
+		read      any
+	}{{"M2", "Hi back", true}, {"M4", "Fourth message", false}, {"M56", "After the group read mark", false}} {
+		if p, _ := msg(c.row, c.body); p["read"] != c.read {
+			t.Errorf("%s: read %v, want %v", c.row, p["read"], c.read)
+		}
+	}
+	if p, r := msg("M22", "Scheduled"); p["read"] != nil || r["read_state"] != "no-namespace-state" {
+		t.Errorf("M22: read %v, read_state %v, want no read and no-namespace-state (Review Focus 2)", p["read"], r["read_state"])
 	}
 }

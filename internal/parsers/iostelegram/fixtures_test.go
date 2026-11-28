@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"math"
 	"os"
@@ -17,6 +18,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
@@ -437,6 +439,52 @@ func TestTelegramIOSSecureDeleteFixture(t *testing.T) {
 	}
 	if len(blobRows(t, db, "select value from t6")) != 0 {
 		t.Error("t6 holds a live row: SD3's and SD5's media rows were deleted")
+	}
+	secureDeleteRecoverFacts(t)
+}
+
+// secureDeleteRecoverFacts (plan 4I6b Task 5, rulings A4, F9 and F20) pins the typed recovery oracle of
+// tgios-securedelete: a typed t7 record from the main file is an earlier version of a live message (raw.live_key_state
+// present: SD5's earlier entry, freed with secure_delete off), never a deletion; SD3 and SD4 come back from the -wal;
+// SD1 and SD2, secure-deleted and checkpointed, never come back from the main file; the claim is t7 only, so the
+// recovered t4 and t6 cells are no typed record (PASSES ON ARRIVAL for the claim; mutation: claimed t6 in the
+// oracle's file fails it).
+func secureDeleteRecoverFacts(t *testing.T) {
+	t.Helper()
+	want := parsertest.LoadRecoverExpect(t, "testdata", "tgios-securedelete")
+	if !slices.Equal(want.Claimed, []string{"t7"}) {
+		t.Errorf("the oracle claims %v, want t7 only (t4 and t6 are not claimed, ruling A1)", want.Claimed)
+	}
+	fromWAL := map[string]bool{}
+	for _, r := range want.Records {
+		body := ""
+		if r.Record.Body != nil {
+			body = *r.Record.Body
+		}
+		raw, _ := r.Record.Payload["raw"].(map[string]any)
+		id := fmt.Sprintf("%s %q (%s page %d offset %d)", r.Table, body, r.File, r.Page, r.Offset)
+		switch {
+		case r.Table != "t7" || r.Record.Type != "message":
+			t.Errorf("%s: a typed %s record of table %s", id, r.Record.Type, r.Table)
+		case r.Record.Deleted:
+			t.Errorf("%s: a recovered record presented as deleted (ruling A4)", id)
+		case r.File == "db" && raw["live_key_state"] != "present":
+			t.Errorf("%s: a main-file record with live_key_state %v, want present (an earlier version of a live message)", id, raw["live_key_state"])
+		case r.File == "db" && (body == "TGIOS-SD-1" || body == "TGIOS-SD-2"):
+			t.Errorf("%s: a secure-deleted row came back from the main file", id)
+		case r.File == "wal":
+			fromWAL[body] = true
+		}
+	}
+	for _, d := range want.Digests {
+		if d.Table != "t7" {
+			t.Errorf("a typed recovery digest of table %s", d.Table)
+		}
+	}
+	for _, body := range []string{"TGIOS-SD-3", "TGIOS-SD-4"} {
+		if !fromWAL[body] {
+			t.Errorf("%s does not come back from the -wal", body)
+		}
 	}
 }
 

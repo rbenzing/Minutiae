@@ -869,4 +869,34 @@ func tgiosCheckStageB(t *testing.T, s tgiosStageB) {
 			t.Errorf("CROSSCHECK.md %s: no row \"MANUAL, read by hand at %s\" for %s", pin, s.factSource[key], key)
 		}
 	}
+
+	// CROSSCHECK.md: the second hand read (plan 4I6b Task 5, design §7.1, ruling B3) re-reads the four hand-laid rows
+	// (the t6 writer, the t14 writer, the t4 value, the typed lookup), one bullet each, every hand-laid key named in
+	// one of them, each bullet's verdict agrees (a difference is a stop, never committed).
+	const secondHead = "## Second hand read (plan 4I6b Task 5)"
+	_, second, ok := strings.Cut(s.preamble, secondHead)
+	if !ok {
+		t.Fatalf("CROSSCHECK.md: no section %q", secondHead)
+	}
+	second, _, _ = strings.Cut(second, "\n## ")
+	bullets := strings.Split(second, "\n- ")[1:]
+	if len(bullets) != 4 {
+		t.Errorf("CROSSCHECK.md: the second hand read has %d rows, want 4", len(bullets))
+	}
+	for _, b := range bullets {
+		if !strings.Contains(b, "Verdict `agrees`.") {
+			t.Errorf("CROSSCHECK.md: a second-read row does not agree: %.80q", b)
+		}
+	}
+	for _, key := range tgiosHandLaid {
+		n := 0
+		for _, b := range bullets {
+			if strings.Contains(b, "`"+key+"`") {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("CROSSCHECK.md: the second hand read names %s in %d rows, want 1", key, n)
+		}
+	}
 }

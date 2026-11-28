@@ -1656,6 +1656,41 @@ Key drift (ruling Q15), from the `keys.tsv` cells: of the 16 webpage rows 2 drif
 of the 15 poll rows (`TelegramMediaPoll`, `TelegramMediaPollKind`, `TelegramMediaPollOption`,
 `TelegramMediaPollResults`, `TelegramMediaPollOptionVoters`) 7 drift (`pb`, `kn`, `te`, `dd`, `_v`, `m`, `et`: absent at
 older tags); together 9 of 31. No Stage B row differs in type at any tag; every drift is a key absent at older tags.
+
+## Second hand read (plan 4I6b Task 5)
+
+Reader 2 of 2 (design §7.1, ruling B3): the oracle task re-read the four hand-laid rows from the source at the pin
+`24638bc` on 2026-11-28, independently of the first read and of the decoder task. The files were fetched one by one
+from the repository host's raw-file service over TLS with a generic user agent into scratch (not in the repository);
+each one's SHA-256 equals its `file` row in the pin section below (`MessageMediaTable.swift`, `ValueBoxKey.swift`,
+`MessageHistoryReadStateTable.swift`, `PeerReadState.swift`, `Message.swift`, `MessageHistoryIndexTable.swift`,
+`Coding.swift`). Facts only; no code is copied. Each row is compared with its `facts.tsv` value.
+
+- The `t6` writer, `layout.t6.key`, `layout.t6.direct`, `layout.t6.reference` (`MessageMediaTable.swift`): the key is a
+  12-byte ValueBoxKey, setInt32 at 0 (the namespace) and setInt64 at 4 (the id) (:28-32), and ValueBoxKey stores both
+  big-endian (`ValueBoxKey.swift:55-71`). The entry type is the first byte (:41, the enum at :3-6: Direct 0,
+  MessageReference 1). A Direct entry is written (:152-164, also :109-121) as the type byte, an Int32 length, the
+  encodeRootObject bytes and an Int32 reference count, native order; the reader (:42-47) takes the length and decodes a
+  root object of that length from the next byte, without the count. A MessageReference entry is written (:133-147) as
+  the type byte, peer Int64, namespace Int32, id Int32, timestamp Int32 (21 bytes) and read in that order (:48-58).
+  Verdict `agrees`.
+- The `t14` writer, `layout.t14.entry.kind0`, `layout.t14.entry.kind1` (`MessageHistoryReadStateTable.swift`): the
+  table is `.int64`-keyed by the packed peer (:20, :30-33). The value is an Int32 count (:46-47), then per entry a
+  namespace Int32 (:50-51) and a kind Int8 (:54-55). Kind 0 (:56-71): maxIncomingReadId, maxOutgoingReadId, maxKnownId,
+  count and flags, Int32 each, flags bit 0 marked-unread (:69): 25 bytes. Any other kind is read as index-based
+  (:72-101): the incoming index (timestamp Int32, peer Int64, namespace Int32, id Int32), the outgoing index likewise,
+  count Int32 and flags Int32 (bit 0, :99): 53 bytes. The writer (beforeCommit, :515-576) writes kind 0 (:529-540) and
+  kind 1 (:541-571) only, in the same order; a namespace read twice replaces the earlier state (:103). The read
+  predicate (`PeerReadState.swift:70-85`, `:146-163`) and the index order (`Message.swift:236-250`) agree with
+  `read.predicate.id`, `read.predicate.index`, `read.no_state` and `order.message_index`. Verdict `agrees`.
+- The `t4` value, `layout.t4.value` (`MessageHistoryIndexTable.swift`): flags Int8 then timestamp Int32, native
+  (readHistoryIndexEntry, :20-27); the flag masks are entry type 1 with message 0, and incoming 1 << 1 (:16-18); the
+  writer (:176-184) writes the flags then the timestamp, 5 bytes; a timestamp update keeps every byte past the fifth
+  (:29-36). Verdict `agrees`.
+- The typed lookup, `lookup.typed` (`Coding.swift:945-1050`): positionOnKey compares the key length and bytes; a field
+  of the requested type ends the scan found (:977-979); one of type Nil ends it absent (:980-981, `lookup.nil`); one of
+  another type is skipped and the scan goes on (:983-985); a scan that started past offset 0 and found nothing restarts
+  at 0 up to where it began (:1001-1004). positionOnStringKey (:1009-1052) follows the same rule. Verdict `agrees`.
 """
 
 

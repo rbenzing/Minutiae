@@ -58,15 +58,21 @@ func deletedBundle(t *testing.T, h *parsertest.Harness) parsertest.Bundle {
 	return bundleOf(h, variantFiles(t, "tgios-deleted", true), appRemote, appLogical)
 }
 
-// TestClaimedTablesMapRecoveredRows (design 13, plan P10, ruling B5): the typed pass over tgios-deleted gives exactly the
-// independent oracle's typed records (recover.expect.json), values only from versions the scenario wrote.
+// TestClaimedTablesMapRecoveredRows (design 13, plan P10, ruling B5; plan 4I6b Task 5, rulings A4 and F14): the typed
+// pass over tgios-deleted and the app-faithful tgios-securedelete gives exactly the independent oracle's typed records
+// (recover.expect.json), values only from versions the scenario wrote.
 func TestClaimedTablesMapRecoveredRows(t *testing.T) {
-	h := parsertest.NewHarness(t)
-	want := parsertest.LoadRecoverExpect(t, "testdata", "tgios-deleted")
-	if len(want.Records) == 0 {
-		t.Fatal("the recover oracle lists no record: the check proves nothing")
+	for _, variant := range []string{"tgios-deleted", "tgios-securedelete"} {
+		t.Run(variant, func(t *testing.T) {
+			h := parsertest.NewHarness(t)
+			want := parsertest.LoadRecoverExpect(t, "testdata", variant)
+			if len(want.Records) == 0 {
+				t.Fatal("the recover oracle lists no record: the check proves nothing")
+			}
+			b := bundleOf(h, variantFiles(t, variant, true), appRemote, appLogical)
+			parsertest.AssertClaimedTablesMapRecoveredRows(t, h, iostelegram.Parser{}, b, want)
+		})
 	}
-	parsertest.AssertClaimedTablesMapRecoveredRows(t, h, iostelegram.Parser{}, deletedBundle(t, h), want)
 }
 
 // recoveredBy are the typed records of the pass whose Body is body, with their facts.
