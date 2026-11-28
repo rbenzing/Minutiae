@@ -1,0 +1,329 @@
+package iostelegram_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
+)
+
+// The fixtures' key material (plan scenario K1-K8; tools/fixtures/telegram_ios.py), restated here from the plan's rule,
+// never read from the generator: the pattern "TGIOS-KEYMATERIAL-<n>" then a 32-byte 0xA5 run (a key: K1 t1, K2 t13,
+// K3 M10, K6 and K7 in U2, K8 t0 key 2); a secret file key's IV, the pattern, "-IV", then 16 bytes of 0xA5; a file
+// reference, the pattern then 20 bytes of 0xA5 (K5 in M15); and three int64 credentials, the little-endian int64 of
+// the 8 bytes "TGIOS-K4" (TelegramSecretChat.h), "TGIOS-K5" (the access hash of M15's resource) and "TGIOS-AH" (U2's
+// access hash).
+func keyMaterial() (patterns map[string][]byte, ints map[string]int64) {
+	patterns, ints = map[string][]byte{}, map[string]int64{}
+	a5 := func(n int) []byte { return bytes.Repeat([]byte{0xa5}, n) }
+	patterns["key-run"] = a5(32)
+	for n := 1; n <= 8; n++ {
+		p := []byte("TGIOS-KEYMATERIAL-" + strconv.Itoa(n))
+		patterns["key:"+strconv.Itoa(n)] = append(append([]byte{}, p...), a5(32)...)
+		patterns["iv:"+strconv.Itoa(n)] = append(append(append([]byte{}, p...), "-IV"...), a5(16)...)
+		patterns["fileref:"+strconv.Itoa(n)] = append(append([]byte{}, p...), a5(20)...)
+	}
+	for _, s := range []string{"TGIOS-K4", "TGIOS-K5", "TGIOS-AH"} {
+		ints["i64:"+s] = int64(binary.LittleEndian.Uint64([]byte(s))) //nolint:gosec // G115: the bits
+	}
+	return patterns, ints
+}
+
+// encodedForms are the forms a byte pattern could take in an output: raw, lower and upper hex, and standard and URL
+// base64 at each of the three byte alignments, cut to whole 3-byte groups (so it is found inside the encoding of any
+// longer value that holds it). Restated from androidtelegram/keymaterial_test.go.
+func encodedForms(p []byte) []string {
+	h := hex.EncodeToString(p)
+	out := []string{string(p), h, strings.ToUpper(h)}
+	for a := 0; a < 3 && a < len(p); a++ {
+		q := p[a:]
+		q = q[:len(q)/3*3]
+		if len(q) == 0 {
+			continue
+		}
+		out = append(out, base64.RawStdEncoding.EncodeToString(q), base64.RawURLEncoding.EncodeToString(q))
+	}
+	return out
+}
+
+// int64Forms are the forms an int64 credential could take in an output (4I4b R7): signed and unsigned decimal, hex of
+// either case with and without 0x, and every encoded form of its 8 little-endian bytes.
+func int64Forms(v int64) []string {
+	u := uint64(v) //nolint:gosec // G115: the bits
+	h := strconv.FormatUint(u, 16)
+	out := []string{strconv.FormatInt(v, 10), strconv.FormatUint(u, 10), h, strings.ToUpper(h), "0x" + h, "0x" + strings.ToUpper(h)}
+	return append(out, encodedForms(binary.LittleEndian.AppendUint64(nil, u))...)
+}
+
+// kmNeedles are every form of every pattern and of each of its 8-byte windows, and of every int64, by label.
+func kmNeedles(ps map[string][]byte, ints map[string]int64) map[string][]string {
+	out := map[string][]string{}
+	for name, v := range ints {
+		out[name] = int64Forms(v)
+	}
+	for name, p := range ps {
+		out[name] = append(out[name], encodedForms(p)...)
+		for i := 0; i+8 <= len(p); i++ {
+			out[name] = append(out[name], encodedForms(p[i:i+8])...)
+		}
+	}
+	return out
+}
+
+// kmFinder finds any of many needles (each at least 8 bytes) in a text in one pass, by their first 8 bytes.
+type kmFinder map[string][][2]string
+
+func newKMFinder(ns map[string][]string) kmFinder {
+	f := kmFinder{}
+	for label, forms := range ns {
+		for _, s := range forms {
+			if len(s) < 8 {
+				panic("needle shorter than 8 bytes: " + s)
+			}
+			f[s[:8]] = append(f[s[:8]], [2]string{label, s})
+		}
+	}
+	return f
+}
+
+// find is the first needle found in s: its label and form.
+func (f kmFinder) find(s string) (string, string, bool) {
+	for i := 0; i+8 <= len(s); i++ {
+		for _, n := range f[s[i:i+8]] {
+			if strings.HasPrefix(s[i:], n[1]) {
+				return n[0], n[1], true
+			}
+		}
+	}
+	return "", "", false
+}
+
+// labels are the labels of every needle found in s.
+func (f kmFinder) labels(s string) map[string]bool {
+	out := map[string]bool{}
+	for i := 0; i+8 <= len(s); i++ {
+		for _, n := range f[s[i:i+8]] {
+			if strings.HasPrefix(s[i:], n[1]) {
+				out[n[0]] = true
+			}
+		}
+	}
+	return out
+}
+
+// sealedClasses are the classes design 12 seals.
+var sealedClasses = []string{
+	"SecretChatState", "SecretChatKeychain", "SecretChatKey", "SecretFileEncryptionKey",
+	"SecretChatIncomingEncryptedOperation", "SecretChatIncomingDecryptedOperation", "SecretChatOutgoingOperation",
+	"AuthorizedAccountState", "UnauthorizedAccountState",
+}
+
+// sealedDigests are the lower-case hex SHA-256 of every sealed object found in b (ruling B12: no digest of a sealed
+// object alone may reach an output): at every place where a sealed class's hash is followed by a length that fits,
+// the digest of its body and of the whole object (hash, length, body), by class.
+func sealedDigests(b []byte) (map[string]string, map[string]int) {
+	digests, found := map[string]string{}, map[string]int{}
+	for _, name := range sealedClasses {
+		h := binary.LittleEndian.AppendUint32(nil, postbox.TypeHash(name))
+		for off := 0; ; {
+			i := bytes.Index(b[off:], h)
+			if i < 0 {
+				break
+			}
+			at := off + i
+			off = at + 1
+			if at+8 > len(b) {
+				continue
+			}
+			n := int(int32(binary.LittleEndian.Uint32(b[at+4:]))) //nolint:gosec // G115: the wire int32
+			if n < 0 || at+8+n > len(b) {
+				continue
+			}
+			body, whole := sha256.Sum256(b[at+8:at+8+n]), sha256.Sum256(b[at:at+8+n])
+			digests[hex.EncodeToString(body[:])] = name
+			digests[hex.EncodeToString(whole[:])] = name
+			found[name]++
+		}
+	}
+	return digests, found
+}
+
+// outputTexts are the texts of a run: its canonical JSON (records with payload, raw, Summary, Body and locator, notes,
+// warnings) and every string value and raw key as stored (JSON replaces invalid UTF-8, so raw bytes are searched in
+// the values too).
+func outputTexts(t *testing.T, res parsertest.Result) []string {
+	t.Helper()
+	all, err := json.Marshal(struct {
+		R any
+		N map[string]string
+		W any
+	}{res.Records, res.Notes, res.Warnings})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := []string{string(all)}
+	var walk func(v any)
+	walk = func(v any) {
+		switch x := v.(type) {
+		case string:
+			out = append(out, x)
+		case []byte:
+			out = append(out, string(x))
+		case map[string]any:
+			for k, e := range x {
+				out = append(out, k)
+				walk(e)
+			}
+		case []map[string]any:
+			for _, e := range x {
+				walk(e)
+			}
+		case []any:
+			for _, e := range x {
+				walk(e)
+			}
+		case []string:
+			out = append(out, x...)
+		}
+	}
+	for _, r := range res.Records {
+		out = append(out, r.Summary, r.Body, r.Locator, r.SourcePath)
+		walk(r.Payload)
+	}
+	for k, v := range res.Notes {
+		out = append(out, k, v)
+	}
+	for _, w := range res.Warnings {
+		out = append(out, w.Locator, w.Reason)
+	}
+	return out
+}
+
+// rawKeys are every key of every object under v.
+func rawKeys(v any, out map[string]bool) {
+	switch x := v.(type) {
+	case map[string]any:
+		for k, e := range x {
+			out[k] = true
+			rawKeys(e, out)
+		}
+	case []map[string]any:
+		for _, e := range x {
+			rawKeys(e, out)
+		}
+	case []any:
+		for _, e := range x {
+			rawKeys(e, out)
+		}
+	}
+}
+
+// TestTelegramIOSKeyMaterialNeverEmitted (design 12, plan "Key material", rulings B11, B12, C4; the
+// androidtelegram TestTelegramKeyMaterialNeverEmitted pattern, extended to int64 values, 4I4b R7): Parse of tgios-main,
+// whose files hold K1-K5 (and K6-K8) in every form the facts pin (root SecretChatState in the table of secret-chat
+// states, the account state at t0 key 2, the field objects SecretChatKeychain and SecretFileEncryptionKey, the array
+// elements SecretChatKey, the encode-codable roots of TelegramMediaFile and TelegramMediaImage), emits none of them in
+// any record (payload, raw, Summary, Body, locator), note or warning: no pattern raw, in hex of either case or in
+// standard or URL base64, whole or in any 8-byte window; no int64 credential in decimal, hex or encoded bytes; no
+// output string is the SHA-256 of any sealed object's bytes (a digest of a whole t7 entry is allowed, B12); an access
+// hash appears only as access_hash_present. The files must hold every K1-K5 pattern and every sealed form, so the test
+// is not vacuous.
+func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
+	ps, ints := keyMaterial()
+	f := newKMFinder(kmNeedles(ps, ints))
+	// a window of a key is found in any form (its label may be another pattern that shares the window)
+	for _, form := range encodedForms(ps["key:3"][15:23]) {
+		if _, _, ok := f.find("x" + form + "y"); !ok {
+			t.Fatalf("the finder misses the window form %q", form)
+		}
+	}
+	// each int64 form is found (a base64 form of its bytes may be found under a pattern that shares its prefix)
+	for _, form := range int64Forms(ints["i64:TGIOS-K4"]) {
+		if _, _, ok := f.find("x" + form + "y"); !ok {
+			t.Fatalf("the finder misses the int64 form %q", form)
+		}
+	}
+	files := variantFiles(t, "tgios-main", true)
+	all := string(files["db"]) + string(files["wal"])
+	held := f.labels(all)
+	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
+		if !held[want] {
+			t.Errorf("tgios-main's files hold no %s: the check proves nothing for it", want)
+		}
+	}
+	digests, found := sealedDigests([]byte(all))
+	for _, name := range []string{"SecretChatState", "SecretChatKeychain", "SecretChatKey", "SecretFileEncryptionKey", "AuthorizedAccountState"} {
+		if found[name] == 0 {
+			t.Errorf("tgios-main's files hold no %s object: the sealed-digest check proves nothing for it", name)
+		}
+	}
+
+	res := runVariant(t, "tgios-main")
+	if len(res.Records) == 0 {
+		t.Fatal("no record: the check proves nothing")
+	}
+	for _, s := range outputTexts(t, res) {
+		if name, form, ok := f.find(s); ok {
+			t.Errorf("the output holds %s (form %q)", name, form)
+		}
+		for d, name := range digests {
+			if strings.Contains(strings.ToLower(s), d) {
+				t.Errorf("the output holds the SHA-256 of a sealed %s object", name)
+			}
+		}
+	}
+	keys := map[string]bool{}
+	for _, r := range res.Records {
+		rawKeys(r.Payload, keys)
+	}
+	for k := range keys {
+		if strings.Contains(k, "access_hash") && k != "access_hash_present" && k != "access_hash_state" {
+			t.Errorf("raw key %q names an access hash other than as access_hash_present", k)
+		}
+		for _, bad := range []string{"file_reference", "fingerprint", "key_hash", "encryption_key"} {
+			if strings.Contains(k, bad) {
+				t.Errorf("raw key %q names key material", k)
+			}
+		}
+	}
+}
+
+// TestTelegramIOSNeverNamesTheKeyFile (design 12, rulings B9, F3): no non-test Go file of the package or of its decoder
+// names the store's key file (its suffix is built here from parts, so that this file does not name it either; ruling
+// F3 lets a test file name it).
+func TestTelegramIOSNeverNamesTheKeyFile(t *testing.T) {
+	keyFile := "." + "temp" + "key"
+	n := 0
+	for _, dir := range []string{".", filepath.Join("..", "..", "decode", "postbox")} {
+		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range names {
+			if strings.HasSuffix(name, "_test.go") {
+				continue
+			}
+			src, err := os.ReadFile(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			n++
+			if bytes.Contains(bytes.ToLower(src), []byte(keyFile)) {
+				t.Errorf("%s names the key file", name)
+			}
+		}
+	}
+	if n < 12 {
+		t.Errorf("%d non-test files scanned", n)
+	}
+}

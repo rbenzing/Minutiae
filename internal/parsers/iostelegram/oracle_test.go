@@ -13,7 +13,7 @@ import (
 // pendingOracle is what the oracle states that plan Tasks 8 and 9 implement (ruling F6: a set of keys, never of
 // record kinds), each with its owner. A key is either a record ("<variant> t7 rowid <n>": the record is compared by
 // neither side) or a payload path ("payload.<key>[.<key>]": removed from both sides of every compared record;
-// "summary" is not compared). Task 8 drops its keys; Task 9 deletes the set.
+// "summary": the Summary is not compared). Task 8 dropped its keys; Task 9 deletes the set.
 var pendingOracle = map[string]string{
 	// C1-C6 (plan scenario): phone-call actions give one call and no message (Task 9)
 	"tgios-main t7 rowid 22": "Task 9: C1 call",
@@ -22,19 +22,6 @@ var pendingOracle = map[string]string{
 	"tgios-main t7 rowid 25": "Task 9: C4 call",
 	"tgios-main t7 rowid 26": "Task 9: C5 call",
 	"tgios-main t7 rowid 30": "Task 9: C6 call",
-	// participants, the thread title and the join states of design 10.2 (Task 8); the Summary names the counterparty
-	"payload.participants":           "Task 8",
-	"payload.participants_unknown":   "Task 8",
-	"payload.thread.title":           "Task 8",
-	"payload.raw.peer_class":         "Task 8",
-	"payload.raw.peer_class_state":   "Task 8",
-	"payload.raw.thread_title_state": "Task 8",
-	"payload.raw.counterparty_state": "Task 8",
-	"payload.raw.sender_state":       "Task 8",
-	"payload.raw.sender_basis":       "Task 8",
-	"payload.raw.author_conflict":    "Task 8",
-	"payload.raw.secret_chat":        "Task 8",
-	"summary":                        "Task 8",
 	// the t2 peers' counted warning (Task 9 maps t2)
 	"warning sqlite:table=t2": "Task 9",
 }
@@ -99,7 +86,9 @@ func withoutPending(t *testing.T, variant string, res parsertest.Result, exp par
 			continue
 		}
 		w.Payload = withoutPaths(w.Payload)
-		w.Summary = nil
+		if _, ok := pendingOracle["summary"]; ok {
+			w.Summary = nil
+		}
 		want = append(want, w)
 	}
 	exp.Records = want

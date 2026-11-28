@@ -169,7 +169,7 @@ func attrKey(class string) string {
 // AutoremoveTimeoutMessageAttribute to raw.autoremove. No copy is ever picked (rulings Q13, T2c1): when an attribute of
 // a mapped class was not decoded (its value could differ), the key is raw.<key>_state undecided with no value and no
 // time; two decoded attributes of one class that map to different values are raw.<key>_state conflict with none.
-func mapAttributes(raw map[string]any, items []item) []records.NamedTime {
+func mapAttributes(raw map[string]any, items []item, j joins) []records.NamedTime {
 	got := map[string]attrOut{}
 	state := map[string]string{}
 	for _, it := range items {
@@ -184,7 +184,7 @@ func mapAttributes(raw map[string]any, items []item) []records.NamedTime {
 		var o attrOut
 		switch it.Class {
 		case classReply:
-			o = replyOf(it.Obj)
+			o = replyOf(it.Obj, j)
 		case classEdited:
 			o = editOf(it.Obj)
 		default:
@@ -214,7 +214,7 @@ func mapAttributes(raw map[string]any, items []item) []records.NamedTime {
 
 // replyOf is raw.reply_to of a ReplyMessageAttribute: i holds the namespace in its low 32 bits and the id above them,
 // p the peer (design 4.8).
-func replyOf(o postbox.Object) attrOut {
+func replyOf(o postbox.Object, j joins) attrOut {
 	out := attrOut{raw: map[string]any{}}
 	i, ok := lookupInto(out.raw, "reply_to_state", o, "i", postbox.TInt64)
 	p, pok := lookupInto(out.raw, "reply_to_peer_state", o, "p", postbox.TInt64)
@@ -223,7 +223,7 @@ func replyOf(o postbox.Object) attrOut {
 	}
 	rt := map[string]any{"namespace": int64(int32(uint32(i.Int))), "id": i.Int >> 32} //nolint:gosec // G115: the low 32 bits as the app reads them
 	if pok {
-		peerInto(rt, "peer", p.Int)
+		peerInto(rt, "peer", p.Int, j)
 	}
 	out.raw["reply_to"] = rt
 	return out

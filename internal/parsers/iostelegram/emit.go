@@ -22,6 +22,7 @@ const (
 // mapping counts every item, past the 64-item list cap too, so the counts are never those of the capped payload.
 type counters struct {
 	entryDecodes  int64            // t7 entries handed to the decoder
+	peerGets      int64            // t2 Gets of the peer join: one per distinct peer
 	items         map[string]int64 // item state -> items
 	classes       map[string]int64 // class name, or unknown:0x<hash>, -> items
 	classOverflow int64            // items not counted by class: maxClassesKept was reached

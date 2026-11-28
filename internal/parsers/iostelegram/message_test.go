@@ -118,19 +118,41 @@ func TestTelegramIOSUnknownClassIsStated(t *testing.T) {
 }
 
 // TestTelegramIOSWorkCounters (design 16, ruling Q14; plan Task 7, extended in Task 8): Parse of tgios-main hands the
-// decoder each t7 entry once: entryDecodes equals the rows of t7.
+// decoder each t7 entry once: entryDecodes equals the rows of t7; and it asks t2 once for each distinct addressable
+// peer among the t7 keys (one Get each, hit or miss), whatever the number of rows per peer: peerGets equals the
+// distinct canonical peers of namespace 0-3 the oracle's records name in raw.peer.
 func TestTelegramIOSWorkCounters(t *testing.T) {
 	f := parsertest.LoadFixture(t, "testdata", "tgios-main")
 	h := parsertest.NewHarness(t)
 	p := iostelegram.Parser{}
 	in := bundleOf(h, variantFiles(t, "tgios-main", true), appRemote, appLogical).Input(h, p, false)
 	out := &noteEmitter{notes: map[string]string{}}
-	n, err := iostelegram.ParseCounters(context.Background(), in, out)
+	n, gets, err := iostelegram.ParseCounters(context.Background(), in, out)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if want := f.Expect.Notes["rows.t7"]; strconv.FormatInt(n, 10) != want || out.records != 30 {
 		t.Errorf("entryDecodes %d, %d records; t7 holds %s rows", n, out.records, want)
+	}
+	peers, rows := map[string]bool{}, 0
+	for _, r := range f.Expect.Records {
+		if r.Table != "t7" {
+			continue
+		}
+		pr, _ := rawOfPayload(r.Payload)["peer"].(map[string]any)
+		ns, ok := asInt(pr["namespace"])
+		if !ok || ns > 3 {
+			continue
+		}
+		id, _ := asInt(pr["id"])
+		peers[strconv.FormatInt(ns, 10)+":"+strconv.FormatInt(id, 10)] = true
+		rows++
+	}
+	if len(peers) < 6 || rows <= len(peers) {
+		t.Fatalf("%d peers over %d rows: the count proves nothing", len(peers), rows)
+	}
+	if gets != int64(len(peers)) {
+		t.Errorf("peerGets %d, want %d (the distinct peers of the t7 keys)", gets, len(peers))
 	}
 }
 

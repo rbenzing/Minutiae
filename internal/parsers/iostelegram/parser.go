@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
@@ -285,7 +286,12 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 	}
 	l.note(out)
 	writeCensusNotes(out, rep)
-	e := &env{Account: p.accountNote(), stats: newCounters()}
+	var bud postbox.Budget
+	if in.Budget != nil {
+		bud = in.Budget
+	}
+	e := newEnv(p.accountNote(), bud)
+	defer e.peers.release() // the peer cache's charges are freed after the run
 	ce := newCountingEmitter(out, &e.stats)
 	steps := []rowrun.Step{{Mapping: messageMapping(e, newTypeTable(), newStoreCheck(true))}}
 	if _, err := rowrun.Run(ctx, in, ce, steps); err != nil {

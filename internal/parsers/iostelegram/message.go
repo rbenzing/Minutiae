@@ -14,12 +14,20 @@ import (
 	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
-// env is what a live parse gives a mapping (P9): the account of the path and the work counters. A nil *env is the
-// typed recovery pass: a recovered row joins nothing and carries no account. (Plan Task 8 adds the peer joins, Task 9
-// the contact keys.)
+// env is what a live parse gives a mapping (P9): the account of the path, the t2 peer cache and the work counters. A
+// nil *env is the typed recovery pass: a recovered row joins nothing and carries no account. (Plan Task 9 adds the
+// contact keys.)
 type env struct {
 	Account string
+	peers   *peerCache
 	stats   counters
+}
+
+// newEnv is the env of one live run: its peer cache charges b and counts its Gets in the env's counters.
+func newEnv(account string, b postbox.Budget) *env {
+	e := &env{Account: account, stats: newCounters()}
+	e.peers = newPeerCache(b, &e.stats.peerGets)
+	return e
 }
 
 // The fixed values of the message mapping (design 10.1).
@@ -246,7 +254,7 @@ func kindOf(r entryRead, md mediaOut) string {
 }
 
 // threadOf is the thread of a key (design 10.2): the stored packed peer id in decimal; group for a canonical peer of
-// namespace 1 or 2, false for 0 and 3, absent otherwise. The title is the t2 join's (plan Task 8).
+// namespace 1 or 2, false for 0 and 3, absent otherwise. The title is the t2 join's (dialogOf).
 func threadOf(k postbox.MessageKey) *message.Thread {
 	th := &message.Thread{ID: strconv.FormatInt(k.PeerID, 10)}
 	if p := postbox.SplitPeerID(k.PeerID); !p.Max && p.Canonical && p.Namespace <= 3 {
@@ -293,9 +301,8 @@ func setBodyFields(msg *message.Message, raw []byte) string {
 // mapMessage turns one t7 row into its message record (design 10.1, 11): the key with its parts, label and time; the
 // entry with its state (a stop keeps every field read before it and nothing after); the attributes and media with
 // their states, the attachments, the reply, edit and autoremove values; direction, kind, status, guid and the text as
-// Body. Participants and the thread title are the t2 join's (plan Task 8): until then the record is
-// participants_unknown with raw.sender_state absent. Every decode charges the job budget and is freed before the
-// mapping returns.
+// Body; the participants, the thread title and the join states of the t2 peer join (participantsOf; the typed pass, a
+// nil e, joins nothing). Every decode charges the job budget and is freed before the mapping returns.
 func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
@@ -317,6 +324,7 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 
 	bud := budgetOf(m)
 	o := postboxOpts(bud)
+	j := joins{m: m, tab: tab, e: e}
 	var r entryRead
 	var items []item
 	var md mediaOut
@@ -340,7 +348,7 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 		}()
 		entryRaw(raw, r)
 		if r.read(postbox.FForward) && r.en.Forward != nil {
-			forwardRaw(raw, r.en.Forward)
+			forwardRaw(raw, r.en.Forward, j)
 		}
 		attrs, avals := readItems(r.en.Attributes, tab, o)
 		media, mvals := readItems(r.en.Media, tab, o)
@@ -357,7 +365,7 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 				e.stats.countItem(it)
 			}
 		}
-		times = mapAttributes(raw, attrs)
+		times = mapAttributes(raw, attrs, j)
 		md = mapMedia(raw, media, entries, tab)
 		mediaRefsRaw(raw, r.en.MediaRefs)
 		entryState(raw, r, items)
@@ -368,14 +376,19 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 		Channel: channelTelegram, Direction: dir, Kind: kindOf(r, md),
 		Status:      statusOf(dir, r.en.Flags, k, keyOK),
 		Attachments: md.atts,
-		// the participants are the t2 join's (plan Task 8): until then they are unknown
-		ParticipantsUnknown: true,
-		Participants:        []message.Participant{},
 	}
-	raw["sender_state"] = senderAbsent
 	if keyOK {
 		msg.GUID = strconv.FormatInt(int64(k.Namespace), 10) + ":" + strconv.FormatInt(int64(k.ID), 10)
 		msg.Thread = threadOf(k)
+	}
+	parts, unknown := participantsOf(raw, k, keyOK, msg.Thread, r, dir, j)
+	msg.Participants, msg.ParticipantsUnknown = parts, unknown
+	if msg.Participants == nil {
+		msg.Participants = []message.Participant{}
+	}
+	counterparty := ""
+	if len(parts) > 0 {
+		counterparty = parts[0].Address
 	}
 	body := ""
 	if r.read(postbox.FText) {
@@ -383,13 +396,13 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 	}
 	msg.Raw = raw
 	ch := channelTelegram
-	if keyOK && postbox.SplitPeerID(k.PeerID).Namespace == 3 && postbox.SplitPeerID(k.PeerID).Canonical {
+	if secretDialog(k, keyOK) {
 		ch += " secret"
 	}
 	return []records.Record{{
 		Type: message.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator,
 		Range: &place.Range, Time: tm, Times: times, Body: body,
-		Summary: message.Summary(ch, dir, "", body),
+		Summary: message.Summary(ch, dir, counterparty, body),
 		Payload: msg.Payload(),
 	}}, nil
 }

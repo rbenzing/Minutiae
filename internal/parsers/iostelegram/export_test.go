@@ -42,7 +42,7 @@ func PeerNamespaceLabel(ns int32) string { return peerNamespaceLabel(ns) }
 func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []error, entryDecodes int64, versionReads int) {
 	var e *env
 	if live {
-		e = &env{Account: "1", stats: newCounters()}
+		e = newEnv("1", budgetOf(m))
 	}
 	sc := newStoreCheck(true)
 	mp := messageMapping(e, newTypeTable(), sc)
@@ -52,15 +52,16 @@ func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []err
 	}
 	if e != nil {
 		entryDecodes = e.stats.entryDecodes
+		e.peers.release()
 	}
 	return errs, entryDecodes, sc.versionReads
 }
 
-// ParseCounters is Parse returning the run's entry decodes (TestTelegramIOSWorkCounters).
-func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes int64, err error) {
+// ParseCounters is Parse returning the run's entry decodes and t2 peer Gets (TestTelegramIOSWorkCounters).
+func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes, peerGets int64, err error) {
 	e, err := parseStore(ctx, in, out)
 	if e != nil {
-		entryDecodes = e.stats.entryDecodes
+		entryDecodes, peerGets = e.stats.entryDecodes, e.stats.peerGets
 	}
-	return entryDecodes, err
+	return entryDecodes, peerGets, err
 }

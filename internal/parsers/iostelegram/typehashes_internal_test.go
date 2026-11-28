@@ -6,6 +6,7 @@ import (
 	"go/format"
 	"go/parser"
 	"go/token"
+	"go/types"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -243,10 +244,11 @@ func TestTelegramIOSSealedIsAGeneratedConstantSet(t *testing.T) {
 	}
 }
 
-// TestTelegramIOSTablesAllowlisted (design 6, rulings B9, F3, F12): the tables whose rows are read (t0, t2, t7, t16),
-// those only counted (t4, t6, t14) and the one only looked for (ft41) are the only table names in the package's
-// source; the two tables that hold key material and the key file are never named in a non-test file, not even in a
-// comment.
+// TestTelegramIOSTablesAllowlisted (design 6, rulings B9, F3, F12; extended in plan Task 8): the tables whose rows are
+// read (t0, t2, t7, t16), those only counted (t4, t6, t14) and the one only looked for (ft41) are the only table names
+// in the package's source; the two tables that hold key material and the key file are never named in a non-test file,
+// not even in a comment, and no string literal of a non-test file is either of those two names (go/ast walk); every
+// MapContext Get of the package reads tableMeta (key 1, the store check) or tablePeers (the peer join), nothing else.
 func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t7", "t16"}) {
 		t.Errorf("rows read from %v", got)
@@ -264,7 +266,8 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	n := 0
+	keyTables := []string{"t" + "1", "t" + "13"}
+	n, gets := 0, 0
 	for _, name := range files {
 		if strings.HasSuffix(name, "_test.go") {
 			continue
@@ -283,8 +286,21 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 		}
 		ast.Inspect(f, func(nd ast.Node) bool {
 			if lit, ok := nd.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if s, err := strconv.Unquote(lit.Value); err == nil && tableName.MatchString(s) && !slices.Contains(allowed, s) {
+				s, err := strconv.Unquote(lit.Value)
+				if err == nil && tableName.MatchString(s) && !slices.Contains(allowed, s) {
 					t.Errorf("%s names table %q, outside the allowlist", name, s)
+				}
+				if err == nil && slices.Contains(keyTables, s) {
+					t.Errorf("%s holds the string literal %q (ruling B9)", name, s)
+				}
+			}
+			if call, ok := nd.(*ast.CallExpr); ok {
+				// a MapContext Get is Get(table, rowid); a sqlitedb table's Get(ctx, key) is not one
+				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Get" && len(call.Args) == 2 && types.ExprString(call.Args[0]) != "ctx" {
+					gets++
+					if id, ok := call.Args[0].(*ast.Ident); !ok || (id.Name != "tableMeta" && id.Name != "tablePeers") {
+						t.Errorf("%s: a Get reads %s, neither tableMeta nor tablePeers", name, types.ExprString(call.Args[0]))
+					}
 				}
 			}
 			return true
@@ -292,5 +308,8 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	}
 	if n < 8 {
 		t.Errorf("%d non-test files scanned", n)
+	}
+	if gets < 2 {
+		t.Errorf("%d MapContext Gets found: the Get check proves nothing", gets)
 	}
 }
