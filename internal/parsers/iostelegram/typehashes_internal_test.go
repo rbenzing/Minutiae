@@ -21,7 +21,9 @@ import (
 
 const schemasDir = "../../../tools/fixtures/schemas/telegram-ios"
 
-// tsvRows reads typehashes.tsv (header class, hash, rendering, status, tags, source).
+// tsvRows reads the registry rows of typehashes.tsv (header class, hash, rendering, status, tags, source): every row
+// but those of status site, which name an element class typed by its container's pinned site (sites.tsv, plan 4I6b
+// P3) and never enter the registry table (design 6.3, ruling F1).
 func tsvRows(t *testing.T) [][]string {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(schemasDir, "typehashes.tsv"))
@@ -37,6 +39,9 @@ func tsvRows(t *testing.T) [][]string {
 		f := strings.Split(l, "\t")
 		if len(f) != 6 {
 			t.Fatalf("typehashes.tsv row %q", l)
+		}
+		if f[3] == "site" {
+			continue
 		}
 		out = append(out, f)
 	}

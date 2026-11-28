@@ -21,6 +21,7 @@ const (
 	tgiosTypehashesHeader = "class\thash\trendering\tstatus\ttags\tsource"
 	tgiosKeysHeader       = "class\tkey\ttype\tsource\trelease-5.11\trelease-7.3.1\trelease-9.4.1\trelease-11.5\trelease-12.6"
 	tgiosFactsHeader      = "key\tvalue\tpin\tsource\tnote"
+	tgiosSitesHeader      = "container\tkey\telement\tsource\trelease-5.11\trelease-7.3.1\trelease-9.4.1\trelease-11.5\trelease-12.6"
 )
 
 // tgiosPins are the six commits of design §8 (the pin and the five tags peeled with ls-remote).
@@ -63,6 +64,90 @@ var tgiosSpecKeys = map[string][]string{
 	"AutoremoveTimeoutMessageAttribute": {"t", "c"},
 }
 
+// tgiosStageBKeys are the (class, key) pairs of plan 4I6b design §4.8 and §4.9 (Task 2): every key Stage B reads,
+// never th (ruling A3) and never a key of the design's "Never read" list.
+var tgiosStageBKeys = map[string][]string{
+	"MessageTextEntity": {
+		"start", "end", "_rawValue", "language", "url", "peerId", "cl", "s", "f", "format", "date", "type",
+	},
+	"MessageReaction":                                  {"v", "star", "cfid", "c", "cord", "s"},
+	"ReactionsMessageAttribute":                        {"vl", "tg", "r", "rp", "tp"},
+	"ReactionsMessageAttribute.RecentPeer":             {"v", "star", "cfid", "l", "u", "my", "p", "ts"},
+	"ReactionsMessageAttribute.TopPeer":                {"p", "c", "t", "m", "anon"},
+	"PendingReactionsMessageAttribute":                 {"reac"},
+	"PendingReactionsMessageAttribute.PendingReaction": {"val", "sa"},
+	"TextEntitiesMessageAttribute":                     {"entities"},
+	"TelegramMediaImage":                               {"i", "r", "fl", "vid"},
+	"TelegramMediaImageRepresentation":                 {"dx", "dy", "hv", "ip"},
+	"TelegramMediaMap":                                 {"la", "lo", "hdg", "acc", "bt", "pnr", "ve", "adr"},
+	"MapVenue":                                         {"ti", "ad", "pr", "id", "ty"},
+	"MapGeoAddress":                                    {"gp_co", "gp_sta", "gp_ci", "gp_str"},
+	"TelegramMediaContact":                             {"n.f", "n.l", "pn", "p", "vc"},
+	"TelegramMediaDice":                                {"e", "v", "ta"},
+	"TelegramMediaStory":                               {"pid", "sid", "mns"},
+	"TelegramMediaWebpage": {
+		"i", "ct", "pendingDate", "pendingUrl", "u", "d", "ty", "ws", "ti", "tx", "au", "du", "im", "fi", "stry", "attr",
+	},
+	"TelegramMediaPoll":             {"pb", "kn", "t", "te", "os", "rs", "ic", "dd"},
+	"TelegramMediaPollKind":         {"_v", "m"},
+	"TelegramMediaPollOption":       {"t", "et"},
+	"TelegramMediaPollResults":      {"v", "t"},
+	"TelegramMediaPollOptionVoters": {"c"},
+}
+
+// tgiosNeverRead are the (class, key) pairs plan 4I6b design §4.9 never reads (key material, Bytes, resource bodies).
+var tgiosNeverRead = [][2]string{
+	{"TelegramMediaImage", "itd"},
+	{"TelegramMediaImageRepresentation", "th"},
+	{"TelegramMediaImage", "rf"},
+	{"TelegramMediaImage", "prf"},
+	{"TelegramMediaImage", "em"},
+	{"TelegramMediaImage", "vr"},
+	{"TelegramMediaImageRepresentation", "r"},
+	{"TelegramMediaPoll", "i"},
+	{"TelegramMediaPoll", "ca"},
+	{"TelegramMediaPollOption", "i"},
+	{"TelegramMediaDice", "gos"},
+	{"TelegramMediaDice", "goa"},
+	{"TelegramMediaWebpage", "ipd"},
+	{"TelegramMediaWebpage", "ip"},
+}
+
+// tgiosSites are the element sites of plan 4I6b design §4.7 (P3): container, key, element.
+var tgiosSites = [][3]string{
+	{"TextEntitiesMessageAttribute", "entities", "MessageTextEntity"},
+	{"ReactionsMessageAttribute", "r", "MessageReaction"},
+	{"ReactionsMessageAttribute", "rp", "ReactionsMessageAttribute.RecentPeer"},
+	{"ReactionsMessageAttribute", "tp", "ReactionsMessageAttribute.TopPeer"},
+	{"PendingReactionsMessageAttribute", "reac", "PendingReactionsMessageAttribute.PendingReaction"},
+	{"TelegramMediaPoll", "te", "MessageTextEntity"},
+	{"TelegramMediaPoll", "os", "TelegramMediaPollOption"},
+	{"TelegramMediaWebpage", "attr", "TelegramMediaWebpageAttribute"},
+}
+
+// tgiosRootClasses are classes the app decodes as a root, a field object or a registry-typed element: never a site row.
+var tgiosRootClasses = []string{
+	"TelegramMediaImage", "TelegramMediaMap", "TelegramMediaContact", "TelegramMediaDice", "TelegramMediaStory",
+	"TelegramMediaWebpage", "TelegramMediaPoll", "TextEntitiesMessageAttribute", "ReactionsMessageAttribute",
+	"PendingReactionsMessageAttribute", "TelegramMediaImageRepresentation", "MapVenue",
+}
+
+// tgiosStageBTables are the tables of plan 4I6b design §4.1 whose id is pinned at six commits.
+var tgiosStageBTables = []string{"t4", "t6", "t14", "ft41"}
+
+// tgiosHandLaid are the rows a regular expression cannot read (design §7.1, B11 precedent): read by hand first in
+// Task 2, again by the oracle task.
+var tgiosHandLaid = []string{
+	"layout.t6.key", "layout.t6.direct", "layout.t6.reference", "layout.t14.entry.kind0", "layout.t14.entry.kind1",
+	"layout.t4.value", "lookup.typed",
+}
+
+// tgiosStageBUnits are the units of plan 4I6b ruling Q16: seconds with a consumer line, else unestablished.
+var tgiosStageBUnits = []string{
+	"unit.map_live_period", "unit.poll_deadline", "unit.webpage_duration", "unit.webpage_pending_date",
+	"unit.reaction_time", "unit.entity_date",
+}
+
 // tgiosQ15Units are the units ruling Q15 needs a consumer line for; tgiosRawUnits stay raw (design §10.5).
 var (
 	tgiosQ15Units = []string{
@@ -79,7 +164,7 @@ var (
 	tgiosFactSourceRE = regexp.MustCompile(`^[A-Za-z0-9_/.+-]+\.swift:[0-9]+(-[0-9]+)?$`)
 	tgiosSHARowRE     = regexp.MustCompile(`(?m)^\| file \| [^|]+ \| [0-9a-f]{64} \|$`)
 	tgiosRenderings   = []string{"top-level", "nested-unverified", "generic-unverified"}
-	tgiosStatuses     = []string{"declared", "historical", "sealed", "ambiguous"}
+	tgiosStatuses     = []string{"declared", "historical", "sealed", "ambiguous", "site"}
 	tgiosTypes        = []string{
 		"int32", "int64", "bool", "double", "string", "object", "int32array", "int64array",
 		"objectarray", "objectdict", "bytes", "nil", "stringarray", "bytesarray",
@@ -156,7 +241,7 @@ func tgiosGoName(key string) string {
 // verdict is verified or MANUAL, anchored at the start of its line.
 func tgiosCrossRow(section, kind, row string) bool {
 	re := regexp.MustCompile(`(?m)^\| ` + regexp.QuoteMeta(kind) + ` \| ` + regexp.QuoteMeta(row) +
-		` \| (verified|MANUAL, read by hand at [A-Za-z0-9_/.+-]+\.swift:[0-9]+) \|`)
+		` \| (verified|MANUAL, read by hand at [A-Za-z0-9_/.+-]+\.swift:[0-9]+(-[0-9]+)?) \|`)
 	return re.MatchString(section)
 }
 
@@ -168,11 +253,12 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 	keysSrc := calendarReadFile(t, filepath.Join(dir, "keys.tsv"))
 	factsSrc := calendarReadFile(t, filepath.Join(dir, "facts.tsv"))
 	cross := calendarReadFile(t, filepath.Join(dir, "CROSSCHECK.md"))
+	sitesSrc := calendarReadFile(t, filepath.Join(dir, "sites.tsv"))
 
-	// No URL in any of the four files: sources are cited by repository, commit, path and SHA-256 (design header).
+	// No URL in any of the five files: sources are cited by repository, commit, path and SHA-256 (design header).
 	for name, src := range map[string]string{
 		"typehashes.tsv": thSrc, "keys.tsv": keysSrc, "facts.tsv": factsSrc,
-		"CROSSCHECK.md": cross,
+		"CROSSCHECK.md": cross, "sites.tsv": sitesSrc,
 	} {
 		if l := calendarURLLines(src); len(l) > 0 {
 			t.Errorf("%s holds a URL: %q", name, l[0])
@@ -440,6 +526,311 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 			if slices.Contains(strings.Split(r[4], ","), pin) && !tgiosCrossRow(sec, "member", r[0]) {
 				t.Errorf("CROSSCHECK.md %s: no membership row for %s", pin, r[0])
 			}
+		}
+	}
+
+	tgiosCheckStageB(t, tgiosStageB{
+		th: th, keys: keys, facts: facts, fact: fact, factSource: factSource,
+		sites: tgTSV(t, "sites.tsv", sitesSrc, tgiosSitesHeader), sections: sections, preamble: parts[0],
+	})
+}
+
+// tgiosStageB holds the parsed facts files for the plan 4I6b Task 2 checks.
+type tgiosStageB struct {
+	th, keys, facts, sites [][]string
+	fact                   map[string]map[string]string // key -> pin -> value
+	factSource             map[string]string            // key at the pin -> source
+	sections               map[string]string            // pin -> its CROSSCHECK.md section
+	preamble               string                       // CROSSCHECK.md before the first pin section
+}
+
+// tgiosCheckStageB pins the Stage B facts of plan 4I6b Task 2 (design §4, §6.3, §7.1; P3; rulings A1, A3, A5, F1,
+// F8, F22, Q11, Q15, Q16, Q18): table ids, compaction and key types at six commits, the hand-laid layouts, the
+// secure-delete flag of every remove site, read state, the typed lookup and its Nil rule, the keys written twice, the
+// units, the labels, the element sites and their site-status type rows, and the first hand read.
+func tgiosCheckStageB(t *testing.T, s tgiosStageB) {
+	t.Helper()
+	const pin = "24638bc"
+	atPin := func(key string) string {
+		v, ok := s.fact[key][pin]
+		if !ok {
+			t.Errorf("facts.tsv: no %s at the pin", key)
+		}
+		return v
+	}
+	six := func(key string) {
+		if len(s.fact[key]) != 6 {
+			t.Errorf("facts.tsv: %s at %d pins, want 6", key, len(s.fact[key]))
+		}
+	}
+
+	// §4.1, ruling F8: ids, compaction and key types at all six commits.
+	wantID := map[string]string{"t4": "4", "t6": "6", "t14": "14", "ft41": "41"}
+	for _, tbl := range tgiosStageBTables {
+		six("table.id." + tbl)
+		for p, v := range s.fact["table.id."+tbl] {
+			if v != wantID[tbl] {
+				t.Errorf("facts.tsv: table.id.%s@%s is %q, want %s", tbl, p, v, wantID[tbl])
+			}
+		}
+	}
+	for tbl, want := range map[string][2]string{
+		"t4": {"without-rowid", "binary"}, "t6": {"rowid", "binary"}, "t14": {"rowid", "int64"},
+	} {
+		six("table.compact." + tbl)
+		six("table.keytype." + tbl)
+		for p, v := range s.fact["table.compact."+tbl] {
+			if v != want[0] {
+				t.Errorf("facts.tsv: table.compact.%s@%s is %q, want %s (design §4.2, §4.3, §4.5)", tbl, p, v, want[0])
+			}
+		}
+		for p, v := range s.fact["table.keytype."+tbl] {
+			if v != want[1] {
+				t.Errorf("facts.tsv: table.keytype.%s@%s is %q, want %s (ruling F8)", tbl, p, v, want[1])
+			}
+		}
+	}
+
+	// §4.2, §4.3, §4.5, ruling A5: layouts at the pin; kind 1 of t14 is 53 bytes.
+	for _, key := range append(slices.Clone(tgiosHandLaid), "layout.t4.key", "layout.media_id", "order.message_index",
+		"lookup.nil", "secure.pragma", "read.predicate.id", "read.predicate.index", "read.no_state",
+		"poll.public", "webpage.content.0", "webpage.content.1", "entity.offset_unit") {
+		atPin(key)
+	}
+	if v := atPin("layout.t14.entry.kind1"); !strings.HasSuffix(v, ";53") {
+		t.Errorf("facts.tsv: layout.t14.entry.kind1 is %q, want 53 bytes (ruling A5)", v)
+	}
+	if v := atPin("layout.t14.entry.kind0"); !strings.HasSuffix(v, ";25") {
+		t.Errorf("facts.tsv: layout.t14.entry.kind0 is %q, want 25 bytes", v)
+	}
+	if v := atPin("layout.media_id"); v != "namespace:int32le,id:int64le" {
+		t.Errorf("facts.tsv: layout.media_id is %q", v)
+	}
+	if v := atPin("order.message_index"); v != "timestamp,namespace,id,peer" {
+		t.Errorf("facts.tsv: order.message_index is %q", v)
+	}
+	if v := atPin("read.no_state"); v != "unread" {
+		t.Errorf("facts.tsv: read.no_state is %q, want unread", v)
+	}
+	if v := atPin("lookup.typed"); v != "key-and-type" {
+		t.Errorf("facts.tsv: lookup.typed is %q, want key-and-type", v)
+	}
+	// The re-pin of limitation item 11: a same-key Nil ends the typed lookup as absent.
+	if v := atPin("lookup.nil"); v != "absent" {
+		t.Errorf("facts.tsv: lookup.nil is %q, want absent", v)
+	}
+	if src := s.factSource["lookup.nil"]; !strings.HasPrefix(src, "submodules/Postbox/Sources/Coding.swift:979") {
+		t.Errorf("facts.tsv: lookup.nil cites %q, want Coding.swift:979", src)
+	}
+
+	// §4.4: the secure flag of every remove site of t4, t6, t7, t14 and the text index, at six commits.
+	for _, tbl := range []string{"t4", "t6", "t7", "t14", "ft41"} {
+		for _, p := range slices.Concat([]string{pin}, tgiosTags) {
+			n := 0
+			for key, pins := range s.fact {
+				if rest, ok := strings.CutPrefix(key, "secure."+tbl+"."); ok && regexp.MustCompile(`^[0-9]+$`).MatchString(rest) {
+					if v, ok := pins[p]; ok {
+						n++
+						if v != "true" && v != "false" && v != "inherited" {
+							t.Errorf("facts.tsv: %s@%s is %q", key, p, v)
+						}
+						if tbl == "t7" && p == pin && v != "true" {
+							t.Errorf("facts.tsv: %s at the pin is %q, want true (design §4.4)", key, v)
+						}
+						if (tbl == "t4" || tbl == "t6" || tbl == "t14") && v != "false" {
+							t.Errorf("facts.tsv: %s@%s is %q, want false (design §4.4)", key, p, v)
+						}
+					}
+				}
+			}
+			if n == 0 {
+				t.Errorf("facts.tsv: no secure.%s.* row at %s", tbl, p)
+			}
+		}
+	}
+
+	// Ruling Q16 and Q11: units and the offset unit.
+	for _, key := range tgiosStageBUnits {
+		if v := atPin(key); v != "seconds" && v != "unestablished" {
+			t.Errorf("facts.tsv: %s is %q, want seconds or unestablished (ruling Q16)", key, v)
+		}
+	}
+	if v := atPin("entity.offset_unit"); v != "utf16" && v != "unestablished" {
+		t.Errorf("facts.tsv: entity.offset_unit is %q, want utf16 or unestablished (ruling Q11)", v)
+	}
+
+	// §4.8 labels.
+	entityTypes := 0
+	for key := range s.fact {
+		if strings.HasPrefix(key, "entity.type.") {
+			entityTypes++
+		}
+	}
+	if entityTypes != 21 {
+		t.Errorf("facts.tsv: %d entity.type.* rows, want 21 (design §4.8)", entityTypes)
+	}
+	for n, label := range map[string]string{"1": "mention", "10": "text-url", "19": "formatted-date", "2147483647": "custom"} {
+		if v := atPin("entity.type." + n); v != label {
+			t.Errorf("facts.tsv: entity.type.%s is %q, want %s", n, v, label)
+		}
+	}
+	for n, label := range map[string]string{"0": "poll", "1": "quiz"} {
+		if v := atPin("poll.kind." + n); v != label {
+			t.Errorf("facts.tsv: poll.kind.%s is %q, want %s", n, v, label)
+		}
+	}
+	if v := atPin("image.flag.0"); v == "" {
+		t.Errorf("facts.tsv: image.flag.0 is empty")
+	}
+
+	// keys.tsv: every Stage B key; never th or a key of the "Never read" list (ruling A3, design §4.9).
+	have := map[[2]string]bool{}
+	for _, r := range s.keys {
+		have[[2]string{r[0], r[1]}] = true
+	}
+	for cls, keys := range tgiosStageBKeys {
+		for _, k := range keys {
+			if !have[[2]string{cls, k}] {
+				t.Errorf("keys.tsv: no row for %s %s (design §4.8, §4.9)", cls, k)
+			}
+		}
+	}
+	for _, id := range tgiosNeverRead {
+		if have[id] {
+			t.Errorf("keys.tsv: %v is a row; the design never reads it", id)
+		}
+	}
+
+	// Ruling A3: every (class, key) a pinned writer writes twice is a dupkey row and never a keys.tsv row.
+	dup := 0
+	for key, pins := range s.fact {
+		rest, ok := strings.CutPrefix(key, "dupkey.")
+		if !ok {
+			continue
+		}
+		dup++
+		i := strings.LastIndex(rest, ".")
+		if i < 0 {
+			t.Errorf("facts.tsv: %s is not dupkey.<class>.<key>", key)
+			continue
+		}
+		if have[[2]string{rest[:i], rest[i+1:]}] {
+			t.Errorf("keys.tsv: %s %s is a row, but facts.tsv %s says a writer writes it twice (ruling A3)", rest[:i], rest[i+1:], key)
+		}
+		if !strings.Contains(pins[pin], ",") {
+			t.Errorf("facts.tsv: %s is %q, want the types in write order", key, pins[pin])
+		}
+	}
+	if v := atPin("dupkey.TelegramMediaImageRepresentation.th"); v != "bytes|nil,int32" {
+		t.Errorf("facts.tsv: dupkey.TelegramMediaImageRepresentation.th is %q, want bytes|nil,int32 (design §4.6)", v)
+	}
+	if dup == 0 {
+		t.Error("facts.tsv: no dupkey.* row")
+	}
+
+	// sites.tsv (P3, design §6.3) and its typehashes.tsv rows of status site (ruling F22).
+	byClass := map[string][]string{}
+	for _, r := range s.th {
+		byClass[r[0]] = r
+	}
+	siteRow := map[[2]string][]string{}
+	for _, r := range s.sites {
+		siteRow[[2]string{r[0], r[1]}] = r
+		if !tgiosSourceOK(r[3]) || !strings.HasSuffix(r[3], "@"+pin) {
+			t.Errorf("sites.tsv %s %s: source %q is not <path>.swift:<line>@%s", r[0], r[1], r[3], pin)
+		}
+		for i, tag := range tgiosTags {
+			if !tgiosCellRE.MatchString(r[4+i]) {
+				t.Errorf("sites.tsv %s %s: %s cell %q is not <path>:<line>, absent or differs", r[0], r[1], tag, r[4+i])
+			}
+		}
+		if !have[[2]string{r[0], r[1]}] {
+			t.Errorf("sites.tsv %s %s: the container key is no keys.tsv row", r[0], r[1])
+		}
+		e, ok := byClass[r[2]]
+		switch {
+		case !ok:
+			t.Errorf("sites.tsv %s %s: element %s has no typehashes.tsv row", r[0], r[1], r[2])
+		case e[3] == "site":
+		case e[3] == "declared" && e[2] == "top-level":
+			// a registry-declared element: the site still types it, the declared row gives its hash
+		default:
+			t.Errorf("sites.tsv %s %s: element %s is a %s row, want site (ruling F22)", r[0], r[1], r[2], e[3])
+		}
+		for p, sec := range s.sections {
+			if !tgiosCrossRow(sec, "site", r[0]+" "+r[1]) {
+				t.Errorf("CROSSCHECK.md %s: no verdict for site %s %s", p, r[0], r[1])
+			}
+			// membership: where the site exists, the key read there is a sites.tsv row
+			cell := r[3]
+			if i := slices.Index(tgiosTags, p); i >= 0 {
+				cell = r[4+i]
+			}
+			if cell != "absent" && !tgiosCrossRow(sec, "site-member", r[0]+" "+r[1]) {
+				t.Errorf("CROSSCHECK.md %s: no membership verdict for site %s %s", p, r[0], r[1])
+			}
+		}
+	}
+	for _, want := range tgiosSites {
+		r, ok := siteRow[[2]string{want[0], want[1]}]
+		if !ok || r[2] != want[2] {
+			t.Errorf("sites.tsv: %s %s is %v, want element %s", want[0], want[1], r, want[2])
+		}
+	}
+	elements := map[string]bool{}
+	for _, r := range s.sites {
+		elements[r[2]] = true
+	}
+	nSite := 0
+	for _, r := range s.th {
+		if r[3] != "site" {
+			continue
+		}
+		nSite++
+		if r[4] != "-" {
+			t.Errorf("typehashes.tsv %s: a site row names tags %q, want -", r[0], r[4])
+		}
+		if !elements[r[0]] {
+			t.Errorf("typehashes.tsv %s: a site row no sites.tsv row names", r[0])
+		}
+		if slices.Contains(tgiosRootClasses, r[0]) {
+			t.Errorf("typehashes.tsv %s: a site row names a root class (design §6.3)", r[0])
+		}
+		want := "top-level"
+		if strings.Contains(r[0], ".") {
+			want = "nested-unverified"
+		}
+		if r[2] != want {
+			t.Errorf("typehashes.tsv %s: site rendering %q, want %s", r[0], r[2], want)
+		}
+		if !tgiosCrossRow(s.sections[pin], "hash", r[0]) {
+			t.Errorf("CROSSCHECK.md %s: no verdict for the site row %s", pin, r[0])
+		}
+	}
+	for _, cls := range []string{
+		"MessageTextEntity", "MessageReaction", "TelegramMediaPollOption", "ReactionsMessageAttribute.RecentPeer",
+		"ReactionsMessageAttribute.TopPeer", "PendingReactionsMessageAttribute.PendingReaction",
+	} {
+		if r, ok := byClass[cls]; !ok || r[3] != "site" {
+			t.Errorf("typehashes.tsv: %s is %v, want status site", cls, r)
+		}
+	}
+	if nSite < 6 {
+		t.Errorf("typehashes.tsv: %d site rows, want at least 6", nSite)
+	}
+
+	// CROSSCHECK.md: the first hand read names the hand-laid rows, each MANUAL at the pin.
+	const handHead = "## First hand read (plan 4I6b Task 2)"
+	_, hand, ok := strings.Cut(s.preamble, handHead)
+	if !ok {
+		t.Fatalf("CROSSCHECK.md: no section %q", handHead)
+	}
+	for _, key := range tgiosHandLaid {
+		if !strings.Contains(hand, "`"+key+"`") {
+			t.Errorf("CROSSCHECK.md: the first hand read does not name %s", key)
+		}
+		if !tgiosManualRow(s.sections[pin], key, s.factSource[key]) {
+			t.Errorf("CROSSCHECK.md %s: no row \"MANUAL, read by hand at %s\" for %s", pin, s.factSource[key], key)
 		}
 	}
 }

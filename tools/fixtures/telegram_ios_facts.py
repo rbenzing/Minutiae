@@ -1,7 +1,7 @@
 """Telegram iOS Postbox facts: emit and cross-check (plan 4I6, Task 1; design §4, §8, §12, §19.1; rulings Q6, Q15,
 B1, B11).
 
-    py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts] <pin srcdir> [<tag srcdir>...]
+    py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts|sites] <pin srcdir> [<tag srcdir>...]
     py -3 -I tools/fixtures/telegram_ios_facts.py --check <schemasdir> --pin <name> <srcdir> [--write-report FILE]
     py -3 -I tools/fixtures/telegram_ios_facts.py --assemble <schemasdir> <report.md>...
     py -3 -I tools/fixtures/telegram_ios_facts.py --go <typehashes.go> <schemasdir>
@@ -22,8 +22,13 @@ is executed, imported, or used as a path or a command, and it never starts a pro
               the value type the reading decode call implies, the reading line at the pin and at each tag.
   facts       the facts.tsv rows: table compaction and version and entry layout at every pin (B1, §4.3, §4.7), the
               DDL forms, flags, reasons, namespaces, action raw values, TelegramCommunity's keys, and the hand-read
-              rows of HAND_FACTS (units Q15, sealed encode sites B11), each with the line it was read at.
---check recomputes every row of the three TSVs that names the pin (or its column) from that pin's sources and writes
+              rows of HAND_FACTS (units Q15, sealed encode sites B11), each with the line it was read at. Plan 4I6b
+              Task 2 adds the Stage B table ids, compaction and key types and the secure flag of every remove site at
+              every pin, and at the pin the t4 key and MediaId layouts, the MessageIndex order, the entity, poll and
+              image labels, the keys a writer writes twice (dupkey, ruling A3) and its first hand read.
+  sites       (plan 4I6b P3) sites.tsv: each SITES container key read through decodeObjectArrayWithDecoderForKey, the
+              element type its site builds, the site line at the pin and at each tag.
+--check recomputes every row of the four TSVs that names the pin (or its column) from that pin's sources and writes
 a markdown report: the commit, every file of <srcdir> with its SHA-256, then one row per check, `verified`,
 `MISMATCH: <why>`, `MANUAL, read by hand at <file>:<line>` (a HAND_FACTS row whose cited line exists) or
 `absent-at-tag`. At a tag it also checks membership: every class declared there is a typehashes row naming that tag.
@@ -103,6 +108,61 @@ SPEC_KEYS = (
     ("ReplyMessageAttribute", "i", None, None), ("ReplyMessageAttribute", "p", None, None),
     ("AutoremoveTimeoutMessageAttribute", "t", None, None), ("AutoremoveTimeoutMessageAttribute", "c", None, None),
 )
+
+# Plan 4I6b design §4.8 and §4.9 (Task 2): every key Stage B reads, never th (ruling A3) and never a key of the
+# design's "Never read" list. A nested class is named Outer.Inner. The loaded keys of a webpage are read by
+# TelegramMediaWebpageLoadedContent's init(decoder:) from the webpage's own decoder (one object).
+WEBPAGE_LOADED = ("TelegramMediaWebpageLoadedContent", None)
+RECENT = "ReactionsMessageAttribute.RecentPeer"
+TOP = "ReactionsMessageAttribute.TopPeer"
+PENDING = "PendingReactionsMessageAttribute.PendingReaction"
+STAGE_B_KEYS = tuple(
+    [("MessageTextEntity", k, None, t) for k, t in (
+        ("start", "int32"), ("end", "int32"), ("_rawValue", "int32"), ("language", "string"), ("url", "string"),
+        ("peerId", "int64"), ("cl", "bool"), ("s", "object"), ("f", "int64"), ("format", "int32"), ("date", "int32"),
+        ("type", "int32"))]
+    + [("MessageReaction", k, None, t) for k, t in (
+        ("v", "string"), ("star", "int64"), ("cfid", "int64"), ("c", None), ("cord", None), ("s", None))]
+    + [("ReactionsMessageAttribute", k, None, t) for k, t in (
+        ("vl", "bool"), ("tg", "bool"), ("r", "objectarray"), ("rp", "objectarray"), ("tp", "objectarray"))]
+    + [(RECENT, k, None, t) for k, t in (
+        ("v", "string"), ("star", "int64"), ("cfid", "int64"), ("l", "int32"), ("u", "int32"), ("my", "int32"),
+        ("p", "int64"), ("ts", "int32"))]
+    + [(TOP, k, None, None) for k in ("p", "c", "t", "m", "anon")]
+    + [("PendingReactionsMessageAttribute", "reac", None, "objectarray")]
+    + [(PENDING, k, None, None) for k in ("val", "sa")]
+    + [("TextEntitiesMessageAttribute", "entities", None, "objectarray")]
+    + [("TelegramMediaImage", k, None, t) for k, t in (
+        ("i", "bytes"), ("r", "objectarray"), ("fl", None), ("vid", None))]
+    + [("TelegramMediaImageRepresentation", k, None, t) for k, t in (
+        ("dx", "int32"), ("dy", "int32"), ("hv", "bool"), ("ip", "bool"))]
+    + [("TelegramMediaMap", k, None, t) for k, t in (
+        ("la", "double"), ("lo", "double"), ("hdg", None), ("acc", None), ("bt", None), ("pnr", None), ("ve", None),
+        ("adr", None))]
+    + [("MapVenue", k, None, None) for k in ("ti", "ad", "pr", "id", "ty")]
+    + [("MapGeoAddress", k, None, None) for k in ("gp_co", "gp_sta", "gp_ci", "gp_str")]
+    + [("TelegramMediaContact", k, None, t) for k, t in (
+        ("n.f", None), ("n.l", None), ("pn", None), ("p", "int64"), ("vc", None))]
+    + [("TelegramMediaDice", k, None, None) for k in ("e", "v", "ta")]
+    + [("TelegramMediaStory", k, None, t) for k, t in (("pid", "int64"), ("sid", "int32"), ("mns", None))]
+    + [("TelegramMediaWebpage", k, None, t) for k, t in (
+        ("i", "bytes"), ("ct", None), ("pendingDate", None), ("pendingUrl", None))]
+    + [("TelegramMediaWebpage", k, WEBPAGE_LOADED, None) for k in (
+        "u", "d", "ty", "ws", "ti", "tx", "au", "du", "im", "fi", "stry", "attr")]
+    + [("TelegramMediaPoll", k, None, None) for k in ("pb", "kn", "t", "te", "os", "rs", "ic", "dd")]
+    + [("TelegramMediaPollKind", k, None, None) for k in ("_v", "m")]
+    + [("TelegramMediaPollOption", k, None, None) for k in ("t", "et")]
+    + [("TelegramMediaPollResults", k, None, None) for k in ("v", "t")]
+    + [("TelegramMediaPollOptionVoters", "c", None, None)])
+ALL_KEYS = SPEC_KEYS + STAGE_B_KEYS
+
+# Plan 4I6b P3, design §4.7: the (container, key) of every decodeObjectArrayWithDecoderForKey site Stage B maps. The
+# element is computed from the sources (the call's `as [T]`, a typed binding or the assigned property's array type).
+SITES = (("TextEntitiesMessageAttribute", "entities"), ("ReactionsMessageAttribute", "r"),
+         ("ReactionsMessageAttribute", "rp"), ("ReactionsMessageAttribute", "tp"),
+         ("PendingReactionsMessageAttribute", "reac"), ("TelegramMediaPoll", "te"), ("TelegramMediaPoll", "os"),
+         ("TelegramMediaPollOption", "et"), ("TelegramMediaPollResults", "v"), ("TelegramMediaWebpage", "attr"))
+SITES_HEADER = "container\tkey\telement\tsource\t" + "\t".join(TAGS)
 
 # The decode call -> the value type (P3 names) the call reads (PB/Coding.swift's PostboxDecoder).
 DECODE_TYPES = (
@@ -193,7 +253,100 @@ HAND_FACTS = (
      "t0 int64 key 2 (MetadataKey.State, :5) via setState"),
     ("sealed.UnauthorizedAccountState.1", "root", PB + "MetadataTable.swift:66",
      "t0 int64 key 2 (MetadataKey.State, :5) via setState"),
+) + (
+    # Plan 4I6b Task 2 (design §4.2-§4.6, §7.1; rulings A1, A5, Q11, Q16): the first hand read. Layout values are
+    # comma-separated name:type fields in byte order (le = native little-endian value integers, be = big-endian
+    # ValueBoxKey integers), with the byte count after ";" where it is fixed.
+    ("layout.t6.key", "namespace:int32be,id:int64be;12", PB + "MessageMediaTable.swift:28-32",
+     "key(_ id: MediaId): a 12-byte ValueBoxKey, setInt32(0) then setInt64(4) (ValueBoxKey writes big-endian, "
+     "ValueBoxKey.swift:55-71)"),
+    ("layout.t6.direct", "type:int8=0,length:int32le,object:root[length],ref_count:int32le", PB +
+     "MessageMediaTable.swift:152-164",
+     "a Direct entry (MediaEntryType .Direct = 0, :3-6), written at :152-164, :109-121 and :245-256; the reader "
+     "(:42-47) takes the length and decodes a root object of that length, the count (:77-87, :190-193) is read past "
+     "the object only when the count changes"),
+    ("layout.t6.reference", "type:int8=1,peer:int64le,namespace:int32le,id:int32le,timestamp:int32le;21", PB +
+     "MessageMediaTable.swift:133-147",
+     "a MessageReference entry (MediaEntryType .MessageReference = 1), the index of the one message whose entry "
+     "embeds the medium; the reader (:48-58) builds MessageIndex(id: (peer, namespace, id), timestamp)"),
+    ("layout.t14.entry.kind0", "namespace:int32le,kind:int8=0,max_incoming_read_id:int32le,max_outgoing_read_id:"
+     "int32le,max_known_id:int32le,count:int32le,flags:int32le;25", PB + "MessageHistoryReadStateTable.swift:50-71",
+     "the value is an int32le entry count (:46-47) then the entries; an id-based entry (written :529-540); flags bit "
+     "0 is marked-unread (:69, :537-539)"),
+    ("layout.t14.entry.kind1", "namespace:int32le,kind:int8=1,in_timestamp:int32le,in_peer:int64le,in_namespace:"
+     "int32le,in_id:int32le,out_timestamp:int32le,out_peer:int64le,out_namespace:int32le,out_id:int32le,count:"
+     "int32le,flags:int32le;53", PB + "MessageHistoryReadStateTable.swift:73-99",
+     "an index-based entry (ruling A5: 53 bytes; namespace and kind read at :50-55; written :541-571); the reader "
+     "takes every kind other than 0 as index-based (:56, :72), the writer writes only 0 and 1 (:529, :542); flags bit "
+     "0 is marked-unread (:99)"),
+    ("layout.t4.value", "flags:int8,timestamp:int32le,tail:bytes", PB + "MessageHistoryIndexTable.swift:20-27",
+     "for the generator only (ruling A1: no t4 reader); written :176-184 (flags then timestamp, 5 bytes); flags bit 0 "
+     "is the entry type mask, 0 message (:16-17), bit 1 incoming (:18); a timestamp update keeps the bytes past byte 5 "
+     "(:29-35)"),
+    ("lookup.typed", "key-and-type", PB + "Coding.swift:945-1050",
+     "positionOnKey with a value type matches the key and the type (:976-979); a same-key field of another type is "
+     "skipped and the scan goes on (:983-985); the scan starts at the decoder's current offset and wraps once to the "
+     "start (:954, :1001-1004); positionOnStringKey (:1009-1053) follows the same rule"),
+    ("lookup.nil", "absent", PB + "Coding.swift:979-981",
+     "a same-key field of type Nil ends the typed lookup as absent (:980-981 return false): the re-pin of limitation "
+     "item 11"),
+    ("secure.pragma", "set-when-differs", PB + "SqliteValueBox.swift:2139-2147",
+     "remove(_:key:secure:) runs PRAGMA secure_delete=<secure> when secure differs from the connection's last setting "
+     "(secureDeleteEnabled, false at open, :352), then deletes; fullTextRemove likewise (:2236-2242)"),
+    ("read.predicate.id", "max_read_id>=id", PB + "PeerReadState.swift:70-85",
+     "id-based: an incoming message is read iff maxIncomingReadId >= its id (:72-73), an outgoing one iff "
+     "maxOutgoingReadId >= its id (:81-82)"),
+    ("read.predicate.index", "max_read_index>=index", PB + "PeerReadState.swift:70-85",
+     "index-based: maxIncomingReadIndex >= the message index (:74-75), maxOutgoingReadIndex likewise (:83-84), in "
+     "MessageIndex order (order.message_index)"),
+    ("read.no_state", "unread", PB + "PeerReadState.swift:146-163",
+     "CombinedPeerReadState: the state of the message's namespace decides; no state for the namespace returns false "
+     "(:152, :161)"),
+    ("webpage.content.0", "pending", SC + "SyncCore_TelegramMediaWebpage.swift:620-621",
+     "ct 0 is a pending webpage (pendingDate, pendingUrl)"),
+    ("webpage.content.1", "loaded", SC + "SyncCore_TelegramMediaWebpage.swift:642",
+     "the writer writes ct 1 for a loaded webpage; the reader takes every ct other than 0 as loaded (:620-623)"),
+    ("entity.offset_unit", "utf16", "submodules/TextFormat/Sources/StringWithAppliedEntities.swift:20",
+     "an entity's start and end become an NSRange over the message text as an NSMutableAttributedString (:11-13), "
+     "whose locations count UTF-16 code units (Foundation's NSString semantics, not stated in the app source)"),
+    ("unit.map_live_period", "seconds",
+     "submodules/TelegramUI/Components/Chat/ChatMessageMapBubbleContentNode/Sources/ChatMessageMapBubbleContentNode."
+     "swift:89",
+     "TelegramMediaMap.liveBroadcastingTimeout (bt) is added to the message timestamp and compared with the seconds "
+     "clock CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970 (:88)"),
+    ("unit.poll_deadline", "unestablished", SC + "SyncCore_TelegramMediaPoll.swift:321",
+     "TelegramMediaPoll.deadlineDate (dd) is read here; the poll bubble times the deadline from deadlineTimeout (dt) "
+     "(submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/"
+     "ChatMessagePollBubbleContentNode.swift:3269-3298); no consumer of dd beside a seconds clock or formatter was "
+     "found in the files read"),
+    ("unit.webpage_duration", "unestablished", SC + "SyncCore_TelegramMediaWebpage.swift:358",
+     "the loaded webpage's duration (du) is read here; no consumer was found in the files read (the webpage, attached "
+     "content and interactive media bubble nodes)"),
+    ("unit.webpage_pending_date", "unestablished", SC + "SyncCore_TelegramMediaWebpage.swift:621",
+     "a pending webpage's pendingDate is read here; no consumer was found in the files read"),
+    ("unit.reaction_time", "seconds",
+     "submodules/Components/ReactionListContextMenuContent/Sources/ReactionListContextMenuContent.swift:697",
+     "an item timestamp, filled from ReactionsMessageAttribute.RecentPeer.timestamp (ts) at "
+     "submodules/TelegramCore/Sources/State/MessageReactions.swift:757, goes to humanReadableStringForTimestamp, "
+     "which reads it as a time_t (submodules/TelegramStringFormatting/Sources/PresenceStrings.swift:284); the app "
+     "stores the seconds clock as a pending reaction's ts (MessageReactions.swift:149)"),
+    ("unit.entity_date", "seconds", "submodules/TextFormat/Sources/DateFormat.swift:10",
+     "a FormattedDate entity's date reaches stringForEntityFormattedDate(timestamp:) "
+     "(submodules/TextFormat/Sources/StringWithAppliedEntities.swift:239), which subtracts it from the seconds clock "
+     "CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970 (:9)"),
 )
+# Plan 4I6b Task 2: the text a hand-read row's cited line range must hold (--check refuses a row whose range lacks it).
+HAND_WANT = {
+    "layout.t6.key": "setInt64(4", "layout.t6.direct": "messageReferenceCount", "layout.t6.reference": "idTimestamp",
+    "layout.t14.entry.kind0": "maxKnownId", "layout.t14.entry.kind1": "maxOutgoingReadIdId",
+    "layout.t4.value": "timestamp", "lookup.typed": "skipValue", "lookup.nil": "ValueType.Nil.rawValue",
+    "secure.pragma": "PRAGMA secure_delete", "read.predicate.id": "maxIncomingReadId >=",
+    "read.predicate.index": "maxIncomingReadIndex >=", "read.no_state": "return false",
+    "webpage.content.0": "pendingDate", "webpage.content.1": "forKey: \"ct\"", "entity.offset_unit": "NSRange",
+    "unit.map_live_period": "liveBroadcastingTimeout", "unit.poll_deadline": "deadlineDate",
+    "unit.webpage_duration": "\"du\"", "unit.webpage_pending_date": "pendingDate", "unit.reaction_time": "timestamp",
+    "unit.entity_date": "timestamp",
+}
 # The encoder call a sealed site's line must hold, by form (encode-codable: the root call inside encode(to:)).
 SITE_CALLS = {"root": "encodeRootObject(", "field-object": "encodeObject(", "array-element": "encodeObjectArray(",
               "encode-codable": "encodeRootObject(self)", "dict-key": "encodeObjectDictionary(",
@@ -305,7 +458,22 @@ class Source:
         return out
 
     def find_decl(self, name):
-        """(path, line) of `class|struct|enum <name>`, preferring the TelegramCore and Postbox modules."""
+        """(path, line) of `class|struct|enum <name>`, preferring the TelegramCore and Postbox modules. A nested name
+        `Outer.Inner` (plan 4I6b) is the declaration of Inner inside the body of Outer."""
+        if "." in name and "<" not in name:
+            outer, inner = name.rsplit(".", 1)
+            o = self.find_decl(outer)
+            if o is None:
+                return None
+            path, line = o
+            lines = self.files[path]
+            _f, last = body_span(lines, line)
+            pat = re.compile(r'^\s*(?:(?:public|private|fileprivate|internal|final|indirect|open)\s+)*'
+                             r'(?:class|struct|enum)\s+' + re.escape(inner) + r'\b')
+            for i in range(line + 1, last + 1):
+                if pat.match(lines[i - 1]):
+                    return path, i
+            return None
         pat = re.compile(r'^\s*(?:(?:public|private|fileprivate|internal|final|indirect|open)\s+)*'
                          r'(?:class|struct|enum)\s+' + re.escape(name) + r'\b')
         hits = []
@@ -385,23 +553,100 @@ def reads_in(lines, first, last):
     return out
 
 
-def read_key(src, cls, key, scope):
-    """(type, path, line) of the first read of key, or None when the class or the key is absent."""
+def reader_span(src, cls, scope):
+    """(path, first, last) of the lines that read cls's keys under scope, or None."""
     reader, label = (cls, None) if scope is None else scope
     span = init_span(src, reader)
     if span is None:
         return None
     path, first, last = span
-    lines = src.files[path]
     if label is not None:
-        cs = case_span(lines, first, last, label)
+        cs = case_span(src.files[path], first, last, label)
         if cs is None:
             return None
         first, last = cs
-    for k, typ, i in reads_in(lines, first, last):
+    return path, first, last
+
+
+def read_key(src, cls, key, scope):
+    """(type, path, line) of the first read of key, or None when the class or the key is absent."""
+    span = reader_span(src, cls, scope)
+    if span is None:
+        return None
+    path, first, last = span
+    for k, typ, i in reads_in(src.files[path], first, last):
         if k == key:
             return typ, path, i
     return None
+
+
+def read_method(src, cls, key, scope):
+    """The decode method name (DECODE_RE group 1) of the first read of key, or None."""
+    span = reader_span(src, cls, scope)
+    if span is None:
+        return None
+    path, first, last = span
+    for i in range(first, last + 1):
+        for m in DECODE_RE.finditer(src.files[path][i - 1]):
+            if m.group(2) == key:
+                return m.group(1)
+    return None
+
+
+SITE_RE = re.compile(r'decoder\.decode(?:Optional)?ObjectArrayWithDecoderForKey\(\s*"([^"]+)"\s*\)'
+                     r'(?:\s*as\s*\[([A-Za-z_][A-Za-z0-9_.]*)\]\??)?')
+
+
+def scope_of(cls, key):
+    return next((s for c, k, s, _d in ALL_KEYS if c == cls and k == key), None)
+
+
+def site(src, container, key):
+    """(element, path, line) of the decodeObjectArrayWithDecoderForKey(key) site in container's reader, or None. The
+    element is the call's `as [T]`, else a binding `let x: [T] =` on the line, else the array type of the property the
+    line assigns (`self.p = ...`, declared in the reader's body); a name declared inside the reader is qualified."""
+    scope = scope_of(container, key)
+    reader = container if scope is None else scope[0]
+    span = reader_span(src, container, scope)
+    if span is None:
+        return None
+    path, first, last = span
+    lines = src.files[path]
+    for i in range(first, last + 1):
+        text = lines[i - 1]
+        for m in SITE_RE.finditer(text):
+            if m.group(1) != key:
+                continue
+            elem = m.group(2)
+            if elem is None:
+                b = re.search(r'\blet\s+\w+\s*:\s*\[([A-Za-z_][A-Za-z0-9_.]*)\]\s*=\s*decoder\.', text)
+                elem = b.group(1) if b else None
+            if elem is None:
+                a = re.search(r'\bself\.(\w+)\s*=\s*decoder\.', text)
+                decl = src.find_decl(reader)
+                if a and decl:
+                    dpath, dline = decl
+                    dl = src.files[dpath]
+                    _f, dlast = body_span(dl, dline)
+                    for j in range(dline, dlast + 1):
+                        p = re.search(r'\b(?:let|var)\s+' + re.escape(a.group(1)) +
+                                      r'\s*:\s*\[([A-Za-z_][A-Za-z0-9_.]*)\]', dl[j - 1])
+                        if p:
+                            elem = p.group(1)
+                            break
+            if elem is None:
+                return "undetermined", path, i
+            if "." not in elem and src.find_decl(reader + "." + elem) is not None:
+                elem = reader + "." + elem
+            return elem, path, i
+    return None
+
+
+def site_cell(src, container, key):
+    r = site(src, container, key)
+    if r is None:
+        return None, "absent"
+    return r[0], "%s:%d" % (r[1], r[2])
 
 
 def community_keys(src):
@@ -421,7 +666,7 @@ def key_rows_spec(pin_src):
     rows = [(c, k, s, t) for c, k, s, t in SPEC_KEYS]
     for k, _typ, _p, _i in community_keys(pin_src):
         rows.append((COMMUNITY, k, None, None))
-    return rows
+    return rows + list(STAGE_B_KEYS)
 
 
 # ---- facts -------------------------------------------------------------------------------------------------------
@@ -622,10 +867,339 @@ def ddl_rows(src):
     return {}
 
 
+# ---- Stage B facts (plan 4I6b Task 2; design §4.1-§4.9; rulings A3, F8) ----------------------------------------------
+
+# Design §4.1: the Stage B tables (ft41 is the text index, a full-text table with no key type).
+TABLES_B = (("t4", "MessageHistoryIndexTable", 4), ("t6", "MessageMediaTable", 6),
+            ("t14", "MessageHistoryReadStateTable", 14), ("ft41", "MessageHistoryTextIndexTable", 41))
+# Design §4.4: the remove call sites whose secure flag is pinned, by table.
+SECURE_FILES = (("t4", "MessageHistoryIndexTable"), ("t6", "MessageMediaTable"), ("t7", "MessageHistoryTable"),
+                ("t14", "MessageHistoryReadStateTable"), ("ft41", "MessageHistoryTextIndexTable"))
+
+
+def file_named(src, base):
+    """The path of the Postbox file `<base>.swift`, or None."""
+    for p in sorted(src.files):
+        if p.endswith("/Postbox/Sources/" + base + ".swift") or p.endswith("/Postbox/Postbox/" + base + ".swift"):
+            return p
+    return None
+
+
+def table_id(src, cls):
+    for p, ls in sorted(src.files.items()):
+        if p.endswith("/Postbox.swift"):
+            for i, t in enumerate(ls, 1):
+                m = re.search(r'\b' + cls + r'\.tableSpec\((\d+)\)', t)
+                if m:
+                    return m.group(1), p, i
+    return None
+
+
+def key_type(src, cls):
+    decl = src.find_decl(cls)
+    if decl is None:
+        return None
+    path, line = decl
+    lines = src.files[path]
+    _f, last = body_span(lines, line)
+    for i in range(line, last + 1):
+        m = re.search(r'ValueBoxTable\(id: id, keyType: \.(binary|int64), compactValuesOnCreation: (true|false)\)',
+                      lines[i - 1])
+        if m:
+            return m.group(1), path, i
+    return None
+
+
+def enclosing_func(lines, n):
+    for i in range(n, 0, -1):
+        m = re.search(r'\bfunc (\w+)\(', lines[i - 1])
+        if m:
+            return m.group(1)
+    return "?"
+
+
+def secure_sites(src, base):
+    """[(value, path, line, note)] of every remove call on the table of Postbox file base, in file order."""
+    p = file_named(src, base)
+    if p is None:
+        return []
+    out = []
+    for i, t in enumerate(src.files[p], 1):
+        if re.search(r'\bvalueBox\.remove\(self\.table\b', t):
+            m = re.search(r'secure: (true|false)\)', t)
+            out.append((m.group(1) if m else "?", p, i, "remove in %s" % enclosing_func(src.files[p], i)))
+        elif re.search(r'\bvalueBox\.fullTextRemove\(self\.table\b', t):
+            m = re.search(r'secure: (true|false)\)', t)
+            if m:
+                out.append((m.group(1), p, i, "fullTextRemove in %s" % enclosing_func(src.files[p], i)))
+            else:
+                out.append(("inherited", p, i, "fullTextRemove in %s takes no secure argument at this commit and sets "
+                            "no pragma: the delete runs under the connection's last secure_delete setting" %
+                            enclosing_func(src.files[p], i)))
+    return out
+
+
+def func_body(src, path, pattern):
+    """(first, last) of the brace block of the first line of path matching pattern, or None."""
+    lines = src.files.get(path)
+    if lines is None:
+        return None
+    for i, t in enumerate(lines, 1):
+        if re.search(pattern, t):
+            return body_span(lines, i)
+    return None
+
+
+def t4_key(src):
+    p = file_named(src, "MessageHistoryIndexTable")
+    span = p and func_body(src, p, r'private func key\(_ id: MessageId\)')
+    if not span:
+        return None
+    names = {"peerId.toInt64()": "peer", "namespace": "namespace", "id": "id"}
+    fields = []
+    for i in range(span[0], span[1] + 1):
+        m = re.search(r'key\.setInt(64|32)\(([0-9 +]+), value: id\.([A-Za-z.()0-9]+)\)', src.files[p][i - 1])
+        if m:
+            fields.append("%s:int%sbe" % (names.get(m.group(3), m.group(3)), m.group(1)))
+    return ",".join(fields), p, span[0]
+
+
+def media_id_layout(src):
+    p = file_named(src, "Media")
+    span = p and func_body(src, p, r'public init\(_ buffer: ReadBuffer\)')
+    if not span:
+        return None
+    fields = []
+    for i in range(span[0], span[1] + 1):
+        m = re.search(r'memcpy\(&(\w+), buffer\.memory \+ \(?buffer\.offset(?: \+ \d+)?\)?, (4|8)\)', src.files[p][i - 1])
+        if m:
+            fields.append("%s:int%dle" % (m.group(1), int(m.group(2)) * 8))
+    return ",".join(fields), p, span[0]
+
+
+def message_index_order(src):
+    decl = src.find_decl("MessageIndex")
+    if decl is None:
+        return None
+    p, line = decl
+    lines = src.files[p]
+    _f, last = body_span(lines, line)
+    for i in range(line, last + 1):
+        if re.search(r'static func <\(lhs: MessageIndex, rhs: MessageIndex\)', lines[i - 1]):
+            first, end = body_span(lines, i)
+            names = {"timestamp": "timestamp", "id.namespace": "namespace", "id.id": "id",
+                     "id.peerId.toInt64()": "peer"}
+            order = []
+            for j in range(first, end + 1):
+                m = re.search(r'lhs\.([A-Za-z.()0-9]+) (?:!=|<) rhs\.', lines[j - 1])
+                if m and names.get(m.group(1)) and names[m.group(1)] not in order:
+                    order.append(names[m.group(1)])
+            return ",".join(order), p, i
+    return None
+
+
+def switch_labels(src, cls, case_re, then_re):
+    """[(n, name, path, line)] of `case <n>:` lines of cls's init(decoder:) followed by a line matching then_re."""
+    span = init_span(src, cls)
+    if span is None:
+        return []
+    path, first, last = span
+    lines = src.files[path]
+    out = []
+    for i in range(first, last):
+        m = re.match(case_re, lines[i - 1])
+        if not m:
+            continue
+        for j in range(i + 1, last + 1):  # the case block: up to the next case or default
+            s = lines[j - 1].strip()
+            if s.startswith("case ") or s.startswith("default:"):
+                break
+            t = re.search(then_re, lines[j - 1])
+            if t:
+                n = "2147483647" if m.group(1) == "Int32.max" else m.group(1)
+                out.append((n, t.group(1), path, i))
+                break
+    return out
+
+
+def option_bits(src, struct):
+    decl = src.find_decl(struct)
+    if decl is None:
+        return []
+    p, line = decl
+    lines = src.files[p]
+    _f, last = body_span(lines, line)
+    out = []
+    for i in range(line, last + 1):
+        m = re.search(r'static let (\w+) = ' + struct + r'\(rawValue: 1 << (\d+)\)', lines[i - 1])
+        if m:
+            out.append((m.group(2), kebab(m.group(1)), p, i))
+    return out
+
+
+def poll_public(src):
+    decl = src.find_decl("TelegramMediaPollPublicity")
+    if decl is None:
+        return None
+    p, line = decl
+    lines = src.files[p]
+    _f, last = body_span(lines, line)
+    cases = []
+    for i in range(line, last + 1):
+        m = re.match(r'\s*case `?(\w+)`?\s*$', lines[i - 1])
+        if m:
+            cases.append((m.group(1), i))
+    for n, (name, i) in enumerate(cases):
+        if name == "public":
+            return str(n), p, i, ", ".join("%d %s" % (k, c) for k, (c, _i) in enumerate(cases))
+    return None
+
+
+# PostboxEncoder methods -> the P3 type names (ruling A3's write types).
+ENCODE_TYPES = {"Int32": "int32", "Int64": "int64", "Bool": "bool", "Double": "double", "String": "string",
+                "Bytes": "bytes", "Data": "bytes", "Nil": "nil", "Object": "object", "ObjectWithEncoder": "object",
+                "ObjectArray": "objectarray", "Int32Array": "int32array", "Int64Array": "int64array",
+                "StringArray": "stringarray", "DataArray": "bytesarray", "BytesArray": "bytesarray",
+                "ObjectDictionary": "objectdict", "Codable": "bytes", "": "object"}
+ENCODE_RE = re.compile(r'\bencoder\.encode([A-Za-z0-9]*)\(.*?forKey:\s*"([^"]+)"')
+
+
+def encode_writes(src, cls):
+    """[(key, type, line, depth)] of cls's encode(_ encoder: PostboxEncoder) body, with each line's brace depth at its
+    start, and (path, depths, first, last) for the alternatives test; None when cls has no such body."""
+    decl = src.find_decl(cls)
+    if decl is None:
+        return None
+    path, line = decl
+    lines = src.files[path]
+    _f, last = body_span(lines, line)
+    depth = 0
+    for i in range(line, last + 1):
+        text = re.sub(r'"(?:\\.|[^"\\])*"', '""', lines[i - 1]).split("//", 1)[0]
+        if depth == 1 and re.search(r'\bfunc encode\(_ encoder: PostboxEncoder\)', text):
+            first, end = body_span(lines, i)
+            depths, d = {}, 0
+            writes = []
+            for j in range(first, end + 1):
+                depths[j] = d
+                for m in ENCODE_RE.finditer(lines[j - 1]):
+                    writes.append((m.group(2), ENCODE_TYPES.get(m.group(1), "?" + m.group(1)), j, d))
+                stripped = re.sub(r'"(?:\\.|[^"\\])*"', '""', lines[j - 1]).split("//", 1)[0]
+                d += stripped.count("{") - stripped.count("}")
+            return writes, path, depths, lines
+        depth += text.count("{") - text.count("}")
+    return None
+
+
+def alternatives(lines, depths, a, b):
+    """Whether the writes at lines a < b sit in two branches of one if/else or switch: some line between opens an
+    else or a case at a depth t no deeper than either write, and no line between is shallower than t."""
+    for j in range(a + 1, b):
+        s = lines[j - 1].strip()
+        if not (s.startswith("} else") or s.startswith("case ") or s.startswith("default:")):
+            continue
+        t = depths[j]
+        if depths[a] >= t and depths[b] >= t and all(depths[k] >= t for k in range(a + 1, b)):
+            return True
+    return False
+
+
+def double_writes(src, cls, writers):
+    """{key: (value, path, first line, lines)} of every key the writers' encode bodies (in order, one object) write in
+    two or more sequential groups; a group joins the types of the branches of one if/else or switch with |."""
+    groups = {}  # key -> [[types], ...], plus lines
+    where = {}
+    for w in writers:
+        r = encode_writes(src, w)
+        if r is None:
+            continue
+        writes, path, depths, lines = r
+        last = {}
+        for key, typ, j, d in writes:
+            g = groups.setdefault(key, [])
+            prev = last.get(key)
+            if prev and prev[0] == w and alternatives(lines, depths, prev[1], j):
+                if typ not in g[-1]:
+                    g[-1].append(typ)
+            else:
+                g.append([typ])
+            last[key] = (w, j, d)
+            where.setdefault(key, []).append((path, j))
+    out = {}
+    for key, g in groups.items():
+        if len(g) >= 2:
+            ws = where[key]
+            out[key] = (",".join("|".join(t) for t in g), ws[0][0], ws[0][1],
+                        ", ".join("%s:%d" % (os.path.basename(p), j) for p, j in ws))
+    return out
+
+
+def dup_scan_classes():
+    """{keys class: [writer classes]}: the class itself, then each scope reader of its keys (one object)."""
+    out = {COMMUNITY: [COMMUNITY]}
+    for c, _k, s, _d in ALL_KEYS:
+        ws = out.setdefault(c, [c])
+        if s is not None and s[0] not in ws:
+            ws.append(s[0])
+    return out
+
+
+def stage_b_facts(src):
+    """{(key, pin): (value, source, note)} of the Stage B facts this pin's sources decide."""
+    pin = src.pin
+    out = {}
+    for t, cls, tid in TABLES_B:
+        r = table_id(src, cls)
+        if r:
+            out[("table.id." + t, pin)] = (r[0], "%s:%d" % (r[1], r[2]), "%s.tableSpec(%s)" % (cls, r[0]))
+        if t == "ft41":
+            continue
+        r = compaction(src, cls, tid)
+        if r:
+            out[("table.compact." + t, pin)] = (r[0], "%s:%d" % (r[1], r[2]), r[3])
+        k = key_type(src, cls)
+        if k:
+            out[("table.keytype." + t, pin)] = (k[0], "%s:%d" % (k[1], k[2]), "%s.tableSpec keyType .%s" % (cls, k[0]))
+    for t, base in SECURE_FILES:
+        for n, (val, p, i, note) in enumerate(secure_sites(src, base), 1):
+            out[("secure.%s.%d" % (t, n), pin)] = (val, "%s:%d" % (p, i), note)
+    if pin != PIN:
+        return out
+    r = t4_key(src)
+    if r:
+        out[("layout.t4.key", pin)] = (r[0], "%s:%d" % (r[1], r[2]), "MessageHistoryIndexTable.key(_:), a 16-byte "
+                                       "ValueBoxKey (big-endian setInt64/setInt32)")
+    r = media_id_layout(src)
+    if r:
+        out[("layout.media_id", pin)] = (r[0], "%s:%d" % (r[1], r[2]), "MediaId.init(_ buffer:): two native memcpy "
+                                         "reads, 12 bytes")
+    r = message_index_order(src)
+    if r:
+        out[("order.message_index", pin)] = (r[0], "%s:%d" % (r[1], r[2]), "MessageIndex <: timestamp, then "
+                                             "namespace, then id, then the packed peer id")
+    for n, name, p, i in switch_labels(src, "MessageTextEntity", r'\s*case (\d+|Int32\.max):\s*$',
+                                       r'self\.type = \.(\w+)'):
+        out[("entity.type." + n, pin)] = (kebab(name), "%s:%d" % (p, i), "MessageTextEntity _rawValue %s, .%s" %
+                                          (n, name))
+    for n, name, p, i in switch_labels(src, "TelegramMediaPollKind", r'\s*case (\d+):\s*$', r'self = \.(\w+)\('):
+        out[("poll.kind." + n, pin)] = (name.lower(), "%s:%d" % (p, i), "TelegramMediaPollKind _v %s, .%s" % (n, name))
+    r = poll_public(src)
+    if r:
+        out[("poll.public", pin)] = (r[0], "%s:%d" % (r[1], r[2]), "TelegramMediaPollPublicity (implicit raw values "
+                                     "from 0: %s); TelegramMediaPoll pb is its rawValue" % r[3])
+    for bit, label, p, i in option_bits(src, "TelegramMediaImageFlags"):
+        out[("image.flag." + bit, pin)] = (label, "%s:%d" % (p, i), "TelegramMediaImageFlags, TelegramMediaImage fl")
+    for cls, writers in sorted(dup_scan_classes().items()):
+        for key, (val, p, i, ws) in sorted(double_writes(src, cls, writers).items()):
+            out[("dupkey.%s.%s" % (cls, key), pin)] = (val, "%s:%d" % (p, i), "written by %s at %s" %
+                                                        ("+".join(writers), ws))
+    return out
+
+
 def computed_facts(src):
     """{(key, pin): (value, source, note)} of every fact this pin's sources decide."""
     pin = src.pin
-    out = {}
+    out = stage_b_facts(src)
     for t, cls, tid in TABLES:
         r = compaction(src, cls, tid)
         if r:
@@ -671,7 +1245,9 @@ def computed_facts(src):
 
 
 FACT_ORDER = ("table.compact.", "ddl.", "postbox.version", "entry.layout", "unit.", "sealed.", "user.flag.",
-              "call.reason.", "action.raw.", "namespace.peer.", "namespace.message.", "community.keys", "fileattr.")
+              "call.reason.", "action.raw.", "namespace.peer.", "namespace.message.", "community.keys", "fileattr.",
+              "table.id.", "table.keytype.", "layout.", "order.", "secure.", "read.", "lookup.", "dupkey.", "entity.",
+              "poll.", "image.", "webpage.")
 
 
 def fact_sort(row):
@@ -708,6 +1284,16 @@ def emit_typehashes(srcs):
             status = "sealed"
         rows.append([name, type_hash(name), rendering(name), status, ",".join(pins) or "-",
                      "%s:%d@%s" % (path, line, at)])
+    # plan 4I6b P3, ruling F22: an element class of a pinned site that no declare line registers is a site row, cited
+    # at its first site at the pin (a registered element keeps its registry row)
+    for cont, key in SITES:
+        r = site(pin_src, cont, key)
+        if r is None:
+            raise SystemExit("site %s %s is not read at the pin" % (cont, key))
+        elem = r[0]
+        if elem not in names:
+            names.add(elem)
+            rows.append([elem, type_hash(elem), rendering(elem), "site", "-", "%s:%d@%s" % (r[1], r[2], PIN)])
     by_hash = {}
     for r in rows:
         by_hash.setdefault(r[1], []).append(r)
@@ -751,6 +1337,31 @@ def emit_keys(srcs):
     return out
 
 
+def emit_sites(srcs):
+    """sites.tsv (plan 4I6b P3): each site's element and line at the pin, and its line at each tag (`absent`, or
+    `differs: ...` where the element type changed)."""
+    pin_src = srcs[0]
+    by_pin = {s.pin: s for s in srcs}
+    out = [SITES_HEADER]
+    for cont, key in SITES:
+        r = site(pin_src, cont, key)
+        if r is None or r[0] == "undetermined":
+            raise SystemExit("site %s %s is not read at the pin (%r)" % (cont, key, r))
+        elem = r[0]
+        cells = []
+        for tag in TAGS:
+            s = by_pin.get(tag)
+            if s is None:
+                cells.append("absent")
+                continue
+            e2, cell = site_cell(s, cont, key)
+            if e2 is not None and e2 != elem:
+                cell = "differs: %s at %s (pin %s)" % (e2, cell, elem)
+            cells.append(cell)
+        out.append("\t".join([cont, key, elem, "%s:%d@%s" % (r[1], r[2], PIN)] + cells))
+    return out
+
+
 def emit_facts(srcs):
     rows = []
     for s in srcs:
@@ -786,6 +1397,7 @@ def check(schemas, pin, srcdir):
     th = load_tsv(os.path.join(schemas, "typehashes.tsv"), TYPEHASHES_HEADER)
     keys = load_tsv(os.path.join(schemas, "keys.tsv"), KEYS_HEADER)
     facts = load_tsv(os.path.join(schemas, "facts.tsv"), FACTS_HEADER)
+    sites = load_tsv(os.path.join(schemas, "sites.tsv"), SITES_HEADER)
     out, bad = [], 0
     out.append("## Pin %s" % pin)
     out.append("")
@@ -820,6 +1432,26 @@ def check(schemas, pin, srcdir):
             out.append("| member | %s | verified | %s:%d |" % (name, path, line))
     for r in th:
         name, h, rend, status, tags, source = r
+        if status == "site":
+            # plan 4I6b P3, ruling F1: an element class typed by its container's site, never a registry row
+            why = []
+            if name in declared:
+                why.append("declared at %s:%d, so a registry row" % declared[name])
+            if tags != "-":
+                why.append("tags %s" % tags)
+            if source.endswith("@" + pin):
+                if type_hash(name) != h:
+                    why.append("hash %s, recomputed %s" % (h, type_hash(name)))
+                if rendering(name) != rend:
+                    why.append("rendering %s" % rend)
+                if not any(s[2] == name and s[3] == source for s in sites):
+                    why.append("no sites.tsv row of element %s cites %s" % (name, source))
+            if why:
+                out.append("| hash | %s | MISMATCH: %s | %s |" % (name, "; ".join(why), source))
+                bad += 1
+            elif source.endswith("@" + pin):
+                out.append("| hash | %s | verified | %s site %s |" % (name, h, source))
+            continue
         if pin in tags.split(",") and name not in declared:
             out.append("| member | %s | MISMATCH: tags name %s, not declared there |  |" % (name, pin))
             bad += 1
@@ -845,7 +1477,7 @@ def check(schemas, pin, srcdir):
     col = None if pin == PIN else 4 + TAGS.index(pin)
     for r in keys:
         cls, key, typ = r[0], r[1], r[2]
-        scope = next((s for c, k, s, _d in SPEC_KEYS if c == cls and k == key), None)
+        scope = scope_of(cls, key)
         got_t, got_cell = key_cell(src, cls, key, scope)
         if col is None:
             want = r[3]
@@ -861,6 +1493,38 @@ def check(schemas, pin, srcdir):
             out.append("| key | %s %s | verified | %s %s |" % (cls, key, typ if got_t else "-", want))
         else:
             out.append("| key | %s %s | MISMATCH: row says %s, recomputed %s |  |" % (cls, key, want, cell))
+            bad += 1
+
+    # sites (plan 4I6b P3, design §4.7): each row's site at this commit, and every keys.tsv key read here through
+    # decodeObjectArrayWithDecoderForKey is a sites.tsv row
+    rows_by_site = {(s[0], s[1]): s for s in sites}
+    for s in sites:
+        cont, key, elem = s[0], s[1], s[2]
+        got_e, got_cell = site_cell(src, cont, key)
+        if col is None:
+            want = s[3]
+            ok = got_e == elem and got_cell + "@" + PIN == want
+            cell = "%s at %s" % (got_e, got_cell)
+        else:
+            want = s[col]
+            cell = got_cell
+            if got_e is not None and got_e != elem:
+                cell = "differs: %s at %s (pin %s)" % (got_e, got_cell, elem)
+            ok = cell == want
+        if ok:
+            out.append("| site | %s %s | verified | %s %s |" % (cont, key, elem if got_e else "-", want))
+        else:
+            out.append("| site | %s %s | MISMATCH: row says %s, recomputed %s |  |" % (cont, key, want, cell))
+            bad += 1
+    for r in keys:
+        cls, key = r[0], r[1]
+        if read_method(src, cls, key, scope_of(cls, key)) != "ObjectArrayWithDecoderForKey":
+            continue
+        if (cls, key) in rows_by_site:
+            out.append("| site-member | %s %s | verified | a sites.tsv row |" % (cls, key))
+        else:
+            out.append("| site-member | %s %s | MISMATCH: read through decodeObjectArrayWithDecoderForKey, no "
+                       "sites.tsv row |  |" % (cls, key))
             bad += 1
 
     # facts
@@ -880,15 +1544,19 @@ def check(schemas, pin, srcdir):
                 bad += 1
         elif key in hand and pin == PIN:
             hv, hs, _hn = hand[key]
-            path, line = hs.rsplit(":", 1)
-            text = src.line(path, int(line))
+            path, span = hs.rsplit(":", 1)
+            lo, _sep, hi = span.partition("-")
+            texts = [src.line(path, n) for n in range(int(lo), int(hi or lo) + 1)]
+            text = texts[0]
             why = None
             if (hv, hs) != (val, source):
                 why = "row differs from the hand-read list"
-            elif text is None:
+            elif text is None or None in texts:
                 why = "the cited line does not exist"
             elif key.startswith("sealed.") and SITE_CALLS[val] not in text:
                 why = "the cited line holds no %s" % SITE_CALLS[val]
+            elif key in HAND_WANT and not any(HAND_WANT[key] in t for t in texts):
+                why = "the cited lines hold no %s" % HAND_WANT[key]
             if why:
                 out.append("| fact | %s | MISMATCH: %s |  |" % (key, why))
                 bad += 1
@@ -907,16 +1575,17 @@ def check(schemas, pin, srcdir):
     return "\n".join(out), bad
 
 
-PREAMBLE = """# Telegram iOS Postbox facts cross-check (plan 4I6)
+PREAMBLE = """# Telegram iOS Postbox facts cross-check (plans 4I6 and 4I6b)
 
-The type-hash table `typehashes.tsv`, the key table `keys.tsv` and the pinned facts `facts.tsv` of this directory,
-checked by `tools/fixtures/telegram_ios_facts.py` against the app source of the repository TelegramMessenger/Telegram-iOS
-(GPL) at six commits: the pin `24638bc` and the tags `release-5.11`, `release-7.3.1`, `release-9.4.1`, `release-11.5` and
-`release-12.6`, one `--check` run per commit. The sources were fetched on 2026-11-27 with a blobless `git` clone and a
-generic user agent; each file was read with `git show <commit>:<path>` into scratch and is not in the repository. Every
-file the script read is pinned below by its path at that commit and its SHA-256. Sources are untrusted text: the script
-reads them with regular expressions and never runs them. Facts only (class names, hashes, key strings, value types,
-layouts, `file:line`): no code is copied.
+The type-hash table `typehashes.tsv`, the key table `keys.tsv`, the element sites `sites.tsv` and the pinned facts
+`facts.tsv` of this directory, checked by `tools/fixtures/telegram_ios_facts.py` against the app source of the repository
+TelegramMessenger/Telegram-iOS (GPL) at six commits: the pin `24638bc` and the tags `release-5.11`, `release-7.3.1`,
+`release-9.4.1`, `release-11.5` and `release-12.6`, one `--check` run per commit. The sources were fetched on 2026-11-27
+(plan 4I6) with a blobless `git` clone and again on 2026-11-28 (plan 4I6b Task 2) with a shallow blobless fetch of the
+six commits, each with a generic user agent; each file was read with `git show <commit>:<path>` into scratch and is not
+in the repository. Every file the script read is pinned below by its path at that commit and its SHA-256. Sources are
+untrusted text: the script reads them with regular expressions and never runs them. Facts only (class names, hashes,
+key strings, value types, layouts, `file:line`): no code is copied.
 
 Type hashes: MurmurHash3 x86-32 of the UTF-8 type name, seed 0xF7CA7FD2, written from the published algorithm. A nested
 class (`Outer.Inner`) is hashed by its unqualified name `Inner`, which is what the interpolation `"\\(type)"` is assumed to
@@ -926,11 +1595,63 @@ design §12, not inferred; a sealed class no pin declares (`SecretChatKeychain`,
 newest tag declaring it. Classes declared only under test directories are not rows.
 
 Verdicts: `verified` = recomputed from the sources and equal; `MANUAL, read by hand at <file>:<line>` = a hand-read
-fact (the units of ruling Q15 and the sealed encode sites of ruling B11) whose cited line exists and, for a sealed
-site, holds the encoder call of its form. Any other verdict is a failed check, on which the script exits 1; each report
-ends with its count of failed checks, zero at every commit. Row kinds: `file` (a fetched file),
-`member` (a class declared at that commit is a typehashes row naming it), `hash` (a row cited at that commit: hash,
-rendering, status, line), `key` (a keys.tsv row's cell for that commit), `fact` (a facts.tsv row of that commit).
+fact (the units of rulings Q15 and Q16, the sealed encode sites of ruling B11, and the plan 4I6b rows of the first hand
+read below) whose cited lines exist and, for a sealed site, hold the encoder call of its form, and for a plan 4I6b row,
+hold its check text. Any other verdict is a failed check, on which the script exits 1; each report ends with its count
+of failed checks, zero at every commit. Row kinds: `file` (a fetched file), `member` (a class declared at that commit is
+a typehashes row naming it), `hash` (a row cited at that commit: hash, rendering, status, line; a `site` row: hash,
+rendering and the sites.tsv row citing it, and never a class declared at that commit), `key` (a keys.tsv row's cell for
+that commit), `site` (a sites.tsv row's cell for that commit), `site-member` (a keys.tsv key read at that commit
+through decodeObjectArrayWithDecoderForKey is a sites.tsv row), `fact` (a facts.tsv row of that commit).
+
+## First hand read (plan 4I6b Task 2)
+
+Reader 1 of 2 (design §7.1, the 4I4b B11 precedent; the oracle task reads the same rows again): the rows a regular
+expression cannot read, read by hand at the pin `24638bc` on 2026-11-28. Each is a `facts.tsv` row whose verdict below
+is `MANUAL, read by hand at <file>:<lines>`; `--check` confirms its lines exist and hold the row's check text.
+
+- `layout.t6.key` (`MessageMediaTable.swift:28-32`): 12 bytes, namespace then id, big-endian (ValueBoxKey setInt32 and
+  setInt64). Agrees with design §4.2.
+- `layout.t6.direct` (`MessageMediaTable.swift:152-164`; also written at :109-121 and :245-256, read at :42-47): entry
+  type 0, an int32 length, a root object of that length, an int32 message reference count. The reader resolves the
+  medium from the length and the object alone; the count is read past the object only when it changes (:77-87,
+  :190-193). Agrees with design §4.2 and P9.
+- `layout.t6.reference` (`MessageMediaTable.swift:133-147`, read at :48-58): entry type 1, then peer int64, namespace
+  int32, id int32, timestamp int32: 21 bytes, the index of the one message that embeds the medium. Agrees with design
+  §4.2.
+- `layout.t14.entry.kind0` (`MessageHistoryReadStateTable.swift:50-71`, written :529-540): after the value's int32 count
+  (:46-47), namespace int32, kind int8 0, then maxIncomingReadId, maxOutgoingReadId, maxKnownId, count and flags, int32
+  each: 25 bytes; flags bit 0 is marked-unread. Agrees with design §4.3.
+- `layout.t14.entry.kind1` (`MessageHistoryReadStateTable.swift:73-99`, written :541-571): namespace int32, kind int8 1,
+  then the max incoming read index (timestamp int32, peer int64, namespace int32, id int32), the same for outgoing,
+  count int32 and flags int32: 53 bytes (ruling A5). The reader takes every kind other than 0 as index-based (:56); the
+  writer writes only 0 and 1. Agrees with design §4.3 as amended by A5.
+- `layout.t4.value` (`MessageHistoryIndexTable.swift:20-27`, written :176-184): flags int8 (bit 0 entry type mask, 0 a
+  message; bit 1 incoming), timestamp int32, any further bytes kept by a timestamp update (:29-35). For the generator
+  only: no `t4` reader (ruling A1). Agrees with design §4.5.
+- `lookup.typed` (`Coding.swift:945-1050`): a typed lookup matches the key and the value type (:976-979); a same-key
+  field of another type is skipped and the scan goes on (:983-985). The scan starts at the decoder's current offset and
+  wraps once to the start of the object (:954, :1001-1004), so which of two same-key copies a read meets first depends
+  on the reads before it; no cursor model is built (ruling A3). `lookup.nil` (`Coding.swift:979-981`): a same-key field
+  of type Nil ends the lookup as absent (:980-981), the re-pin of limitation item 11. Agrees with design §4.6.
+
+Keys written twice (rulings A3, Q18): the script scans the `encode(_ encoder: PostboxEncoder)` body of every class of
+`keys.tsv` (with the readers its keys name, as one object) and groups the writes of each key, joining the branches of
+one if/else or switch with `|`; a key with two or more sequential groups is a `dupkey.<class>.<key>` row of
+`facts.tsv`, and `--check` recomputes the list at the pin, so a missing row fails. At the pin the one such key is
+`TelegramMediaImageRepresentation.th` (`bytes|nil,int32`); no Stage A key is written twice. The same scan at the tags
+finds `th` at `release-11.5` and `release-12.6` and nothing at `release-5.11`, `release-7.3.1` and `release-9.4.1`.
+
+Element sites (design §4.7, P3): `TelegramMediaWebpageAttribute`, the element of `TelegramMediaWebpage.attr`, is
+registered by a declare line, so its `typehashes.tsv` row stays `declared` and no `site` row is added for it; every other
+element is a `site` row. `PendingReactionsMessageAttribute.reac` holds `PendingReactionsMessageAttribute.PendingReaction`
+(nested, `nested-unverified`). `TelegramMediaPollOption.et` and `TelegramMediaPollResults.v` are sites of mapped
+containers too and are rows.
+
+Key drift (ruling Q15), from the `keys.tsv` cells: of the 16 webpage rows 2 drift (`stry`, `attr`: absent at older tags);
+of the 15 poll rows (`TelegramMediaPoll`, `TelegramMediaPollKind`, `TelegramMediaPollOption`,
+`TelegramMediaPollResults`, `TelegramMediaPollOptionVoters`) 7 drift (`pb`, `kn`, `te`, `dd`, `_v`, `m`, `et`: absent at
+older tags); together 9 of 31. No Stage B row differs in type at any tag; every drift is a key absent at older tags.
 """
 
 
@@ -982,6 +1703,8 @@ def go_typehashes(rows):
            "func typeRows() []typeRow {", "\treturn []typeRow{"]
     for r in rows:
         cls, h, rend, status, _tags, source = r
+        if status == "site":
+            continue  # plan 4I6b ruling F1: a site row never enters the registry table (newSiteTable, Task 7)
         if not re.match(r"^0x[0-9a-f]{8}$", h):
             raise SystemExit("%s: hash %r" % (cls, h))
         out.append("\t\t{Hash: %s, Row: classRow{Name: %s, Rendering: %s, Status: %s, Source: %s}}," % (
@@ -1054,7 +1777,7 @@ def main(argv):
         srcs = [Source(d) for d in rest]
         if not srcs or srcs[0].pin != PIN or any(s.pin not in TAGS for s in srcs[1:]):
             raise SystemExit("--emit takes the pin's srcdir first, then tag srcdirs, each named after its pin")
-        lines = {"typehashes": emit_typehashes, "keys": emit_keys, "facts": emit_facts}[kind](srcs)
+        lines = {"typehashes": emit_typehashes, "keys": emit_keys, "facts": emit_facts, "sites": emit_sites}[kind](srcs)
         sys.stdout.buffer.write(("\n".join(lines) + "\n").encode("utf-8"))
         return 0
     if argv[0] == "--check":

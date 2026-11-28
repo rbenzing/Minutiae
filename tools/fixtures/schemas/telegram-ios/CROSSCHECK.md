@@ -1,13 +1,14 @@
-# Telegram iOS Postbox facts cross-check (plan 4I6)
+# Telegram iOS Postbox facts cross-check (plans 4I6 and 4I6b)
 
-The type-hash table `typehashes.tsv`, the key table `keys.tsv` and the pinned facts `facts.tsv` of this directory,
-checked by `tools/fixtures/telegram_ios_facts.py` against the app source of the repository TelegramMessenger/Telegram-iOS
-(GPL) at six commits: the pin `24638bc` and the tags `release-5.11`, `release-7.3.1`, `release-9.4.1`, `release-11.5` and
-`release-12.6`, one `--check` run per commit. The sources were fetched on 2026-11-27 with a blobless `git` clone and a
-generic user agent; each file was read with `git show <commit>:<path>` into scratch and is not in the repository. Every
-file the script read is pinned below by its path at that commit and its SHA-256. Sources are untrusted text: the script
-reads them with regular expressions and never runs them. Facts only (class names, hashes, key strings, value types,
-layouts, `file:line`): no code is copied.
+The type-hash table `typehashes.tsv`, the key table `keys.tsv`, the element sites `sites.tsv` and the pinned facts
+`facts.tsv` of this directory, checked by `tools/fixtures/telegram_ios_facts.py` against the app source of the repository
+TelegramMessenger/Telegram-iOS (GPL) at six commits: the pin `24638bc` and the tags `release-5.11`, `release-7.3.1`,
+`release-9.4.1`, `release-11.5` and `release-12.6`, one `--check` run per commit. The sources were fetched on 2026-11-27
+(plan 4I6) with a blobless `git` clone and again on 2026-11-28 (plan 4I6b Task 2) with a shallow blobless fetch of the
+six commits, each with a generic user agent; each file was read with `git show <commit>:<path>` into scratch and is not
+in the repository. Every file the script read is pinned below by its path at that commit and its SHA-256. Sources are
+untrusted text: the script reads them with regular expressions and never runs them. Facts only (class names, hashes,
+key strings, value types, layouts, `file:line`): no code is copied.
 
 Type hashes: MurmurHash3 x86-32 of the UTF-8 type name, seed 0xF7CA7FD2, written from the published algorithm. A nested
 class (`Outer.Inner`) is hashed by its unqualified name `Inner`, which is what the interpolation `"\(type)"` is assumed to
@@ -17,11 +18,63 @@ design §12, not inferred; a sealed class no pin declares (`SecretChatKeychain`,
 newest tag declaring it. Classes declared only under test directories are not rows.
 
 Verdicts: `verified` = recomputed from the sources and equal; `MANUAL, read by hand at <file>:<line>` = a hand-read
-fact (the units of ruling Q15 and the sealed encode sites of ruling B11) whose cited line exists and, for a sealed
-site, holds the encoder call of its form. Any other verdict is a failed check, on which the script exits 1; each report
-ends with its count of failed checks, zero at every commit. Row kinds: `file` (a fetched file),
-`member` (a class declared at that commit is a typehashes row naming it), `hash` (a row cited at that commit: hash,
-rendering, status, line), `key` (a keys.tsv row's cell for that commit), `fact` (a facts.tsv row of that commit).
+fact (the units of rulings Q15 and Q16, the sealed encode sites of ruling B11, and the plan 4I6b rows of the first hand
+read below) whose cited lines exist and, for a sealed site, hold the encoder call of its form, and for a plan 4I6b row,
+hold its check text. Any other verdict is a failed check, on which the script exits 1; each report ends with its count
+of failed checks, zero at every commit. Row kinds: `file` (a fetched file), `member` (a class declared at that commit is
+a typehashes row naming it), `hash` (a row cited at that commit: hash, rendering, status, line; a `site` row: hash,
+rendering and the sites.tsv row citing it, and never a class declared at that commit), `key` (a keys.tsv row's cell for
+that commit), `site` (a sites.tsv row's cell for that commit), `site-member` (a keys.tsv key read at that commit
+through decodeObjectArrayWithDecoderForKey is a sites.tsv row), `fact` (a facts.tsv row of that commit).
+
+## First hand read (plan 4I6b Task 2)
+
+Reader 1 of 2 (design §7.1, the 4I4b B11 precedent; the oracle task reads the same rows again): the rows a regular
+expression cannot read, read by hand at the pin `24638bc` on 2026-11-28. Each is a `facts.tsv` row whose verdict below
+is `MANUAL, read by hand at <file>:<lines>`; `--check` confirms its lines exist and hold the row's check text.
+
+- `layout.t6.key` (`MessageMediaTable.swift:28-32`): 12 bytes, namespace then id, big-endian (ValueBoxKey setInt32 and
+  setInt64). Agrees with design §4.2.
+- `layout.t6.direct` (`MessageMediaTable.swift:152-164`; also written at :109-121 and :245-256, read at :42-47): entry
+  type 0, an int32 length, a root object of that length, an int32 message reference count. The reader resolves the
+  medium from the length and the object alone; the count is read past the object only when it changes (:77-87,
+  :190-193). Agrees with design §4.2 and P9.
+- `layout.t6.reference` (`MessageMediaTable.swift:133-147`, read at :48-58): entry type 1, then peer int64, namespace
+  int32, id int32, timestamp int32: 21 bytes, the index of the one message that embeds the medium. Agrees with design
+  §4.2.
+- `layout.t14.entry.kind0` (`MessageHistoryReadStateTable.swift:50-71`, written :529-540): after the value's int32 count
+  (:46-47), namespace int32, kind int8 0, then maxIncomingReadId, maxOutgoingReadId, maxKnownId, count and flags, int32
+  each: 25 bytes; flags bit 0 is marked-unread. Agrees with design §4.3.
+- `layout.t14.entry.kind1` (`MessageHistoryReadStateTable.swift:73-99`, written :541-571): namespace int32, kind int8 1,
+  then the max incoming read index (timestamp int32, peer int64, namespace int32, id int32), the same for outgoing,
+  count int32 and flags int32: 53 bytes (ruling A5). The reader takes every kind other than 0 as index-based (:56); the
+  writer writes only 0 and 1. Agrees with design §4.3 as amended by A5.
+- `layout.t4.value` (`MessageHistoryIndexTable.swift:20-27`, written :176-184): flags int8 (bit 0 entry type mask, 0 a
+  message; bit 1 incoming), timestamp int32, any further bytes kept by a timestamp update (:29-35). For the generator
+  only: no `t4` reader (ruling A1). Agrees with design §4.5.
+- `lookup.typed` (`Coding.swift:945-1050`): a typed lookup matches the key and the value type (:976-979); a same-key
+  field of another type is skipped and the scan goes on (:983-985). The scan starts at the decoder's current offset and
+  wraps once to the start of the object (:954, :1001-1004), so which of two same-key copies a read meets first depends
+  on the reads before it; no cursor model is built (ruling A3). `lookup.nil` (`Coding.swift:979-981`): a same-key field
+  of type Nil ends the lookup as absent (:980-981), the re-pin of limitation item 11. Agrees with design §4.6.
+
+Keys written twice (rulings A3, Q18): the script scans the `encode(_ encoder: PostboxEncoder)` body of every class of
+`keys.tsv` (with the readers its keys name, as one object) and groups the writes of each key, joining the branches of
+one if/else or switch with `|`; a key with two or more sequential groups is a `dupkey.<class>.<key>` row of
+`facts.tsv`, and `--check` recomputes the list at the pin, so a missing row fails. At the pin the one such key is
+`TelegramMediaImageRepresentation.th` (`bytes|nil,int32`); no Stage A key is written twice. The same scan at the tags
+finds `th` at `release-11.5` and `release-12.6` and nothing at `release-5.11`, `release-7.3.1` and `release-9.4.1`.
+
+Element sites (design §4.7, P3): `TelegramMediaWebpageAttribute`, the element of `TelegramMediaWebpage.attr`, is
+registered by a declare line, so its `typehashes.tsv` row stays `declared` and no `site` row is added for it; every other
+element is a `site` row. `PendingReactionsMessageAttribute.reac` holds `PendingReactionsMessageAttribute.PendingReaction`
+(nested, `nested-unverified`). `TelegramMediaPollOption.et` and `TelegramMediaPollResults.v` are sites of mapped
+containers too and are rows.
+
+Key drift (ruling Q15), from the `keys.tsv` cells: of the 16 webpage rows 2 drift (`stry`, `attr`: absent at older tags);
+of the 15 poll rows (`TelegramMediaPoll`, `TelegramMediaPollKind`, `TelegramMediaPollOption`,
+`TelegramMediaPollResults`, `TelegramMediaPollOptionVoters`) 7 drift (`pb`, `kn`, `te`, `dd`, `_v`, `m`, `et`: absent at
+older tags); together 9 of 31. No Stage B row differs in type at any tag; every drift is a key absent at older tags.
 
 ## Pin 24638bc
 
@@ -32,17 +85,24 @@ Fetched files (path at this pin, SHA-256):
 | file | path | sha256 |
 |---|---|---|
 | file | submodules/CallListUI/Sources/CallListCallItem.swift | 6d653359e408e7a310414d553d9ace52ae29fe3d313d5147288b023950ae03db |
+| file | submodules/Components/ReactionListContextMenuContent/Sources/ReactionListContextMenuContent.swift | 2256edd6f985c2202b63ce91f42f2383e12ec76b569be3fcc5741f5976c47b90 |
 | file | submodules/GalleryUI/Sources/SecretMediaPreviewController.swift | 45f4af91bc35d303d77773077be11f3aaa317633c8a0acd8afa598a13e53f238 |
 | file | submodules/LocationUI/Sources/LocationLiveListItem.swift | 6ce1b1b9219890ad436230f1d56f21340011b47e4b2b90543af2543d82cae68a |
 | file | submodules/MurMurHash32/Sources/MurMurHash32.m | dda11ad6fbb06eb55cb454d2cd087353befead966d9c1963a5ba4a398c7680ff |
 | file | submodules/Postbox/Sources/Coding.swift | 33a43a51e3cea199af4fead0a64d85e711490360683e90313e8c7eb2bac41131 |
 | file | submodules/Postbox/Sources/ContactTable.swift | d4baf2d506f08422c6d75344a7f128522612f7a13445c0ac754de4db295fca06 |
+| file | submodules/Postbox/Sources/Media.swift | 9a531c20351025c23a5667d819db12e025da5482839ca2c5733a957f34bfe980 |
 | file | submodules/Postbox/Sources/Message.swift | c382cdf51199878336bf65c396cc56aeebaf74685b00a941211676e07c2e476e |
+| file | submodules/Postbox/Sources/MessageHistoryIndexTable.swift | 8b467f6ad4ffcd8fb1ed323676f7d07ca89c2b625991c9cfd7bed34dfa21c677 |
+| file | submodules/Postbox/Sources/MessageHistoryReadStateTable.swift | 902f57ab7beb065d2ff4a9339445415f599902943dd7564f86437445ad0ac84f |
 | file | submodules/Postbox/Sources/MessageHistoryTable.swift | 57b91596634d13041b49a6a6397c45865b119feb4a544ab83029c40908014bf2 |
+| file | submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift | ec7a4e4bfc8e66a92daf433decac6e7d6861c61c40111567cf58a74aa725224f |
+| file | submodules/Postbox/Sources/MessageMediaTable.swift | 659ee17521bf61dccb05727f4073029ff2395c6a5964f1c2867f4db8c77b180c |
 | file | submodules/Postbox/Sources/MetadataTable.swift | 16fd79841aaebcee59163217a92dec53611082e0e1c15736b670d7b53859be17 |
 | file | submodules/Postbox/Sources/Peer.swift | a7605153677483271c3a602129985fd9f2514bfad22f77e182e0f5089464723a |
 | file | submodules/Postbox/Sources/PeerChatStateTable.swift | a9c25f7e5ccab7136466e24bb6940cd9206a3adab2e3f9eeffa7299cee5ae6f1 |
 | file | submodules/Postbox/Sources/PeerOperationLogTable.swift | 70122e748ef0e5ac058c781ecb0f7825b82568f6757d946cab0ea47a78151341 |
+| file | submodules/Postbox/Sources/PeerReadState.swift | 1592af396f32767be0c19001d226dff42c901487a77b94ff1beb5ec1a5be7d54 |
 | file | submodules/Postbox/Sources/PeerTable.swift | 204e3ab5964e4a7aac791970ff3d07ea4c3057a1469fbe58ed16c38e19e84335 |
 | file | submodules/Postbox/Sources/Postbox.swift | a0aec2e00029cd01793838e4e28a50df873afc2abd147fad92c160e58f3fe0b1 |
 | file | submodules/Postbox/Sources/PreferencesEntry.swift | 66f8d03c6f71407fc8f180e7f9dc083d679785118c32b4ece8cda35629ba0346 |
@@ -58,11 +118,13 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/PendingMessages/EnqueueMessage.swift | 217cf6e9e1d08a6a822a8f033e29e40517a834869797c3e359d1b80da5ca0ff4 |
 | file | submodules/TelegramCore/Sources/State/AccountViewTracker.swift | edb5bffa6f515a91c518c3d27d5e4f0035849dbef54598e1be8ee9e966dff37e |
 | file | submodules/TelegramCore/Sources/State/ManagedAutoremoveMessageOperations.swift | 326b3015ff1275df3970f0b53c6dbc9972a35c46cac4ab7f66e3fe84532b107e |
+| file | submodules/TelegramCore/Sources/State/MessageReactions.swift | 0c71ba53402bd426251cd67e9ca730aa1effaf50e2be318aeb06e8437b128226 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_AuthorizedAccountState.swift | 3d4526be047554f568c92b2c9525e95c54f6c120665cbd6bb4cd26c20cc9cc51 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_AutoremoveTimeoutMessageAttribute.swift | a37145040d31d9c5e8ccefb97dd0da6b8c3f854cce52e73586527542ae2c2cc8 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_CloudFileMediaResource.swift | 5d9d9f4d074062519f9e9b8dace0e16ec2ae7c2f04ae3a44ec89bcd2ea0c894d |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_EditedMessageAttribute.swift | 93983563f61c77bd15e966e58ccafee0eb53747ad1c334a7b64808568733339a |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift | 8fe7fde3dcc95f8d29f50a3c6a571eb0662a7dcbe08e29145e38282e6256eb5b |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift | 2a377149b8f88662858d91d574fd26d43569d60e05d751656a2fcbbf64d5077f |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReplyMessageAttribute.swift | a8e1fe591f43e322ec89d42772f25173880d5d253bd3922a7ee314d19c2d6f8e |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingDecryptedOperation.swift | 207c847d64ff9eeef2064f53852540b6bc7a203731fcad23a9431156153f3ea6 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingEncryptedOperation.swift | ab4a0aa2294d84c43b219d84d0340b41a9536454e4e9b8572ae2fadfe280a7a0 |
@@ -74,18 +136,33 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramCommunity.swift | 3fb83741241665ee71e65f8c5423888eb91ab012cfee579d00a44401c4f035c2 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramGroup.swift | d61b451a275fb4df07a2c15feeebb7dcee1fdff2ee6be66b3bffca20ea95731e |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift | 5ca006fc8898f79a5a3c4d4f1eda6e17fa66fc755f250f26f525add7210e4a34 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift | 214a74b9a834933917df549d7d5a61d6030527250ce01f118604bd4e2f347929 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift | 106cc640300a9fc94770d609d112974e212e8450ca2c68c44c25787317702975 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift | 125861f8ddd39af6277ef6520735cf325795736e01e96d85248e52bba568ea9a |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift | a75658be7bc4a93908dfb95a3521ee01afdb40cf165d153c33e1332e6d818355 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift | e0ccd2710977d2a641bef9e70b0b454234e02dd217528e42ab4eefa9d8425753 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift | 80ef774a63927e2e8c651481c1ba4a63bb1f2a37bc74a7a57d830e4691044587 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift | 1ec972a66ba51537de670eaa3fa85c7238832ed7f3ff8d7ed73c4d64effee2fa |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift | cc1ad7107d11ba83ef8aa03e9f61b4e03f01bf7b1b1654d95ff8cdca53f8fe3e |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramSecretChat.swift | 5eeb7918e610276b0f996ad9cabc5a8fc4002d7b8dd7c4a3f82f8aff846da7a5 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift | d1d090f81611deeecfad97d9f131ae1b8221f613c1dde5d65916854673aed5fc |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift | cbd4efb28f2be877a5fcc3d6050524afe31d741e8c2b50c9554cef01b5a3ea59 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_UnauthorizedAccountState.swift | c9eeaafbba0d1b0a2acaa3eaa65ffc3160adf9be2d456e37ee1ac8e14b2c0c1a |
 | file | submodules/TelegramCore/Sources/TelegramEngine/Utils/EnginePostboxCoding.swift | d6b67a8397271403c5f611cf23a68217953a3c3e1000c9a5805bd028e1231247 |
 | file | submodules/TelegramCore/Sources/UpdatePeers.swift | 37b3534ad5bbe56c4588e2b08bf222c225983a1ffe84e408ea8823a84409ad80 |
 | file | submodules/TelegramPresentationData/Sources/NumericFormat.swift | 5e8f7ed55fa68bd335e408af1006d4369dd688fde69f3fa2f999200e9b0db09b |
 | file | submodules/TelegramStringFormatting/Sources/DateFormat.swift | fbd6a2edc316cbc785082917b7d9e4f502e847eb1a003a7d48e26747350343ac |
+| file | submodules/TelegramStringFormatting/Sources/PresenceStrings.swift | 64d55383decfa354a7e93a98c1df339fbe350048c2113e4cff71533f6d94fa82 |
+| file | submodules/TelegramUI/Components/Chat/ChatMessageAttachedContentNode/Sources/ChatMessageAttachedContentNode.swift | be97e0e7080dca1977540a84d153f0dd7895dd1b279a8bfbf23190b6ea1f2665 |
+| file | submodules/TelegramUI/Components/Chat/ChatMessageInteractiveMediaNode/Sources/ChatMessageInteractiveMediaNode.swift | a23591388764e0607c749d5c7060099627391b4f5e866fbd7ade8b370ea8a9ef |
 | file | submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift | 809c3e54a30b924f1d548225590d993ee0a4386a89ae0659d9ca7c1675d632c9 |
+| file | submodules/TelegramUI/Components/Chat/ChatMessageMapBubbleContentNode/Sources/ChatMessageMapBubbleContentNode.swift | f487d336d2546ca5c6cf6d74984fabe8bd1d4f79131732528b4ca14feeedd298 |
+| file | submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift | 6b33fc5602bddecc084f7a979398f593d4ad0e86c7c4ceff2dc8799266efe94c |
+| file | submodules/TelegramUI/Components/Chat/ChatMessageWebpageBubbleContentNode/Sources/ChatMessageWebpageBubbleContentNode.swift | b8c6cd9ece7ace598a7b075de689271872059cb942d0a165310edd50e0828cbb |
 | file | submodules/TelegramUI/Components/Stars/StarsTransactionScreen/Sources/StarsTransactionScreen.swift | d01049124d68caf66761724c61f2089e1d8b70589dad85b407623756cc9b28d6 |
 | file | submodules/TelegramUI/Components/TelegramUIDeclareEncodables/Sources/TelegramUIDeclareEncodables.swift | a6bc37e7262a5f36e8f639665ecf822054e4cec419c522a452d0a940bd791dee |
+| file | submodules/TextFormat/Sources/DateFormat.swift | fedf09b12c0f15678bf5aec0ea69ed44879f625d57e10b396ffd51902f3b4b20 |
+| file | submodules/TextFormat/Sources/StringWithAppliedEntities.swift | 2650b07f4bd8f2b78c9959156afa06908459b813b9ef6ac4abf5018aecf716a9 |
 
 | check | row | verdict | evidence |
 |---|---|---|---|
@@ -318,6 +395,8 @@ Fetched files (path at this pin, SHA-256):
 | hash | MapGeoAddress | verified | 0x8e5b9ca3 submodules/TelegramCore/Sources/Account/AccountManager.swift:232@24638bc |
 | hash | MapVenue | verified | 0x23a0c558 submodules/TelegramCore/Sources/Account/AccountManager.swift:231@24638bc |
 | hash | MediaSpoilerMessageAttribute | verified | 0x90cc0363 submodules/TelegramCore/Sources/Account/AccountManager.swift:223@24638bc |
+| hash | MessageReaction | verified | 0xc654877c site submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414@24638bc |
+| hash | MessageTextEntity | verified | 0x7d520d1e site submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:410@24638bc |
 | hash | NonPremiumMessageAttribute | verified | 0x4393a95d submodules/TelegramCore/Sources/Account/AccountManager.swift:220@24638bc |
 | hash | NotificationInfoMessageAttribute | verified | 0x398498e3 submodules/TelegramCore/Sources/Account/AccountManager.swift:121@24638bc |
 | hash | OutgoingChatContextResultMessageAttribute | verified | 0x15aee0d5 submodules/TelegramCore/Sources/Account/AccountManager.swift:144@24638bc |
@@ -331,6 +410,7 @@ Fetched files (path at this pin, SHA-256):
 | hash | PeerGroupMessageStateVersionAttribute | verified | 0x81cb85ca submodules/TelegramCore/Sources/Account/AccountManager.swift:174@24638bc |
 | hash | PendingProcessingMessageAttribute | verified | 0xdd54208c submodules/TelegramCore/Sources/Account/AccountManager.swift:198@24638bc |
 | hash | PendingReactionsMessageAttribute | verified | 0x37383bd0 submodules/TelegramCore/Sources/Account/AccountManager.swift:113@24638bc |
+| hash | PendingReactionsMessageAttribute.PendingReaction | verified | 0x68b579f5 site submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546@24638bc |
 | hash | PendingStarsReactionsMessageAttribute | verified | 0x4c161b4b submodules/TelegramCore/Sources/Account/AccountManager.swift:114@24638bc |
 | hash | PendingWalletTransferMessageAttribute | verified | 0xba9cda98 submodules/TelegramCore/Sources/Account/AccountManager.swift:135@24638bc |
 | hash | PhotoLibraryMediaResource | verified | 0x8ac32717 submodules/TelegramUI/Components/TelegramUIDeclareEncodables/Sources/TelegramUIDeclareEncodables.swift:21@24638bc |
@@ -339,6 +419,8 @@ Fetched files (path at this pin, SHA-256):
 | hash | PublishedSuggestedPostMessageAttribute | verified | 0x19dd4777 submodules/TelegramCore/Sources/Account/AccountManager.swift:249@24638bc |
 | hash | QuotedReplyMessageAttribute | verified | 0x18b10932 submodules/TelegramCore/Sources/Account/AccountManager.swift:109@24638bc |
 | hash | ReactionsMessageAttribute | verified | 0x0c936946 submodules/TelegramCore/Sources/Account/AccountManager.swift:112@24638bc |
+| hash | ReactionsMessageAttribute.RecentPeer | verified | 0xd030eed5 site submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415@24638bc |
+| hash | ReactionsMessageAttribute.TopPeer | verified | 0x8bc807ad site submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416@24638bc |
 | hash | ReadReactionAction | verified | 0x7bcf2f2a submodules/TelegramCore/Sources/Account/AccountManager.swift:180@24638bc |
 | hash | RegularChatState | verified | 0x30e9f833 submodules/TelegramCore/Sources/Account/AccountManager.swift:103@24638bc |
 | hash | ReplyMarkupMessageAttribute | verified | 0xe632adbd submodules/TelegramCore/Sources/Account/AccountManager.swift:143@24638bc |
@@ -409,6 +491,8 @@ Fetched files (path at this pin, SHA-256):
 | hash | TelegramMediaMap | verified | 0xbc27cb8f submodules/TelegramCore/Sources/Account/AccountManager.swift:98@24638bc |
 | hash | TelegramMediaPaidContent | verified | 0x356bba0b submodules/TelegramCore/Sources/Account/AccountManager.swift:242@24638bc |
 | hash | TelegramMediaPoll | verified | 0xf61ea3d6 submodules/TelegramCore/Sources/Account/AccountManager.swift:187@24638bc |
+| hash | TelegramMediaPollOption | verified | 0x5d8130f7 site submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:316@24638bc |
+| hash | TelegramMediaPollOptionVoters | verified | 0x3fe29b70 site submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc |
 | hash | TelegramMediaStory | verified | 0x21a5dbb7 submodules/TelegramCore/Sources/Account/AccountManager.swift:228@24638bc |
 | hash | TelegramMediaTodo | verified | 0x9debeb41 submodules/TelegramCore/Sources/Account/AccountManager.swift:245@24638bc |
 | hash | TelegramMediaTodo.Completion | verified | 0x08e711f2 submodules/TelegramCore/Sources/Account/AccountManager.swift:247@24638bc |
@@ -488,9 +572,139 @@ Fetched files (path at this pin, SHA-256):
 | key | TelegramCommunity cid | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramCommunity.swift:96@24638bc |
 | key | TelegramCommunity ar | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramCommunity.swift:97@24638bc |
 | key | TelegramCommunity dbr | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramCommunity.swift:98@24638bc |
+| key | MessageTextEntity start | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:109@24638bc |
+| key | MessageTextEntity end | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:109@24638bc |
+| key | MessageTextEntity _rawValue | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:110@24638bc |
+| key | MessageTextEntity language | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:129@24638bc |
+| key | MessageTextEntity url | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:131@24638bc |
+| key | MessageTextEntity peerId | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:133@24638bc |
+| key | MessageTextEntity cl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:139@24638bc |
+| key | MessageTextEntity s | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:147@24638bc |
+| key | MessageTextEntity f | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:148@24638bc |
+| key | MessageTextEntity format | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:150@24638bc |
+| key | MessageTextEntity date | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:150@24638bc |
+| key | MessageTextEntity type | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:154@24638bc |
+| key | MessageReaction v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:111@24638bc |
+| key | MessageReaction star | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:113@24638bc |
+| key | MessageReaction cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:116@24638bc |
+| key | MessageReaction c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:118@24638bc |
+| key | MessageReaction cord | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:119@24638bc |
+| key | MessageReaction s | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:121@24638bc |
+| key | ReactionsMessageAttribute vl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:412@24638bc |
+| key | ReactionsMessageAttribute tg | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:413@24638bc |
+| key | ReactionsMessageAttribute r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414@24638bc |
+| key | ReactionsMessageAttribute rp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415@24638bc |
+| key | ReactionsMessageAttribute tp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:298@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer star | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:300@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:303@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer l | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:305@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer u | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:306@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer my | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:307@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:308@24638bc |
+| key | ReactionsMessageAttribute.RecentPeer ts | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:309@24638bc |
+| key | ReactionsMessageAttribute.TopPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:349@24638bc |
+| key | ReactionsMessageAttribute.TopPeer c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:354@24638bc |
+| key | ReactionsMessageAttribute.TopPeer t | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:355@24638bc |
+| key | ReactionsMessageAttribute.TopPeer m | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:356@24638bc |
+| key | ReactionsMessageAttribute.TopPeer anon | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:357@24638bc |
+| key | PendingReactionsMessageAttribute reac | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546@24638bc |
+| key | PendingReactionsMessageAttribute.PendingReaction val | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:481@24638bc |
+| key | PendingReactionsMessageAttribute.PendingReaction sa | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:482@24638bc |
+| key | TextEntitiesMessageAttribute entities | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:410@24638bc |
+| key | TelegramMediaImage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:305@24638bc |
+| key | TelegramMediaImage r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:306@24638bc |
+| key | TelegramMediaImage fl | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:312@24638bc |
+| key | TelegramMediaImage vid | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:313@24638bc |
+| key | TelegramMediaImageRepresentation dx | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:566@24638bc |
+| key | TelegramMediaImageRepresentation dy | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:566@24638bc |
+| key | TelegramMediaImageRepresentation hv | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:570@24638bc |
+| key | TelegramMediaImageRepresentation ip | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:571@24638bc |
+| key | TelegramMediaMap la | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:148@24638bc |
+| key | TelegramMediaMap lo | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:149@24638bc |
+| key | TelegramMediaMap hdg | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:150@24638bc |
+| key | TelegramMediaMap acc | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:151@24638bc |
+| key | TelegramMediaMap bt | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:154@24638bc |
+| key | TelegramMediaMap pnr | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:155@24638bc |
+| key | TelegramMediaMap ve | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:152@24638bc |
+| key | TelegramMediaMap adr | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:153@24638bc |
+| key | MapVenue ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:74@24638bc |
+| key | MapVenue ad | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:75@24638bc |
+| key | MapVenue pr | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:76@24638bc |
+| key | MapVenue id | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:77@24638bc |
+| key | MapVenue ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:78@24638bc |
+| key | MapGeoAddress gp_co | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:19@24638bc |
+| key | MapGeoAddress gp_sta | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:20@24638bc |
+| key | MapGeoAddress gp_ci | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:21@24638bc |
+| key | MapGeoAddress gp_str | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:22@24638bc |
+| key | TelegramMediaContact n.f | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:27@24638bc |
+| key | TelegramMediaContact n.l | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:28@24638bc |
+| key | TelegramMediaContact pn | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:29@24638bc |
+| key | TelegramMediaContact p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:30@24638bc |
+| key | TelegramMediaContact vc | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:37@24638bc |
+| key | TelegramMediaDice e | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:26@24638bc |
+| key | TelegramMediaDice v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:28@24638bc |
+| key | TelegramMediaDice ta | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:27@24638bc |
+| key | TelegramMediaStory pid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:24@24638bc |
+| key | TelegramMediaStory sid | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:24@24638bc |
+| key | TelegramMediaStory mns | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:25@24638bc |
+| key | TelegramMediaWebpage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:618@24638bc |
+| key | TelegramMediaWebpage ct | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:620@24638bc |
+| key | TelegramMediaWebpage pendingDate | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:621@24638bc |
+| key | TelegramMediaWebpage pendingUrl | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:621@24638bc |
+| key | TelegramMediaWebpage u | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:344@24638bc |
+| key | TelegramMediaWebpage d | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:345@24638bc |
+| key | TelegramMediaWebpage ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:347@24638bc |
+| key | TelegramMediaWebpage ws | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:348@24638bc |
+| key | TelegramMediaWebpage ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:349@24638bc |
+| key | TelegramMediaWebpage tx | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:350@24638bc |
+| key | TelegramMediaWebpage au | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:363@24638bc |
+| key | TelegramMediaWebpage du | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:358@24638bc |
+| key | TelegramMediaWebpage im | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:367@24638bc |
+| key | TelegramMediaWebpage fi | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:373@24638bc |
+| key | TelegramMediaWebpage stry | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:379@24638bc |
+| key | TelegramMediaWebpage attr | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:386@24638bc |
+| key | TelegramMediaPoll pb | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:312@24638bc |
+| key | TelegramMediaPoll kn | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:313@24638bc |
+| key | TelegramMediaPoll t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:314@24638bc |
+| key | TelegramMediaPoll te | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:315@24638bc |
+| key | TelegramMediaPoll os | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:316@24638bc |
+| key | TelegramMediaPoll rs | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:318@24638bc |
+| key | TelegramMediaPoll ic | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:319@24638bc |
+| key | TelegramMediaPoll dd | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:321@24638bc |
+| key | TelegramMediaPollKind _v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:211@24638bc |
+| key | TelegramMediaPollKind m | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:213@24638bc |
+| key | TelegramMediaPollOption t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:22@24638bc |
+| key | TelegramMediaPollOption et | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:23@24638bc |
+| key | TelegramMediaPollResults v | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc |
+| key | TelegramMediaPollResults t | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:156@24638bc |
+| key | TelegramMediaPollOptionVoters c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:96@24638bc |
+| site | TextEntitiesMessageAttribute entities | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:410@24638bc |
+| site | ReactionsMessageAttribute r | verified | MessageReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414@24638bc |
+| site | ReactionsMessageAttribute rp | verified | ReactionsMessageAttribute.RecentPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415@24638bc |
+| site | ReactionsMessageAttribute tp | verified | ReactionsMessageAttribute.TopPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416@24638bc |
+| site | PendingReactionsMessageAttribute reac | verified | PendingReactionsMessageAttribute.PendingReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546@24638bc |
+| site | TelegramMediaPoll te | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:315@24638bc |
+| site | TelegramMediaPoll os | verified | TelegramMediaPollOption submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:316@24638bc |
+| site | TelegramMediaPollOption et | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:23@24638bc |
+| site | TelegramMediaPollResults v | verified | TelegramMediaPollOptionVoters submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc |
+| site | TelegramMediaWebpage attr | verified | TelegramMediaWebpageAttribute submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:386@24638bc |
+| site-member | ReactionsMessageAttribute r | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute rp | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute tp | verified | a sites.tsv row |
+| site-member | PendingReactionsMessageAttribute reac | verified | a sites.tsv row |
+| site-member | TextEntitiesMessageAttribute entities | verified | a sites.tsv row |
+| site-member | TelegramMediaWebpage attr | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll te | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll os | verified | a sites.tsv row |
+| site-member | TelegramMediaPollOption et | verified | a sites.tsv row |
+| site-member | TelegramMediaPollResults v | verified | a sites.tsv row |
 | fact | table.compact.t0 | verified | rowid at submodules/Postbox/Sources/MetadataTable.swift:13 |
 | fact | table.compact.t2 | verified | rowid at submodules/Postbox/Sources/PeerTable.swift:5 |
+| fact | table.compact.t4 | verified | without-rowid at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.compact.t6 | verified | rowid at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
 | fact | table.compact.t7 | verified | rowid at submodules/Postbox/Sources/MessageHistoryTable.swift:70 |
+| fact | table.compact.t14 | verified | rowid at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
 | fact | table.compact.t16 | verified | without-rowid at submodules/Postbox/Sources/ContactTable.swift:5 |
 | fact | ddl.binary | verified | CREATE TABLE IF NOT EXISTS t<id> (key BLOB PRIMARY KEY, value BLOB) at submodules/Postbox/Sources/SqliteValueBox.swift:902 |
 | fact | ddl.binary.compact | verified | CREATE TABLE IF NOT EXISTS t<id> (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID at submodules/Postbox/Sources/SqliteValueBox.swift:904 |
@@ -503,10 +717,16 @@ Fetched files (path at this pin, SHA-256):
 | fact | unit.call_duration | MANUAL, read by hand at submodules/CallListUI/Sources/CallListCallItem.swift:17 | seconds |
 | fact | unit.channel_date | MANUAL, read by hand at submodules/TelegramUI/Components/Stars/StarsTransactionScreen/Sources/StarsTransactionScreen.swift:280 | seconds |
 | fact | unit.edit_date | MANUAL, read by hand at submodules/LocationUI/Sources/LocationLiveListItem.swift:184 | seconds |
+| fact | unit.entity_date | MANUAL, read by hand at submodules/TextFormat/Sources/DateFormat.swift:10 | seconds |
 | fact | unit.forward_date | MANUAL, read by hand at submodules/TelegramCore/Sources/State/AccountViewTracker.swift:565 | seconds |
 | fact | unit.group_date | MANUAL, read by hand at submodules/TelegramCore/Sources/UpdatePeers.swift:396 | unestablished |
 | fact | unit.key_timestamp | MANUAL, read by hand at submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift:453 | seconds |
+| fact | unit.map_live_period | MANUAL, read by hand at submodules/TelegramUI/Components/Chat/ChatMessageMapBubbleContentNode/Sources/ChatMessageMapBubbleContentNode.swift:89 | seconds |
+| fact | unit.poll_deadline | MANUAL, read by hand at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:321 | unestablished |
+| fact | unit.reaction_time | MANUAL, read by hand at submodules/Components/ReactionListContextMenuContent/Sources/ReactionListContextMenuContent.swift:697 | seconds |
 | fact | unit.secret_chat_date | MANUAL, read by hand at submodules/TelegramCore/Sources/UpdatePeers.swift:443 | unestablished |
+| fact | unit.webpage_duration | MANUAL, read by hand at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:358 | unestablished |
+| fact | unit.webpage_pending_date | MANUAL, read by hand at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:621 | unestablished |
 | fact | sealed.AuthorizedAccountState.1 | MANUAL, read by hand at submodules/Postbox/Sources/MetadataTable.swift:66 | root |
 | fact | sealed.SecretChatIncomingDecryptedOperation.1 | MANUAL, read by hand at submodules/Postbox/Sources/PeerOperationLogTable.swift:164 | root |
 | fact | sealed.SecretChatIncomingDecryptedOperation.2 | MANUAL, read by hand at submodules/Postbox/Sources/PeerOperationLogTable.swift:359 | root |
@@ -557,6 +777,68 @@ Fetched files (path at this pin, SHA-256):
 | fact | namespace.message.10 | verified | welcome-local at submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:16 |
 | fact | community.keys | verified | i,ah,aht,t,ph,d,ps,fl,cid,ar,dbr at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramCommunity.swift:79 |
 | fact | fileattr.kind.filename | verified | 0 at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift:6 |
+| fact | table.id.ft41 | verified | 41 at submodules/Postbox/Sources/Postbox.swift:2066 |
+| fact | table.id.t4 | verified | 4 at submodules/Postbox/Sources/Postbox.swift:2059 |
+| fact | table.id.t6 | verified | 6 at submodules/Postbox/Sources/Postbox.swift:2060 |
+| fact | table.id.t14 | verified | 14 at submodules/Postbox/Sources/Postbox.swift:2061 |
+| fact | table.keytype.t4 | verified | binary at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.keytype.t6 | verified | binary at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
+| fact | table.keytype.t14 | verified | int64 at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
+| fact | layout.media_id | verified | namespace:int32le,id:int64le at submodules/Postbox/Sources/Media.swift:21 |
+| fact | layout.t4.key | verified | peer:int64be,namespace:int32be,id:int32be at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:59 |
+| fact | layout.t4.value | MANUAL, read by hand at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:20-27 | flags:int8,timestamp:int32le,tail:bytes |
+| fact | layout.t6.direct | MANUAL, read by hand at submodules/Postbox/Sources/MessageMediaTable.swift:152-164 | type:int8=0,length:int32le,object:root[length],ref_count:int32le |
+| fact | layout.t6.key | MANUAL, read by hand at submodules/Postbox/Sources/MessageMediaTable.swift:28-32 | namespace:int32be,id:int64be;12 |
+| fact | layout.t6.reference | MANUAL, read by hand at submodules/Postbox/Sources/MessageMediaTable.swift:133-147 | type:int8=1,peer:int64le,namespace:int32le,id:int32le,timestamp:int32le;21 |
+| fact | layout.t14.entry.kind0 | MANUAL, read by hand at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:50-71 | namespace:int32le,kind:int8=0,max_incoming_read_id:int32le,max_outgoing_read_id:int32le,max_known_id:int32le,count:int32le,flags:int32le;25 |
+| fact | layout.t14.entry.kind1 | MANUAL, read by hand at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:73-99 | namespace:int32le,kind:int8=1,in_timestamp:int32le,in_peer:int64le,in_namespace:int32le,in_id:int32le,out_timestamp:int32le,out_peer:int64le,out_namespace:int32le,out_id:int32le,count:int32le,flags:int32le;53 |
+| fact | order.message_index | verified | timestamp,namespace,id,peer at submodules/Postbox/Sources/Message.swift:236 |
+| fact | secure.ft41.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69 |
+| fact | secure.pragma | MANUAL, read by hand at submodules/Postbox/Sources/SqliteValueBox.swift:2139-2147 | set-when-differs |
+| fact | secure.t4.1 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166 |
+| fact | secure.t4.2 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:194 |
+| fact | secure.t6.1 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:196 |
+| fact | secure.t6.2 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:216 |
+| fact | secure.t6.3 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:228 |
+| fact | secure.t6.4 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:259 |
+| fact | secure.t7.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1459 |
+| fact | secure.t7.2 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1635 |
+| fact | secure.t14.1 | verified | false at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:576 |
+| fact | read.no_state | MANUAL, read by hand at submodules/Postbox/Sources/PeerReadState.swift:146-163 | unread |
+| fact | read.predicate.id | MANUAL, read by hand at submodules/Postbox/Sources/PeerReadState.swift:70-85 | max_read_id>=id |
+| fact | read.predicate.index | MANUAL, read by hand at submodules/Postbox/Sources/PeerReadState.swift:70-85 | max_read_index>=index |
+| fact | lookup.nil | MANUAL, read by hand at submodules/Postbox/Sources/Coding.swift:979-981 | absent |
+| fact | lookup.typed | MANUAL, read by hand at submodules/Postbox/Sources/Coding.swift:945-1050 | key-and-type |
+| fact | dupkey.TelegramMediaImageRepresentation.th | verified | bytes|nil,int32 at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:581 |
+| fact | entity.offset_unit | MANUAL, read by hand at submodules/TextFormat/Sources/StringWithAppliedEntities.swift:20 | utf16 |
+| fact | entity.type.1 | verified | mention at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:112 |
+| fact | entity.type.2 | verified | hashtag at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:114 |
+| fact | entity.type.3 | verified | bot-command at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:116 |
+| fact | entity.type.4 | verified | url at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:118 |
+| fact | entity.type.5 | verified | email at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:120 |
+| fact | entity.type.6 | verified | bold at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:122 |
+| fact | entity.type.7 | verified | italic at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:124 |
+| fact | entity.type.8 | verified | code at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:126 |
+| fact | entity.type.9 | verified | pre at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:128 |
+| fact | entity.type.10 | verified | text-url at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:130 |
+| fact | entity.type.11 | verified | text-mention at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:132 |
+| fact | entity.type.12 | verified | phone-number at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:134 |
+| fact | entity.type.13 | verified | strikethrough at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:136 |
+| fact | entity.type.14 | verified | block-quote at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:138 |
+| fact | entity.type.15 | verified | underline at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:140 |
+| fact | entity.type.16 | verified | bank-card at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:142 |
+| fact | entity.type.17 | verified | spoiler at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:144 |
+| fact | entity.type.18 | verified | custom-emoji at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:146 |
+| fact | entity.type.19 | verified | formatted-date at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:149 |
+| fact | entity.type.20 | verified | ton-address at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:151 |
+| fact | entity.type.2147483647 | verified | custom at submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:153 |
+| fact | poll.kind.0 | verified | poll at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:212 |
+| fact | poll.kind.1 | verified | quiz at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:214 |
+| fact | poll.public | verified | 1 at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:203 |
+| fact | image.flag.0 | verified | has-stickers at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:103 |
+| fact | image.flag.1 | verified | is-live-photo at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:104 |
+| fact | webpage.content.0 | MANUAL, read by hand at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:620-621 | pending |
+| fact | webpage.content.1 | MANUAL, read by hand at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:642 | loaded |
 
 24638bc: 0 failed checks.
 
@@ -570,12 +852,18 @@ Fetched files (path at this pin, SHA-256):
 |---|---|---|
 | file | submodules/Postbox/Postbox/Coding.swift | e2dd73f6dd55ff02781dbf915f76e19baf91aa1b56911c9c24bd5f41ff9bfb8a |
 | file | submodules/Postbox/Postbox/ContactTable.swift | 63f5742cf789c00aa0081a746fc53ac272569467ee1eb2c67c00b8f4a897e62c |
+| file | submodules/Postbox/Postbox/Media.swift | fa6ca56951c652fd7fcbede9260c2e8a31e404233c7d941b473497a92a75d909 |
 | file | submodules/Postbox/Postbox/Message.swift | cf0e8a48bb92c2d446842068b34a0eac9722469d77b533ba75c1f1e0a0aad322 |
+| file | submodules/Postbox/Postbox/MessageHistoryIndexTable.swift | a03be92392d9abb658a27a2baff1f175d937d9a9c1c139193c3d73360ec8d016 |
+| file | submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift | 5a6f9f0c7f79569f700c74afb8ca7eaf476d87f739441a31c40f10e0f5b7ff70 |
 | file | submodules/Postbox/Postbox/MessageHistoryTable.swift | 1f1b255f13f2d953bfc1a626e14086db8add22e737de13d17799eb1c589927bf |
+| file | submodules/Postbox/Postbox/MessageHistoryTextIndexTable.swift | b3e06729c89d1226ccaf4d3d49e4eb073e70d725492e0ef326112bb44abca003 |
+| file | submodules/Postbox/Postbox/MessageMediaTable.swift | a37bdb3529fdb1fc7ba85bcf436b62e7a77e653195f7cddd561d5fae95d01dc2 |
 | file | submodules/Postbox/Postbox/MetadataTable.swift | aa7818b86f65269ce303b04161d3de141de4ebb871355e7d20ac4f62d90a29a2 |
 | file | submodules/Postbox/Postbox/Peer.swift | 48118a8bcb40b6bd1b95eb05cda01026da3c775a2eff7bd086ab8736291f76c4 |
 | file | submodules/Postbox/Postbox/PeerChatStateTable.swift | 3749f2213c02021ca2d1c9d31b06026cb1b789c548b18e8e3b0f93d67050d55b |
 | file | submodules/Postbox/Postbox/PeerOperationLogTable.swift | 43e7dd4a36a10e04bb7abb4203b64d5f8e992ec7f53afeacf63bc699d4cbaa97 |
+| file | submodules/Postbox/Postbox/PeerReadState.swift | 12f17e8d6082e22a354b0d6c50b03b026fb2beaba6a39ffbe6b8e7984dc3922b |
 | file | submodules/Postbox/Postbox/PeerTable.swift | b2f27347711db44569f6e340e77e39b8cb7938b1dba993174798351cb8ccff65 |
 | file | submodules/Postbox/Postbox/Postbox.swift | e2623ba47ec981e6708bc2cf812f983a1efa365befc65374e7af5a898349a789 |
 | file | submodules/Postbox/Postbox/PreferencesEntry.swift | 2029c6698855de263558e0d738d727c2f1cbab5571472127d373624f83a91cf7 |
@@ -591,6 +879,7 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/TelegramCore/EnqueueMessage.swift | 2c1cb35ba82e8af3715a96e0bc9418e7abbafd9384856dcf5e94afc8b2d44c16 |
 | file | submodules/TelegramCore/TelegramCore/MultipartUpload.swift | 1bb8053709b0ccc53dbb51920c18338b93b9c990094d4be9def550166ba2cb71 |
 | file | submodules/TelegramCore/TelegramCore/Namespaces.swift | 96dd01e7260bf467804fbfd6c20bb28e2de60025edd099adcdd2b678ddbc183a |
+| file | submodules/TelegramCore/TelegramCore/ReactionsMessageAttribute.swift | c240ef4b7fc42ba8b4c9ca9fd66dbdc84d77fef26749dc76ed8b8036828a27f0 |
 | file | submodules/TelegramCore/TelegramCore/ReplyMessageAttribute.swift | ec39353b27fc3bc42c56a9f287428c1d110ed1d5e968e6fc313f6b9ccf629390 |
 | file | submodules/TelegramCore/TelegramCore/SecretChatIncomingDecryptedOperation.swift | 177abeb4f59fc6594387863f85e1f50e58b19ac425d79d382b7751990625421c |
 | file | submodules/TelegramCore/TelegramCore/SecretChatIncomingEncryptedOperation.swift | 48bec7b4c1ecb4e0a94a2ee10a762330d3b2ea82240474e2e4719cf97c23c78b |
@@ -601,10 +890,15 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/TelegramCore/TelegramChannel.swift | d7552a0498e4518186e96f1bdd48e966635305e9eb9f5d9a3646b49a6a903019 |
 | file | submodules/TelegramCore/TelegramCore/TelegramGroup.swift | 0c8b4624c6e849b91792dfcf2ccb262003121f8e6fe3b09bb7458a2bb892a394 |
 | file | submodules/TelegramCore/TelegramCore/TelegramMediaAction.swift | a222539e01c2b18514ad4a8a160774ee940f85e21de1e8cc28154ac85f31a732 |
+| file | submodules/TelegramCore/TelegramCore/TelegramMediaContact.swift | faae1fa17a3db9ca5005d890081851d59820b500259976470d7919727e866eb6 |
 | file | submodules/TelegramCore/TelegramCore/TelegramMediaFile.swift | e4e3ab79d588b5f1dd2b2b9a8ba5539adf7d6008f95933c0380491e2114619bc |
 | file | submodules/TelegramCore/TelegramCore/TelegramMediaImage.swift | bb63aa1c8579bd897eb6220a218a31da9a53516285bdf53f95df4dd3c47b011c |
+| file | submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift | c72a2fbaf60f87623dc04102e2b8859168344848f90ed4a8bbaa677e1be0d051 |
+| file | submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift | e2f66cb561f1c05929db8cda2cf382f0ee013eee8c163a6875ea30f24f461399 |
+| file | submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift | e7f2d5a0e74fcb7fcca2bd04d9daa38fa31b19733119022cbb3027614c37e69a |
 | file | submodules/TelegramCore/TelegramCore/TelegramSecretChat.swift | ec400f910a794520d931c886dfc30da48870431231fa65859b7003bd6551998b |
 | file | submodules/TelegramCore/TelegramCore/TelegramUser.swift | 49b86c91c625fe10050c5513ba2f3f02b5f395c163af039c4c720e0c71d9efeb |
+| file | submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift | 8ea02b809d4821a9803bf08bd467127775f7fdc6470a85ea31e80b009c82a51c |
 | file | submodules/TelegramUI/TelegramUI/DeclareEncodables.swift | b8ef61212cca7051db4287ca660da4a54614f5d5c9b2f3f8a682fa166bdb6fae |
 
 | check | row | verdict | evidence |
@@ -837,12 +1131,153 @@ Fetched files (path at this pin, SHA-256):
 | key | TelegramCommunity cid | verified | - absent |
 | key | TelegramCommunity ar | verified | - absent |
 | key | TelegramCommunity dbr | verified | - absent |
+| key | MessageTextEntity start | verified | int32 submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:149 |
+| key | MessageTextEntity end | verified | int32 submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:149 |
+| key | MessageTextEntity _rawValue | verified | int32 submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:150 |
+| key | MessageTextEntity language | verified | - absent |
+| key | MessageTextEntity url | verified | string submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:171 |
+| key | MessageTextEntity peerId | verified | int64 submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:173 |
+| key | MessageTextEntity cl | verified | - absent |
+| key | MessageTextEntity s | verified | - absent |
+| key | MessageTextEntity f | verified | - absent |
+| key | MessageTextEntity format | verified | - absent |
+| key | MessageTextEntity date | verified | - absent |
+| key | MessageTextEntity type | verified | int32 submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:183 |
+| key | MessageReaction v | verified | string submodules/TelegramCore/TelegramCore/ReactionsMessageAttribute.swift:22 |
+| key | MessageReaction star | verified | - absent |
+| key | MessageReaction cfid | verified | - absent |
+| key | MessageReaction c | verified | int32 submodules/TelegramCore/TelegramCore/ReactionsMessageAttribute.swift:23 |
+| key | MessageReaction cord | verified | - absent |
+| key | MessageReaction s | verified | int32 submodules/TelegramCore/TelegramCore/ReactionsMessageAttribute.swift:24 |
+| key | ReactionsMessageAttribute vl | verified | - absent |
+| key | ReactionsMessageAttribute tg | verified | - absent |
+| key | ReactionsMessageAttribute r | verified | objectarray submodules/TelegramCore/TelegramCore/ReactionsMessageAttribute.swift:42 |
+| key | ReactionsMessageAttribute rp | verified | - absent |
+| key | ReactionsMessageAttribute tp | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer v | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer star | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer cfid | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer l | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer u | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer my | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer p | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer ts | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer p | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer c | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer t | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer m | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer anon | verified | - absent |
+| key | PendingReactionsMessageAttribute reac | verified | - absent |
+| key | PendingReactionsMessageAttribute.PendingReaction val | verified | - absent |
+| key | PendingReactionsMessageAttribute.PendingReaction sa | verified | - absent |
+| key | TextEntitiesMessageAttribute entities | verified | objectarray submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:259 |
+| key | TelegramMediaImage i | verified | bytes submodules/TelegramCore/TelegramCore/TelegramMediaImage.swift:71 |
+| key | TelegramMediaImage r | verified | objectarray submodules/TelegramCore/TelegramCore/TelegramMediaImage.swift:72 |
+| key | TelegramMediaImage fl | verified | - absent |
+| key | TelegramMediaImage vid | verified | - absent |
+| key | TelegramMediaImageRepresentation dx | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaImage.swift:187 |
+| key | TelegramMediaImageRepresentation dy | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaImage.swift:187 |
+| key | TelegramMediaImageRepresentation hv | verified | - absent |
+| key | TelegramMediaImageRepresentation ip | verified | - absent |
+| key | TelegramMediaMap la | verified | double submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:159 |
+| key | TelegramMediaMap lo | verified | double submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:160 |
+| key | TelegramMediaMap hdg | verified | - absent |
+| key | TelegramMediaMap acc | verified | - absent |
+| key | TelegramMediaMap bt | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:163 |
+| key | TelegramMediaMap pnr | verified | - absent |
+| key | TelegramMediaMap ve | verified | object submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:162 |
+| key | TelegramMediaMap adr | verified | - absent |
+| key | MapVenue ti | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:91 |
+| key | MapVenue ad | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:92 |
+| key | MapVenue pr | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:93 |
+| key | MapVenue id | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:94 |
+| key | MapVenue ty | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaMap.swift:95 |
+| key | MapGeoAddress gp_co | verified | - absent |
+| key | MapGeoAddress gp_sta | verified | - absent |
+| key | MapGeoAddress gp_ci | verified | - absent |
+| key | MapGeoAddress gp_str | verified | - absent |
+| key | TelegramMediaContact n.f | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaContact.swift:32 |
+| key | TelegramMediaContact n.l | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaContact.swift:33 |
+| key | TelegramMediaContact pn | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaContact.swift:34 |
+| key | TelegramMediaContact p | verified | int64 submodules/TelegramCore/TelegramCore/TelegramMediaContact.swift:35 |
+| key | TelegramMediaContact vc | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaContact.swift:42 |
+| key | TelegramMediaDice e | verified | - absent |
+| key | TelegramMediaDice v | verified | - absent |
+| key | TelegramMediaDice ta | verified | - absent |
+| key | TelegramMediaStory pid | verified | - absent |
+| key | TelegramMediaStory sid | verified | - absent |
+| key | TelegramMediaStory mns | verified | - absent |
+| key | TelegramMediaWebpage i | verified | bytes submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:239 |
+| key | TelegramMediaWebpage ct | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:241 |
+| key | TelegramMediaWebpage pendingDate | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:242 |
+| key | TelegramMediaWebpage pendingUrl | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:242 |
+| key | TelegramMediaWebpage u | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:50 |
+| key | TelegramMediaWebpage d | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:51 |
+| key | TelegramMediaWebpage ty | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:53 |
+| key | TelegramMediaWebpage ws | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:54 |
+| key | TelegramMediaWebpage ti | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:55 |
+| key | TelegramMediaWebpage tx | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:56 |
+| key | TelegramMediaWebpage au | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:69 |
+| key | TelegramMediaWebpage du | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:64 |
+| key | TelegramMediaWebpage im | verified | object submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:71 |
+| key | TelegramMediaWebpage fi | verified | object submodules/TelegramCore/TelegramCore/TelegramMediaWebpage.swift:77 |
+| key | TelegramMediaWebpage stry | verified | - absent |
+| key | TelegramMediaWebpage attr | verified | - absent |
+| key | TelegramMediaPoll pb | verified | - absent |
+| key | TelegramMediaPoll kn | verified | - absent |
+| key | TelegramMediaPoll t | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:139 |
+| key | TelegramMediaPoll te | verified | - absent |
+| key | TelegramMediaPoll os | verified | objectarray submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:140 |
+| key | TelegramMediaPoll rs | verified | object submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:141 |
+| key | TelegramMediaPoll ic | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:142 |
+| key | TelegramMediaPoll dd | verified | - absent |
+| key | TelegramMediaPollKind _v | verified | - absent |
+| key | TelegramMediaPollKind m | verified | - absent |
+| key | TelegramMediaPollOption t | verified | string submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:20 |
+| key | TelegramMediaPollOption et | verified | - absent |
+| key | TelegramMediaPollResults v | verified | objectarray submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:86 |
+| key | TelegramMediaPollResults t | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:87 |
+| key | TelegramMediaPollOptionVoters c | verified | int32 submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:57 |
+| site | TextEntitiesMessageAttribute entities | verified | MessageTextEntity submodules/TelegramCore/TelegramCore/TextEntitiesMessageAttribute.swift:259 |
+| site | ReactionsMessageAttribute r | verified | MessageReaction submodules/TelegramCore/TelegramCore/ReactionsMessageAttribute.swift:42 |
+| site | ReactionsMessageAttribute rp | verified | - absent |
+| site | ReactionsMessageAttribute tp | verified | - absent |
+| site | PendingReactionsMessageAttribute reac | verified | - absent |
+| site | TelegramMediaPoll te | verified | - absent |
+| site | TelegramMediaPoll os | verified | TelegramMediaPollOption submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:140 |
+| site | TelegramMediaPollOption et | verified | - absent |
+| site | TelegramMediaPollResults v | verified | TelegramMediaPollOptionVoters submodules/TelegramCore/TelegramCore/TelegramMediaPoll.swift:86 |
+| site | TelegramMediaWebpage attr | verified | - absent |
+| site-member | ReactionsMessageAttribute r | verified | a sites.tsv row |
+| site-member | TextEntitiesMessageAttribute entities | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll os | verified | a sites.tsv row |
+| site-member | TelegramMediaPollResults v | verified | a sites.tsv row |
 | fact | table.compact.t0 | verified | rowid at submodules/Postbox/Postbox/MetadataTable.swift:14 |
 | fact | table.compact.t2 | verified | rowid at submodules/Postbox/Postbox/PeerTable.swift:5 |
+| fact | table.compact.t4 | verified | without-rowid at submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:40 |
+| fact | table.compact.t6 | verified | rowid at submodules/Postbox/Postbox/MessageMediaTable.swift:25 |
 | fact | table.compact.t7 | verified | rowid at submodules/Postbox/Postbox/MessageHistoryTable.swift:61 |
+| fact | table.compact.t14 | verified | rowid at submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift:20 |
 | fact | table.compact.t16 | verified | without-rowid at submodules/Postbox/Postbox/ContactTable.swift:5 |
 | fact | postbox.version | verified | 25 at submodules/Postbox/Postbox/Postbox.swift:973 |
 | fact | entry.layout | verified | type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,flags,tags,forward,author,text,attributes,media,media_refs at submodules/Postbox/Postbox/MessageHistoryTable.swift:1952 |
+| fact | table.id.ft41 | verified | 41 at submodules/Postbox/Postbox/Postbox.swift:1220 |
+| fact | table.id.t4 | verified | 4 at submodules/Postbox/Postbox/Postbox.swift:1213 |
+| fact | table.id.t6 | verified | 6 at submodules/Postbox/Postbox/Postbox.swift:1214 |
+| fact | table.id.t14 | verified | 14 at submodules/Postbox/Postbox/Postbox.swift:1215 |
+| fact | table.keytype.t4 | verified | binary at submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:40 |
+| fact | table.keytype.t6 | verified | binary at submodules/Postbox/Postbox/MessageMediaTable.swift:25 |
+| fact | table.keytype.t14 | verified | int64 at submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift:20 |
+| fact | secure.ft41.1 | verified | inherited at submodules/Postbox/Postbox/MessageHistoryTextIndexTable.swift:69 |
+| fact | secure.t4.1 | verified | false at submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:166 |
+| fact | secure.t4.2 | verified | false at submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:194 |
+| fact | secure.t6.1 | verified | false at submodules/Postbox/Postbox/MessageMediaTable.swift:170 |
+| fact | secure.t6.2 | verified | false at submodules/Postbox/Postbox/MessageMediaTable.swift:190 |
+| fact | secure.t6.3 | verified | false at submodules/Postbox/Postbox/MessageMediaTable.swift:202 |
+| fact | secure.t6.4 | verified | false at submodules/Postbox/Postbox/MessageMediaTable.swift:233 |
+| fact | secure.t7.1 | verified | true at submodules/Postbox/Postbox/MessageHistoryTable.swift:1225 |
+| fact | secure.t7.2 | verified | false at submodules/Postbox/Postbox/MessageHistoryTable.swift:1375 |
+| fact | secure.t14.1 | verified | false at submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift:566 |
 
 release-5.11: 0 failed checks.
 
@@ -857,12 +1292,18 @@ Fetched files (path at this pin, SHA-256):
 | file | Telegram/NotificationService/Sources/Sync.swift | b9f60cf36f2945732d9cbfe96c4b3216a5d26161a38f7e160e0913eeb03e26f0 |
 | file | submodules/Postbox/Sources/Coding.swift | 0ea95e9a11f88d87feabdc5effb2bc47fb72676ae7a160eb54415581fd09d985 |
 | file | submodules/Postbox/Sources/ContactTable.swift | 29a83eb108e59ae7a566a5c3a72ebe4447fa3ee1f06f305d173270c63061a778 |
+| file | submodules/Postbox/Sources/Media.swift | cb80aa1b360f79e44464f488af00c91084c4e338cd8d9de9e3d7e52cbcc1fe99 |
 | file | submodules/Postbox/Sources/Message.swift | 572bf6981c7e98772f0427bdd7205f037916c4bb09b17b40bb9384cf85038a1d |
+| file | submodules/Postbox/Sources/MessageHistoryIndexTable.swift | a03be92392d9abb658a27a2baff1f175d937d9a9c1c139193c3d73360ec8d016 |
+| file | submodules/Postbox/Sources/MessageHistoryReadStateTable.swift | 5a6f9f0c7f79569f700c74afb8ca7eaf476d87f739441a31c40f10e0f5b7ff70 |
 | file | submodules/Postbox/Sources/MessageHistoryTable.swift | d25e874e428e2714930880bfcb84d266fe0986f999cd7e37385ddbc94a2caa72 |
+| file | submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift | ec7a4e4bfc8e66a92daf433decac6e7d6861c61c40111567cf58a74aa725224f |
+| file | submodules/Postbox/Sources/MessageMediaTable.swift | a37bdb3529fdb1fc7ba85bcf436b62e7a77e653195f7cddd561d5fae95d01dc2 |
 | file | submodules/Postbox/Sources/MetadataTable.swift | aa7818b86f65269ce303b04161d3de141de4ebb871355e7d20ac4f62d90a29a2 |
 | file | submodules/Postbox/Sources/Peer.swift | 5f528ad0a3db2394f27d19baa506b7d406b7632e5ff1efc5466f8647f14259ee |
 | file | submodules/Postbox/Sources/PeerChatStateTable.swift | 3749f2213c02021ca2d1c9d31b06026cb1b789c548b18e8e3b0f93d67050d55b |
 | file | submodules/Postbox/Sources/PeerOperationLogTable.swift | 43e7dd4a36a10e04bb7abb4203b64d5f8e992ec7f53afeacf63bc699d4cbaa97 |
+| file | submodules/Postbox/Sources/PeerReadState.swift | 8ebc919658b61befd0cad40f96182d1b1048f0d11a4817491e9156042fe902b3 |
 | file | submodules/Postbox/Sources/PeerTable.swift | 30d1df8120496de79987fd2e340778442a95739d0062b5ad7d2425fcc32055a2 |
 | file | submodules/Postbox/Sources/Postbox.swift | a6ffda2969850fd319805586250351f35b7b7212bdf44b963312707c78429e33 |
 | file | submodules/Postbox/Sources/PreferencesEntry.swift | 2029c6698855de263558e0d738d727c2f1cbab5571472127d373624f83a91cf7 |
@@ -874,6 +1315,7 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/SyncCore/Sources/CloudFileMediaResource.swift | be4b17e7a21db1fe25c5db2965ca56b43ac074d442f07c96c49d89d6d8d9f307 |
 | file | submodules/SyncCore/Sources/EditedMessageAttribute.swift | 7b143a0e0609a38b67feaba34a71f4e3f0216c585564bd22cc35b8e3d06cb380 |
 | file | submodules/SyncCore/Sources/Namespaces.swift | 613917b75c167456d320e9bd6218c3b8025e2b0346c513fbbb2eadb9f2e53ab2 |
+| file | submodules/SyncCore/Sources/ReactionsMessageAttribute.swift | 6aec22b7df628f770519eec475fea9c5392f2a674f39f304a8c53371623c0c6d |
 | file | submodules/SyncCore/Sources/ReplyMessageAttribute.swift | a6624c9995e59e8f9241ba6172765ed60436e973063149a394b49c3c5388513a |
 | file | submodules/SyncCore/Sources/SecretChatIncomingDecryptedOperation.swift | 207c847d64ff9eeef2064f53852540b6bc7a203731fcad23a9431156153f3ea6 |
 | file | submodules/SyncCore/Sources/SecretChatIncomingEncryptedOperation.swift | ab4a0aa2294d84c43b219d84d0340b41a9536454e4e9b8572ae2fadfe280a7a0 |
@@ -884,10 +1326,16 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/SyncCore/Sources/TelegramChannel.swift | 492dca9cc19664f2f14fbd080a1cfe59634badd14c063b29ee3a367e60a21799 |
 | file | submodules/SyncCore/Sources/TelegramGroup.swift | fc50c3d1f247d4d4c65f6e8e7e805c020376f754c26643f5a625f77f8174fda0 |
 | file | submodules/SyncCore/Sources/TelegramMediaAction.swift | 5605873ea7aaa2e5b15f7c488b37aae8ac507657629422b7cfd39fce7c6d46a2 |
+| file | submodules/SyncCore/Sources/TelegramMediaContact.swift | 71f2fbafbdda05b9425177ed4db67a9440cf8f3850e4855bd9d9df245c2cb9ca |
+| file | submodules/SyncCore/Sources/TelegramMediaDice.swift | 9601ad1310806123ce5656be9da0dcdb1e66453e6505239c66cfb1701675085b |
 | file | submodules/SyncCore/Sources/TelegramMediaFile.swift | 6c0a6013482c10e057cc015e68785341a0aea81ec7653ebec62aa49a368e6d14 |
 | file | submodules/SyncCore/Sources/TelegramMediaImage.swift | 9548668bc6b56b2c88f1a39f00dce433b3664ec3f42a2d41ac263f897964d080 |
+| file | submodules/SyncCore/Sources/TelegramMediaMap.swift | 12e1346f3b7eb2a6efdbe7e1f04d4aadbddf95e471705e8ece0ff1bea7619ac4 |
+| file | submodules/SyncCore/Sources/TelegramMediaPoll.swift | ebdeb2ca175b3f0e19f85534697d84f4f0bdbbbaaac5a0900c22627859e091cc |
+| file | submodules/SyncCore/Sources/TelegramMediaWebpage.swift | f147371692a37c97a9f515fcd8c9f7bfe6a88d1b9dbd048306f9e0c5cc7b8d68 |
 | file | submodules/SyncCore/Sources/TelegramSecretChat.swift | 177641e0994937f4c1ed836d6424bb24e17d042f187b5e4ece59fae1079a7aae |
 | file | submodules/SyncCore/Sources/TelegramUser.swift | a49f80816098087ebf12a0de762b350ffb967a9844bff794bddc42f0cef8df75 |
+| file | submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift | dae6fd35dbb70b4a7ff822bbb8568bac66e4164c5882bc72b39e223059d263d2 |
 | file | submodules/SyncCore/Sources/UnauthorizedAccountState.swift | d71d7e7ab3e4f3cc523a46bec47180899133025602b736932fe01cd0c156a6e2 |
 | file | submodules/TelegramCore/Sources/AccountManager.swift | aa7ac1cd25b9dc1f40827caffa7226c91444b1d51dc43fabb25aef67d7eba00b |
 | file | submodules/TelegramCore/Sources/EnqueueMessage.swift | c5bc95ca7c7bc6d29272bb0739b22479bf0043be4c7f6e9eeeaafd4c29e8f684 |
@@ -1241,12 +1689,154 @@ Fetched files (path at this pin, SHA-256):
 | key | TelegramCommunity cid | verified | - absent |
 | key | TelegramCommunity ar | verified | - absent |
 | key | TelegramCommunity dbr | verified | - absent |
+| key | MessageTextEntity start | verified | int32 submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:36 |
+| key | MessageTextEntity end | verified | int32 submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:36 |
+| key | MessageTextEntity _rawValue | verified | int32 submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:37 |
+| key | MessageTextEntity language | verified | - absent |
+| key | MessageTextEntity url | verified | string submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:58 |
+| key | MessageTextEntity peerId | verified | int64 submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:60 |
+| key | MessageTextEntity cl | verified | - absent |
+| key | MessageTextEntity s | verified | - absent |
+| key | MessageTextEntity f | verified | - absent |
+| key | MessageTextEntity format | verified | - absent |
+| key | MessageTextEntity date | verified | - absent |
+| key | MessageTextEntity type | verified | int32 submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:72 |
+| key | MessageReaction v | verified | string submodules/SyncCore/Sources/ReactionsMessageAttribute.swift:15 |
+| key | MessageReaction star | verified | - absent |
+| key | MessageReaction cfid | verified | - absent |
+| key | MessageReaction c | verified | int32 submodules/SyncCore/Sources/ReactionsMessageAttribute.swift:16 |
+| key | MessageReaction cord | verified | - absent |
+| key | MessageReaction s | verified | int32 submodules/SyncCore/Sources/ReactionsMessageAttribute.swift:17 |
+| key | ReactionsMessageAttribute vl | verified | - absent |
+| key | ReactionsMessageAttribute tg | verified | - absent |
+| key | ReactionsMessageAttribute r | verified | objectarray submodules/SyncCore/Sources/ReactionsMessageAttribute.swift:35 |
+| key | ReactionsMessageAttribute rp | verified | - absent |
+| key | ReactionsMessageAttribute tp | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer v | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer star | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer cfid | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer l | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer u | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer my | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer p | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer ts | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer p | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer c | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer t | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer m | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer anon | verified | - absent |
+| key | PendingReactionsMessageAttribute reac | verified | - absent |
+| key | PendingReactionsMessageAttribute.PendingReaction val | verified | - absent |
+| key | PendingReactionsMessageAttribute.PendingReaction sa | verified | - absent |
+| key | TextEntitiesMessageAttribute entities | verified | objectarray submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:150 |
+| key | TelegramMediaImage i | verified | bytes submodules/SyncCore/Sources/TelegramMediaImage.swift:157 |
+| key | TelegramMediaImage r | verified | objectarray submodules/SyncCore/Sources/TelegramMediaImage.swift:158 |
+| key | TelegramMediaImage fl | verified | int32 submodules/SyncCore/Sources/TelegramMediaImage.swift:163 |
+| key | TelegramMediaImage vid | verified | - absent |
+| key | TelegramMediaImageRepresentation dx | verified | int32 submodules/SyncCore/Sources/TelegramMediaImage.swift:315 |
+| key | TelegramMediaImageRepresentation dy | verified | int32 submodules/SyncCore/Sources/TelegramMediaImage.swift:315 |
+| key | TelegramMediaImageRepresentation hv | verified | - absent |
+| key | TelegramMediaImageRepresentation ip | verified | - absent |
+| key | TelegramMediaMap la | verified | double submodules/SyncCore/Sources/TelegramMediaMap.swift:158 |
+| key | TelegramMediaMap lo | verified | double submodules/SyncCore/Sources/TelegramMediaMap.swift:159 |
+| key | TelegramMediaMap hdg | verified | int32 submodules/SyncCore/Sources/TelegramMediaMap.swift:160 |
+| key | TelegramMediaMap acc | verified | double submodules/SyncCore/Sources/TelegramMediaMap.swift:161 |
+| key | TelegramMediaMap bt | verified | int32 submodules/SyncCore/Sources/TelegramMediaMap.swift:164 |
+| key | TelegramMediaMap pnr | verified | int32 submodules/SyncCore/Sources/TelegramMediaMap.swift:165 |
+| key | TelegramMediaMap ve | verified | object submodules/SyncCore/Sources/TelegramMediaMap.swift:163 |
+| key | TelegramMediaMap adr | verified | - absent |
+| key | MapVenue ti | verified | string submodules/SyncCore/Sources/TelegramMediaMap.swift:84 |
+| key | MapVenue ad | verified | string submodules/SyncCore/Sources/TelegramMediaMap.swift:85 |
+| key | MapVenue pr | verified | string submodules/SyncCore/Sources/TelegramMediaMap.swift:86 |
+| key | MapVenue id | verified | string submodules/SyncCore/Sources/TelegramMediaMap.swift:87 |
+| key | MapVenue ty | verified | string submodules/SyncCore/Sources/TelegramMediaMap.swift:88 |
+| key | MapGeoAddress gp_co | verified | - absent |
+| key | MapGeoAddress gp_sta | verified | - absent |
+| key | MapGeoAddress gp_ci | verified | - absent |
+| key | MapGeoAddress gp_str | verified | - absent |
+| key | TelegramMediaContact n.f | verified | string submodules/SyncCore/Sources/TelegramMediaContact.swift:27 |
+| key | TelegramMediaContact n.l | verified | string submodules/SyncCore/Sources/TelegramMediaContact.swift:28 |
+| key | TelegramMediaContact pn | verified | string submodules/SyncCore/Sources/TelegramMediaContact.swift:29 |
+| key | TelegramMediaContact p | verified | int64 submodules/SyncCore/Sources/TelegramMediaContact.swift:30 |
+| key | TelegramMediaContact vc | verified | string submodules/SyncCore/Sources/TelegramMediaContact.swift:37 |
+| key | TelegramMediaDice e | verified | string submodules/SyncCore/Sources/TelegramMediaDice.swift:16 |
+| key | TelegramMediaDice v | verified | int32 submodules/SyncCore/Sources/TelegramMediaDice.swift:17 |
+| key | TelegramMediaDice ta | verified | - absent |
+| key | TelegramMediaStory pid | verified | - absent |
+| key | TelegramMediaStory sid | verified | - absent |
+| key | TelegramMediaStory mns | verified | - absent |
+| key | TelegramMediaWebpage i | verified | bytes submodules/SyncCore/Sources/TelegramMediaWebpage.swift:301 |
+| key | TelegramMediaWebpage ct | verified | int32 submodules/SyncCore/Sources/TelegramMediaWebpage.swift:303 |
+| key | TelegramMediaWebpage pendingDate | verified | int32 submodules/SyncCore/Sources/TelegramMediaWebpage.swift:304 |
+| key | TelegramMediaWebpage pendingUrl | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:304 |
+| key | TelegramMediaWebpage u | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:111 |
+| key | TelegramMediaWebpage d | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:112 |
+| key | TelegramMediaWebpage ty | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:114 |
+| key | TelegramMediaWebpage ws | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:115 |
+| key | TelegramMediaWebpage ti | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:116 |
+| key | TelegramMediaWebpage tx | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:117 |
+| key | TelegramMediaWebpage au | verified | string submodules/SyncCore/Sources/TelegramMediaWebpage.swift:130 |
+| key | TelegramMediaWebpage du | verified | int32 submodules/SyncCore/Sources/TelegramMediaWebpage.swift:125 |
+| key | TelegramMediaWebpage im | verified | object submodules/SyncCore/Sources/TelegramMediaWebpage.swift:132 |
+| key | TelegramMediaWebpage fi | verified | object submodules/SyncCore/Sources/TelegramMediaWebpage.swift:138 |
+| key | TelegramMediaWebpage stry | verified | - absent |
+| key | TelegramMediaWebpage attr | verified | objectarray submodules/SyncCore/Sources/TelegramMediaWebpage.swift:145 |
+| key | TelegramMediaPoll pb | verified | int32 submodules/SyncCore/Sources/TelegramMediaPoll.swift:177 |
+| key | TelegramMediaPoll kn | verified | object submodules/SyncCore/Sources/TelegramMediaPoll.swift:178 |
+| key | TelegramMediaPoll t | verified | string submodules/SyncCore/Sources/TelegramMediaPoll.swift:179 |
+| key | TelegramMediaPoll te | verified | - absent |
+| key | TelegramMediaPoll os | verified | objectarray submodules/SyncCore/Sources/TelegramMediaPoll.swift:180 |
+| key | TelegramMediaPoll rs | verified | object submodules/SyncCore/Sources/TelegramMediaPoll.swift:182 |
+| key | TelegramMediaPoll ic | verified | int32 submodules/SyncCore/Sources/TelegramMediaPoll.swift:183 |
+| key | TelegramMediaPoll dd | verified | - absent |
+| key | TelegramMediaPollKind _v | verified | int32 submodules/SyncCore/Sources/TelegramMediaPoll.swift:118 |
+| key | TelegramMediaPollKind m | verified | int32 submodules/SyncCore/Sources/TelegramMediaPoll.swift:120 |
+| key | TelegramMediaPollOption t | verified | string submodules/SyncCore/Sources/TelegramMediaPoll.swift:14 |
+| key | TelegramMediaPollOption et | verified | - absent |
+| key | TelegramMediaPollResults v | verified | objectarray submodules/SyncCore/Sources/TelegramMediaPoll.swift:76 |
+| key | TelegramMediaPollResults t | verified | int32 submodules/SyncCore/Sources/TelegramMediaPoll.swift:77 |
+| key | TelegramMediaPollOptionVoters c | verified | int32 submodules/SyncCore/Sources/TelegramMediaPoll.swift:40 |
+| site | TextEntitiesMessageAttribute entities | verified | MessageTextEntity submodules/SyncCore/Sources/TextEntitiesMessageAttribute.swift:150 |
+| site | ReactionsMessageAttribute r | verified | MessageReaction submodules/SyncCore/Sources/ReactionsMessageAttribute.swift:35 |
+| site | ReactionsMessageAttribute rp | verified | - absent |
+| site | ReactionsMessageAttribute tp | verified | - absent |
+| site | PendingReactionsMessageAttribute reac | verified | - absent |
+| site | TelegramMediaPoll te | verified | - absent |
+| site | TelegramMediaPoll os | verified | TelegramMediaPollOption submodules/SyncCore/Sources/TelegramMediaPoll.swift:180 |
+| site | TelegramMediaPollOption et | verified | - absent |
+| site | TelegramMediaPollResults v | verified | TelegramMediaPollOptionVoters submodules/SyncCore/Sources/TelegramMediaPoll.swift:76 |
+| site | TelegramMediaWebpage attr | verified | TelegramMediaWebpageAttribute submodules/SyncCore/Sources/TelegramMediaWebpage.swift:145 |
+| site-member | ReactionsMessageAttribute r | verified | a sites.tsv row |
+| site-member | TextEntitiesMessageAttribute entities | verified | a sites.tsv row |
+| site-member | TelegramMediaWebpage attr | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll os | verified | a sites.tsv row |
+| site-member | TelegramMediaPollResults v | verified | a sites.tsv row |
 | fact | table.compact.t0 | verified | rowid at submodules/Postbox/Sources/MetadataTable.swift:14 |
 | fact | table.compact.t2 | verified | rowid at submodules/Postbox/Sources/PeerTable.swift:5 |
+| fact | table.compact.t4 | verified | without-rowid at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.compact.t6 | verified | rowid at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
 | fact | table.compact.t7 | verified | rowid at submodules/Postbox/Sources/MessageHistoryTable.swift:70 |
+| fact | table.compact.t14 | verified | rowid at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
 | fact | table.compact.t16 | verified | without-rowid at submodules/Postbox/Sources/ContactTable.swift:5 |
 | fact | postbox.version | verified | 25 at submodules/Postbox/Sources/Postbox.swift:1129 |
 | fact | entry.layout | verified | type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs at submodules/Postbox/Sources/MessageHistoryTable.swift:2114 |
+| fact | table.id.ft41 | verified | 41 at submodules/Postbox/Sources/Postbox.swift:1385 |
+| fact | table.id.t4 | verified | 4 at submodules/Postbox/Sources/Postbox.swift:1378 |
+| fact | table.id.t6 | verified | 6 at submodules/Postbox/Sources/Postbox.swift:1379 |
+| fact | table.id.t14 | verified | 14 at submodules/Postbox/Sources/Postbox.swift:1380 |
+| fact | table.keytype.t4 | verified | binary at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.keytype.t6 | verified | binary at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
+| fact | table.keytype.t14 | verified | int64 at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
+| fact | secure.ft41.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69 |
+| fact | secure.t4.1 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166 |
+| fact | secure.t4.2 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:194 |
+| fact | secure.t6.1 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:170 |
+| fact | secure.t6.2 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:190 |
+| fact | secure.t6.3 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:202 |
+| fact | secure.t6.4 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:233 |
+| fact | secure.t7.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1286 |
+| fact | secure.t7.2 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1436 |
+| fact | secure.t14.1 | verified | false at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:566 |
 
 release-7.3.1: 0 failed checks.
 
@@ -1260,12 +1850,18 @@ Fetched files (path at this pin, SHA-256):
 |---|---|---|
 | file | submodules/Postbox/Sources/Coding.swift | dfdee7239bcc46d68d4f3b2b1dd6cc537d091a314915b401d3efcaddb9aa95a1 |
 | file | submodules/Postbox/Sources/ContactTable.swift | d4baf2d506f08422c6d75344a7f128522612f7a13445c0ac754de4db295fca06 |
+| file | submodules/Postbox/Sources/Media.swift | 9664a9679770c7fa8a43e3e2d17812af2c35d3aa45421b8c7b0c3b72014a2ddd |
 | file | submodules/Postbox/Sources/Message.swift | ad57b996701afa603fcb50f8dcb83d9900aad5b5cc7005b3261ced6d8754d886 |
+| file | submodules/Postbox/Sources/MessageHistoryIndexTable.swift | ded49d73ae7797b571b0a6a861031b5c91149d3e4704166970a279de75ff17d3 |
+| file | submodules/Postbox/Sources/MessageHistoryReadStateTable.swift | d262e29bf4eb3a6cf0fafd21e8fe02b1e7d1a8447bde8443bb201e979988d709 |
 | file | submodules/Postbox/Sources/MessageHistoryTable.swift | 6ccd4f16c0bde21dd0c86e44d98080d3f09bd55c5a622ed7dd796645cbc6cb70 |
+| file | submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift | ec7a4e4bfc8e66a92daf433decac6e7d6861c61c40111567cf58a74aa725224f |
+| file | submodules/Postbox/Sources/MessageMediaTable.swift | 659ee17521bf61dccb05727f4073029ff2395c6a5964f1c2867f4db8c77b180c |
 | file | submodules/Postbox/Sources/MetadataTable.swift | 16fd79841aaebcee59163217a92dec53611082e0e1c15736b670d7b53859be17 |
 | file | submodules/Postbox/Sources/Peer.swift | f91153539616ef174caabd5cf1aae59a3316861136c833f5c12e637164a02070 |
 | file | submodules/Postbox/Sources/PeerChatStateTable.swift | a9c25f7e5ccab7136466e24bb6940cd9206a3adab2e3f9eeffa7299cee5ae6f1 |
 | file | submodules/Postbox/Sources/PeerOperationLogTable.swift | cd7ce9e08effe59bd29d2a213715d06aa69d8df1b42f04f7403c45d64314e88c |
+| file | submodules/Postbox/Sources/PeerReadState.swift | 8ebc919658b61befd0cad40f96182d1b1048f0d11a4817491e9156042fe902b3 |
 | file | submodules/Postbox/Sources/PeerTable.swift | 8507f7c3842c5ebd0bf1a3e2a0a13f2ebca2f76bc4801431f0b303c886a26e07 |
 | file | submodules/Postbox/Sources/Postbox.swift | 95acda7797c499c27284cb9a5c7d541eda77ebc09bf7ebda2734777961386986 |
 | file | submodules/Postbox/Sources/PreferencesEntry.swift | 66f8d03c6f71407fc8f180e7f9dc083d679785118c32b4ece8cda35629ba0346 |
@@ -1284,6 +1880,7 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_CloudFileMediaResource.swift | 0fb56b10a6ab2cbf76e97bc190197d1584493295e7677452ca51cf30addee1bd |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_EditedMessageAttribute.swift | 7b143a0e0609a38b67feaba34a71f4e3f0216c585564bd22cc35b8e3d06cb380 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift | 74162bf7cf376f6246c2723c217586be963d05ebf2e8bd59d5079111537dba40 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift | cc664e4eb28a0438344ae1829a6e92bf31bbc372a6e5563adb5987b8abb076c3 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReplyMessageAttribute.swift | a6624c9995e59e8f9241ba6172765ed60436e973063149a394b49c3c5388513a |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingDecryptedOperation.swift | 207c847d64ff9eeef2064f53852540b6bc7a203731fcad23a9431156153f3ea6 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingEncryptedOperation.swift | ab4a0aa2294d84c43b219d84d0340b41a9536454e4e9b8572ae2fadfe280a7a0 |
@@ -1294,10 +1891,16 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramChannel.swift | 61584ad943e04a92862c2494925dee0692720894ad3dd6f5e191f0d419d4bf2b |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramGroup.swift | 0c74496a7f3c3449228ae4c370dda310a3c0cfd68401bed71f8ef788fd0cc234 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift | 12711d6b7e82a6a1697ee28b98c722d9c62e87a96a984d009fc9b9fbe20b2119 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift | 71f2fbafbdda05b9425177ed4db67a9440cf8f3850e4855bd9d9df245c2cb9ca |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift | 9601ad1310806123ce5656be9da0dcdb1e66453e6505239c66cfb1701675085b |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift | 22b4335b1bac2a264ec93a0f3772ad8d2cbd50e943c0081acb8ddc1ebf51afbe |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift | 609bc6bac826d27d6deadc561b649751fa68e2ad763eed25f14dc0e6019e17dc |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift | 12e1346f3b7eb2a6efdbe7e1f04d4aadbddf95e471705e8ece0ff1bea7619ac4 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift | ebdeb2ca175b3f0e19f85534697d84f4f0bdbbbaaac5a0900c22627859e091cc |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift | 6459750d8a1f922640284923a230e6154e3e302ecf63930e2d4a883720c079c9 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramSecretChat.swift | a404fef47f4a6409e4e90e84b7698314806d4fbd0e2f1cd6dae4e2224ae66a52 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift | cc0aa4f0f60322e68328fe7d45da5817ce091118d247c400c592e01aba86fd71 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift | cce25bc3f83eaac3e567198d3f03b2890f07eb53653f58ab8ca3f72f5775136a |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_UnauthorizedAccountState.swift | 830bfeb7f952c93b1b84679a8493fd76d026aaac3e940a9b07efdb45f74991e8 |
 | file | submodules/TelegramUI/Sources/DeclareEncodables.swift | 9c41c666045a5537780454b0abe37477ddc0aea7b9cf9a9272bf9d6e5fed2b4c |
 
@@ -1482,12 +2085,156 @@ Fetched files (path at this pin, SHA-256):
 | key | TelegramCommunity cid | verified | - absent |
 | key | TelegramCommunity ar | verified | - absent |
 | key | TelegramCommunity dbr | verified | - absent |
+| key | MessageTextEntity start | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:38 |
+| key | MessageTextEntity end | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:38 |
+| key | MessageTextEntity _rawValue | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:39 |
+| key | MessageTextEntity language | verified | - absent |
+| key | MessageTextEntity url | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:60 |
+| key | MessageTextEntity peerId | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:62 |
+| key | MessageTextEntity cl | verified | - absent |
+| key | MessageTextEntity s | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:76 |
+| key | MessageTextEntity f | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:77 |
+| key | MessageTextEntity format | verified | - absent |
+| key | MessageTextEntity date | verified | - absent |
+| key | MessageTextEntity type | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:79 |
+| key | MessageReaction v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:63 |
+| key | MessageReaction star | verified | - absent |
+| key | MessageReaction cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:66 |
+| key | MessageReaction c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:68 |
+| key | MessageReaction cord | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:69 |
+| key | MessageReaction s | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:71 |
+| key | ReactionsMessageAttribute vl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:187 |
+| key | ReactionsMessageAttribute tg | verified | - absent |
+| key | ReactionsMessageAttribute r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:188 |
+| key | ReactionsMessageAttribute rp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:189 |
+| key | ReactionsMessageAttribute tp | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:131 |
+| key | ReactionsMessageAttribute.RecentPeer star | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:134 |
+| key | ReactionsMessageAttribute.RecentPeer l | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:136 |
+| key | ReactionsMessageAttribute.RecentPeer u | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:137 |
+| key | ReactionsMessageAttribute.RecentPeer my | verified | - absent |
+| key | ReactionsMessageAttribute.RecentPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:138 |
+| key | ReactionsMessageAttribute.RecentPeer ts | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer p | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer c | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer t | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer m | verified | - absent |
+| key | ReactionsMessageAttribute.TopPeer anon | verified | - absent |
+| key | PendingReactionsMessageAttribute reac | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:290 |
+| key | PendingReactionsMessageAttribute.PendingReaction val | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:242 |
+| key | PendingReactionsMessageAttribute.PendingReaction sa | verified | - absent |
+| key | TextEntitiesMessageAttribute entities | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:296 |
+| key | TelegramMediaImage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:206 |
+| key | TelegramMediaImage r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:207 |
+| key | TelegramMediaImage fl | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:213 |
+| key | TelegramMediaImage vid | verified | - absent |
+| key | TelegramMediaImageRepresentation dx | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:380 |
+| key | TelegramMediaImageRepresentation dy | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:380 |
+| key | TelegramMediaImageRepresentation hv | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:384 |
+| key | TelegramMediaImageRepresentation ip | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:385 |
+| key | TelegramMediaMap la | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:158 |
+| key | TelegramMediaMap lo | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:159 |
+| key | TelegramMediaMap hdg | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:160 |
+| key | TelegramMediaMap acc | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:161 |
+| key | TelegramMediaMap bt | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:164 |
+| key | TelegramMediaMap pnr | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:165 |
+| key | TelegramMediaMap ve | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:163 |
+| key | TelegramMediaMap adr | verified | - absent |
+| key | MapVenue ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:84 |
+| key | MapVenue ad | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:85 |
+| key | MapVenue pr | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:86 |
+| key | MapVenue id | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:87 |
+| key | MapVenue ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:88 |
+| key | MapGeoAddress gp_co | verified | - absent |
+| key | MapGeoAddress gp_sta | verified | - absent |
+| key | MapGeoAddress gp_ci | verified | - absent |
+| key | MapGeoAddress gp_str | verified | - absent |
+| key | TelegramMediaContact n.f | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:27 |
+| key | TelegramMediaContact n.l | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:28 |
+| key | TelegramMediaContact pn | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:29 |
+| key | TelegramMediaContact p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:30 |
+| key | TelegramMediaContact vc | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:37 |
+| key | TelegramMediaDice e | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:16 |
+| key | TelegramMediaDice v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:17 |
+| key | TelegramMediaDice ta | verified | - absent |
+| key | TelegramMediaStory pid | verified | - absent |
+| key | TelegramMediaStory sid | verified | - absent |
+| key | TelegramMediaStory mns | verified | - absent |
+| key | TelegramMediaWebpage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:301 |
+| key | TelegramMediaWebpage ct | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:303 |
+| key | TelegramMediaWebpage pendingDate | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:304 |
+| key | TelegramMediaWebpage pendingUrl | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:304 |
+| key | TelegramMediaWebpage u | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:111 |
+| key | TelegramMediaWebpage d | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:112 |
+| key | TelegramMediaWebpage ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:114 |
+| key | TelegramMediaWebpage ws | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:115 |
+| key | TelegramMediaWebpage ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:116 |
+| key | TelegramMediaWebpage tx | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:117 |
+| key | TelegramMediaWebpage au | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:130 |
+| key | TelegramMediaWebpage du | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:125 |
+| key | TelegramMediaWebpage im | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:132 |
+| key | TelegramMediaWebpage fi | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:138 |
+| key | TelegramMediaWebpage stry | verified | - absent |
+| key | TelegramMediaWebpage attr | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:145 |
+| key | TelegramMediaPoll pb | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:177 |
+| key | TelegramMediaPoll kn | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:178 |
+| key | TelegramMediaPoll t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:179 |
+| key | TelegramMediaPoll te | verified | - absent |
+| key | TelegramMediaPoll os | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:180 |
+| key | TelegramMediaPoll rs | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:182 |
+| key | TelegramMediaPoll ic | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:183 |
+| key | TelegramMediaPoll dd | verified | - absent |
+| key | TelegramMediaPollKind _v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:118 |
+| key | TelegramMediaPollKind m | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:120 |
+| key | TelegramMediaPollOption t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:14 |
+| key | TelegramMediaPollOption et | verified | - absent |
+| key | TelegramMediaPollResults v | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:76 |
+| key | TelegramMediaPollResults t | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:77 |
+| key | TelegramMediaPollOptionVoters c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:40 |
+| site | TextEntitiesMessageAttribute entities | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:296 |
+| site | ReactionsMessageAttribute r | verified | MessageReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:188 |
+| site | ReactionsMessageAttribute rp | verified | ReactionsMessageAttribute.RecentPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:189 |
+| site | ReactionsMessageAttribute tp | verified | - absent |
+| site | PendingReactionsMessageAttribute reac | verified | PendingReactionsMessageAttribute.PendingReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:290 |
+| site | TelegramMediaPoll te | verified | - absent |
+| site | TelegramMediaPoll os | verified | TelegramMediaPollOption submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:180 |
+| site | TelegramMediaPollOption et | verified | - absent |
+| site | TelegramMediaPollResults v | verified | TelegramMediaPollOptionVoters submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:76 |
+| site | TelegramMediaWebpage attr | verified | TelegramMediaWebpageAttribute submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:145 |
+| site-member | ReactionsMessageAttribute r | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute rp | verified | a sites.tsv row |
+| site-member | PendingReactionsMessageAttribute reac | verified | a sites.tsv row |
+| site-member | TextEntitiesMessageAttribute entities | verified | a sites.tsv row |
+| site-member | TelegramMediaWebpage attr | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll os | verified | a sites.tsv row |
+| site-member | TelegramMediaPollResults v | verified | a sites.tsv row |
 | fact | table.compact.t0 | verified | rowid at submodules/Postbox/Sources/MetadataTable.swift:13 |
 | fact | table.compact.t2 | verified | rowid at submodules/Postbox/Sources/PeerTable.swift:5 |
+| fact | table.compact.t4 | verified | without-rowid at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.compact.t6 | verified | rowid at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
 | fact | table.compact.t7 | verified | rowid at submodules/Postbox/Sources/MessageHistoryTable.swift:70 |
+| fact | table.compact.t14 | verified | rowid at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
 | fact | table.compact.t16 | verified | without-rowid at submodules/Postbox/Sources/ContactTable.swift:5 |
 | fact | postbox.version | verified | 25 at submodules/Postbox/Sources/Postbox.swift:1325 |
 | fact | entry.layout | verified | type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs at submodules/Postbox/Sources/MessageHistoryTable.swift:2285 |
+| fact | table.id.ft41 | verified | 41 at submodules/Postbox/Sources/Postbox.swift:1608 |
+| fact | table.id.t4 | verified | 4 at submodules/Postbox/Sources/Postbox.swift:1601 |
+| fact | table.id.t6 | verified | 6 at submodules/Postbox/Sources/Postbox.swift:1602 |
+| fact | table.id.t14 | verified | 14 at submodules/Postbox/Sources/Postbox.swift:1603 |
+| fact | table.keytype.t4 | verified | binary at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.keytype.t6 | verified | binary at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
+| fact | table.keytype.t14 | verified | int64 at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
+| fact | secure.ft41.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69 |
+| fact | secure.t4.1 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166 |
+| fact | secure.t4.2 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:194 |
+| fact | secure.t6.1 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:196 |
+| fact | secure.t6.2 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:216 |
+| fact | secure.t6.3 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:228 |
+| fact | secure.t6.4 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:259 |
+| fact | secure.t7.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1383 |
+| fact | secure.t7.2 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1551 |
+| fact | secure.t14.1 | verified | false at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:566 |
 
 release-9.4.1: 0 failed checks.
 
@@ -1501,12 +2248,18 @@ Fetched files (path at this pin, SHA-256):
 |---|---|---|
 | file | submodules/Postbox/Sources/Coding.swift | 656fb39317986f103b3601d337fc40f1df738ca790c2b0a4ef945022529cf9b0 |
 | file | submodules/Postbox/Sources/ContactTable.swift | d4baf2d506f08422c6d75344a7f128522612f7a13445c0ac754de4db295fca06 |
+| file | submodules/Postbox/Sources/Media.swift | 04ecd6633159d80cdb81bc83206c334f19bb765ff82f28b2952c765d026dfc7f |
 | file | submodules/Postbox/Sources/Message.swift | 4e3c1893b3b037e93e2a835ba24a0fc2b7c402cbc80c17ec459374790e624406 |
+| file | submodules/Postbox/Sources/MessageHistoryIndexTable.swift | ded49d73ae7797b571b0a6a861031b5c91149d3e4704166970a279de75ff17d3 |
+| file | submodules/Postbox/Sources/MessageHistoryReadStateTable.swift | d262e29bf4eb3a6cf0fafd21e8fe02b1e7d1a8447bde8443bb201e979988d709 |
 | file | submodules/Postbox/Sources/MessageHistoryTable.swift | 1ee93dd3d9baf6d0e278379d09315732eb3193ccbea9cf62e88de0a5dce78912 |
+| file | submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift | ec7a4e4bfc8e66a92daf433decac6e7d6861c61c40111567cf58a74aa725224f |
+| file | submodules/Postbox/Sources/MessageMediaTable.swift | 659ee17521bf61dccb05727f4073029ff2395c6a5964f1c2867f4db8c77b180c |
 | file | submodules/Postbox/Sources/MetadataTable.swift | 16fd79841aaebcee59163217a92dec53611082e0e1c15736b670d7b53859be17 |
 | file | submodules/Postbox/Sources/Peer.swift | f91153539616ef174caabd5cf1aae59a3316861136c833f5c12e637164a02070 |
 | file | submodules/Postbox/Sources/PeerChatStateTable.swift | a9c25f7e5ccab7136466e24bb6940cd9206a3adab2e3f9eeffa7299cee5ae6f1 |
 | file | submodules/Postbox/Sources/PeerOperationLogTable.swift | 70122e748ef0e5ac058c781ecb0f7825b82568f6757d946cab0ea47a78151341 |
+| file | submodules/Postbox/Sources/PeerReadState.swift | 8ebc919658b61befd0cad40f96182d1b1048f0d11a4817491e9156042fe902b3 |
 | file | submodules/Postbox/Sources/PeerTable.swift | 8507f7c3842c5ebd0bf1a3e2a0a13f2ebca2f76bc4801431f0b303c886a26e07 |
 | file | submodules/Postbox/Sources/Postbox.swift | 22329a35b4699c3497f5591297f061402d1ce182fef41224abb72b79ad35b9d7 |
 | file | submodules/Postbox/Sources/PreferencesEntry.swift | 66f8d03c6f71407fc8f180e7f9dc083d679785118c32b4ece8cda35629ba0346 |
@@ -1525,6 +2278,7 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_CloudFileMediaResource.swift | 0fb56b10a6ab2cbf76e97bc190197d1584493295e7677452ca51cf30addee1bd |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_EditedMessageAttribute.swift | 7b143a0e0609a38b67feaba34a71f4e3f0216c585564bd22cc35b8e3d06cb380 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift | 308f10ba39cebc1289ba97b1cb324a1ebe2a7b031aa91a14601f4ffcad49fc48 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift | 8004f1abc64b110828080242ab6f6100cfb13e70091a729883da1ed93a9a5341 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReplyMessageAttribute.swift | 6bb8a7a45d9e86a280dce2832109ec1cd474050bf17daa5ca3a892303e6e86d1 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingDecryptedOperation.swift | 207c847d64ff9eeef2064f53852540b6bc7a203731fcad23a9431156153f3ea6 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingEncryptedOperation.swift | ab4a0aa2294d84c43b219d84d0340b41a9536454e4e9b8572ae2fadfe280a7a0 |
@@ -1535,10 +2289,17 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramChannel.swift | ae88da7cdb56be0b4ed3d1a3e138244d66505a9b66cfabcf69628398991021e0 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramGroup.swift | ba701edd04c47978f08731ffd0587ccb978252b2425832eb34e2a559b5033da0 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift | c9222504b3c75d2baa19aff4a2d9abe794e39f9e603d2905b56ab21b2c26b483 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift | 214a74b9a834933917df549d7d5a61d6030527250ce01f118604bd4e2f347929 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift | fcd72aab8cd6c6a4499a04517fc44d5671393bcad0a6041e4c07a29a7be1cbe0 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift | 1838cd865f80efc7cef4cc6cccf035961a076c75e28fc0edb44a2736ad4a7ab6 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift | 03e63b707bf98ac5b90b290962d5427ac21752bb08bdb4ba43d9141f765e5e2f |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift | e0ccd2710977d2a641bef9e70b0b454234e02dd217528e42ab4eefa9d8425753 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift | 190d7a24b45bfb138e30751a7226840437fa8696f416e331be1c409fdd54e92e |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift | 1ec972a66ba51537de670eaa3fa85c7238832ed7f3ff8d7ed73c4d64effee2fa |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift | 2ee75f61d0a7702dfc849ae2ed74dde0bef9d341a84f62099b2be8d7164fad19 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramSecretChat.swift | 9ad358ec04f82472b28587ebdbbf1759da5ba75c343246329530d2d192037b36 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift | 62d91d91a5dcdb16484ec29a5a9e701e604387c132c3dd5fde0285f3dac275c6 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift | 7a7d58590bc6600831ac59d65802b2e424f34a4c31cef08497cd00d8bbd30510 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_UnauthorizedAccountState.swift | cbd5e9629b0ca0254f385d0197b91ba9ab45e1d186b31caec7003e6ec6b18f4c |
 | file | submodules/TelegramUI/Components/TelegramUIDeclareEncodables/Sources/TelegramUIDeclareEncodables.swift | 3f12eef8c9decb46f289328bb4a6000f544304146a194c2ce8e22a4b3795bf40 |
 
@@ -1746,12 +2507,159 @@ Fetched files (path at this pin, SHA-256):
 | key | TelegramCommunity cid | verified | - absent |
 | key | TelegramCommunity ar | verified | - absent |
 | key | TelegramCommunity dbr | verified | - absent |
+| key | MessageTextEntity start | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:39 |
+| key | MessageTextEntity end | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:39 |
+| key | MessageTextEntity _rawValue | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:40 |
+| key | MessageTextEntity language | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:59 |
+| key | MessageTextEntity url | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:61 |
+| key | MessageTextEntity peerId | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:63 |
+| key | MessageTextEntity cl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:69 |
+| key | MessageTextEntity s | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:77 |
+| key | MessageTextEntity f | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:78 |
+| key | MessageTextEntity format | verified | - absent |
+| key | MessageTextEntity date | verified | - absent |
+| key | MessageTextEntity type | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:80 |
+| key | MessageReaction v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:111 |
+| key | MessageReaction star | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:113 |
+| key | MessageReaction cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:116 |
+| key | MessageReaction c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:118 |
+| key | MessageReaction cord | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:119 |
+| key | MessageReaction s | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:121 |
+| key | ReactionsMessageAttribute vl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:410 |
+| key | ReactionsMessageAttribute tg | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:411 |
+| key | ReactionsMessageAttribute r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:412 |
+| key | ReactionsMessageAttribute rp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:413 |
+| key | ReactionsMessageAttribute tp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414 |
+| key | ReactionsMessageAttribute.RecentPeer v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:296 |
+| key | ReactionsMessageAttribute.RecentPeer star | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:298 |
+| key | ReactionsMessageAttribute.RecentPeer cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:301 |
+| key | ReactionsMessageAttribute.RecentPeer l | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:303 |
+| key | ReactionsMessageAttribute.RecentPeer u | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:304 |
+| key | ReactionsMessageAttribute.RecentPeer my | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:305 |
+| key | ReactionsMessageAttribute.RecentPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:306 |
+| key | ReactionsMessageAttribute.RecentPeer ts | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:307 |
+| key | ReactionsMessageAttribute.TopPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:347 |
+| key | ReactionsMessageAttribute.TopPeer c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:352 |
+| key | ReactionsMessageAttribute.TopPeer t | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:353 |
+| key | ReactionsMessageAttribute.TopPeer m | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:354 |
+| key | ReactionsMessageAttribute.TopPeer anon | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:355 |
+| key | PendingReactionsMessageAttribute reac | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:544 |
+| key | PendingReactionsMessageAttribute.PendingReaction val | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:479 |
+| key | PendingReactionsMessageAttribute.PendingReaction sa | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:480 |
+| key | TextEntitiesMessageAttribute entities | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:316 |
+| key | TelegramMediaImage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:206 |
+| key | TelegramMediaImage r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:207 |
+| key | TelegramMediaImage fl | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:213 |
+| key | TelegramMediaImage vid | verified | - absent |
+| key | TelegramMediaImageRepresentation dx | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:396 |
+| key | TelegramMediaImageRepresentation dy | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:396 |
+| key | TelegramMediaImageRepresentation hv | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:400 |
+| key | TelegramMediaImageRepresentation ip | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:401 |
+| key | TelegramMediaMap la | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:148 |
+| key | TelegramMediaMap lo | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:149 |
+| key | TelegramMediaMap hdg | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:150 |
+| key | TelegramMediaMap acc | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:151 |
+| key | TelegramMediaMap bt | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:154 |
+| key | TelegramMediaMap pnr | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:155 |
+| key | TelegramMediaMap ve | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:152 |
+| key | TelegramMediaMap adr | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:153 |
+| key | MapVenue ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:74 |
+| key | MapVenue ad | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:75 |
+| key | MapVenue pr | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:76 |
+| key | MapVenue id | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:77 |
+| key | MapVenue ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:78 |
+| key | MapGeoAddress gp_co | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:19 |
+| key | MapGeoAddress gp_sta | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:20 |
+| key | MapGeoAddress gp_ci | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:21 |
+| key | MapGeoAddress gp_str | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:22 |
+| key | TelegramMediaContact n.f | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:27 |
+| key | TelegramMediaContact n.l | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:28 |
+| key | TelegramMediaContact pn | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:29 |
+| key | TelegramMediaContact p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:30 |
+| key | TelegramMediaContact vc | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:37 |
+| key | TelegramMediaDice e | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:16 |
+| key | TelegramMediaDice v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:17 |
+| key | TelegramMediaDice ta | verified | - absent |
+| key | TelegramMediaStory pid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:24 |
+| key | TelegramMediaStory sid | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:24 |
+| key | TelegramMediaStory mns | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:25 |
+| key | TelegramMediaWebpage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:436 |
+| key | TelegramMediaWebpage ct | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:438 |
+| key | TelegramMediaWebpage pendingDate | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:439 |
+| key | TelegramMediaWebpage pendingUrl | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:439 |
+| key | TelegramMediaWebpage u | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:192 |
+| key | TelegramMediaWebpage d | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:193 |
+| key | TelegramMediaWebpage ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:195 |
+| key | TelegramMediaWebpage ws | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:196 |
+| key | TelegramMediaWebpage ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:197 |
+| key | TelegramMediaWebpage tx | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:198 |
+| key | TelegramMediaWebpage au | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:211 |
+| key | TelegramMediaWebpage du | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:206 |
+| key | TelegramMediaWebpage im | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:214 |
+| key | TelegramMediaWebpage fi | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:220 |
+| key | TelegramMediaWebpage stry | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:226 |
+| key | TelegramMediaWebpage attr | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:233 |
+| key | TelegramMediaPoll pb | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:183 |
+| key | TelegramMediaPoll kn | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:184 |
+| key | TelegramMediaPoll t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:185 |
+| key | TelegramMediaPoll te | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:186 |
+| key | TelegramMediaPoll os | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:187 |
+| key | TelegramMediaPoll rs | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:189 |
+| key | TelegramMediaPoll ic | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:190 |
+| key | TelegramMediaPoll dd | verified | - absent |
+| key | TelegramMediaPollKind _v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:122 |
+| key | TelegramMediaPollKind m | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:124 |
+| key | TelegramMediaPollOption t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:16 |
+| key | TelegramMediaPollOption et | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:17 |
+| key | TelegramMediaPollResults v | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:80 |
+| key | TelegramMediaPollResults t | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:81 |
+| key | TelegramMediaPollOptionVoters c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:44 |
+| site | TextEntitiesMessageAttribute entities | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:316 |
+| site | ReactionsMessageAttribute r | verified | MessageReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:412 |
+| site | ReactionsMessageAttribute rp | verified | ReactionsMessageAttribute.RecentPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:413 |
+| site | ReactionsMessageAttribute tp | verified | ReactionsMessageAttribute.TopPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414 |
+| site | PendingReactionsMessageAttribute reac | verified | PendingReactionsMessageAttribute.PendingReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:544 |
+| site | TelegramMediaPoll te | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:186 |
+| site | TelegramMediaPoll os | verified | TelegramMediaPollOption submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:187 |
+| site | TelegramMediaPollOption et | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:17 |
+| site | TelegramMediaPollResults v | verified | TelegramMediaPollOptionVoters submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:80 |
+| site | TelegramMediaWebpage attr | verified | TelegramMediaWebpageAttribute submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:233 |
+| site-member | ReactionsMessageAttribute r | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute rp | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute tp | verified | a sites.tsv row |
+| site-member | PendingReactionsMessageAttribute reac | verified | a sites.tsv row |
+| site-member | TextEntitiesMessageAttribute entities | verified | a sites.tsv row |
+| site-member | TelegramMediaWebpage attr | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll te | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll os | verified | a sites.tsv row |
+| site-member | TelegramMediaPollOption et | verified | a sites.tsv row |
+| site-member | TelegramMediaPollResults v | verified | a sites.tsv row |
 | fact | table.compact.t0 | verified | rowid at submodules/Postbox/Sources/MetadataTable.swift:13 |
 | fact | table.compact.t2 | verified | rowid at submodules/Postbox/Sources/PeerTable.swift:5 |
+| fact | table.compact.t4 | verified | without-rowid at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.compact.t6 | verified | rowid at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
 | fact | table.compact.t7 | verified | rowid at submodules/Postbox/Sources/MessageHistoryTable.swift:70 |
+| fact | table.compact.t14 | verified | rowid at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
 | fact | table.compact.t16 | verified | without-rowid at submodules/Postbox/Sources/ContactTable.swift:5 |
 | fact | postbox.version | verified | 25 at submodules/Postbox/Sources/Postbox.swift:1485 |
 | fact | entry.layout | verified | type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs,custom_tags at submodules/Postbox/Sources/MessageHistoryTable.swift:2411 |
+| fact | table.id.ft41 | verified | 41 at submodules/Postbox/Sources/Postbox.swift:1827 |
+| fact | table.id.t4 | verified | 4 at submodules/Postbox/Sources/Postbox.swift:1820 |
+| fact | table.id.t6 | verified | 6 at submodules/Postbox/Sources/Postbox.swift:1821 |
+| fact | table.id.t14 | verified | 14 at submodules/Postbox/Sources/Postbox.swift:1822 |
+| fact | table.keytype.t4 | verified | binary at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.keytype.t6 | verified | binary at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
+| fact | table.keytype.t14 | verified | int64 at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
+| fact | secure.ft41.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69 |
+| fact | secure.t4.1 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166 |
+| fact | secure.t4.2 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:194 |
+| fact | secure.t6.1 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:196 |
+| fact | secure.t6.2 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:216 |
+| fact | secure.t6.3 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:228 |
+| fact | secure.t6.4 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:259 |
+| fact | secure.t7.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1442 |
+| fact | secure.t7.2 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1610 |
+| fact | secure.t14.1 | verified | false at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:566 |
 
 release-11.5: 0 failed checks.
 
@@ -1765,12 +2673,18 @@ Fetched files (path at this pin, SHA-256):
 |---|---|---|
 | file | submodules/Postbox/Sources/Coding.swift | 656fb39317986f103b3601d337fc40f1df738ca790c2b0a4ef945022529cf9b0 |
 | file | submodules/Postbox/Sources/ContactTable.swift | d4baf2d506f08422c6d75344a7f128522612f7a13445c0ac754de4db295fca06 |
+| file | submodules/Postbox/Sources/Media.swift | f3fd6aed074b83808bd7e7fd4745073a9047457cc4edbe88e4fd938ae4ec82d8 |
 | file | submodules/Postbox/Sources/Message.swift | a110bf320f30b568238a205041479b96b807d478b626144e5a0f8c8de7d97ab5 |
+| file | submodules/Postbox/Sources/MessageHistoryIndexTable.swift | ded49d73ae7797b571b0a6a861031b5c91149d3e4704166970a279de75ff17d3 |
+| file | submodules/Postbox/Sources/MessageHistoryReadStateTable.swift | d262e29bf4eb3a6cf0fafd21e8fe02b1e7d1a8447bde8443bb201e979988d709 |
 | file | submodules/Postbox/Sources/MessageHistoryTable.swift | f40db2b78db3ec7865751b5e1a4d3efc92ae26d0125ec5a98086553a98bb2a09 |
+| file | submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift | ec7a4e4bfc8e66a92daf433decac6e7d6861c61c40111567cf58a74aa725224f |
+| file | submodules/Postbox/Sources/MessageMediaTable.swift | 659ee17521bf61dccb05727f4073029ff2395c6a5964f1c2867f4db8c77b180c |
 | file | submodules/Postbox/Sources/MetadataTable.swift | 16fd79841aaebcee59163217a92dec53611082e0e1c15736b670d7b53859be17 |
 | file | submodules/Postbox/Sources/Peer.swift | 5720ea1d91e57c76743399033cb5957c68a2e0a11e855c8e1732b122bab1e46a |
 | file | submodules/Postbox/Sources/PeerChatStateTable.swift | a9c25f7e5ccab7136466e24bb6940cd9206a3adab2e3f9eeffa7299cee5ae6f1 |
 | file | submodules/Postbox/Sources/PeerOperationLogTable.swift | 70122e748ef0e5ac058c781ecb0f7825b82568f6757d946cab0ea47a78151341 |
+| file | submodules/Postbox/Sources/PeerReadState.swift | 8ebc919658b61befd0cad40f96182d1b1048f0d11a4817491e9156042fe902b3 |
 | file | submodules/Postbox/Sources/PeerTable.swift | 8507f7c3842c5ebd0bf1a3e2a0a13f2ebca2f76bc4801431f0b303c886a26e07 |
 | file | submodules/Postbox/Sources/Postbox.swift | 3a5b54c0f77827ab82031306f02f6a41aaf89721e7bf82897aa13265d8a8b3b6 |
 | file | submodules/Postbox/Sources/PreferencesEntry.swift | 66f8d03c6f71407fc8f180e7f9dc083d679785118c32b4ece8cda35629ba0346 |
@@ -1789,6 +2703,7 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_CloudFileMediaResource.swift | eb9cad1e024f0250331174c1d38aeab06dae252b0116baf37f2c29eaf688d2f1 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_EditedMessageAttribute.swift | 7b143a0e0609a38b67feaba34a71f4e3f0216c585564bd22cc35b8e3d06cb380 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift | 22d522ff0200918bb587255c468e91c94d0e91ea97c1dd6d6a90f7e83ed52785 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift | b2ee9dece2faca88177cdc5cc4b0829dc51a799dd9d5fdff96694d3c6861b214 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_ReplyMessageAttribute.swift | 41c739f09dad0166270f4ed90ec0c8f62db1f543c59a2ac2d65caa43b2d52843 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingDecryptedOperation.swift | 207c847d64ff9eeef2064f53852540b6bc7a203731fcad23a9431156153f3ea6 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_SecretChatIncomingEncryptedOperation.swift | ab4a0aa2294d84c43b219d84d0340b41a9536454e4e9b8572ae2fadfe280a7a0 |
@@ -1799,10 +2714,17 @@ Fetched files (path at this pin, SHA-256):
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramChannel.swift | 21185c4865dfedd3033589d40adc7d44ceea5beb6126ce52cf1331c5b3fa0a4a |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramGroup.swift | d61b451a275fb4df07a2c15feeebb7dcee1fdff2ee6be66b3bffca20ea95731e |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift | 536b9d029e314ea32a4911dac8b113adc6891b4b0ff6da549af8b0ece909b677 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift | 214a74b9a834933917df549d7d5a61d6030527250ce01f118604bd4e2f347929 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift | 106cc640300a9fc94770d609d112974e212e8450ca2c68c44c25787317702975 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift | c2e27ff692719eb2ccba70ad22f3cc184ae89254654b42e8caa5753414b34404 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift | a75658be7bc4a93908dfb95a3521ee01afdb40cf165d153c33e1332e6d818355 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift | e0ccd2710977d2a641bef9e70b0b454234e02dd217528e42ab4eefa9d8425753 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift | 65ede96ae962a9661f25f00475e62430fa40f89d03934a8e05ea907c0cb90a74 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift | 1ec972a66ba51537de670eaa3fa85c7238832ed7f3ff8d7ed73c4d64effee2fa |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift | 3e2da38b651afa81bf1a391f941484dabe5de87882761c4a961d1aaaf419675f |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramSecretChat.swift | ec4200d27cb789f1c35dcf9c159c8a54872e3320553c9fc7ea3b70a195191c91 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift | b6b5ad518e98aa62976ea4c0c75cd1786c82b22ff51ee58f5af7e520c0be1da1 |
+| file | submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift | 5cb467b3cabe3350ad43f77f2e4615dfc480f34896eebe6c5ae044aef93b9511 |
 | file | submodules/TelegramCore/Sources/SyncCore/SyncCore_UnauthorizedAccountState.swift | 1c876980d994095378ec23e5347e80044e6cbbaa78fa2dc53a91134df7b6645e |
 | file | submodules/TelegramUI/Components/TelegramUIDeclareEncodables/Sources/TelegramUIDeclareEncodables.swift | 6872eb9633e1489e88f2b0c304f05485a7e25b617b92852b30d241ab26826513 |
 
@@ -2024,11 +2946,158 @@ Fetched files (path at this pin, SHA-256):
 | key | TelegramCommunity cid | verified | - absent |
 | key | TelegramCommunity ar | verified | - absent |
 | key | TelegramCommunity dbr | verified | - absent |
+| key | MessageTextEntity start | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:108 |
+| key | MessageTextEntity end | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:108 |
+| key | MessageTextEntity _rawValue | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:109 |
+| key | MessageTextEntity language | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:128 |
+| key | MessageTextEntity url | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:130 |
+| key | MessageTextEntity peerId | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:132 |
+| key | MessageTextEntity cl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:138 |
+| key | MessageTextEntity s | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:146 |
+| key | MessageTextEntity f | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:147 |
+| key | MessageTextEntity format | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:149 |
+| key | MessageTextEntity date | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:149 |
+| key | MessageTextEntity type | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:151 |
+| key | MessageReaction v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:111 |
+| key | MessageReaction star | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:113 |
+| key | MessageReaction cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:116 |
+| key | MessageReaction c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:118 |
+| key | MessageReaction cord | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:119 |
+| key | MessageReaction s | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:121 |
+| key | ReactionsMessageAttribute vl | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:412 |
+| key | ReactionsMessageAttribute tg | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:413 |
+| key | ReactionsMessageAttribute r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414 |
+| key | ReactionsMessageAttribute rp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415 |
+| key | ReactionsMessageAttribute tp | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416 |
+| key | ReactionsMessageAttribute.RecentPeer v | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:298 |
+| key | ReactionsMessageAttribute.RecentPeer star | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:300 |
+| key | ReactionsMessageAttribute.RecentPeer cfid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:303 |
+| key | ReactionsMessageAttribute.RecentPeer l | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:305 |
+| key | ReactionsMessageAttribute.RecentPeer u | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:306 |
+| key | ReactionsMessageAttribute.RecentPeer my | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:307 |
+| key | ReactionsMessageAttribute.RecentPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:308 |
+| key | ReactionsMessageAttribute.RecentPeer ts | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:309 |
+| key | ReactionsMessageAttribute.TopPeer p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:349 |
+| key | ReactionsMessageAttribute.TopPeer c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:354 |
+| key | ReactionsMessageAttribute.TopPeer t | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:355 |
+| key | ReactionsMessageAttribute.TopPeer m | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:356 |
+| key | ReactionsMessageAttribute.TopPeer anon | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:357 |
+| key | PendingReactionsMessageAttribute reac | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546 |
+| key | PendingReactionsMessageAttribute.PendingReaction val | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:481 |
+| key | PendingReactionsMessageAttribute.PendingReaction sa | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:482 |
+| key | TextEntitiesMessageAttribute entities | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:401 |
+| key | TelegramMediaImage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:305 |
+| key | TelegramMediaImage r | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:306 |
+| key | TelegramMediaImage fl | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:312 |
+| key | TelegramMediaImage vid | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:313 |
+| key | TelegramMediaImageRepresentation dx | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:566 |
+| key | TelegramMediaImageRepresentation dy | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:566 |
+| key | TelegramMediaImageRepresentation hv | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:570 |
+| key | TelegramMediaImageRepresentation ip | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:571 |
+| key | TelegramMediaMap la | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:148 |
+| key | TelegramMediaMap lo | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:149 |
+| key | TelegramMediaMap hdg | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:150 |
+| key | TelegramMediaMap acc | verified | double submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:151 |
+| key | TelegramMediaMap bt | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:154 |
+| key | TelegramMediaMap pnr | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:155 |
+| key | TelegramMediaMap ve | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:152 |
+| key | TelegramMediaMap adr | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:153 |
+| key | MapVenue ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:74 |
+| key | MapVenue ad | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:75 |
+| key | MapVenue pr | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:76 |
+| key | MapVenue id | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:77 |
+| key | MapVenue ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:78 |
+| key | MapGeoAddress gp_co | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:19 |
+| key | MapGeoAddress gp_sta | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:20 |
+| key | MapGeoAddress gp_ci | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:21 |
+| key | MapGeoAddress gp_str | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaMap.swift:22 |
+| key | TelegramMediaContact n.f | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:27 |
+| key | TelegramMediaContact n.l | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:28 |
+| key | TelegramMediaContact pn | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:29 |
+| key | TelegramMediaContact p | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:30 |
+| key | TelegramMediaContact vc | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaContact.swift:37 |
+| key | TelegramMediaDice e | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:26 |
+| key | TelegramMediaDice v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:28 |
+| key | TelegramMediaDice ta | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaDice.swift:27 |
+| key | TelegramMediaStory pid | verified | int64 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:24 |
+| key | TelegramMediaStory sid | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:24 |
+| key | TelegramMediaStory mns | verified | bool submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaStory.swift:25 |
+| key | TelegramMediaWebpage i | verified | bytes submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:566 |
+| key | TelegramMediaWebpage ct | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:568 |
+| key | TelegramMediaWebpage pendingDate | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:569 |
+| key | TelegramMediaWebpage pendingUrl | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:569 |
+| key | TelegramMediaWebpage u | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:303 |
+| key | TelegramMediaWebpage d | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:304 |
+| key | TelegramMediaWebpage ty | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:306 |
+| key | TelegramMediaWebpage ws | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:307 |
+| key | TelegramMediaWebpage ti | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:308 |
+| key | TelegramMediaWebpage tx | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:309 |
+| key | TelegramMediaWebpage au | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:322 |
+| key | TelegramMediaWebpage du | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:317 |
+| key | TelegramMediaWebpage im | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:326 |
+| key | TelegramMediaWebpage fi | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:332 |
+| key | TelegramMediaWebpage stry | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:338 |
+| key | TelegramMediaWebpage attr | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:345 |
+| key | TelegramMediaPoll pb | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:304 |
+| key | TelegramMediaPoll kn | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:305 |
+| key | TelegramMediaPoll t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:306 |
+| key | TelegramMediaPoll te | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:307 |
+| key | TelegramMediaPoll os | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:308 |
+| key | TelegramMediaPoll rs | verified | object submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:310 |
+| key | TelegramMediaPoll ic | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:311 |
+| key | TelegramMediaPoll dd | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:313 |
+| key | TelegramMediaPollKind _v | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:207 |
+| key | TelegramMediaPollKind m | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:209 |
+| key | TelegramMediaPollOption t | verified | string submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:22 |
+| key | TelegramMediaPollOption et | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:23 |
+| key | TelegramMediaPollResults v | verified | objectarray submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:153 |
+| key | TelegramMediaPollResults t | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:154 |
+| key | TelegramMediaPollOptionVoters c | verified | int32 submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:96 |
+| site | TextEntitiesMessageAttribute entities | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:401 |
+| site | ReactionsMessageAttribute r | verified | MessageReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414 |
+| site | ReactionsMessageAttribute rp | verified | ReactionsMessageAttribute.RecentPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415 |
+| site | ReactionsMessageAttribute tp | verified | ReactionsMessageAttribute.TopPeer submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416 |
+| site | PendingReactionsMessageAttribute reac | verified | PendingReactionsMessageAttribute.PendingReaction submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546 |
+| site | TelegramMediaPoll te | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:307 |
+| site | TelegramMediaPoll os | verified | TelegramMediaPollOption submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:308 |
+| site | TelegramMediaPollOption et | verified | MessageTextEntity submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:23 |
+| site | TelegramMediaPollResults v | verified | TelegramMediaPollOptionVoters submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:153 |
+| site | TelegramMediaWebpage attr | verified | TelegramMediaWebpageAttribute submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:345 |
+| site-member | ReactionsMessageAttribute r | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute rp | verified | a sites.tsv row |
+| site-member | ReactionsMessageAttribute tp | verified | a sites.tsv row |
+| site-member | PendingReactionsMessageAttribute reac | verified | a sites.tsv row |
+| site-member | TextEntitiesMessageAttribute entities | verified | a sites.tsv row |
+| site-member | TelegramMediaWebpage attr | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll te | verified | a sites.tsv row |
+| site-member | TelegramMediaPoll os | verified | a sites.tsv row |
+| site-member | TelegramMediaPollOption et | verified | a sites.tsv row |
+| site-member | TelegramMediaPollResults v | verified | a sites.tsv row |
 | fact | table.compact.t0 | verified | rowid at submodules/Postbox/Sources/MetadataTable.swift:13 |
 | fact | table.compact.t2 | verified | rowid at submodules/Postbox/Sources/PeerTable.swift:5 |
+| fact | table.compact.t4 | verified | without-rowid at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.compact.t6 | verified | rowid at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
 | fact | table.compact.t7 | verified | rowid at submodules/Postbox/Sources/MessageHistoryTable.swift:70 |
+| fact | table.compact.t14 | verified | rowid at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
 | fact | table.compact.t16 | verified | without-rowid at submodules/Postbox/Sources/ContactTable.swift:5 |
 | fact | postbox.version | verified | 25 at submodules/Postbox/Sources/Postbox.swift:1506 |
 | fact | entry.layout | verified | type,stable_id,stable_version,data_flags,globally_unique_id,global_tags,grouping_key,group_stable_id,local_tags,thread_id,flags,tags,forward,author,text,attributes,media,media_refs,custom_tags at submodules/Postbox/Sources/MessageHistoryTable.swift:2411 |
+| fact | table.id.ft41 | verified | 41 at submodules/Postbox/Sources/Postbox.swift:1920 |
+| fact | table.id.t4 | verified | 4 at submodules/Postbox/Sources/Postbox.swift:1913 |
+| fact | table.id.t6 | verified | 6 at submodules/Postbox/Sources/Postbox.swift:1914 |
+| fact | table.id.t14 | verified | 14 at submodules/Postbox/Sources/Postbox.swift:1915 |
+| fact | table.keytype.t4 | verified | binary at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40 |
+| fact | table.keytype.t6 | verified | binary at submodules/Postbox/Sources/MessageMediaTable.swift:25 |
+| fact | table.keytype.t14 | verified | int64 at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20 |
+| fact | secure.ft41.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69 |
+| fact | secure.t4.1 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166 |
+| fact | secure.t4.2 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:194 |
+| fact | secure.t6.1 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:196 |
+| fact | secure.t6.2 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:216 |
+| fact | secure.t6.3 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:228 |
+| fact | secure.t6.4 | verified | false at submodules/Postbox/Sources/MessageMediaTable.swift:259 |
+| fact | secure.t7.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1442 |
+| fact | secure.t7.2 | verified | true at submodules/Postbox/Sources/MessageHistoryTable.swift:1610 |
+| fact | secure.t14.1 | verified | false at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:566 |
 
 release-12.6: 0 failed checks.

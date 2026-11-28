@@ -117,6 +117,8 @@ MediaAutoDownloadSettings	0x5b942386	top-level	historical	release-5.11,release-7
 MediaInputSettings	0x3a251a46	top-level	historical	release-5.11,release-7.3.1	submodules/TelegramUI/Sources/DeclareEncodables.swift:39@release-7.3.1
 MediaPlaybackStoredState	0x1a781c63	top-level	historical	release-7.3.1	submodules/TelegramUI/Sources/DeclareEncodables.swift:55@release-7.3.1
 MediaSpoilerMessageAttribute	0x90cc0363	top-level	declared	24638bc,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:223@24638bc
+MessageReaction	0xc654877c	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414@24638bc
+MessageTextEntity	0x7d520d1e	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:410@24638bc
 MusicPlaybackSettings	0xa3cdf9cc	top-level	historical	release-5.11,release-7.3.1	submodules/TelegramUI/Sources/DeclareEncodables.swift:37@release-7.3.1
 NetworkSettings	0x06954eac	top-level	historical	release-5.11,release-7.3.1	submodules/TelegramCore/Sources/AccountManager.swift:98@release-7.3.1
 NonPremiumMessageAttribute	0x4393a95d	top-level	declared	24638bc,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:220@24638bc
@@ -133,6 +135,7 @@ PeerGroupMessageStateVersionAttribute	0x81cb85ca	top-level	declared	24638bc,rele
 PeersNearbyState	0xd7fa3d8a	top-level	historical	release-7.3.1	submodules/TelegramCore/Sources/AccountManager.swift:158@release-7.3.1
 PendingProcessingMessageAttribute	0xdd54208c	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:198@24638bc
 PendingReactionsMessageAttribute	0x37383bd0	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:113@24638bc
+PendingReactionsMessageAttribute.PendingReaction	0x68b579f5	nested-unverified	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546@24638bc
 PendingStarsReactionsMessageAttribute	0x4c161b4b	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:114@24638bc
 PendingWalletTransferMessageAttribute	0xba9cda98	top-level	declared	24638bc	submodules/TelegramCore/Sources/Account/AccountManager.swift:135@24638bc
 PhotoLibraryMediaResource	0x8ac32717	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramUI/Components/TelegramUIDeclareEncodables/Sources/TelegramUIDeclareEncodables.swift:21@24638bc
@@ -144,6 +147,8 @@ ProxySettings	0x763a4215	top-level	historical	release-5.11,release-7.3.1	submodu
 PublishedSuggestedPostMessageAttribute	0x19dd4777	top-level	declared	24638bc,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:249@24638bc
 QuotedReplyMessageAttribute	0x18b10932	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:109@24638bc
 ReactionsMessageAttribute	0x0c936946	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:112@24638bc
+ReactionsMessageAttribute.RecentPeer	0xd030eed5	nested-unverified	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415@24638bc
+ReactionsMessageAttribute.TopPeer	0x8bc807ad	nested-unverified	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416@24638bc
 ReadReactionAction	0x7bcf2f2a	top-level	declared	24638bc,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:180@24638bc
 RecentHashtagItem	0xb82afa37	top-level	historical	release-5.11,release-7.3.1	submodules/TelegramCore/Sources/AccountManager.swift:76@release-7.3.1
 RecentMediaItem	0xb61a3695	top-level	historical	release-5.11,release-7.3.1	submodules/TelegramCore/Sources/AccountManager.swift:74@release-7.3.1
@@ -226,6 +231,8 @@ TelegramMediaLiveStream	0xc65e07e0	top-level	declared	24638bc,release-12.6	submo
 TelegramMediaMap	0xbc27cb8f	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:98@24638bc
 TelegramMediaPaidContent	0x356bba0b	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:242@24638bc
 TelegramMediaPoll	0xf61ea3d6	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:187@24638bc
+TelegramMediaPollOption	0x5d8130f7	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:316@24638bc
+TelegramMediaPollOptionVoters	0x3fe29b70	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc
 TelegramMediaStory	0x21a5dbb7	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:228@24638bc
 TelegramMediaTodo	0x9debeb41	top-level	declared	24638bc,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:245@24638bc
 TelegramMediaTodo.Completion	0x08e711f2	nested-unverified	declared	24638bc,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:247@24638bc

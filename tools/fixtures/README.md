@@ -3666,7 +3666,18 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   `absent` or `differs: ...`) and `facts.tsv` (header `key value pin source note`: table compaction, the Postbox version
   and the message entry layout at all six commits, the DDL forms, the units of ruling Q15 with their consumer lines, the
   sealed encode sites of ruling B11, the user flag bits, call reasons, action raw values, namespaces and TelegramCommunity's
-  keys), checked by `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
+  keys). Plan 4I6b Task 2 (design §4, §6.3, §7.1; P3; rulings A1, A3, A5, F1, F8, F22, Q11, Q15, Q16, Q18) adds:
+  `sites.tsv` (header `container key element source` plus one column per tag: each container key read through
+  `decodeObjectArrayWithDecoderForKey`, the element type its site builds, the site line at the pin and at each tag,
+  `absent` or `differs: ...`); `typehashes.tsv` rows of status `site` (tags `-`) for an element class no declare line
+  registers, cited at its first site, which never enter the generated registry table; the §4.8-§4.9 keys in `keys.tsv`;
+  and in `facts.tsv` the ids of `t4`, `t6`, `t14` and `ft41`, the compaction and key type of `t4`, `t6` and `t14` and
+  the `secure` flag of every remove site of `t4`, `t6`, `t7`, `t14` and the text index at all six commits, and at the
+  pin the `t4` key and MediaId layouts, the `MessageIndex` order, the entity, poll, image-flag and webpage-content
+  labels, the read-state predicates, the typed lookup and its Nil rule, the Q16 units and the entity offset unit, every
+  (class, key) a pinned writer writes twice (`dupkey.*`, recomputed by `--check`, never a `keys.tsv` row) and the rows
+  of the first hand read (`layout.t6.*`, `layout.t14.*`, `layout.t4.value`, `lookup.typed`). All are checked by
+  `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
   TelegramMessenger/Telegram-iOS at the pin `24638bc69bd083981b178dd1e7f921eebbf7fc46` and the tags `release-5.11`
   (`97eca304f8cee20fad75185bce2189cdb3e98005`), `release-7.3.1` (`42a48b83602fecc6ba2d2173d14b4f0116404b30`),
   `release-9.4.1` (`5bb8089449f1dbd1558a6cf3501fe05f9d3cf6ae`), `release-11.5` (`8b6389e2a8a5aacba7971fc2fc7cace7fba937f2`)
@@ -3680,9 +3691,12 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   `PeerChatStateTable` and `Utils/Encoder/*.swift`, the files declaring the classes of design §4.8 and §12 (and
   `SecretFileMediaResource`, `TelegramMediaImage`, `Namespaces`, `UserInfoFlags`, `PhoneCallDiscardReason`),
   `StoreMessage_Telegram.swift`, `EnqueueMessage.swift`, and at the pin the consumer files the unit rows of `facts.tsv`
-  cite and `MurMurHash32.m`; `CROSSCHECK.md` lists each with its SHA-256. Modes:
+  cite and `MurMurHash32.m`; plan 4I6b Task 2 adds the Postbox files `MessageMediaTable`, `MessageHistoryReadStateTable`,
+  `PeerReadState`, `MessageHistoryIndexTable`, `MessageHistoryTextIndexTable` and `Media` and the files declaring the
+  classes of design §4.8-§4.9 at each commit (a shallow blobless fetch of the six commits is enough:
+  `git fetch --depth=1 --filter=blob:none origin <commit>...`); `CROSSCHECK.md` lists each with its SHA-256. Modes:
 
-      py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts] <src>/24638bc <src>/release-5.11 ... <src>/release-12.6
+      py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts|sites] <src>/24638bc <src>/release-5.11 ... <src>/release-12.6
       py -3 -I tools/fixtures/telegram_ios_facts.py --check tools/fixtures/schemas/telegram-ios --pin <pin> <src>/<pin> --write-report <scratch>/<pin>.md
       py -3 -I tools/fixtures/telegram_ios_facts.py --assemble tools/fixtures/schemas/telegram-ios <scratch>/24638bc.md <scratch>/release-5.11.md ... <scratch>/release-12.6.md
 
