@@ -166,7 +166,7 @@ func TestTelegramIOSSavedMessagesIsAUserDialog(t *testing.T) {
 // with no author, is from its TelegramSecretChat row's counterparty user:1000003, raw.secret_chat, no thread title and
 // a Summary that begins "telegram secret". A secret peer whose t2 value is undecodable states counterparty_state
 // blob-undecided and no address; a stopped group or channel value states every join undecided (T5s: no title, the
-// channel address with peer_class_state blob-undecided).
+// namespace's address with peer_class_state undecided, T8d).
 func TestTelegramIOSSecretDialogAddressesTheCounterparty(t *testing.T) {
 	r := byRowid(t, runVariant(t, "tgios-main"), 10)
 	parts, _ := partsOf(t, r)
@@ -203,9 +203,117 @@ func TestTelegramIOSSecretDialogAddressesTheCounterparty(t *testing.T) {
 	if parts, _ := partsOf(t, g); !reflect.DeepEqual(parts, []string{"to chat:2000002"}) || rawOf(g)["thread_title_state"] != "blob-undecided" || threadOf(g)["title"] != nil {
 		t.Errorf("stopped group value: %v, raw %v, thread %v", parts, rawOf(g), threadOf(g))
 	}
+	if rawOf(g)["peer_class_state"] != "undecided" || rawOf(g)["peer_class"] != nil {
+		t.Errorf("stopped group value: peer_class %v, peer_class_state %v (T8d)", rawOf(g)["peer_class"], rawOf(g)["peer_class_state"])
+	}
 	c := recs[3]
-	if parts, _ := partsOf(t, c); !reflect.DeepEqual(parts, []string{"to channel:3000003"}) || rawOf(c)["peer_class_state"] != "blob-undecided" ||
+	if parts, _ := partsOf(t, c); !reflect.DeepEqual(parts, []string{"to channel:3000003"}) || rawOf(c)["peer_class_state"] != "undecided" ||
 		rawOf(c)["thread_title_state"] != "blob-undecided" || rawOf(c)["peer_class"] != nil {
 		t.Errorf("stopped channel value: %v, raw %v", parts, rawOf(c))
+	}
+}
+
+// pbEntryAuthor is pbEntry with a stored author (the author field: 1, then the packed id) and the forward bytes fwd
+// (nil: none), the attributes attrs, no media.
+func pbEntryAuthor(flags uint32, fwd []byte, author int64, text string, attrs [][]byte) []byte {
+	if fwd == nil {
+		fwd = []byte{0}
+	}
+	items := func(list [][]byte) []byte {
+		out := le32(len(list))
+		for _, it := range list {
+			out = cat(out, le32(len(it)), it)
+		}
+		return out
+	}
+	return cat([]byte{0}, le32(1), le32(1), []byte{0}, le32(int(flags)), le32(0), fwd, []byte{1}, le64(author),
+		le32(len(text)), []byte(text), items(attrs), le32(0), le32(0))
+}
+
+// insertT2 is the statement storing value at the packed peer id key of t2.
+func insertT2(key int64, value []byte) string {
+	return "INSERT INTO t2 VALUES (" + strconv.FormatInt(key, 10) + ", " + blobLit(value) + ")"
+}
+
+// TestTelegramIOSPeerClassComesFromTheRow (ruling T8d; design 10.2: identity comes from structure): raw.peer_class is
+// stated only from a decoded t2 row whose class fits the namespace (TelegramUser 0, TelegramGroup 1, TelegramChannel
+// or TelegramCommunity 2, TelegramSecretChat 3); otherwise the address keeps the namespace's form and
+// raw.peer_class_state is no-peer-row, unknown-class (a hash the table does not name), class-mismatch (a decoded row of
+// a class that does not fit) or undecided; a namespace never stands in for a class.
+func TestTelegramIOSPeerClassComesFromTheRow(t *testing.T) {
+	user := packed(0, 1000077)
+	chMismatch, chUnknown, community, grMismatch, grOK := packed(2, 3000010), packed(2, 3000011), packed(2, 3000012), packed(1, 2000010), packed(1, 2000011)
+	recs, _ := goRecords(t,
+		insertT2(chMismatch, pbRoot(pbObj("TelegramUser", pbI64("i", chMismatch)))),
+		insertT2(chUnknown, pbRoot(pbObj("NoSuchFixtureClass", pbI64("i", chUnknown)))),
+		insertT2(community, pbRoot(pbObj("TelegramCommunity", pbStr("t", "Club")))),
+		insertT2(grMismatch, pbRoot(pbObj("TelegramChannel", pbStr("t", "Odd")))),
+		insertT2(grOK, pbRoot(pbObj("TelegramGroup", pbStr("t", "Team")))),
+		insertT7(msgKey(user, 1), blobLit(pbEntry(0, nil, "u", nil, nil, nil))),
+		insertT7(msgKey(chMismatch, 2), blobLit(pbEntry(0, nil, "m", nil, nil, nil))),
+		insertT7(msgKey(chUnknown, 3), blobLit(pbEntry(0, nil, "x", nil, nil, nil))),
+		insertT7(msgKey(community, 4), blobLit(pbEntry(0, nil, "c", nil, nil, nil))),
+		insertT7(msgKey(grMismatch, 5), blobLit(pbEntry(0, nil, "g", nil, nil, nil))),
+		insertT7(msgKey(grOK, 6), blobLit(pbEntry(0, nil, "o", nil, nil, nil))),
+	)
+	for _, c := range []struct {
+		id            int64
+		to, class, st string
+	}{
+		{1, "user:1000077", "", "no-peer-row"},
+		{2, "channel:3000010", "", "class-mismatch"},
+		{3, "channel:3000011", "", "unknown-class"},
+		{4, "community:3000012", "community", ""},
+		{5, "chat:2000010", "", "class-mismatch"},
+		{6, "chat:2000011", "group", ""},
+	} {
+		r := recs[c.id]
+		parts, _ := partsOf(t, r)
+		raw := rawOf(r)
+		cls, _ := raw["peer_class"].(string)
+		st, _ := raw["peer_class_state"].(string)
+		if !reflect.DeepEqual(parts, []string{"to " + c.to}) || cls != c.class || st != c.st {
+			t.Errorf("message %d: %v, peer_class %q, peer_class_state %q; want to %s, %q, %q", c.id, parts, cls, st, c.to, c.class, c.st)
+		}
+	}
+}
+
+// TestTelegramIOSNamedPeersStateTheirClass (rulings T8b, T8e, T8d): a namespace-2 peer named by a forward, a reply or a
+// stored author whose class the t2 join cannot give is addressed channel:<id> beside <p>_class_state (no-peer-row
+// here), never as a confirmed channel; an author without an address states raw.author_peer_state (max,
+// non-canonical, unknown-namespace) beside participants_unknown, never only participants_unknown.
+func TestTelegramIOSNamedPeersStateTheirClass(t *testing.T) {
+	group := packed(1, 2000020)
+	none := packed(2, 3000020)                                   // no t2 row
+	fwd := cat([]byte{2}, le64(0), le32(1699999900), le64(none)) // no author, source peer none
+	reply := pbRoot(pbObj("ReplyMessageAttribute", pbI64("i", 7<<32), pbI64("p", none)))
+	recs, _ := goRecords(t,
+		insertT2(group, pbRoot(pbObj("TelegramGroup", pbStr("t", "G")))),
+		insertT7(msgKey(group, 1), blobLit(pbEntryAuthor(4, fwd, none, "a", [][]byte{reply}))),
+		insertT7(msgKey(group, 2), blobLit(pbEntryAuthor(4, nil, int64(0x7fffffff)<<32, "b", nil))),
+		insertT7(msgKey(group, 3), blobLit(pbEntryAuthor(4, nil, packed(5, 9), "c", nil))),
+	)
+	r := recs[1]
+	raw := rawOf(r)
+	if parts, _ := partsOf(t, r); !reflect.DeepEqual(parts, []string{"from channel:3000020"}) || raw["author_peer_class_state"] != "no-peer-row" {
+		t.Errorf("author: %v, author_peer_class_state %v", parts, raw["author_peer_class_state"])
+	}
+	fw, _ := raw["forward"].(map[string]any)
+	if fw["source"] != "channel:3000020" || fw["source_peer_class_state"] != "no-peer-row" {
+		t.Errorf("forward %v", fw)
+	}
+	rt, _ := raw["reply_to"].(map[string]any)
+	if rt["peer"] != "channel:3000020" || rt["peer_class_state"] != "no-peer-row" {
+		t.Errorf("reply_to %v", rt)
+	}
+	for _, c := range []struct {
+		id    int64
+		state string
+	}{{2, "max"}, {3, "unknown-namespace"}} {
+		r := recs[c.id]
+		parts, unknown := partsOf(t, r)
+		if len(parts) != 0 || !unknown || rawOf(r)["author_peer_state"] != c.state {
+			t.Errorf("message %d: %v (unknown %v), author_peer_state %v, want %s", c.id, parts, unknown, rawOf(r)["author_peer_state"], c.state)
+		}
 	}
 }

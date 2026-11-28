@@ -128,11 +128,23 @@ var sealedClasses = []string{
 	"AuthorizedAccountState", "UnauthorizedAccountState",
 }
 
+// rootPrefix is the framing of a stored value's root (design 4.5, postbox ReadRoot): key length 1, key "_", type Object.
+var rootPrefix = []byte{1, '_', byte(postbox.TObject)}
+
+// maxItemSpan bounds how far before a sealed object an enclosing length-prefixed range is looked for.
+const maxItemSpan = 1 << 16
+
 // sealedDigests are the lower-case hex SHA-256 of every sealed object found in b (ruling B12: no digest of a sealed
-// object alone may reach an output): at every place where a sealed class's hash is followed by a length that fits,
-// the digest of its body and of the whole object (hash, length, body), by class.
-func sealedDigests(b []byte) (map[string]string, map[string]int) {
-	digests, found := map[string]string{}, map[string]int{}
+// object alone may reach an output; fix round 1 I3): at every place where a sealed class's hash is followed by a length
+// that fits, the digest of its body, of the whole object (hash, length, body), of its root framing when the root prefix
+// precedes it (a value cell or a Bytes value that is the sealed root), and of every length-prefixed root range that
+// encloses it (a t7 attribute or media item, or an encode-codable Bytes value, holding a sealed object), by class.
+func sealedDigests(b []byte) (digests map[string]string, found map[string]int, framed int) {
+	digests, found = map[string]string{}, map[string]int{}
+	add := func(name string, r []byte) {
+		sum := sha256.Sum256(r)
+		digests[hex.EncodeToString(sum[:])] = name
+	}
 	for _, name := range sealedClasses {
 		h := binary.LittleEndian.AppendUint32(nil, postbox.TypeHash(name))
 		for off := 0; ; {
@@ -149,13 +161,28 @@ func sealedDigests(b []byte) (map[string]string, map[string]int) {
 			if n < 0 || at+8+n > len(b) {
 				continue
 			}
-			body, whole := sha256.Sum256(b[at+8:at+8+n]), sha256.Sum256(b[at:at+8+n])
-			digests[hex.EncodeToString(body[:])] = name
-			digests[hex.EncodeToString(whole[:])] = name
+			end := at + 8 + n
+			add(name, b[at+8:end])
+			add(name, b[at:end])
+			if at >= 3 && bytes.Equal(b[at-3:at], rootPrefix) {
+				add(name, b[at-3:end])
+				framed++
+			}
+			// every root range [s, s+m) preceded by its 4-byte length m that holds the object whole
+			for s := at - 3; s >= 4 && s > at-maxItemSpan; s-- {
+				if !bytes.Equal(b[s:s+3], rootPrefix) {
+					continue
+				}
+				m := int(int32(binary.LittleEndian.Uint32(b[s-4:]))) //nolint:gosec // G115: the wire int32
+				if m >= end-s && s+m <= len(b) {
+					add(name, b[s:s+m])
+					framed++
+				}
+			}
 			found[name]++
 		}
 	}
-	return digests, found
+	return digests, found, framed
 }
 
 // outputTexts are the texts of a run: its canonical JSON (records with payload, raw, Summary, Body and locator, notes,
@@ -256,12 +283,15 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	files := variantFiles(t, "tgios-main", true)
 	all := string(files["db"]) + string(files["wal"])
 	held := f.labels(all)
-	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
+	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
 		if !held[want] {
 			t.Errorf("tgios-main's files hold no %s: the check proves nothing for it", want)
 		}
 	}
-	digests, found := sealedDigests([]byte(all))
+	digests, found, framed := sealedDigests([]byte(all))
+	if framed < 3 {
+		t.Errorf("%d root-framed sealed ranges found: the framing digests prove nothing", framed)
+	}
 	for _, name := range []string{"SecretChatState", "SecretChatKeychain", "SecretChatKey", "SecretFileEncryptionKey", "AuthorizedAccountState"} {
 		if found[name] == 0 {
 			t.Errorf("tgios-main's files hold no %s object: the sealed-digest check proves nothing for it", name)

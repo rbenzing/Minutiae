@@ -8,17 +8,29 @@ import (
 // its class from its t2 row, design 10.2; the typed pass joins nothing and says channel:); a peer without one keeps
 // its packed id in m[<role>_packed] with the key's peer-state words: <p>_state max or non-canonical, or for a canonical
 // peer of a namespace with no address form <p>_namespace_label from facts.tsv, else <p>_state unknown-namespace (T5p);
-// <p> is role+"_peer", or "peer" when role is "peer".
+// <p> is role+"_peer", or "peer" when role is "peer". A namespace-2 address whose class the t2 join cannot give states
+// <p>_class_state beside it (rulings T8b, T8d).
 func peerInto(m map[string]any, role string, n int64, j joins) {
-	if a, _ := j.addr(n); a != "" {
-		m[role] = a
-		return
-	}
 	p := role + "_peer"
 	if role == "peer" {
 		p = "peer"
 	}
+	a, st := j.addr(n)
+	if a != "" {
+		m[role] = a
+		if st != "" {
+			m[p+"_class_state"] = st // a namespace-2 class the t2 join cannot give (rulings T8b, T8d)
+		}
+		return
+	}
 	m[role+"_packed"] = n
+	peerStateInto(m, p, n)
+}
+
+// peerStateInto states why the peer packed as n has no address, under the prefix p (ruling T7d, T8e): <p>_state max
+// or non-canonical, or for a canonical peer of a namespace with no address form <p>_namespace_label from facts.tsv,
+// else <p>_state unknown-namespace (T5p).
+func peerStateInto(m map[string]any, p string, n int64) {
 	sp := postbox.SplitPeerID(n)
 	switch {
 	case sp.Max:

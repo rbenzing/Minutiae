@@ -40,9 +40,12 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
     every entry field read whole: stable_id, stable_version, data_flags, the data-flag fields present, flags and
     flag_labels (comma-joined, bit order), tags, forward {author, date, date_unit, source, source_message {peer,
     namespace, id}, author_signature, psa_type, flags} with peers as addresses, author (the packed id as stored);
-    peer_class (user | group | channel | community | secret: the Postbox class of the dialog's peer, by namespace,
-    and for namespace 2 from its t2 row only, else peer_class_state; distinct from the address class: a secret
-    dialog's address is its counterparty user);
+    peer_class (user | group | channel | community | secret: the Postbox class of the dialog's peer, from its decoded
+    t2 row's class only when it fits the namespace, never from the namespace; else peer_class_state no-peer-row |
+    unknown-class | class-mismatch | undecided | not-joined-recovered, ruling T8d; distinct from the address class: a
+    secret dialog's address is its counterparty user); a namespace-2 peer named by a forward, a reply or the author
+    whose class the join cannot give states <p>_class_state beside its channel: address (T8b), and an author without an
+    address author_peer_state or author_peer_namespace_label (T8e);
     attributes and media: top-level lists of {index, class (only when named), hash "0x%08x", state} (64 at most, with
     <list>_total always and <list>_truncated when cut), a media item adding mime, size, name of a file and action of a
     TelegramMediaAction; reply_to {peer, namespace, id}; edit_date, edit_hidden; autoremove {timeout, timeout_unit,
@@ -226,7 +229,7 @@ class Obj:
         """("absent",) | ("ok", type, value) | ("conflict",) | ("undecided",): duplicates count only when every copy is
         byte-equal. In a stopped object every key is undecided: one not among the fields read may lie past the stop,
         and one among them may have a differing copy past it (ledger ruling T2c1: uniqueness undecided, no value)."""
-        if self.stopped:
+        if self.stopped or self.sealed:  # a sealed object is never walked: every key is undecided (plan P5)
             return ("undecided",)
         hits = [(t, v, enc) for k, t, v, enc in self.fields if k == key.encode("utf-8")]
         if not hits:
@@ -874,9 +877,37 @@ def val(o, key, typ):
     return g[1] if g[0] == "ok" else None
 
 
+PEER_CLASSES = {"TelegramUser": ("user", 0), "TelegramGroup": ("group", 1), "TelegramChannel": ("channel", 2),
+                "TelegramCommunity": ("community", 2), "TelegramSecretChat": ("secret", 3)}
+
+
+def peer_class(n, env):
+    """(class, None) | (None, class state) of the peer packed as n, from its t2 row's structure only (ruling T8d): the
+    row's class when it is one of the five peer classes and fits the namespace; else not-joined-recovered (the typed
+    pass), no-peer-row, undecided (a row not read whole), unknown-class (a hash the table does not name) or
+    class-mismatch (another named class, a sealed one, or a peer class of another namespace)."""
+    ns = split_peer(n)[0]
+    if env is None:
+        return None, NOT_JOINED
+    p = env.peers.get(n)
+    if p is None:
+        return None, "no-peer-row"
+    if p.state != "decoded":
+        return None, "undecided"
+    cls, st = class_of(p.hash)
+    if st == "sealed":
+        return None, "class-mismatch"
+    if cls is None:
+        return None, "unknown-class"
+    if cls not in PEER_CLASSES or PEER_CLASSES[cls][1] != ns:
+        return None, "class-mismatch"
+    return PEER_CLASSES[cls][0], None
+
+
 def peer_address(n, env, raw=None, state_key=None):
-    """The address of a packed peer (design 10.2), or None; a namespace-2 peer takes its class from its t2 row
-    (channel without a row, community when the row is TelegramCommunity). raw/state_key: where a join state goes."""
+    """The address of a packed peer (design 10.2), or None; a namespace-2 peer is community: only when its decoded row
+    is a TelegramCommunity, else channel: with its class state at raw[state_key] when the row gives no class (rulings
+    Q7, T8b, T8d)."""
     ns, ident_, mx, canon = split_peer(n)
     if mx or not canon:
         return None
@@ -885,33 +916,16 @@ def peer_address(n, env, raw=None, state_key=None):
     if ns == 1:
         return "chat:%d" % ident_
     if ns == 2:
-        if env is None:
-            if raw is not None:
-                raw[state_key] = NOT_JOINED
-            return "channel:%d" % ident_
-        p = env.peers.get(n)
-        if p is None:
-            if raw is not None:
-                raw[state_key] = "no-peer-row"
-            return "channel:%d" % ident_
-        if p.state != "decoded":
-            if raw is not None:
-                raw[state_key] = "blob-undecided"
-            return "channel:%d" % ident_
-        return ("community:%d" if p.cls == "TelegramCommunity" else "channel:%d") % ident_
+        cls, st = peer_class(n, env)
+        if st is not None and raw is not None:
+            raw[state_key] = st
+        return ("community:%d" if cls == "community" else "channel:%d") % ident_
     return None
 
 
-def peer_into(m, role, n, env):
-    """The peer packed as n under role in m (ruling T7d): its address, or its packed id at <role>_packed with the
-    key's peer-state words (<p>_state max | non-canonical; a canonical peer without an address form: <p>_namespace_label
-    from facts, else <p>_state unknown-namespace); <p> is <role>_peer, or peer for the role peer."""
-    a = peer_address(n, env)
-    if a:
-        m[role] = a
-        return
-    p = "peer" if role == "peer" else role + "_peer"
-    m[role + "_packed"] = n
+def peer_state_into(m, p, n):
+    """Why the peer packed as n has no address, under the prefix p (rulings T7d, T8e): <p>_state max | non-canonical;
+    a canonical peer without an address form: <p>_namespace_label from facts, else <p>_state unknown-namespace."""
     ns, _, mx, canon = split_peer(n)
     if mx:
         m[p + "_state"] = "max"
@@ -921,6 +935,19 @@ def peer_into(m, role, n, env):
         m[p + "_namespace_label"] = FACTS["namespace.peer.%d" % ns]
     else:
         m[p + "_state"] = "unknown-namespace"
+
+
+def peer_into(m, role, n, env):
+    """The peer packed as n under role in m (ruling T7d): its address, with <p>_class_state beside a namespace-2
+    address whose class the t2 join cannot give (T8b), or its packed id at <role>_packed with peer_state_into; <p> is
+    <role>_peer, or peer for the role peer."""
+    p = "peer" if role == "peer" else role + "_peer"
+    a = peer_address(n, env, m, p + "_class_state")
+    if a:
+        m[role] = a
+        return
+    m[role + "_packed"] = n
+    peer_state_into(m, p, n)
 
 
 # ---------------------------------------------------------------- the entry raw
@@ -1288,13 +1315,13 @@ def participants(raw, k, f, env, direction):
                 if dialog is None:
                     raw["counterparty_state"] = "undecided"
     else:
-        dialog = peer_address(peer, env, raw, "peer_class_state")
-    # raw.peer_class: the dialog's address class; a namespace-2 class comes from its row only (else peer_class_state)
-    if ns == 2:
-        if "peer_class_state" not in raw:
-            raw["peer_class"] = dialog.split(":")[0]
+        dialog = peer_address(peer, env)
+    # raw.peer_class: the dialog's class from its row's structure only, else raw.peer_class_state (ruling T8d)
+    cls, st = peer_class(peer, env)
+    if cls is not None:
+        raw["peer_class"] = cls
     else:
-        raw["peer_class"] = ("user", "group", None, "secret")[ns]
+        raw["peer_class_state"] = st
     if ns in (1, 2):
         if env is None:
             raw["thread_title_state"] = NOT_JOINED
@@ -1319,24 +1346,33 @@ def participants(raw, k, f, env, direction):
     author = f["author"]
     if ns in (0, 3):
         if author is not None:
-            a = peer_address(author, env)
             if author != peer and ns == 0:
                 raw["author_conflict"] = True
-            return ([{"role": "from", "address": a}], False, thread, secret) if a else ([], True, thread, secret)
+            return from_author(raw, author, env, thread, secret)
         return ([{"role": "from", "address": dialog}], False, thread, secret) if dialog else ([], True, thread, secret)
     if author is None:
         raw["sender_state"] = "absent"
         return [], True, thread, secret
     if author == peer:
         raw["sender_basis"] = "author-is-chat"
-    a = peer_address(author, env)
-    return ([{"role": "from", "address": a}], False, thread, secret) if a else ([], True, thread, secret)
+    return from_author(raw, author, env, thread, secret)
+
+
+def from_author(raw, author, env, thread, secret):
+    """The participant of a stored author (rulings T8b, T8e): its address, with raw.author_peer_class_state beside a
+    namespace-2 address whose class the join cannot give; an author without an address states why
+    (raw.author_peer_state or raw.author_peer_namespace_label) beside participants_unknown."""
+    a = peer_address(author, env, raw, "author_peer_class_state")
+    if not a:
+        peer_state_into(raw, "author_peer", author)
+        return [], True, thread, secret
+    return [{"role": "from", "address": a}], False, thread, secret
 
 
 def map_call(rowid, k, raw, action, direction, time, file):
     """The call record of a phone-call action (design 10.3, 4I4 Q6)."""
     for key in ("thread_title_state", "counterparty_state", "peer_class_state", "sender_state", "sender_basis",
-                "author_conflict"):
+                "author_conflict", "author_peer_class_state", "author_peer_state", "author_peer_namespace_label"):
         raw.pop(key, None)
     cid = val(action, "i", T_I64)
     if cid is not None:

@@ -177,23 +177,25 @@ func TestTelegramIOSNoFieldAfterStop(t *testing.T) {
 // stateVocabulary is every value a raw.<key>_state may take (plan "State vocabularies", rulings T2c1, T5v1, T5p, T5s, T7a-T7d),
 // by key; a key not listed is a value's field state.
 var stateVocabulary = map[string][]string{
-	"entry_state":        {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null", "type-mismatch", "undecided"}, // the last three: a value cell (T7a)
-	"state":              {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"},                                // an item's
-	"key_state":          {"malformed", "undecided"},                                                                                                    // undecided: an unreadable key cell (T7b)
-	"peer_state":         {"max", "non-canonical", "unknown-namespace"},
-	"author_peer_state":  {"max", "non-canonical", "unknown-namespace"}, // forward peers without an address (T7d)
-	"source_peer_state":  {"max", "non-canonical", "unknown-namespace"},
-	"entry_tail_state":   {"undecided"}, // T7c
-	"peer_class_state":   {"no-peer-row", "blob-undecided", "not-joined-recovered"},
-	"thread_title_state": {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
-	"counterparty_state": {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
-	"sender_state":       {"absent"},
-	"file_name_state":    {"conflict", "type-mismatch", "undecided"}, // on the file's item entry (I3, T7d)
-	"media_ref_state":    {"not-resolved"},
-	"contact_row_state":  {"undecided", "table-absent", "not-joined-recovered"},
-	"reason_state":       {"not-recorded"},
-	"address_state":      {"not-user-dialog"},
-	"live_key_state":     {"present", "absent", "undecided"},
+	"entry_state":             {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null", "type-mismatch", "undecided"}, // the last three: a value cell (T7a)
+	"state":                   {"decoded", "unknown-class", "ambiguous", "sealed", "malformed", "truncated", "cap", "budget"},                                // an item's
+	"key_state":               {"malformed", "undecided"},                                                                                                    // undecided: an unreadable key cell (T7b)
+	"peer_state":              {"max", "non-canonical", "unknown-namespace"},
+	"author_peer_state":       {"max", "non-canonical", "unknown-namespace"}, // forward peers without an address (T7d)
+	"source_peer_state":       {"max", "non-canonical", "unknown-namespace"},
+	"entry_tail_state":        {"undecided"},                                                                           // T7c
+	"peer_class_state":        {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8d; also nested (reply_to, source_message)
+	"author_peer_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8b: the message author and raw.forward.author
+	"source_peer_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"}, // T8b: raw.forward.source
+	"thread_title_state":      {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
+	"counterparty_state":      {"no-peer-row", "blob-undecided", "undecided", "not-joined-recovered"},
+	"sender_state":            {"absent"},
+	"file_name_state":         {"conflict", "type-mismatch", "undecided"}, // on the file's item entry (I3, T7d)
+	"media_ref_state":         {"not-resolved"},
+	"contact_row_state":       {"undecided", "table-absent", "not-joined-recovered"},
+	"reason_state":            {"not-recorded"},
+	"address_state":           {"not-user-dialog"},
+	"live_key_state":          {"present", "absent", "undecided"},
 }
 
 // fieldStates are the states of a value's field (raw.<field>_state, ruling Q13, T2c1, T5v1).

@@ -17,23 +17,34 @@ const (
 	classSecret    = "TelegramSecretChat"
 )
 
-// The join states of a peer (plan "State vocabularies"): raw.peer_class_state, raw.thread_title_state and
-// raw.counterparty_state share them.
+// The join states of a peer (plan "State vocabularies"): raw.thread_title_state and raw.counterparty_state use
+// no-peer-row, blob-undecided and not-joined-recovered; raw.peer_class_state (and <p>_class_state of a named peer) uses
+// no-peer-row, not-joined-recovered and the class words below (ruling T8d).
 const (
 	joinNoPeerRow     = "no-peer-row"
 	joinBlobUndecided = "blob-undecided"
 	joinNotJoined     = "not-joined-recovered"
 )
 
-// peerInfo is what the t2 row of one peer gives the message mapping (design 10.2, ruling T5v2): Class is the Postbox
-// class of the row's root (user, group, channel, community, secret; unknown for a class the join does not name; "" when
-// State is set); Title the cleaned `t` of a group or channel peer (TitleState undecided when the key is there but gives
+// The class states of a peer whose class the t2 row cannot give (ruling T8d): a hash the type table does not name
+// (unknown, ambiguous, or of a nested or generic rendering), a decoded row of a class that does not fit the peer's
+// namespace (a sealed root is a known class that fits none), or a row that is not read whole.
+const (
+	classUnknown   = "unknown-class"
+	classMismatch  = "class-mismatch"
+	classUndecided = "undecided"
+)
+
+// peerInfo is what the t2 row of one peer gives the message mapping (design 10.2, rulings T5v2, T8d): Class is the
+// Postbox class of the row's root when the type table names one of the five peer classes (user, group, channel,
+// community, secret), else "" with ClassState unknown-class or class-mismatch (another named or a sealed class); Title the cleaned `t` of a group or channel peer (TitleState undecided when the key is there but gives
 // no title: a conflict, another wire type, an empty text; TitleAltered when the cleaning changed it); Counterparty the
 // `r` of a TelegramSecretChat row (HasCounterparty false when it gives none); State "" for a row read whole, else
 // no-peer-row, blob-undecided (a value that is not a BLOB, a read that stopped or a Get that failed: every field is
 // undecided, ruling T5s) or not-joined-recovered (the typed pass).
 type peerInfo struct {
 	Class           string
+	ClassState      string
 	Title           string
 	TitleState      string
 	TitleAltered    bool
@@ -105,11 +116,11 @@ func readPeer(m parse.MapContext, tab typeTable, packed int64) peerInfo {
 	bud := budgetOf(m)
 	val, root, err := postbox.ReadRoot(b, postboxOpts(bud))
 	defer val.Release()
-	if err != nil || root.Sealed {
+	if err != nil {
 		return peerInfo{State: joinBlobUndecided}
 	}
-	name, cst := tab.classOf(root.Hash)
-	info := peerInfo{Class: peerClassOf(name, cst)}
+	info := peerInfo{}
+	info.Class, info.ClassState = peerClassOf(tab.classOf(root.Hash))
 	switch postbox.SplitPeerID(packed).Namespace {
 	case 1, 2:
 		f, fst, ok := lookup(root, "t", postbox.TString)
@@ -124,7 +135,7 @@ func readPeer(m parse.MapContext, tab typeTable, packed int64) peerInfo {
 			info.TitleState = fieldUndecided
 		}
 	case 3:
-		if name == classSecret {
+		if info.Class == "secret" {
 			if f, _, ok := lookup(root, "r", postbox.TInt64); ok {
 				info.Counterparty, info.HasCounterparty = f.Int, true
 			}
@@ -133,30 +144,65 @@ func readPeer(m parse.MapContext, tab typeTable, packed int64) peerInfo {
 	return info
 }
 
-// peerClassOf is peerInfo.Class of a root class named by the type table.
-func peerClassOf(name, state string) string {
-	if state != "" {
-		return "unknown"
+// peerClassOf is peerInfo.Class and ClassState of a root class as the type table answers it (ruling T8d): one of the
+// five peer classes, else class-mismatch (another named class, or a sealed one), else unknown-class.
+func peerClassOf(name, state string) (class, classState string) {
+	switch {
+	case state == itemSealed:
+		return "", classMismatch
+	case state != "":
+		return "", classUnknown
 	}
 	switch name {
 	case classUser:
-		return "user"
+		return "user", ""
 	case classGroup:
-		return "group"
+		return "group", ""
 	case classChannel:
-		return "channel"
+		return "channel", ""
 	case classCommunity:
-		return "community"
+		return "community", ""
 	case classSecret:
-		return "secret"
+		return "secret", ""
 	}
-	return "unknown"
+	return "", classMismatch
+}
+
+// classFor is the peer class of p as its t2 row's structure gives it, or the class state (ruling T8d): the row's class
+// only when it fits the namespace (user 0, group 1, channel or community 2, secret 3); else no-peer-row,
+// not-joined-recovered, undecided (a row not read whole, a Get that failed), unknown-class or class-mismatch.
+func classFor(p postbox.PeerID, info peerInfo) (class, state string) {
+	switch info.State {
+	case "":
+	case joinBlobUndecided:
+		return "", classUndecided
+	default:
+		return "", info.State
+	}
+	if info.Class == "" {
+		return "", info.ClassState
+	}
+	var ns int32
+	switch info.Class {
+	case "user":
+		ns = 0
+	case "group":
+		ns = 1
+	case "channel", "community":
+		ns = 2
+	default: // secret
+		ns = 3
+	}
+	if ns != p.Namespace {
+		return "", classMismatch
+	}
+	return info.Class, ""
 }
 
 // address is the address of a peer (design 10.2, the 4I4 T4 forms), with the unpacked id in decimal, never offset:
-// user:<id> (namespace 0), chat:<id> (1), channel:<id> (2), or community:<id> for a namespace-2 peer whose row is a
-// TelegramCommunity; state is the join state of a namespace-2 peer (no-peer-row, blob-undecided,
-// not-joined-recovered: the address is then channel:, ruling Q7), or max or non-canonical with no address. A secret
+// user:<id> (namespace 0), chat:<id> (1), channel:<id> (2), or community:<id> for a namespace-2 peer whose decoded row
+// is a TelegramCommunity; state is the class state of a namespace-2 peer whose row gives no class (classFor: the
+// address is then the namespace's form channel:, rulings Q7, T8d), or max or non-canonical with no address. A secret
 // chat (3) is addressed by its counterparty (participantsOf); every other namespace has no address and no state here.
 func address(p postbox.PeerID, info peerInfo) (addr, state string) {
 	switch {
@@ -172,13 +218,11 @@ func address(p postbox.PeerID, info peerInfo) (addr, state string) {
 	case 1:
 		return "chat:" + id, ""
 	case 2:
-		if info.State != "" {
-			return "channel:" + id, info.State
-		}
-		if info.Class == "community" {
+		cls, st := classFor(p, info)
+		if cls == "community" {
 			return "community:" + id, ""
 		}
-		return "channel:" + id, ""
+		return "channel:" + id, st
 	}
 	return "", ""
 }

@@ -1,8 +1,6 @@
 package iostelegram
 
 import (
-	"strings"
-
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
@@ -23,8 +21,9 @@ func secretDialog(k postbox.MessageKey, keyOK bool) bool {
 // has none): a user, group or channel dialog is addressed by its class (address; a namespace-2 peer whose t2 row is
 // missing or unreadable is channel: with raw.peer_class_state); a secret chat by its TelegramSecretChat row's
 // counterparty, with raw.secret_chat and raw.counterparty_state when the row gives none. raw.peer_class is the
-// dialog's Postbox class (user, group, channel, community, secret). A group or channel thread takes its title from the
-// row, or states raw.thread_title_state. th is the key's thread.
+// dialog's Postbox class (user, group, channel, community, secret) when its decoded row's class fits the namespace,
+// else raw.peer_class_state (classFor, ruling T8d). A group or channel thread takes its title from the row, or states
+// raw.thread_title_state. th is the key's thread.
 func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Thread, j joins) string {
 	info := j.info(packed)
 	var dialog string
@@ -42,21 +41,14 @@ func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Th
 		if dialog == "" && raw["counterparty_state"] == nil {
 			raw["counterparty_state"] = fieldUndecided
 		}
-		raw["peer_class"] = "secret"
-	case 2:
-		var st string
-		dialog, st = address(p, info)
-		if st != "" {
-			raw["peer_class_state"] = st
-		} else {
-			raw["peer_class"], _, _ = strings.Cut(dialog, ":")
-		}
 	default:
 		dialog, _ = address(p, info)
-		raw["peer_class"] = "user"
-		if p.Namespace == 1 {
-			raw["peer_class"] = "group"
-		}
+	}
+	// the dialog's class from its row's structure only, never from the namespace (ruling T8d)
+	if cls, st := classFor(p, info); cls != "" {
+		raw["peer_class"] = cls
+	} else {
+		raw["peer_class_state"] = st
 	}
 	if p.Namespace == 1 || p.Namespace == 2 {
 		switch {
@@ -77,7 +69,9 @@ func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Th
 // participantsOf are the participants of a message (design 10.2, rulings Q8, T5s) and whether they are unknown: none
 // for a key without an addressable peer or a direction not read; out is to the dialog; in is from the stored author
 // when it was read and set (in a user dialog an author other than the peer is raw.author_conflict; in a group or
-// channel an author equal to the chat is raw.sender_basis author-is-chat), else from the dialog of a user or secret
+// channel an author equal to the chat is raw.sender_basis author-is-chat; a namespace-2 author whose class the join
+// cannot give states raw.author_peer_class_state, an author without an address raw.author_peer_state or
+// raw.author_peer_namespace_label, rulings T8b, T8e), else from the dialog of a user or secret
 // chat, else none with raw.sender_state absent (a group or channel post with no author). An author the entry did not
 // reach leaves the sender undecided: none, with no sender state.
 func participantsOf(raw map[string]any, k postbox.MessageKey, keyOK bool, th *message.Thread, r entryRead, dir string, j joins) ([]message.Participant, bool) {
@@ -113,6 +107,12 @@ func participantsOf(raw map[string]any, k postbox.MessageKey, keyOK bool, th *me
 	case !userLike && r.en.Author == k.PeerID:
 		raw["sender_basis"] = senderAuthorIsChat
 	}
-	a, _ := j.addr(r.en.Author)
+	a, st := j.addr(r.en.Author)
+	if st != "" {
+		raw["author_peer_class_state"] = st // rulings T8b, T8d
+	}
+	if a == "" {
+		peerStateInto(raw, "author_peer", r.en.Author) // ruling T8e: never only participants_unknown
+	}
 	return one(message.RoleFrom, a)
 }
