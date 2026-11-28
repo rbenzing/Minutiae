@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 )
 
@@ -118,7 +119,7 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 			t.Errorf("%s has no typed recovery oracle: %v", v, err)
 		}
 	}
-	stageBOracleFacts(t)
+	t.Run("stage-b-self-test", stageBOracleFacts)
 	raw, err := os.ReadFile(filepath.Join("testdata", "headers", "headers.expect.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -161,28 +162,12 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 // stageBFeatures are the plan 4I6b oracle features (P5), in the order Tasks 6-10 switch them on.
 var stageBFeatures = []string{"media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state"}
 
-// pythonForOracle is a Python 3 interpreter (python3, python or py -3), or false when none is usable.
-func pythonForOracle() ([]string, bool) {
-	for _, c := range [][]string{{"python3"}, {"python"}, {"py", "-3"}} {
-		path, err := exec.LookPath(c[0])
-		if err != nil {
-			continue
-		}
-		args := append(append([]string(nil), c[1:]...), "-I", "-c", "import sys; sys.exit(0 if sys.version_info >= (3, 8) else 1)")
-		if exec.Command(path, args...).Run() == nil { //nolint:gosec // path comes from LookPath
-			return append([]string{path}, c[1:]...), true
-		}
-	}
-	return nil, false
-}
-
 // stageBOracleFacts (plan 4I6b Task 5, design 7.3, P5): the oracle's self-test over all five Stage B features writes,
 // for tgios-main, the referenced-media states of the scenario (M30 resolved-embedded, M32 no-media-row, M35
 // self-reference, M36 duplicate-ref), M50's 21 entity types labelled from facts.tsv and unknown:99, and read by the
 // app's predicate as facts.tsv pins it (M2 read, M4 unread, M22 no-namespace-state, M56 unread by the index order); the
-// t6 entry kinds it reads are the facts.tsv layouts. Skipped only without a Python 3 interpreter.
+// t6 entry kinds it reads are the facts.tsv layouts. The self-test is skipped only without a Python 3 interpreter.
 func stageBOracleFacts(t *testing.T) {
-	t.Helper()
 	const pin = "24638bc"
 	for key, want := range map[string]string{
 		"read.predicate.id": "max_read_id>=id", "read.predicate.index": "max_read_index>=index", "read.no_state": "unread",
@@ -197,10 +182,9 @@ func stageBOracleFacts(t *testing.T) {
 			t.Errorf("facts.tsv %s is %q, want the entry kind %s", key, got, prefix)
 		}
 	}
-	py, ok := pythonForOracle()
+	py, ok := iostelegram.PythonCommand()
 	if !ok {
-		t.Log("no usable Python 3 (python3, python or py -3): the oracle self-test is skipped")
-		return
+		t.Skip("no usable Python 3 (python3, python or py -3)")
 	}
 	dir := t.TempDir()
 	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")

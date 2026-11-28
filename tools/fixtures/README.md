@@ -3745,9 +3745,10 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   remove only when the remove site's flag differs (`facts.tsv` `secure.pragma`; `secure.t4.*`, `secure.t6.*`,
   `secure.t14.*` false, `secure.t7.*`, `secure.ft41.*` true); an insert or an upsert calls no remove. `t4` removes run
   before `t7` removes. SD1 and SD2 are deleted and checkpointed, so the main file keeps their freed `t4` keys and none of
-  their text; SD5's medium changes (its `t6` row deleted, which turns the pragma off) and its entry is rewritten in place,
-  so its earlier entry stays in the main file's free space; SD3 (with its own `t6` Direct row, which its entry refers
-  to) and SD4 are inserted after the last checkpoint and deleted in the WAL only; SD6 stays live. `tgios-deleted` is a
+  their text; after the checkpoint, in the WAL only, SD5's medium changes (its `t6` row deleted with the pragma off, the
+  new connection's cache) and its entry is rewritten in place, so the main file still holds its earlier entry as a live
+  cell under the WAL's newer frame (Task 5 fix round 1); SD3 (with its own `t6` Direct row, which its entry refers to)
+  and SD4 are inserted after the last checkpoint and deleted in the WAL only; SD6 stays live. `tgios-deleted` is a
   non-app-faithful stress variant: `secure_delete` off for every delete.
 
 - Telegram iOS oracle (plan 4I6 Task 5; design §4.4-§4.7, §5, §10, §15; rulings B5, F8, F13): `telegram_postbox_oracle.py`

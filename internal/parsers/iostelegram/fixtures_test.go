@@ -379,8 +379,9 @@ func readStatesDecode(t *testing.T, db *sql.DB, o postbox.Opts) {
 // the app does (facts.tsv secure.pragma, secure.t4.*, secure.t6.*, secure.t7.*): the t4 rows of SD1 and SD2 were freed
 // with secure_delete off, so the main file still holds their 16-byte keys, and their t7 rows with it on, so it holds
 // none of their text; SD3 and SD4 were written after the last checkpoint and deleted in the WAL, so only the -wal holds
-// them; SD5 was rewritten in place (an upsert, no remove) right after a t6 delete turned the pragma off, so its earlier
-// entry stays in the main file outside any live cell; SD6 is live.
+// them; SD5's t6 row was deleted (pragma off) and its entry rewritten in place (an upsert, no remove) after the last
+// checkpoint, so the main file still holds its earlier entry as a live cell under the WAL's newer frame (Task 5 fix
+// round 1), while no live view value holds it; SD6 is live.
 func TestTelegramIOSSecureDeleteFixture(t *testing.T) {
 	main := gunzip(t, filepath.Join("testdata", "tgios-securedelete.db.gz"))
 	wal := gunzip(t, filepath.Join("testdata", "tgios-securedelete.db-wal.gz"))
@@ -445,7 +446,8 @@ func TestTelegramIOSSecureDeleteFixture(t *testing.T) {
 
 // secureDeleteRecoverFacts (plan 4I6b Task 5, rulings A4, F9 and F20) pins the typed recovery oracle of
 // tgios-securedelete: a typed t7 record from the main file is an earlier version of a live message (raw.live_key_state
-// present: SD5's earlier entry, freed with secure_delete off), never a deletion; SD3 and SD4 come back from the -wal;
+// present), never a deletion, and SD5's earlier entry is one (a main-file cell under the WAL's newer frame, origin
+// db-under-wal); SD3 and SD4 come back from the -wal;
 // SD1 and SD2, secure-deleted and checkpointed, never come back from the main file; the claim is t7 only, so the
 // recovered t4 and t6 cells are no typed record (PASSES ON ARRIVAL for the claim; mutation: claimed t6 in the
 // oracle's file fails it).
@@ -455,7 +457,7 @@ func secureDeleteRecoverFacts(t *testing.T) {
 	if !slices.Equal(want.Claimed, []string{"t7"}) {
 		t.Errorf("the oracle claims %v, want t7 only (t4 and t6 are not claimed, ruling A1)", want.Claimed)
 	}
-	fromWAL := map[string]bool{}
+	fromWAL, fromDB := map[string]bool{}, map[string]bool{}
 	for _, r := range want.Records {
 		body := ""
 		if r.Record.Body != nil {
@@ -468,10 +470,12 @@ func secureDeleteRecoverFacts(t *testing.T) {
 			t.Errorf("%s: a typed %s record of table %s", id, r.Record.Type, r.Table)
 		case r.Record.Deleted:
 			t.Errorf("%s: a recovered record presented as deleted (ruling A4)", id)
-		case r.File == "db" && raw["live_key_state"] != "present":
-			t.Errorf("%s: a main-file record with live_key_state %v, want present (an earlier version of a live message)", id, raw["live_key_state"])
 		case r.File == "db" && (body == "TGIOS-SD-1" || body == "TGIOS-SD-2"):
 			t.Errorf("%s: a secure-deleted row came back from the main file", id)
+		case r.File == "db" && raw["live_key_state"] != "present":
+			t.Errorf("%s: a main-file record with live_key_state %v, want present (an earlier version of a live message)", id, raw["live_key_state"])
+		case r.File == "db":
+			fromDB[body] = true
 		case r.File == "wal":
 			fromWAL[body] = true
 		}
@@ -480,6 +484,9 @@ func secureDeleteRecoverFacts(t *testing.T) {
 		if d.Table != "t7" {
 			t.Errorf("a typed recovery digest of table %s", d.Table)
 		}
+	}
+	if !fromDB["TGIOS-SD-5"] {
+		t.Error("SD5's earlier entry does not come back from the main file")
 	}
 	for _, body := range []string{"TGIOS-SD-3", "TGIOS-SD-4"} {
 		if !fromWAL[body] {

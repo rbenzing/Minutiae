@@ -763,30 +763,21 @@ def sd_index(r):
     return E.index_key(r["peer"], r["ns"], r["id"]), E.index_value(not r["out"], r["ts"])
 
 
-def cell_bound(key, value):
-    """An upper bound of the size of a table b-tree leaf cell of a t7 row (the SQLite file format): the payload size
-    and rowid varints (9 bytes each at most), a record header of three serial types (one byte for its size, one for
-    the rowid alias NULL, nine at most for each BLOB), the key and the value; no overflow page at these sizes."""
-    if len(key) + len(value) + 21 > PAGE - 35:
-        raise SystemExit("cell_bound: the row would overflow its page")
-    return 9 + 9 + 1 + 1 + 9 + 9 + len(key) + len(value)
-
-
 def variant_securedelete(work):
     """Deletes as the app makes them (SecureDelete: facts.tsv secure.pragma; secure.t4.1-2, secure.t6.1-4 false;
     secure.t7.1-2 true), t4 before t7 (removeMessages). Checkpointed: SD1 and SD2 deleted together (their t4 rows
-    with the pragma off, their t7 rows with it on); then SD5's medium changed: its t6 row (0, 601) deleted (the pragma
-    goes off) and its t7 entry rewritten in place by an upsert, which calls no remove, so its earlier cell is freed
-    with the pragma off. In the WAL only (inserted after the last checkpoint, F9): SD3 with its t6 row and SD4, then
-    each deleted. SD6 stays live. The t7 rows are inserted SD1, SD2, SD5, SD6, so the cells lie in that order from the
-    end of the page down: the freed SD1 and SD2 cells and then SD5's earlier cell join one free block, and SD5's
-    rewrite, larger than that block, is placed in the unallocated gap, so no freed cell is overwritten by a later
-    write: what the main file keeps of them is what the pragma left."""
+    with the pragma off, so their freed t4 keys stay in the main file; their t7 rows with it on, so the main file keeps
+    none of their text). In the WAL only, on a new connection whose cache starts false: SD5's medium changes (its t6
+    row (0, 601) deleted with the pragma off, as the cache already holds) and its t7 entry is rewritten in place by an
+    upsert, which calls no remove; then SD3 (with its own t6 row) and SD4 are inserted after the checkpoint (F9) and
+    each deleted. SD6 stays live. So the main file's t7 page still holds SD5's earlier entry as a live cell under the
+    WAL's newer frame of that page: typed recovery gives it back from the main file (origin db-under-wal) as an earlier
+    version of a live message (ruling A4), the mechanism tgios-deleted uses for M1. A version freed and checkpointed is
+    not given back (a freed cell is reached through no cell pointer, and the head of a coalesced freeblock loses its
+    cell header): docs/limitations/parsers.md states it."""
     sd = {n: SCENARIOS["SD%d" % n] for n in range(1, 7)}
     early5 = entry_of(sd[5])[0]
     late5 = entry_of(dict(sd[5], refs=[], media=[SD5_MEDIUM]))[0]
-    if len(late5) + 20 <= sum(cell_bound(key_of(sd[n]), entry_of(sd[n])[0]) for n in (1, 2)) + cell_bound(key_of(sd[5]), early5):
-        raise SystemExit("tgios-securedelete: SD5's rewrite must be larger than the freed cells of SD1, SD2 and SD5")
     st = base_store([], ["U1", "U5"])
     order = (1, 2, 5, 6)
     st["t7r"] = [(key_of(sd[n]), entry_of(sd[n])[0]) for n in order]
@@ -798,29 +789,31 @@ def variant_securedelete(work):
     app = SecureDelete()
     stmts = ["begin"]
     stmts += app.delete("t4", sd_index(sd[1])[0]) + app.delete("t4", sd_index(sd[2])[0])
-    stmts += app.delete("t7", key_of(sd[1])) + app.delete("t7", key_of(sd[2])) + ["commit", "begin"]
-    stmts += app.delete("t6", E.media_key(0, 601))
-    stmts += ["update t7 set value = %s where key = %s" % (hexlit(late5), hexlit(key_of(sd[5]))), "commit"]
+    stmts += app.delete("t7", key_of(sd[1])) + app.delete("t7", key_of(sd[2])) + ["commit"]
     con = sqlite3.connect(path, isolation_level=None)
     con.execute("pragma secure_delete = off")  # the state the app's cache holds at open
     for q in stmts:
         con.execute(q)
     con.execute("pragma wal_checkpoint(truncate)")
     con.close()
-    if early5 not in read(path):  # the layout guard above, checked on the bytes: no later write overwrote the cell
-        raise SystemExit("tgios-securedelete: the main file lost SD5's earlier entry")
     app = SecureDelete()  # a new connection: the cache is false again
-    stmts = ["begin", ins("t7", key_of(sd[3]), entry_of(sd[3])[0]), ins("t4", *sd_index(sd[3])),
-             ins("t6", E.media_key(0, 600), E.t6_direct(media_file(0, 600, "application/pdf", 128, "sd3.pdf"), 1)),
-             ins("t7", key_of(sd[4]), entry_of(sd[4])[0]), ins("t4", *sd_index(sd[4])), "commit"]
+    stmts = ["begin"] + app.delete("t6", E.media_key(0, 601))
+    stmts += ["update t7 set value = %s where key = %s" % (hexlit(late5), hexlit(key_of(sd[5]))), "commit"]
+    stmts += ["begin", ins("t7", key_of(sd[3]), entry_of(sd[3])[0]), ins("t4", *sd_index(sd[3])),
+              ins("t6", E.media_key(0, 600), E.t6_direct(media_file(0, 600, "application/pdf", 128, "sd3.pdf"), 1)),
+              ins("t7", key_of(sd[4]), entry_of(sd[4])[0]), ins("t4", *sd_index(sd[4])), "commit"]
     stmts += ["begin"] + app.delete("t4", sd_index(sd[3])[0]) + app.delete("t6", E.media_key(0, 600)) + app.delete("t7", key_of(sd[3])) + ["commit"]
     stmts += ["begin"] + app.delete("t4", sd_index(sd[4])[0]) + app.delete("t7", key_of(sd[4])) + ["commit"]
     wal_child(path, work, stmts)
     files = {"db": read(path), "wal": wal_normalize(read(path + "-wal"))}
+    # the main file alone (no WAL applied) still holds SD5's earlier entry as a live t7 cell
+    main_t7 = {bytes(k): bytes(v) for _, k, v in P.view(files["db"], None)["t7"]}
+    if main_t7.get(key_of(sd[5])) != early5:
+        raise SystemExit("tgios-securedelete: no live main-file t7 cell holds SD5's earlier entry")
     # the typed recovery registry (plan 4I6b Task 5, ruling A4): t7 rowids follow the insert order SD1, SD2, SD5, SD6
     # (1-4), then SD3 and SD4 after the largest rowid (5, 6); SD5's in-place rewrite keeps rowid 3. Every version
     # stored is written; the deleted ones and SD5's earlier entry are wanted (SD1 and SD2 were secure-deleted and
-    # checkpointed, so the main file should give neither back).
+    # checkpointed, so the main file gives neither back).
     rowid = {1: 1, 2: 2, 5: 3, 6: 4, 3: 5, 4: 6}
     live = {bytes(k): r for r, k, _ in P.view(files["db"], files["wal"])["t7"]}
     if live != {key_of(sd[5]): 3, key_of(sd[6]): 4}:
@@ -831,6 +824,7 @@ def variant_securedelete(work):
     scen.write("t7", [(rowid[5], {"key": key_of(sd[5]), "value": late5})])
     scen.want("t7", [(rowid[n], {"key": key_of(sd[n]), "value": entry_of(sd[n])[0]}) for n in (1, 2, 3, 4)])
     scen.want("t7", [(rowid[5], {"key": key_of(sd[5]), "value": early5})])
+    scen.wants[-1]["required"] = True  # SD5's earlier entry: a live main-file cell under the WAL's newer frame
     return files, exp_of("tgios-securedelete", files)
 
 

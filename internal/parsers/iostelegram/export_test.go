@@ -138,3 +138,6 @@ func UndecidedReasons(source string, failed []string, disagree bool) (reason, pa
 	g := gateResult{Verdict: vUndecided, Failed: failed, Reserved: -1, Source: source, Disagree: disagree}
 	return reasonUndecided(g), gateError(g).Error(), gateReason(true, false, g).Reason
 }
+
+// PythonCommand is pythonCommand: a Python 3 interpreter for the tests that run a fixture script (plan 4I6b Task 5).
+var PythonCommand = pythonCommand
