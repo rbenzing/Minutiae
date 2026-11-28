@@ -1,6 +1,7 @@
 package archtest
 
 import (
+	"fmt"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -646,6 +647,41 @@ func tgiosCheckStageB(t *testing.T, s tgiosStageB) {
 			if n == 0 {
 				t.Errorf("facts.tsv: no secure.%s.* row at %s", tbl, p)
 			}
+		}
+	}
+
+	// §4.4, per commit: the remove-site count of each table (the same at all six commits) and the flags the design
+	// names: t7 true at the pin, release-9.4.1 and release-12.6; at release-5.11 the remove true and the re-index
+	// false; the text index true at the pin and inherited at release-5.11, whose fullTextRemove sets no pragma.
+	sites := map[string]int{"t4": 2, "t6": 4, "t7": 2, "t14": 1, "ft41": 1}
+	for _, p := range slices.Concat([]string{pin}, tgiosTags) {
+		for tbl, want := range sites {
+			n := 0
+			for i := 1; ; i++ {
+				if _, ok := s.fact[fmt.Sprintf("secure.%s.%d", tbl, i)][p]; !ok {
+					break
+				}
+				n++
+			}
+			if n != want {
+				t.Errorf("facts.tsv: %d secure.%s.* rows at %s, want %d (design §4.4)", n, tbl, p, want)
+			}
+		}
+	}
+	for _, c := range []struct{ key, pin, want string }{
+		{"secure.t7.1", pin, "true"},
+		{"secure.t7.2", pin, "true"},
+		{"secure.t7.1", "release-9.4.1", "true"},
+		{"secure.t7.2", "release-9.4.1", "true"},
+		{"secure.t7.1", "release-12.6", "true"},
+		{"secure.t7.2", "release-12.6", "true"},
+		{"secure.t7.1", "release-5.11", "true"},
+		{"secure.t7.2", "release-5.11", "false"},
+		{"secure.ft41.1", pin, "true"},
+		{"secure.ft41.1", "release-5.11", "inherited"},
+	} {
+		if v := s.fact[c.key][c.pin]; v != c.want {
+			t.Errorf("facts.tsv: %s@%s is %q, want %s (design §4.4)", c.key, c.pin, v, c.want)
 		}
 	}
 

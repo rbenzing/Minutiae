@@ -337,15 +337,17 @@ HAND_FACTS = (
 )
 # Plan 4I6b Task 2: the text a hand-read row's cited line range must hold (--check refuses a row whose range lacks it).
 HAND_WANT = {
-    "layout.t6.key": "setInt64(4", "layout.t6.direct": "messageReferenceCount", "layout.t6.reference": "idTimestamp",
-    "layout.t14.entry.kind0": "maxKnownId", "layout.t14.entry.kind1": "maxOutgoingReadIdId",
-    "layout.t4.value": "timestamp", "lookup.typed": "skipValue", "lookup.nil": "ValueType.Nil.rawValue",
-    "secure.pragma": "PRAGMA secure_delete", "read.predicate.id": "maxIncomingReadId >=",
-    "read.predicate.index": "maxIncomingReadIndex >=", "read.no_state": "return false",
-    "webpage.content.0": "pendingDate", "webpage.content.1": "forKey: \"ct\"", "entity.offset_unit": "NSRange",
-    "unit.map_live_period": "liveBroadcastingTimeout", "unit.poll_deadline": "deadlineDate",
-    "unit.webpage_duration": "\"du\"", "unit.webpage_pending_date": "pendingDate", "unit.reaction_time": "timestamp",
-    "unit.entity_date": "timestamp",
+    "layout.t6.key": "ValueBoxKey(length: 4 + 8)", "layout.t6.direct": "MediaEntryType.Direct.rawValue",
+    "layout.t6.reference": "MediaEntryType.MessageReference.rawValue", "layout.t14.entry.kind0": "maxKnownId",
+    "layout.t14.entry.kind1": "maxOutgoingReadIdId", "layout.t4.value": "readHistoryIndexEntry",
+    "lookup.typed": "readValueType == valueType.rawValue", "lookup.nil": "ValueType.Nil.rawValue",
+    "secure.pragma": "secureDeleteEnabled", "read.predicate.id": "maxIncomingReadId >= index.id",
+    "read.predicate.index": "maxIncomingReadIndex >= index", "read.no_state": "namespace == index.id.namespace",
+    "webpage.content.0": "decodeInt32ForKey(\"ct\"", "webpage.content.1": "encodeInt32(1, forKey: \"ct\")",
+    "entity.offset_unit": "NSRange(location: entity.range.lowerBound",
+    "unit.map_live_period": "item.message.timestamp + liveBroadcastingTimeout", "unit.poll_deadline": "\"dd\"",
+    "unit.webpage_duration": "\"du\"", "unit.webpage_pending_date": "\"pendingDate\"",
+    "unit.reaction_time": "humanReadableStringForTimestamp", "unit.entity_date": "currentTimestamp - timestamp",
 }
 # The encoder call a sealed site's line must hold, by form (encode-codable: the root call inside encode(to:)).
 SITE_CALLS = {"root": "encodeRootObject(", "field-object": "encodeObject(", "array-element": "encodeObjectArray(",
@@ -1291,6 +1293,8 @@ def emit_typehashes(srcs):
         if r is None:
             raise SystemExit("site %s %s is not read at the pin" % (cont, key))
         elem = r[0]
+        if elem == "undetermined":
+            raise SystemExit("site %s %s: the element type is undetermined at the pin" % (cont, key))
         if elem not in names:
             names.add(elem)
             rows.append([elem, type_hash(elem), rendering(elem), "site", "-", "%s:%d@%s" % (r[1], r[2], PIN)])
