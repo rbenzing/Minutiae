@@ -326,6 +326,42 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 			}
 		}
 	}
+
+	// the typed half (ios.telegram.recover, plan Task 10): the typed pass over tgios-deleted, and over a Go-built store
+	// whose WAL frames alone hold M10 (its SecretFileEncryptionKey) and the rows of the two key-material tables (K1,
+	// K2), emits no pattern, credential or sealed digest in any record, unmapped reason, note, warning or fact
+	wal := secretRowsInWAL(t)
+	for name, files := range map[string]map[string][]byte{"tgios-deleted": variantFiles(t, "tgios-deleted", true), "secret rows in WAL": wal} {
+		e, err := typedRunFiles(t, files)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(e.recs) == 0 {
+			t.Fatalf("%s: no recovered record: the check proves nothing", name)
+		}
+		digests, _, _ := sealedDigests(append(append([]byte{}, files["db"]...), files["wal"]...))
+		texts := outputTexts(t, parsertest.Result{Records: e.recs, Notes: e.notes})
+		texts = append(append(append(texts, e.warnings...), e.unmapped...), e.reasons...)
+		for _, f := range e.facts {
+			texts = append(texts, f.Locator, strings.Join(f.Notes, ","))
+		}
+		for _, s := range texts {
+			if label, form, ok := f.find(s); ok {
+				t.Errorf("%s: the typed output holds %s (form %q)", name, label, form)
+			}
+			for d, cls := range digests {
+				if strings.Contains(strings.ToLower(s), d) {
+					t.Errorf("%s: the typed output holds the SHA-256 of a sealed %s object", name, cls)
+				}
+			}
+		}
+	}
+	held = f.labels(string(wal["wal"]))
+	for _, want := range []string{"key:1", "key:2", "key:3"} {
+		if !held[want] {
+			t.Errorf("the WAL-only store's WAL holds no %s: the typed check proves nothing for it", want)
+		}
+	}
 }
 
 // TestTelegramIOSNeverNamesTheKeyFile (design 12, rulings B9, F3): no non-test Go file of the package or of its decoder

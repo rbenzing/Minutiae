@@ -39,10 +39,13 @@ func (r fakeRow) Range() (records.Range, parse.FileRole) {
 	return records.Range{Offset: 0, Length: 1}, parse.FileRole("db")
 }
 
-// fakeCtx is a MapContext whose t0 key 1 holds version (nil: no row); it counts the Gets.
+// fakeCtx is a MapContext whose t0 key 1 holds version (nil: no row); it counts the Gets. match answers Match (nil:
+// an error that is not a join answer), and keys keeps every key Match was asked for.
 type fakeCtx struct {
 	version []byte
 	gets    int
+	match   func(table, col string, key parse.JoinKey) ([]parse.Row, error)
+	keys    []parse.JoinKey
 }
 
 func (c *fakeCtx) Input() *parse.Input { return &parse.Input{Budget: parse.NewBudget(1 << 20).View()} }
@@ -68,7 +71,11 @@ func (c *fakeCtx) Get(table string, rowid int64) (parse.Row, bool, error) {
 	return fakeRow{table: "t0", cells: [][]byte{{1}, c.version}}, true, nil
 }
 
-func (c *fakeCtx) Match(string, string, parse.JoinKey) ([]parse.Row, error) {
+func (c *fakeCtx) Match(table, col string, key parse.JoinKey) ([]parse.Row, error) {
+	c.keys = append(c.keys, key)
+	if c.match != nil {
+		return c.match(table, col, key)
+	}
 	return nil, errors.New("no join")
 }
 
@@ -104,58 +111,83 @@ func TestTelegramIOSMappingChecksTheVersion(t *testing.T) {
 	}
 }
 
-// typedEmitter keeps what the typed pass hands over: the recovered records and the unmapped rows' reasons.
+// typedEmitter keeps everything the typed pass hands over: the recovered records with their facts, the unmapped rows
+// (reason, then the facts' locator and notes), the warnings and notes, and the count of live emits (which a typed pass
+// never makes).
 type typedEmitter struct {
 	recs     []records.Record
+	facts    []parse.RecoveredFacts
 	unmapped []string
+	reasons  []string
+	warnings []string
+	notes    map[string]string
 	live     int
 }
 
 func (e *typedEmitter) Emit(context.Context, records.Record) error { e.live++; return nil }
-func (e *typedEmitter) EmitRecovered(_ context.Context, r records.Record, _ parse.RecoveredFacts) error {
-	e.recs = append(e.recs, r)
+func (e *typedEmitter) EmitRecovered(_ context.Context, r records.Record, f parse.RecoveredFacts) error {
+	e.recs, e.facts = append(e.recs, r), append(e.facts, f)
 	return nil
 }
 
-func (e *typedEmitter) Unmapped(_ context.Context, _ parse.RecoveredFacts, reason string) error {
-	e.unmapped = append(e.unmapped, reason)
+func (e *typedEmitter) Unmapped(_ context.Context, f parse.RecoveredFacts, reason string) error {
+	e.reasons = append(e.reasons, reason)
+	e.unmapped = append(e.unmapped, reason+" "+f.Locator+" "+strings.Join(f.Notes, ","))
 	return nil
 }
-func (e *typedEmitter) Warn(context.Context, string, string) error { return nil }
-func (e *typedEmitter) Note(string, string)                        {}
-func (e *typedEmitter) Progress(int64, int64)                      {}
 
-// typedRun is the typed recovery pass of ios.telegram over a committed variant with its -wal at the app path, as the
-// host runs it (restated from androidtelegram/recover_test.go): recrun.Run with the parser's mappings and claims.
-func typedRun(t *testing.T, variant string) *typedEmitter {
+func (e *typedEmitter) Warn(_ context.Context, locator, reason string) error {
+	e.warnings = append(e.warnings, locator, reason)
+	return nil
+}
+func (e *typedEmitter) Note(k, v string)      { e.notes[k] = v }
+func (e *typedEmitter) Progress(int64, int64) {}
+
+// typedRunFiles is the typed recovery pass of ios.telegram over files at the app path, as the host runs it (restated
+// from androidtelegram/recover_test.go): recrun.Run with the parser's mappings and claims, and its error.
+func typedRunFiles(t *testing.T, files map[string][]byte) (*typedEmitter, error) {
 	t.Helper()
 	h := parsertest.NewHarness(t)
 	p := iostelegram.Parser{}
-	b := bundleOf(h, variantFiles(t, variant, true), appRemote, appLogical)
-	e := &typedEmitter{}
-	if _, err := recrun.Run(t.Context(), b.Input(h, p, false), e, p.Mappings(), p.Meta().Claims); err != nil {
-		t.Fatal(err)
-	}
+	b := bundleOf(h, files, appRemote, appLogical)
+	e := &typedEmitter{notes: map[string]string{}}
+	_, err := recrun.Run(t.Context(), b.Input(h, p, false), e, p.Mappings(), p.Meta().Claims)
 	if e.live != 0 {
 		t.Errorf("the typed pass emitted %d live records", e.live)
+	}
+	return e, err
+}
+
+// typedRun is typedRunFiles over a committed variant with its -wal; an error fails the test.
+func typedRun(t *testing.T, variant string) *typedEmitter {
+	t.Helper()
+	e, err := typedRunFiles(t, variantFiles(t, variant, true))
+	if err != nil {
+		t.Fatal(err)
 	}
 	return e
 }
 
 // TestTelegramIOSTypedPassChecksTheVersion (P8, ruling B4; extended in plan Task 10): the typed pass over tgios-v24,
 // whose -wal holds deleted t7 rows, maps none of them: every delivered t7 row is unmapped with "Postbox version 24;
-// only 25 is read".
+// only 25 is read"; over tgios-noversion (t0 without key 1, deleted t7 rows in its -wal) with "Postbox version
+// undecided".
 func TestTelegramIOSTypedPassChecksTheVersion(t *testing.T) {
-	e := typedRun(t, "tgios-v24")
-	if len(e.recs) != 0 {
-		t.Errorf("%d recovered records from a version-24 store", len(e.recs))
-	}
-	if len(e.unmapped) == 0 {
-		t.Fatal("no recovered t7 row was delivered")
-	}
-	for _, r := range e.unmapped {
-		if !strings.Contains(r, "Postbox version 24; only 25 is read") {
-			t.Errorf("unmapped reason %q", r)
+	for variant, want := range map[string]string{
+		"tgios-v24":       "Postbox version 24; only 25 is read",
+		"tgios-noversion": "Postbox version undecided",
+	} {
+		e := typedRun(t, variant)
+		if len(e.recs) != 0 {
+			t.Errorf("%s: %d recovered records", variant, len(e.recs))
+		}
+		if len(e.reasons) == 0 {
+			t.Fatalf("%s: no recovered t7 row was delivered", variant)
+		}
+		for _, r := range e.reasons {
+			if r != want {
+				t.Errorf("%s: unmapped reason %q, want %q", variant, r, want)
+			}
 		}
 	}
 }

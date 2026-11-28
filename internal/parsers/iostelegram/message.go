@@ -324,6 +324,14 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 	}
 	kb, kst := blobCell(row, m.Column(tableMessages, "key"))
 	k, keyOK := keyRaw(raw, kb, kst)
+	if e == nil {
+		// the typed pass: the row's liveness by its own key against live t7 (design 13, P10); a key cell that holds
+		// no BLOB cannot be looked up
+		raw["live_key_state"] = liveKeyUndecided
+		if kst == "" {
+			raw["live_key_state"] = liveKeyState(m, kb)
+		}
+	}
 	var tm *records.Time
 	if keyOK {
 		tm = keyTime(raw, k)

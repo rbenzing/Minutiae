@@ -235,7 +235,8 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 }
 
 // TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10): every raw.*_state value
-// (and every item state) of every record of every tgios variant Parse maps lies in the vocabulary.
+// (and every item state) of every record of every tgios variant Parse maps, and of every typed record of tgios-deleted,
+// lies in the vocabulary.
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 	n := 0
 	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted"} {
@@ -244,7 +245,12 @@ func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 			n++
 		}
 	}
-	if n == 0 {
+	// and every typed record of the typed pass (plan Task 10: live_key_state, the not-joined-recovered states)
+	e := typedRun(t, "tgios-deleted")
+	for i, r := range e.recs {
+		checkStates(t, "typed "+e.facts[i].Locator, rawOf(r))
+	}
+	if n == 0 || len(e.recs) == 0 {
 		t.Fatal("no record was checked")
 	}
 }

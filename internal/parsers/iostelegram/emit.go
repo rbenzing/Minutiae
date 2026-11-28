@@ -106,11 +106,15 @@ func countsText(counts map[string]int64, states []string, skip ...string) (text 
 }
 
 // classesText is classes_seen: "<class>:<n>,…" by count, then name, at most maxClassesShown, then other:<n> for the
-// rest (and the items past maxClassesKept), cut at maxClassNote bytes.
+// rest (and the items past maxClassesKept). It stays within maxClassNote bytes without losing a count (design 14:
+// never a silent cut): from the first class whose part would not fit beside the other:<n> part (room is kept for the
+// largest n it can take), that class and every one after it are counted in other.
 func (c *counters) classesText() string {
 	names := make([]string, 0, len(c.classes))
-	for n := range c.classes {
+	total := c.classOverflow
+	for n, k := range c.classes {
 		names = append(names, n)
+		total += k
 	}
 	slices.SortFunc(names, func(a, b string) int {
 		if c.classes[a] != c.classes[b] {
@@ -121,19 +125,25 @@ func (c *counters) classesText() string {
 		}
 		return strings.Compare(a, b)
 	})
+	reserve := len(",other:") + len(strconv.FormatInt(total, 10))
 	var parts []string
-	other := c.classOverflow
+	size, other, full := 0, c.classOverflow, false
 	for i, n := range names {
-		if i < maxClassesShown {
-			parts = append(parts, n+":"+strconv.FormatInt(c.classes[n], 10))
-		} else {
-			other += c.classes[n]
+		part := n + ":" + strconv.FormatInt(c.classes[n], 10)
+		add := len(part)
+		if i > 0 {
+			add++
 		}
+		if full = full || i >= maxClassesShown || size+add+reserve > maxClassNote; full {
+			other += c.classes[n]
+			continue
+		}
+		parts, size = append(parts, part), size+add
 	}
 	if other > 0 {
 		parts = append(parts, "other:"+strconv.FormatInt(other, 10))
 	}
-	return noteList(parts, maxClassNote)
+	return strings.Join(parts, ",")
 }
 
 // finish states the counts (plan "Notes, warnings, reasons"): the notes entry_states, object_states and classes_seen;

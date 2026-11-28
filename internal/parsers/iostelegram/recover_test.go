@@ -1,0 +1,456 @@
+package iostelegram_test
+
+import (
+	"bytes"
+	"database/sql"
+	"encoding/base64"
+	"encoding/binary"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/recrun"
+	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
+	"github.com/rbenzing/minutiae/internal/records"
+)
+
+const notJoined = "not-joined-recovered" // pinned literally (plan P10)
+
+// TestClaimsEqualClaimableTables (design 13, ruling B5): ios.telegram claims t7 only, on the db role; Meta().Claims is
+// ClaimableTables(), and Mappings() maps exactly the claimed tables.
+func TestClaimsEqualClaimableTables(t *testing.T) {
+	p := iostelegram.Parser{}
+	if got := iostelegram.ClaimableTables(); !slices.Equal(got, []string{"t7"}) {
+		t.Fatalf("ClaimableTables() = %v, want [t7]", got)
+	}
+	var claimed []string
+	for _, c := range p.Meta().Claims {
+		if c.Role != "db" {
+			t.Errorf("claim %+v is not on the db role", c)
+		}
+		claimed = append(claimed, c.Table)
+	}
+	if !slices.Equal(claimed, iostelegram.ClaimableTables()) {
+		t.Errorf("Meta().Claims tables %v, want ClaimableTables() %v", claimed, iostelegram.ClaimableTables())
+	}
+	var mapped []string
+	for _, m := range p.Mappings() {
+		if m.Map == nil {
+			t.Errorf("mapping of %s has no Map", m.Table)
+		}
+		mapped = append(mapped, m.Table)
+	}
+	if !slices.Equal(mapped, claimed) {
+		t.Errorf("Mappings() tables %v, want the claims %v", mapped, claimed)
+	}
+}
+
+// deletedBundle is tgios-deleted with its -wal at the app path in h's case.
+func deletedBundle(t *testing.T, h *parsertest.Harness) parsertest.Bundle {
+	t.Helper()
+	return bundleOf(h, variantFiles(t, "tgios-deleted", true), appRemote, appLogical)
+}
+
+// TestClaimedTablesMapRecoveredRows (design 13, plan P10, ruling B5): the typed pass over tgios-deleted gives exactly the
+// independent oracle's typed records (recover.expect.json), values only from versions the scenario wrote.
+func TestClaimedTablesMapRecoveredRows(t *testing.T) {
+	h := parsertest.NewHarness(t)
+	want := parsertest.LoadRecoverExpect(t, "testdata", "tgios-deleted")
+	if len(want.Records) == 0 {
+		t.Fatal("the recover oracle lists no record: the check proves nothing")
+	}
+	parsertest.AssertClaimedTablesMapRecoveredRows(t, h, iostelegram.Parser{}, deletedBundle(t, h), want)
+}
+
+// recoveredBy are the typed records of the pass whose Body is body, with their facts.
+func recoveredBy(e *typedEmitter, body string) ([]records.Record, []parse.RecoveredFacts) {
+	var rs []records.Record
+	var fs []parse.RecoveredFacts
+	for i, r := range e.recs {
+		if r.Body == body {
+			rs, fs = append(rs, r), append(fs, e.facts[i])
+		}
+	}
+	return rs, fs
+}
+
+// labelKeys are raw keys a live parse's account and container label could take; a recovered record has none.
+var labelKeys = []string{"account", "app", "app_basis", "app_state", "container_identifier", "container_meta_error", "label"}
+
+// TestTelegramIOSRecoveredRowsJoinNothing (plan P10, rulings B5, T8d): the recovered M2, M3 and M5 rows of
+// tgios-deleted decode their own entry (entry_state decoded, their own text) and join nothing: raw.peer_class_state
+// not-joined-recovered, M5's group thread raw.thread_title_state not-joined-recovered with no title, no raw.account and
+// no label; a recovered secret-dialog row (M10, only in WAL frames of a Go-built store) states raw.counterparty_state
+// not-joined-recovered and no participant. No recovered t2 row reaches a mapping (U9 is deleted from t2 in
+// tgios-deleted): every row a mapping is handed is a t7 row, and no contact is typed.
+func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
+	e := typedRun(t, "tgios-deleted")
+	for _, c := range []struct {
+		row, body string
+		group     bool
+	}{{"M2", "Hi back", false}, {"M3", "Third message", false}, {"M5", "Group message", true}} {
+		rs, fs := recoveredBy(e, c.body)
+		if len(rs) == 0 {
+			t.Errorf("%s: no recovered record", c.row)
+			continue
+		}
+		for i, r := range rs {
+			raw := rawOf(r)
+			if raw["entry_state"] != "decoded" || raw["peer_class_state"] != notJoined || raw["peer_class"] != nil {
+				t.Errorf("%s %s: entry_state %v, peer_class_state %v, peer_class %v", c.row, fs[i].Locator, raw["entry_state"], raw["peer_class_state"], raw["peer_class"])
+			}
+			th := threadOf(r)
+			if c.group && (raw["thread_title_state"] != notJoined || th["title"] != nil) {
+				t.Errorf("%s %s: thread_title_state %v, title %v", c.row, fs[i].Locator, raw["thread_title_state"], th["title"])
+			}
+			for _, k := range labelKeys {
+				if _, ok := raw[k]; ok {
+					t.Errorf("%s %s: raw.%s is stated on a recovered record", c.row, fs[i].Locator, k)
+				}
+			}
+		}
+	}
+	for i, r := range e.recs {
+		if r.Type == "contact" || e.facts[i].Table != "t7" {
+			t.Errorf("%s: a typed %s record of table %s", e.facts[i].Locator, r.Type, e.facts[i].Table)
+		}
+	}
+	// every row a mapping is handed is a t7 row
+	h := parsertest.NewHarness(t)
+	p := iostelegram.Parser{}
+	var tables []string
+	ms := p.Mappings()
+	for i := range ms {
+		inner := ms[i].Map
+		ms[i].Map = func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
+			tables = append(tables, row.Table())
+			return inner(m, row)
+		}
+	}
+	te := &typedEmitter{notes: map[string]string{}}
+	if _, err := recrunRun(t, h, deletedBundle(t, h), te, ms, p.Meta().Claims); err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) == 0 {
+		t.Fatal("no row was handed to a mapping")
+	}
+	for _, tb := range tables {
+		if tb != "t7" {
+			t.Errorf("a recovered %s row reached a mapping", tb)
+		}
+	}
+	// the secret dialog: M10 recovered from WAL frames joins no TelegramSecretChat row
+	se, err := typedRunFiles(t, secretRowsInWAL(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for i, r := range se.recs {
+		raw := rawOf(r)
+		if raw["secret_chat"] != true {
+			continue
+		}
+		n++
+		parts, _ := partsOf(t, r)
+		if raw["counterparty_state"] != notJoined || len(parts) != 0 || raw["account"] != nil {
+			t.Errorf("%s: recovered secret row: counterparty_state %v, participants %v, account %v", se.facts[i].Locator, raw["counterparty_state"], parts, raw["account"])
+		}
+	}
+	if n == 0 {
+		t.Error("no recovered secret-dialog record: the counterparty check proves nothing")
+	}
+}
+
+// TestTelegramIOSRecoveredLiveKeyState (design 13, plan P10; 4I4 T2/T8/T9: identity from the row's own key, never a
+// join): a recovered t7 record states raw.live_key_state by its own key against live t7: M1's older image ("Hello",
+// edited in place to "Hello (edited)") is present, carries its own text, never the live one, and states no deletion of
+// its own; M2 (deleted) is absent; a Match that answers sqlitedb.ErrKeyUndecidable (or the index cap) is undecided and
+// the row is still mapped. The key is matched as a BLOB on t7.key. No live record states live_key_state.
+func TestTelegramIOSRecoveredLiveKeyState(t *testing.T) {
+	e := typedRun(t, "tgios-deleted")
+	m1, f1 := recoveredBy(e, "Hello")
+	if len(m1) == 0 {
+		t.Fatal("no recovered older image of M1")
+	}
+	for i, r := range m1 {
+		raw := rawOf(r)
+		_, delField := r.Payload["deleted"]
+		if raw["live_key_state"] != "present" || r.Deleted || delField {
+			t.Errorf("M1 %s: live_key_state %v, Deleted %v, payload.deleted present %v", f1[i].Locator, raw["live_key_state"], r.Deleted, delField)
+		}
+	}
+	if rs, _ := recoveredBy(e, "Hello (edited)"); len(rs) != 0 {
+		t.Errorf("%d recovered records carry M1's live text", len(rs))
+	}
+	m2, f2 := recoveredBy(e, "Hi back")
+	if len(m2) == 0 {
+		t.Fatal("no recovered M2")
+	}
+	for i, r := range m2 {
+		if st := rawOf(r)["live_key_state"]; st != "absent" {
+			t.Errorf("M2 %s: live_key_state %v, want absent", f2[i].Locator, st)
+		}
+	}
+	for _, r := range runVariant(t, "tgios-deleted").Records {
+		if _, ok := rawOf(r)["live_key_state"]; ok {
+			t.Errorf("live record %s states live_key_state", r.Locator)
+		}
+	}
+
+	key := []byte{0, 0, 0, 0, 0, 0x0f, 0x42, 0x42, 0, 0, 0, 0, 0x65, 0x53, 0xf1, 0x02, 0, 0, 0, 2}
+	entry := gunzipEntry(t, "Hi back")
+	for name, answer := range map[string]error{
+		"undecidable": sqlitedb.ErrKeyUndecidable,
+		"index cap":   sqlitedb.ErrIndexLimit,
+	} {
+		c := &liveCtx{fakeCtx: &fakeCtx{version: []byte{0x19, 0, 0, 0}, match: func(string, string, parse.JoinKey) ([]parse.Row, error) {
+			return nil, answer
+		}}}
+		recs, errs := iostelegram.MapRecoveredRows(c, []parse.Row{locRow{fakeRow{table: "t7", cells: [][]byte{key, entry}}}})
+		if errs[0] != nil || len(recs[0]) != 1 {
+			t.Fatalf("%s: %d records, error %v: the row must be mapped", name, len(recs[0]), errs[0])
+		}
+		if st := rawOf(recs[0][0])["live_key_state"]; st != "undecided" {
+			t.Errorf("%s: live_key_state %v, want undecided", name, st)
+		}
+		want := parse.JoinKey{Kind: parse.JoinBlob, S: string(key), Class: parse.ClassBlob}
+		if len(c.keys) != 1 || c.keys[0] != want {
+			t.Errorf("%s: Match keys %+v, want one BLOB key of the row's own key", name, c.keys)
+		}
+	}
+}
+
+// gunzipEntry is the t7 value of tgios-deleted's written version whose text is text (the recover oracle's).
+func gunzipEntry(t *testing.T, text string) []byte {
+	t.Helper()
+	want := parsertest.LoadRecoverExpect(t, "testdata", "tgios-deleted")
+	for _, w := range want.Written {
+		if len(w.Values) != 2 {
+			continue
+		}
+		v, ok := w.Values[1].(map[string]any)
+		if !ok {
+			continue
+		}
+		b, err := decodeB64(v["blob_b64"])
+		if err == nil && bytes.Contains(b, []byte(text)) {
+			return b
+		}
+	}
+	t.Fatalf("the recover oracle wrote no t7 value holding %q", text)
+	return nil
+}
+
+// liveCtx is a fakeCtx whose input holds a db artifact, so rowrun.Where places a row.
+type liveCtx struct{ *fakeCtx }
+
+func (c *liveCtx) Input() *parse.Input {
+	return &parse.Input{
+		Budget:    parse.NewBudget(1 << 20).View(),
+		Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}},
+	}
+}
+
+// locRow is a fakeRow with a locator.
+type locRow struct{ fakeRow }
+
+func (locRow) Locator() (string, bool) { return "sqlite:table=t7;rowid=1", true }
+
+// TestTelegramIOSTypedPassRunsTheGate (plan P7, rulings B7, PL1): the typed pass gates the live view on its first row
+// before anything is decoded. tgios-deleted with byte 72 of the main file's page 1 set to 1 (P3 fails, E2 does not
+// hold either: the reader opens it, the gate says undecided) maps none of its recovered rows: every delivered row is
+// unmapped with the "header undecided" reason. tgios-walonly (a zero-byte main file and a -wal holding every page) is
+// gated plaintext from its WAL image, but the shared reader refuses to open an empty main file (ruling T6w: no shared
+// reader change in this leg), so recrun.Run's own open fails loudly before any row is delivered: never an empty
+// success.
+func TestTelegramIOSTypedPassRunsTheGate(t *testing.T) {
+	files := variantFiles(t, "tgios-deleted", true)
+	db := append([]byte(nil), files["db"]...)
+	db[72] = 1
+	files["db"] = db
+	e, err := typedRunFiles(t, files)
+	if err != nil {
+		t.Fatalf("the reader refused the store (the gate is what must refuse it): %v", err)
+	}
+	if len(e.recs) != 0 {
+		t.Errorf("%d recovered records from a store whose header is undecided", len(e.recs))
+	}
+	if len(e.reasons) == 0 {
+		t.Fatal("no recovered row was delivered")
+	}
+	for _, r := range e.reasons {
+		if !strings.HasPrefix(r, "header undecided: ") {
+			t.Errorf("unmapped reason %q, want the header undecided reason", r)
+		}
+	}
+
+	we, err := typedRunFiles(t, variantFiles(t, "tgios-walonly", true))
+	if err == nil {
+		t.Fatalf("the typed pass over tgios-walonly succeeded with %d records and %d unmapped rows; ruling T6w expects the reader's refusal", len(we.recs), len(we.reasons))
+	}
+	if len(we.recs) != 0 || len(we.reasons) != 0 {
+		t.Errorf("tgios-walonly: %d records and %d unmapped rows beside the error %v", len(we.recs), len(we.reasons), err)
+	}
+}
+
+// secretRowsInWAL is a Go-built store (the androidtelegram secretRowsInWAL pattern, plan 4I4 Task 14) whose main file
+// holds the pinned tables with no key material and no message, and whose WAL holds, in a first committed frame set,
+// tgios-main's secret-dialog t7 row (M10, whose media holds a SecretFileEncryptionKey) and its rows of the two
+// key-material tables (K1, K2), and in a second the same pages after those rows were deleted: M10, K1 and K2 lie only
+// in WAL frames. The engine writes it; the files are read while the connection is open (the -wal still exists).
+func secretRowsInWAL(t *testing.T) map[string][]byte {
+	t.Helper()
+	src := openVariant(t, "tgios-main")
+	secret := binary.BigEndian.AppendUint64(nil, 3<<32|4000001)
+	type kv struct{ k, v []byte }
+	var msgs []kv
+	rows, err := src.Query("select key, value from t7")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var r kv
+		if err := rows.Scan(&r.k, &r.v); err != nil {
+			_ = rows.Close()
+			t.Fatal(err)
+		}
+		if bytes.HasPrefix(r.k, secret) {
+			msgs = append(msgs, r)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if len(msgs) == 0 {
+		t.Fatal("tgios-main holds no secret-dialog t7 row")
+	}
+	kmTables := []string{"t1", "t13"}
+	ddl := map[string]string{}
+	key := map[string][]any{}
+	val := map[string][][]byte{}
+	for _, tb := range kmTables {
+		s, ok := masterSQL(t, src, tb)
+		if !ok {
+			t.Fatalf("tgios-main has no %s", tb)
+		}
+		ddl[tb] = s
+		rs, err := src.Query(map[string]string{"t1": "select key, value from t1", "t13": "select key, value from t13"}[tb])
+		if err != nil {
+			t.Fatal(err)
+		}
+		for rs.Next() {
+			var k any
+			var v []byte
+			if err := rs.Scan(&k, &v); err != nil {
+				_ = rs.Close()
+				t.Fatal(err)
+			}
+			key[tb], val[tb] = append(key[tb], k), append(val[tb], v)
+		}
+		if err := rs.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if len(key[tb]) == 0 {
+			t.Fatalf("tgios-main's %s holds no row", tb)
+		}
+	}
+
+	p := filepath.Join(t.TempDir(), "store.db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec("PRAGMA page_size = 4096")
+	exec("PRAGMA journal_mode = WAL")
+	exec("PRAGMA wal_autocheckpoint = 0")
+	for _, s := range []string{
+		"CREATE TABLE t0 (key INTEGER PRIMARY KEY, value BLOB)",
+		"CREATE TABLE t2 (key INTEGER PRIMARY KEY, value BLOB)",
+		"CREATE TABLE t7 (key BLOB PRIMARY KEY, value BLOB)",
+		"CREATE TABLE t16 (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID",
+		ddl[kmTables[0]], ddl[kmTables[1]],
+	} {
+		exec(s)
+	}
+	exec("INSERT INTO t0 VALUES (1, X'19000000')")
+	exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	// the first committed frame set: M10, K1, K2
+	tx, err := db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range msgs {
+		if _, err := tx.Exec("INSERT INTO t7 VALUES (?, ?)", m.k, m.v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// literal statements per table (the record-table SQL check reads each statement's table)
+	insert := map[string]string{"t1": "INSERT INTO t1 VALUES (?, ?)", "t13": "INSERT INTO t13 VALUES (?, ?)"}
+	for _, tb := range kmTables {
+		for i := range key[tb] {
+			if _, err := tx.Exec(insert[tb], key[tb][i], val[tb][i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	// the second: the same pages after the rows were deleted
+	exec("DELETE FROM t7")
+	exec("DELETE FROM t1")
+	exec("DELETE FROM t13")
+	read := func(name string) []byte {
+		t.Helper()
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	main, wal := read(p), read(p+"-wal")
+	if len(wal) == 0 {
+		t.Fatal("the engine left an empty WAL")
+	}
+	ps, _ := keyMaterial()
+	for _, n := range []string{"key:1", "key:2", "key:3"} {
+		if bytes.Contains(main, ps[n]) {
+			t.Fatalf("the main file holds %s: it must lie only in WAL frames", n)
+		}
+		if !bytes.Contains(wal, ps[n]) {
+			t.Fatalf("the WAL holds no %s: the check proves nothing", n)
+		}
+	}
+	return map[string][]byte{"db": main, "wal": wal}
+}
+
+// errNoB64 says a written value is not a blob.
+var errNoB64 = errors.New("not a blob_b64 value")
+
+func decodeB64(v any) ([]byte, error) {
+	s, ok := v.(string)
+	if !ok {
+		return nil, errNoB64
+	}
+	return base64.StdEncoding.DecodeString(s)
+}
+
+// recrunRun is recrun.Run over b with the given mappings and claims.
+func recrunRun(t *testing.T, h *parsertest.Harness, b parsertest.Bundle, e *typedEmitter, ms []parse.TableMapping, claims []parse.TableClaim) (recrun.Report, error) {
+	t.Helper()
+	return recrun.Run(t.Context(), b.Input(h, iostelegram.Parser{}, false), e, ms, claims)
+}

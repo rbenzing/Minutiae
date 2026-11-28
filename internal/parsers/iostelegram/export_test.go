@@ -6,6 +6,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/records"
 )
 
 // Exports for the external tests (plan 4I6 Task 6).
@@ -92,4 +93,15 @@ func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (ent
 		entryDecodes, peerGets = e.stats.entryDecodes, e.stats.peerGets
 	}
 	return entryDecodes, peerGets, err
+}
+
+// MapRecoveredRows maps rows as the typed pass does once its store check passed (no env: a recovered row joins
+// nothing): each row's records and error.
+func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
+	mp := messageMapping(nil, newTypeTable(), newStoreCheck(true))
+	for _, r := range rows {
+		got, err := mp.Map(m, r)
+		recs, errs = append(recs, got), append(errs, err)
+	}
+	return recs, errs
 }
