@@ -206,7 +206,7 @@ func TestTelegramIOSContactRowLookup(t *testing.T) {
 	}{
 		"whole":   {whole, ""},
 		"damaged": {damageT16(t, whole), "undecided"},
-		"absent":  {goStore(t, userRow(1, pbStr("fn", "One")), userRow(2, pbStr("fn", "Two")), "DROP TABLE t16"), "table-absent"},
+		"absent":  {goStore(t, userRow(1, pbStr("fn", "One")), userRow(2, pbStr("fn", "Two")), "ALTER TABLE t16 RENAME TO t99"), "table-absent"},
 	} {
 		res := parseOf(t, map[string][]byte{"db": c.db}, appRemote, appLogical)
 		if res.Err != nil {
