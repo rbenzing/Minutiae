@@ -9,18 +9,21 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/ts"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
-// env is what a live parse gives a mapping (P9): the account of the path, the t2 peer cache and the work counters. A
-// nil *env is the typed recovery pass: a recovered row joins nothing and carries no account. (Plan Task 9 adds the
-// contact keys.)
+// env is what a live parse gives a mapping (P9): the account of the path, the t2 peer cache, the t16 key set (or the
+// state of its lookup, ruling B2) and the work counters. A nil *env is the typed recovery pass: a recovered row joins
+// nothing and carries no account.
 type env struct {
-	Account string
-	peers   *peerCache
-	stats   counters
+	Account       string
+	peers         *peerCache
+	contacts      *keySet
+	contactsState string
+	stats         counters
 }
 
 // newEnv is the env of one live run: its peer cache charges b and counts its Gets in the env's counters.
@@ -298,7 +301,8 @@ func setBodyFields(msg *message.Message, raw []byte) string {
 	return cl.Text
 }
 
-// mapMessage turns one t7 row into its message record (design 10.1, 11): the key with its parts, label and time; the
+// mapMessage turns one t7 row into its message record (design 10.1, 11), or into its call when the entry holds a
+// phone-call action (design 10.3, callOf): the key with its parts, label and time; the
 // entry with its state (a stop keeps every field read before it and nothing after); the attributes and media with
 // their states, the attachments, the reply, edit and autoremove values; direction, kind, status, guid and the text as
 // Body; the participants, the thread title and the join states of the t2 peer join (participantsOf; the typed pass, a
@@ -372,6 +376,16 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]rec
 	}
 
 	dir := directionOf(r)
+	if act, ok := md.phoneCall(); ok {
+		// a phone-call action is one call and no message (design 10.3, 4I4 Q6): no participant or thread join
+		c, end := callOf(k, keyOK, dir, tm, act, raw)
+		c.Raw = raw
+		return []records.Record{{
+			Type: call.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator,
+			Range: &place.Range, Time: tm, TimeEnd: end,
+			Summary: call.Summary(c.Direction, c.Outcome, c.Address), Payload: c.Payload(),
+		}}, nil
+	}
 	msg := message.Message{
 		Channel: channelTelegram, Direction: dir, Kind: kindOf(r, md),
 		Status:      statusOf(dir, r.en.Flags, k, keyOK),

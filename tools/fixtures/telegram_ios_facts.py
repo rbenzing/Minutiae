@@ -31,8 +31,8 @@ Exit status 1 on any MISMATCH. --assemble writes <schemasdir>/CROSSCHECK.md from
 --go (plan 4I6 Task 6, P4, ruling F4) writes the parser's two generated files from the TSVs alone (no source is read):
 <typehashes.go> (one typeRow literal per typehashes.tsv row, and the fixed set of the sealed classes' hashes that the
 parser hands the decoder as Opts.Sealed) and facts.go beside it (one constant per facts.tsv fact the parser follows:
-the Postbox version, the four tables' compaction, the five units of ruling Q15; a fact whose value differs between two
-pins is refused). Both are gofmt-stable.
+the Postbox version, the four tables' compaction, the units of ruling Q15, the namespaces, the phone-call action, its
+discard reasons and the user flags; a fact whose value differs between two pins is refused). Both are gofmt-stable.
 """
 import hashlib
 import os
@@ -961,7 +961,9 @@ GO_FACTS = (
     ("unit.autoremove_countdown", "unitAutoremoveCountdown", "string"),
     ("unit.forward_date", "unitForwardDate", "string"),
     ("fileattr.kind.filename", "fileAttrKindFileName", "int"),
-) + tuple(("namespace.message.%d" % n, "namespaceMessage%d" % n, "string") for n in range(11)) + tuple(
+    ("action.raw.phone_call", "actionRawPhoneCall", "int"),
+) + tuple(("call.reason.%d" % n, "callReason%d" % n, "string") for n in range(4)) + tuple(
+    ("user.flag.%d" % n, "userFlag%d" % n, "string") for n in range(9)) + tuple(("namespace.message.%d" % n, "namespaceMessage%d" % n, "string") for n in range(11)) + tuple(
     ("namespace.peer.%d" % n, "namespacePeer%d" % n, "string") for n in (0, 1, 2, 3, 7))
 
 

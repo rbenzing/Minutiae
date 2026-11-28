@@ -131,8 +131,8 @@ func TestTelegramIOSWorkCounters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := f.Expect.Notes["rows.t7"]; strconv.FormatInt(n, 10) != want || out.records != 30 {
-		t.Errorf("entryDecodes %d, %d records; t7 holds %s rows", n, out.records, want)
+	if want := f.Expect.Notes["rows.t7"]; strconv.FormatInt(n, 10) != want || out.records != len(f.Expect.Records) {
+		t.Errorf("entryDecodes %d, %d records; t7 holds %s rows, the oracle states %d records", n, out.records, want, len(f.Expect.Records))
 	}
 	peers, rows := map[string]bool{}, 0
 	for _, r := range f.Expect.Records {

@@ -129,6 +129,9 @@ func TestTelegramIOSEntryStatesArePinned(t *testing.T) {
 	}
 	for _, r := range res.Records {
 		raw := rawOf(r)
+		if !strings.HasPrefix(r.Locator, "sqlite:table=t7;") { // a t2 contact holds no entry
+			continue
+		}
 		if _, ok := raw["entry_len"]; !ok || raw["entry_sha256"] == nil {
 			t.Errorf("%s: entry_len %v, entry_sha256 %v", r.Locator, raw["entry_len"], raw["entry_sha256"])
 		}
@@ -174,7 +177,7 @@ func TestTelegramIOSNoFieldAfterStop(t *testing.T) {
 	}
 }
 
-// stateVocabulary is every value a raw.<key>_state may take (plan "State vocabularies", rulings T2c1, T5v1, T5p, T5s, T7a-T7d),
+// stateVocabulary is every value a raw.<key>_state may take (plan "State vocabularies", rulings T2c1, T5v1, T5p, T5s, T7a-T7d, T9),
 // by key; a key not listed is a value's field state.
 var stateVocabulary = map[string][]string{
 	"entry_state":             {"decoded", "partial", "truncated", "malformed", "unknown-entry-type", "cap", "budget", "null", "type-mismatch", "undecided"}, // the last three: a value cell (T7a)
@@ -193,7 +196,8 @@ var stateVocabulary = map[string][]string{
 	"file_name_state":         {"conflict", "type-mismatch", "undecided"}, // on the file's item entry (I3, T7d)
 	"media_ref_state":         {"not-resolved"},
 	"contact_row_state":       {"undecided", "table-absent", "not-joined-recovered"},
-	"reason_state":            {"not-recorded"},
+	"reason_state":            {"not-recorded", "conflict", "type-mismatch", "undecided"}, // a reason the view cannot give (Q13, T2c1)
+	"value_state":             {"malformed", "truncated", "cap", "budget"},                // a t2 root that did not read whole (T5s)
 	"address_state":           {"not-user-dialog"},
 	"live_key_state":          {"present", "absent", "undecided"},
 }

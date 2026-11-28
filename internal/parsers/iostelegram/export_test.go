@@ -4,6 +4,7 @@ import (
 	"context"
 	"io"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
 )
 
@@ -30,7 +31,34 @@ const (
 	UnitAutoremoveCountdown = unitAutoremoveCountdown
 	UnitForwardDate         = unitForwardDate
 	FileAttrKindFileName    = fileAttrKindFileName
+	ActionRawPhoneCall      = actionRawPhoneCall
 )
+
+// CallReasonLabel and UserFlagLabel are the facts' labels of a discard reason and of a TelegramUser flag bit
+// (TestTelegramIOSFactsMatchTheCode).
+func CallReasonLabel(n int64) string { return callReasonLabel(n) }
+func UserFlagLabel(bit int) string   { return userFlagLabel(bit) }
+
+// ScanContactKeys is scanContacts over the input's live view (ruling B2): the keys it holds, what it charged and
+// what the budget held while it lived; the set is then freed.
+func ScanContactKeys(ctx context.Context, in *parse.Input) (keys int, charged, held int64, err error) {
+	files, err := filesOf(in)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	db, err := sqlitedb.Open(ctx, files, in.Budget)
+	if err != nil {
+		return 0, 0, 0, err
+	}
+	defer db.Release()
+	ks, _, err := scanContacts(ctx, db, in.Budget)
+	if err != nil || ks == nil {
+		return 0, 0, 0, err
+	}
+	keys, charged, held = len(ks.m), ks.charged, in.Budget.Used()
+	ks.release()
+	return keys, charged, held, nil
+}
 
 // NamespaceLabel and PeerNamespaceLabel are the facts' namespace names (TestTelegramIOSFactsMatchTheCode).
 func NamespaceLabel(ns int32) string     { return namespaceLabel(ns) }

@@ -42,6 +42,48 @@ const unitForwardDate = "seconds"
 // fileAttrKindFileName is facts.tsv fileattr.kind.filename = 0 at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaFile.swift:6).
 const fileAttrKindFileName = 0
 
+// actionRawPhoneCall is facts.tsv action.raw.phone_call = 14 at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:586).
+const actionRawPhoneCall = 14
+
+// callReason0 is facts.tsv call.reason.0 = missed at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:5).
+const callReason0 = "missed"
+
+// callReason1 is facts.tsv call.reason.1 = disconnect at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:6).
+const callReason1 = "disconnect"
+
+// callReason2 is facts.tsv call.reason.2 = hangup at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:7).
+const callReason2 = "hangup"
+
+// callReason3 is facts.tsv call.reason.3 = busy at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaAction.swift:8).
+const callReason3 = "busy"
+
+// userFlag0 is facts.tsv user.flag.0 = verified at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:16).
+const userFlag0 = "verified"
+
+// userFlag1 is facts.tsv user.flag.1 = support at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:17).
+const userFlag1 = "support"
+
+// userFlag2 is facts.tsv user.flag.2 = scam at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:18).
+const userFlag2 = "scam"
+
+// userFlag3 is facts.tsv user.flag.3 = fake at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:19).
+const userFlag3 = "fake"
+
+// userFlag4 is facts.tsv user.flag.4 = premium at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:20).
+const userFlag4 = "premium"
+
+// userFlag5 is facts.tsv user.flag.5 = close_friend at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:21).
+const userFlag5 = "close_friend"
+
+// userFlag6 is facts.tsv user.flag.6 = require_premium at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:22).
+const userFlag6 = "require_premium"
+
+// userFlag7 is facts.tsv user.flag.7 = mutual_contact at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:23).
+const userFlag7 = "mutual_contact"
+
+// userFlag8 is facts.tsv user.flag.8 = require_stars at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramUser.swift:24).
+const userFlag8 = "require_stars"
+
 // namespaceMessage0 is facts.tsv namespace.message.0 = cloud at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:6).
 const namespaceMessage0 = "cloud"
 

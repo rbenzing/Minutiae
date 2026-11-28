@@ -230,8 +230,9 @@ func gateError(g gateResult) error {
 // Parse gates the live view before anything opens it (P6, B7, B8, PL4) and states the verdict; a verdict that is not
 // plaintext is the matching error at the app path and rowrun's not-applicable form elsewhere. Then it opens the live
 // view, checks the signature and the version (the app path's errors, elsewhere not-applicable), labels the store
-// (P11), states the store in notes (place, account, version, label, census) and runs the t7 mapping through the
-// counting emitter (P13), whose counts it states last.
+// (P11), scans the t16 keys once (ruling B2), states the store in notes (place, account, version, label, census, the
+// contacts state) and runs the t7 mapping, then the t2 mapping, through the counting emitter (P13), whose counts it
+// states last.
 func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) error {
 	_, err := parseStore(ctx, in, out)
 	return err
@@ -270,15 +271,29 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	}
 	sv, err := checkStore(ctx, db, func() (bool, error) { return rep.SchemaSkipped > 0, nil })
-	db.Release()
 	switch {
 	case err != nil:
+		db.Release()
 		return nil, fmt.Errorf("%s: %w", Name, err)
 	case sv.Reason != "" && p.app():
+		db.Release()
 		return nil, sv.Err
 	case sv.Reason != "":
+		db.Release()
 		return nil, notApplicable(ctx, out, sv.reason(false))
 	}
+	var bud postbox.Budget
+	if in.Budget != nil {
+		bud = in.Budget
+	}
+	// the t16 keys, scanned once before the mappings run (ruling B2)
+	keys, cstate, err := scanContacts(ctx, db, bud)
+	db.Release()
+	if err != nil {
+		return nil, fmt.Errorf("%s: %w", Name, err)
+	}
+	defer keys.release() // the key set's charges are freed after the run
+	cstate = contactsStateOf(cstate, rep)
 	out.Note("postbox_version", strconv.FormatInt(int64(sv.Version), 10))
 	l, err := labelOf(in, p)
 	if err != nil {
@@ -286,16 +301,45 @@ func parseStore(ctx context.Context, in *parse.Input, out parse.Emitter) (*env, 
 	}
 	l.note(out)
 	writeCensusNotes(out, rep)
-	var bud postbox.Budget
-	if in.Budget != nil {
-		bud = in.Budget
-	}
 	e := newEnv(p.accountNote(), bud)
 	defer e.peers.release() // the peer cache's charges are freed after the run
+	e.contacts, e.contactsState = keys, cstate
+	if cstate != "" {
+		out.Note("contacts", cstate)
+	}
+	if cstate == contactsUndecided {
+		reason := "telegram-ios-contacts-undecided: " + tableContacts + ": the contact key scan may have missed keys, so contact_row is undecided for every contact"
+		if err := out.Warn(ctx, "sqlite:table="+tableContacts, reason); err != nil {
+			return nil, err
+		}
+	}
 	ce := newCountingEmitter(out, &e.stats)
-	steps := []rowrun.Step{{Mapping: messageMapping(e, newTypeTable(), newStoreCheck(true))}}
+	tab, sc := newTypeTable(), newStoreCheck(true)
+	steps := []rowrun.Step{{Mapping: messageMapping(e, tab, sc)}, {Mapping: peerMapping(e, tab, sc)}}
 	if _, err := rowrun.Run(ctx, in, ce, steps); err != nil {
 		return e, fmt.Errorf("%s: %w", Name, err)
 	}
 	return e, ce.finish(ctx)
+}
+
+// contactsStateOf is the state of the t16 lookup (ruling B2): the scan's, made undecided when the census's own walk of
+// t16 lost pages or cells (a reader that capped its warnings could hide a loss from the scan), or when the scan found
+// no t16 but the census saw one or read the schema in part (the table may be among the lost entries: unknown is
+// never absent).
+func contactsStateOf(scan string, rep census.Report) string {
+	for _, c := range rep.Counts {
+		if c.Table != tableContacts {
+			continue
+		}
+		switch {
+		case scan == "" && c.Unreadable != "":
+			return contactsUndecided
+		case scan == contactsAbsent && (c.Present || c.Unreadable != ""):
+			return contactsUndecided
+		}
+	}
+	if scan == contactsAbsent && rep.SchemaSkipped > 0 {
+		return contactsUndecided
+	}
+	return scan
 }

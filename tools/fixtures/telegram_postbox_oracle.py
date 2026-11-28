@@ -63,7 +63,8 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
   A raw time value that is not mapped into a record time states its unit (<key>_unit); a mapped one does not.
   Record order: the t7 records by rowid, then the t2 contacts by key (the mapping order of the parser). Warnings: the
   per-row t2 warnings in that order, then the reader's warning for each virtual table of the schema (its definition is
-  not parsed: schema-sql-unparsed), then the entry, object and peer summaries.
+  not parsed: schema-sql-unparsed), then the summaries: the no-name users past the first 1,000, the entries, the
+  objects and the peers.
 """
 import argparse
 import hashlib
@@ -1530,11 +1531,11 @@ def expect(db, wal, account):
             user_warned += 1
             if user_warned <= MAX_USER_WARNINGS:
                 warnings.append({"table": "t2", "rowid": key, "contains": "t2 user row has no name, phone or username"})
-    if user_warned > MAX_USER_WARNINGS:
-        warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t2", "contains": "t2 user row has no name, phone or username: %d records, %d not warned one by one" % (
-            user_warned, user_warned - MAX_USER_WARNINGS)})
     for name in v["virtual"]:  # the reader's warnings, handed on when the mapping run ends (before the summaries)
         warnings.append({"table": "", "rowid": 0, "contains": 'schema-sql-unparsed: the definition of "%s" is not parsed (virtual)' % name})
+    if user_warned > MAX_USER_WARNINGS:  # a summary: its count is known only once every row is mapped
+        warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t2", "contains": "t2 user row has no name, phone or username: %d records, %d not warned one by one" % (
+            user_warned, user_warned - MAX_USER_WARNINGS)})
     bad = {s: n for s, n in entry_states.items() if s != "decoded"}
     if bad:
         warnings.append({"table": "", "rowid": 0, "locator": "sqlite:table=t7", "contains": "telegram-ios-entry-undecoded: t7: %d records (%s)" % (

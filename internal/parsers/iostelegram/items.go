@@ -270,10 +270,11 @@ func autoremoveOf(o postbox.Object) attrOut {
 }
 
 // mediaOut is what the embedded media give: the attachments and the first decoded TelegramMediaAction with a raw
-// value (its object), if any.
+// value (its object and that value), if any.
 type mediaOut struct {
 	atts      []message.Attachment
 	action    postbox.Object
+	actionRaw int64
 	hasAction bool
 }
 
@@ -298,7 +299,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 			if rv, ok := lookupInto(entries[i], "action_state", it.Obj, "_rawValue", postbox.TInt32); ok {
 				entries[i]["action"] = rv.Int
 				if !out.hasAction {
-					out.action, out.hasAction = it.Obj, true
+					out.action, out.actionRaw, out.hasAction = it.Obj, rv.Int, true
 				}
 			}
 		}

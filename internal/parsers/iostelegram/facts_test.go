@@ -54,6 +54,7 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		"unit.autoremove_countdown": {iostelegram.UnitAutoremoveCountdown, 1},
 		"unit.forward_date":         {iostelegram.UnitForwardDate, 1},
 		"fileattr.kind.filename":    {strconv.Itoa(iostelegram.FileAttrKindFileName), 1},
+		"action.raw.phone_call":     {strconv.Itoa(iostelegram.ActionRawPhoneCall), 1},
 	} {
 		rows := factRows(t, key)
 		if len(rows) != c.pins {
@@ -84,5 +85,29 @@ func TestTelegramIOSNamespaceLabelsMatchTheFacts(t *testing.T) {
 	}
 	if iostelegram.NamespaceLabel(7) != "ephemeral-local" || iostelegram.NamespaceLabel(8) != "ephemeral-anchored" || iostelegram.PeerNamespaceLabel(7) != "empty" {
 		t.Error("the namespace 7 and 8 labels differ from the ruling")
+	}
+}
+
+// TestTelegramIOSCallAndUserLabelsMatchTheFacts (design 10.3, 10.4, plan P12): every phone-call discard reason and
+// every TelegramUser flag bit facts.tsv names at the pin is labelled with its value, and one it names not has no label.
+func TestTelegramIOSCallAndUserLabelsMatchTheFacts(t *testing.T) {
+	named := 0
+	for n := -1; n <= 40; n++ {
+		if want := factRows(t, "call.reason."+strconv.Itoa(n))["24638bc"]; iostelegram.CallReasonLabel(int64(n)) != want {
+			t.Errorf("call.reason.%d: label %q, facts.tsv %q", n, iostelegram.CallReasonLabel(int64(n)), want)
+		} else if want != "" {
+			named++
+		}
+		if n < 0 || n > 31 {
+			continue
+		}
+		if want := factRows(t, "user.flag."+strconv.Itoa(n))["24638bc"]; iostelegram.UserFlagLabel(n) != want {
+			t.Errorf("user.flag.%d: label %q, facts.tsv %q", n, iostelegram.UserFlagLabel(n), want)
+		} else if want != "" {
+			named++
+		}
+	}
+	if named != 13 {
+		t.Errorf("%d labels named, facts.tsv names 4 reasons and 9 flags", named)
 	}
 }

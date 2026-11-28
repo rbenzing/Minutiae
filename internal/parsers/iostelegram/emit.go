@@ -26,10 +26,11 @@ type counters struct {
 	items         map[string]int64 // item state -> items
 	classes       map[string]int64 // class name, or unknown:0x<hash>, -> items
 	classOverflow int64            // items not counted by class: maxClassesKept was reached
+	peers         map[string]int64 // t2 row read state (decoded, the stop's word, a value cell's state) -> rows
 }
 
 func newCounters() counters {
-	return counters{items: map[string]int64{}, classes: map[string]int64{}}
+	return counters{items: map[string]int64{}, classes: map[string]int64{}, peers: map[string]int64{}}
 }
 
 // countItem counts one item's state and class.
@@ -49,26 +50,45 @@ func (c *counters) countItem(it item) {
 	c.classes[name]++
 }
 
-// countingEmitter is the emitter of Parse (P13, as 4I4-P9): it hands every record on and counts raw.entry_state of
-// each t7 record; finish states the counts in notes and the counted warnings.
+// The no-name warning of a contact (design 10.4, the 4I R2 shape): one per record up to maxNoNameWarnings, then one
+// summary of the rest.
+const (
+	reasonNoName      = "t2 user row has no name, phone or username"
+	maxNoNameWarnings = 1000
+)
+
+// countingEmitter is the emitter of Parse (P13, as 4I4-P9): it hands every record on, counts raw.entry_state of each
+// t7 record and warns at its locator about each of the first maxNoNameWarnings contacts that name nobody (noNameUser);
+// finish states the counts in notes and the counted warnings.
 type countingEmitter struct {
 	parse.Emitter
 	stats   *counters
 	entries map[string]int64
+	noName  int64 // contacts that name nobody
 }
 
 func newCountingEmitter(out parse.Emitter, stats *counters) *countingEmitter {
 	return &countingEmitter{Emitter: out, stats: stats, entries: map[string]int64{}}
 }
 
-// Emit counts the record's entry state, then hands it on.
+// Emit counts the record's entry state, hands it on, then warns about a contact that names nobody.
 func (c *countingEmitter) Emit(ctx context.Context, r records.Record) error {
 	if raw, ok := r.Payload["raw"].(map[string]any); ok {
 		if st, ok := raw["entry_state"].(string); ok {
 			c.entries[st]++
 		}
 	}
-	return c.Emitter.Emit(ctx, r)
+	if err := c.Emitter.Emit(ctx, r); err != nil {
+		return err
+	}
+	if !noNameUser(r) {
+		return nil
+	}
+	c.noName++
+	if c.noName > maxNoNameWarnings {
+		return nil
+	}
+	return c.Warn(ctx, r.Locator, reasonNoName)
 }
 
 // countsText is "<state>:<n>,…" of the non-zero counts in the order of states, skipping the states in skip; total is
@@ -115,9 +135,16 @@ func (c *counters) classesText() string {
 	return noteList(parts, maxClassNote)
 }
 
-// finish states the counts (plan "Notes, warnings, reasons"): the notes entry_states, object_states and classes_seen,
-// and one counted warning for the entries not decoded and one for the items neither decoded nor sealed.
+// finish states the counts (plan "Notes, warnings, reasons"): the notes entry_states, object_states and classes_seen;
+// the summary of the contacts that name nobody past maxNoNameWarnings; one counted warning for the entries not
+// decoded, one for the items neither decoded nor sealed and one for the t2 rows not decoded.
 func (c *countingEmitter) finish(ctx context.Context) error {
+	if rest := c.noName - maxNoNameWarnings; rest > 0 {
+		reason := reasonNoName + ": " + strconv.FormatInt(c.noName, 10) + " records, " + strconv.FormatInt(rest, 10) + " not warned one by one"
+		if err := c.Warn(ctx, "sqlite:table="+tablePeers, reason); err != nil {
+			return err
+		}
+	}
 	es, _ := countsText(c.entries, entryStates())
 	c.Note("entry_states", es) // at most seven states: far below the note cap
 	if ost, _ := countsText(c.stats.items, itemStates()); ost != "" {
@@ -135,6 +162,12 @@ func (c *countingEmitter) finish(ctx context.Context) error {
 	if text, n := countsText(c.stats.items, itemStates(), stateDecoded, itemSealed); n > 0 {
 		reason := "telegram-ios-object-undecoded: " + strconv.FormatInt(n, 10) + " items (" + text + ")"
 		if err := c.Warn(ctx, "sqlite:table="+tableMessages, reason); err != nil {
+			return err
+		}
+	}
+	if text, n := countsText(c.stats.peers, entryStates(), stateDecoded); n > 0 {
+		reason := "telegram-ios-peer-undecoded: " + tablePeers + ": " + strconv.FormatInt(n, 10) + " rows (" + text + ")"
+		if err := c.Warn(ctx, "sqlite:table="+tablePeers, reason); err != nil {
 			return err
 		}
 	}
