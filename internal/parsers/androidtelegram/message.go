@@ -91,13 +91,14 @@ func messageColumns() []parse.ColumnSpec {
 
 // messageMappingWith is the mapping of the message table ("messages" or "messages_v2"): one record per row (spec
 // 8.3-8.5). A nil e is the typed recovery pass (4I4-P6). It builds its own constructor table; Parse, which runs two
-// mappings, builds one table for both through messageMapping (C2: once per Parse, never per row).
-func messageMappingWith(e *env, table string) parse.TableMapping {
-	return messageMapping(e, newTable(), table)
+// mappings, builds one table for both through messageMapping (C2: once per Parse, never per row). Every row returns
+// bc's answer first (ruling B4): a refused store's rows are unmapped, never decoded.
+func messageMappingWith(e *env, table string, bc *bandCheck) parse.TableMapping {
+	return messageMapping(e, newTable(), table, bc)
 }
 
 // messageMapping is messageMappingWith over the constructor table tab.
-func messageMapping(e *env, tab tl.Table, table string) parse.TableMapping {
+func messageMapping(e *env, tab tl.Table, table string, bc *bandCheck) parse.TableMapping {
 	cols := messageColumns()
 	names := make([]string, len(cols))
 	for i, c := range cols {
@@ -105,6 +106,9 @@ func messageMapping(e *env, tab tl.Table, table string) parse.TableMapping {
 	}
 	once := map[string]bool{} // the live-key notes already stated in this run (recover.go liveKeyState)
 	return parse.TableMapping{Table: table, Columns: cols, Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
+		if err := bc.check(m); err != nil {
+			return nil, err
+		}
 		if e != nil && len(e.Guard.bad) > 0 {
 			m = guardedCtx{MapContext: m, g: &e.Guard}
 		}

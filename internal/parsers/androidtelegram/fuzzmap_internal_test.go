@@ -183,18 +183,21 @@ type mappingUnderTest struct {
 }
 
 // mappingsUnderTest are the typed pass's three mappings (a nil env, 4I4-P6: a recovered row joins nothing) and the
-// live ones (an empty guard, one constructor table as Parse builds it).
+// live ones (an empty guard, one constructor table as Parse builds it). Both run over a band check already done: the
+// fake input has no reader to open, and the check itself is pinned by TestTelegramTypedPassRefusesAnOutOfBandStore
+// (ruling B4); here the mappings' decode is under test.
 func mappingsUnderTest() []mappingUnderTest {
 	tab := newTable()
 	e := &env{Account: "0"}
+	bc := checkedBand()
 	out := []mappingUnderTest{}
-	for _, m := range (Parser{}).Mappings() {
+	for _, m := range typedMappings(bc) {
 		out = append(out, mappingUnderTest{m: m})
 	}
 	return append(out,
-		mappingUnderTest{messageMapping(e, tab, tableMessages), true},
-		mappingUnderTest{messageMapping(e, tab, tableMessagesV2), true},
-		mappingUnderTest{userMapping(e, tab), true},
+		mappingUnderTest{messageMapping(e, tab, tableMessages, bc), true},
+		mappingUnderTest{messageMapping(e, tab, tableMessagesV2, bc), true},
+		mappingUnderTest{userMapping(e, tab, bc), true},
 	)
 }
 

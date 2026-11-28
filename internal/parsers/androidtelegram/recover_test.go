@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -114,6 +115,13 @@ func typedRun(t *testing.T, files map[string][]byte) *typedEmitter {
 // recovered secret rows and the enc_chats cells lie only in WAL frames.
 func secretRowsInWAL(t *testing.T) map[string][]byte {
 	t.Helper()
+	return secretRowsInWALAt(t, 181)
+}
+
+// secretRowsInWALAt is secretRowsInWAL with userVersion as the built database's user version, in its main file and
+// in every WAL image of page 1 (ruling B4: a store whose live user version lies outside the supported band 64-181).
+func secretRowsInWALAt(t *testing.T, userVersion int32) map[string][]byte {
+	t.Helper()
 	files := fixtureFiles(t, "telegram-v181")
 	db, err := sqlitedb.Open(t.Context(), sqlitedb.Files{
 		DB: bytes.NewReader(files["db"]), DBSize: int64(len(files["db"])),
@@ -139,7 +147,7 @@ func secretRowsInWAL(t *testing.T) map[string][]byte {
 		rowid int64
 		vals  []any
 	}
-	b := sqlitetest.New(sqlitetest.Options{PageSize: 4096, UserVersion: 181})
+	b := sqlitetest.New(sqlitetest.Options{PageSize: 4096, UserVersion: userVersion})
 	out := map[string]*sqlitetest.Table{}
 	aside := map[string][]stored{}
 	for _, name := range []string{"users", tableV2, androidtelegram.TableEncChats} {
@@ -198,6 +206,41 @@ func secretRowsInWAL(t *testing.T) map[string][]byte {
 	}
 	frameAll()
 	return map[string][]byte{"db": main, "wal": w.Bytes()}
+}
+
+// Ruling B4 (plan 4I6): the typed pass decodes no recovered row of a store whose live user version lies outside the
+// supported band 64-181. With a -wal companion Probe defers its schema findings and the host runs the typed pass; every
+// claimed row it delivers is then unmapped with the band reason, never decoded under the band's conventions. The
+// control at 181 types the recovered secret rows.
+func TestTelegramTypedPassRefusesAnOutOfBandStore(t *testing.T) {
+	control := typedRun(t, secretRowsInWALAt(t, 181))
+	secret := 0
+	for _, r := range control.recs {
+		if rawOf(r)["secret_chat"] == true {
+			secret++
+		}
+	}
+	if secret == 0 {
+		t.Fatalf("control at 181: the typed pass recovered no secret row (%d records, unmapped %q): the check proves nothing", len(control.recs), control.unmapped)
+	}
+	for _, v := range []int32{200, 63} {
+		t.Run(strconv.FormatInt(int64(v), 10), func(t *testing.T) {
+			e := typedRun(t, secretRowsInWALAt(t, v))
+			if len(e.recs) != 0 {
+				t.Errorf("user version %d: the typed pass emitted %d typed records, want 0", v, len(e.recs))
+			}
+			// the same frames deliver the same claimed rows as the control: every one is unmapped
+			if delivered := len(control.recs) + len(control.unmapped); len(e.unmapped) != delivered {
+				t.Fatalf("user version %d: the typed pass unmapped %d rows, want the %d the control delivered", v, len(e.unmapped), delivered)
+			}
+			reason := "cache4.db user version " + strconv.FormatInt(int64(v), 10) + " is outside the supported band 64-181"
+			for _, u := range e.unmapped {
+				if !strings.Contains(u, " "+reason) {
+					t.Errorf("user version %d: unmapped row %q, want the reason %q", v, u, reason)
+				}
+			}
+		})
+	}
 }
 
 // Spec 11 (call 7): the claims are exactly the claimable (total) tables: messages, messages_v2 and users, every row of

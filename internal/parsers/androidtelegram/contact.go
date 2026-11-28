@@ -67,17 +67,21 @@ func userColumns() []parse.ColumnSpec {
 // userMappingWith is the mapping of users: one contact per row (spec 8.9, T4). A nil e is the typed recovery pass
 // (4I4-P6): the row's own columns and blob are read, no join runs and the join-derived fields state
 // "not-joined-recovered". It builds its own constructor table; Parse, which runs three mappings, builds one for all
-// through userMapping (C2).
-func userMappingWith(e *env) parse.TableMapping { return userMapping(e, newTable()) }
+// through userMapping (C2). Every row returns bc's answer first (ruling B4): a refused store's rows are unmapped, never
+// decoded.
+func userMappingWith(e *env, bc *bandCheck) parse.TableMapping { return userMapping(e, newTable(), bc) }
 
 // userMapping is userMappingWith over the constructor table tab.
-func userMapping(e *env, tab tl.Table) parse.TableMapping {
+func userMapping(e *env, tab tl.Table, bc *bandCheck) parse.TableMapping {
 	cols := userColumns()
 	names := make([]string, len(cols))
 	for i, c := range cols {
 		names[i] = c.Name
 	}
 	return parse.TableMapping{Table: tableUsers, Columns: cols, Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
+		if err := bc.check(m); err != nil {
+			return nil, err
+		}
 		if e != nil && len(e.Guard.bad) > 0 {
 			m = guardedCtx{MapContext: m, g: &e.Guard}
 		}

@@ -18,7 +18,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "android.telegram"
-	Version = "1.2.4"
+	Version = "1.2.5"
 )
 
 // The errors of Parse, wrapped with %w (the plan's "Notes and warnings").
@@ -87,9 +87,14 @@ func (Parser) Meta() parse.Meta {
 }
 
 // Mappings are the typed pass's mappings (a nil env, 4I4-P6): the message tables, the old generation first, then users.
-func (Parser) Mappings() []parse.TableMapping {
+// They share one bandCheck (plan 4I6, ruling B4): every row of a store whose live view lacks the signature or whose
+// user version is outside 64-181 is unmapped with the refusal's reason before any decode.
+func (Parser) Mappings() []parse.TableMapping { return typedMappings(&bandCheck{}) }
+
+// typedMappings are the typed pass's mappings over the check bc.
+func typedMappings(bc *bandCheck) []parse.TableMapping {
 	return []parse.TableMapping{
-		messageMappingWith(nil, tableMessages), messageMappingWith(nil, tableMessagesV2), userMappingWith(nil),
+		messageMappingWith(nil, tableMessages, bc), messageMappingWith(nil, tableMessagesV2, bc), userMappingWith(nil, bc),
 	}
 }
 
@@ -409,10 +414,11 @@ func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) err
 		e.Guard = *lv.Guard
 	}
 	ce := newCountingEmitter(out)
+	bc := checkedBand() // checkLiveView checked the signature and the band before this point
 	steps := []rowrun.Step{
-		{Mapping: messageMapping(e, tab, tableMessages), Optional: true},
-		{Mapping: messageMapping(e, tab, tableMessagesV2), Optional: true},
-		{Mapping: userMapping(e, tab)},
+		{Mapping: messageMapping(e, tab, tableMessages, bc), Optional: true},
+		{Mapping: messageMapping(e, tab, tableMessagesV2, bc), Optional: true},
+		{Mapping: userMapping(e, tab, bc)},
 	}
 	rep, err := rowrun.Run(ctx, in, ce, steps)
 	if err != nil {
@@ -468,41 +474,15 @@ func checkLiveView(ctx context.Context, in *parse.Input, files sqlitedb.Files, o
 	defer db.Release()
 	v := db.Info().Header.UserVersion
 	pl, _ := classifyPlace(in.Primary.Logical)
-	app := pl == placeApp
-	if app && !inBand(v) {
-		return nil, fmt.Errorf("%w (user version %d)", ErrUnsupportedVersion, v)
-	}
-	var part *bool
-	partial := func() (bool, error) {
-		if part == nil {
-			rep, err := census.Take(ctx, files, in.Budget, nil)
-			if err != nil {
-				return false, err
-			}
-			p := rep.SchemaSkipped > 0
-			part = &p
-		}
-		return *part, nil
-	}
-	sig, err := readSignature(ctx, db, partial)
-	if err != nil {
-		return nil, fmt.Errorf("android.telegram: %w", err)
-	}
+	partial := censusPartial(ctx, files, in.Budget)
+	reason, parseErr, err := liveBand(ctx, db, pl == placeApp, partial)
 	switch {
-	case sig.state == sigUndecided && app && sig.damage != nil:
-		return nil, fmt.Errorf("android.telegram: %w", sig.damage)
-	case sig.state == sigUndecided && app:
-		return nil, ErrSchemaIncomplete
-	case sig.state == sigAbsent && app:
-		return nil, ErrNoMessageTable
-	case sig.state == sigUndecided:
-		// elsewhere an undecided signature is not applicable with its own reason, never the decided absence (review I1)
-		return &liveView{NotApplicable: sig.why()}, nil
-	case sig.state == sigAbsent:
-		return &liveView{NotApplicable: reasonNotTelegram}, nil // a database of another kind
-	}
-	if !inBand(v) {
-		return nil, fmt.Errorf("%w (user version %d)", ErrUnsupportedVersion, v)
+	case err != nil:
+		return nil, fmt.Errorf("android.telegram: %w", err)
+	case parseErr != nil:
+		return nil, parseErr
+	case reason != "":
+		return &liveView{NotApplicable: reason}, nil // away from the app path: no signature, or an undecided one
 	}
 	need := layoutTable(v)
 	if _, err := db.Table(ctx, need, nil, nil); errors.Is(err, sqlitedb.ErrNoSuchTable) {

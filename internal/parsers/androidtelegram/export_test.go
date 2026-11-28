@@ -68,7 +68,7 @@ func EncChatsColumns() []string { return encChatsColumns() }
 // LostRowidUsersMapping is the typed pass's users mapping over rows that present as recovered rows whose rowid is lost
 // (parse.Row.Rowid false, no locator), as a recovery host hands them over.
 func LostRowidUsersMapping() parse.TableMapping {
-	m := userMappingWith(nil)
+	m := userMappingWith(nil, &bandCheck{})
 	inner := m.Map
 	m.Map = func(mc parse.MapContext, row parse.Row) ([]records.Record, error) {
 		return inner(mc, lostRowid{row.(sqlitedb.Row)})
