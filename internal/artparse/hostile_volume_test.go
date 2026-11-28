@@ -180,6 +180,7 @@ var hostileDirs = map[string]string{
 	"android.calendar": "androidcalendar", "ios.calendar": "ioscalendar",
 	"android.telegram":       "androidtelegram",
 	"android.googlemessages": "androidgooglemessages",
+	"ios.telegram":           "iostelegram",
 }
 
 // hostileBackupFiles are the parsers whose primary glob no generic device path matches (the iOS WhatsApp databases live in an
@@ -189,6 +190,7 @@ var hostileBackupFiles = map[string][2]string{
 	"ios.whatsapp.calls":    {"AppDomainGroup-group.net.whatsapp.WhatsApp.shared", "CallHistory.sqlite"},
 	"ios.whatsapp.contacts": {"AppDomainGroup-group.net.whatsapp.WhatsApp.shared", "ContactsV2.sqlite"},
 	"ios.calendar":          {"HomeDomain", "Library/Calendar/Calendar.sqlitedb"},
+	"ios.telegram":          {"HomeDomain", "Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/telegram-data/account-1000000000/postbox/db/db_sqlite"},
 }
 
 // hostileLivePaths are device paths for parsers that parse only the app's live database (R7): the generic

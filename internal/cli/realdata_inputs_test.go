@@ -45,6 +45,7 @@ var realCLIInputs = map[string]realCLIInput{
 	"ios.calendar":           {logical: "ios:HomeDomain/Library/Calendar/Calendar.sqlitedb", file: "Calendar.sqlitedb"},
 	"android.telegram":       {logical: "android:/data/data/org.telegram.messenger/files/cache4.db", file: "cache4.db"},
 	"android.googlemessages": {logical: "android:/data/data/com.google.android.apps.messaging/databases/bugle_db", file: "bugle_db"},
+	"ios.telegram":           {logical: "ios:HomeDomain/Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/telegram-data/account-1000000000/postbox/db/db_sqlite", file: "db_sqlite"},
 }
 
 // Every registered parser has a realCLIInputs entry whose logical path its primary glob matches, so a real-data set

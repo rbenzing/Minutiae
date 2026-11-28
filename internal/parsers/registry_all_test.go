@@ -15,6 +15,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalendar"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalls"
 	"github.com/rbenzing/minutiae/internal/parsers/iossms"
+	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacalls"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswhatsapp"
@@ -47,6 +48,7 @@ var claimsOf = map[string][]string{
 	"ios.calendar":              {"CalendarItem"},
 	"android.telegram":          {"messages", "messages_v2", "users"},
 	"android.googlemessages":    {"messages", "parts"},
+	"ios.telegram":              {"t7"},
 }
 
 // 4A's registry tests ranged over an empty registry; with the Android telephony parsers in it they are real
@@ -118,6 +120,7 @@ func TestEveryFirstSetParserClaimsItsClaimableTables(t *testing.T) {
 		"android.calendar":          androidcalendar.ClaimableTables,
 		"ios.calendar":              ioscalendar.ClaimableTables,
 		"android.googlemessages":    androidgooglemessages.ClaimableTables,
+		"ios.telegram":              iostelegram.ClaimableTables,
 		"android.telegram":          androidtelegram.ClaimableTables,
 	}
 	for name, fn := range claimable {
@@ -464,12 +467,17 @@ func TestTelegramParserReadsCompanionRolesAndEmitsItsTypes(t *testing.T) {
 
 // TestGoogleMessagesParserReadsCompanionRolesAndEmitsOneType pins what plan 4I5 promises about android.googlemessages
 // (4I5-P1): it emits exactly message at payload version 1, reads bugle_db with its WAL and journal companions through
-// two primary globs, claims messages and parts, and is the registry's last entry.
+// two primary globs, claims messages and parts. It finds the parser by name: later parsers follow it in the registry.
 func TestGoogleMessagesParserReadsCompanionRolesAndEmitsOneType(t *testing.T) {
-	all := All()
-	m := all[len(all)-1].Meta()
-	if m.Name != "android.googlemessages" {
-		t.Fatalf("the registry's last entry is %s, want android.googlemessages", m.Name)
+	var m parse.Meta
+	found := false
+	for _, p := range All() {
+		if p.Meta().Name == "android.googlemessages" {
+			m, found = p.Meta(), true
+		}
+	}
+	if !found {
+		t.Fatal("android.googlemessages is not registered")
 	}
 	var roles []string
 	for _, in := range m.Inputs {
@@ -490,6 +498,50 @@ func TestGoogleMessagesParserReadsCompanionRolesAndEmitsOneType(t *testing.T) {
 	}
 	slices.Sort(claims)
 	if want := []string{"messages", "parts"}; !slices.Equal(claims, want) {
+		t.Errorf("claims %v, want %v", claims, want)
+	}
+}
+
+// TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes pins what plan 4I6 promises about ios.telegram (4I6-P1): it
+// emits exactly message, call and contact at payload version 1, reads db_sqlite with its WAL and journal companions
+// (roles db, wal, journal only) and claims t7 on the db role.
+func TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes(t *testing.T) {
+	var m parse.Meta
+	found := false
+	for _, p := range All() {
+		if p.Meta().Name == "ios.telegram" {
+			m, found = p.Meta(), true
+		}
+	}
+	if !found {
+		t.Fatal("ios.telegram is not registered")
+	}
+	var roles []string
+	for _, in := range m.Inputs {
+		roles = append(roles, in.Role)
+	}
+	if !slices.Equal(roles, []string{"db", "wal", "journal"}) {
+		t.Errorf("roles %v, want db/wal/journal only", roles)
+	}
+	var types []string
+	for _, e := range m.Emits {
+		if e.PayloadVersion != 1 {
+			t.Errorf("%s emits at payload version %d, want 1", e.Type, e.PayloadVersion)
+		}
+		types = append(types, e.Type)
+	}
+	slices.Sort(types)
+	if want := []string{call.Type, contact.Type, message.Type}; !slices.Equal(types, want) {
+		t.Errorf("emits %v, want exactly %v", types, want)
+	}
+	var claims []string
+	for _, c := range m.Claims {
+		if c.Role != "db" {
+			t.Errorf("claim %+v is not on the db role", c)
+		}
+		claims = append(claims, c.Table)
+	}
+	if want := []string{"t7"}; !slices.Equal(claims, want) {
 		t.Errorf("claims %v, want %v", claims, want)
 	}
 }

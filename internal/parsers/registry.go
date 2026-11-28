@@ -18,6 +18,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalendar"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalls"
 	"github.com/rbenzing/minutiae/internal/parsers/iossms"
+	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacalls"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswhatsapp"
@@ -49,5 +50,6 @@ func All() []parse.Parser {
 		ioscalendar.Parser{},
 		androidtelegram.Parser{},
 		androidgooglemessages.Parser{},
+		iostelegram.Parser{},
 	}
 }
