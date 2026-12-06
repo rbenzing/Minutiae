@@ -431,7 +431,7 @@ func runGenTelegramIOS(t *testing.T, e scaleEnv) {
 
 // tgiosCheckWriter is countWriter that also counts what tgios-decode asserts: the records of each type, every state
 // value in raw (any key ending in "state", at any depth) by key and value, the message records with media refs and
-// their media_ref_state, the attachments (and those with a name), the records with entities and with reactions, and
+// their media_ref_state and each ref's state, the attachments (and those with a name), the records with entities and with reactions, and
 // the incoming messages and those whose read is decided.
 type tgiosCheckWriter struct {
 	countWriter
@@ -439,6 +439,7 @@ type tgiosCheckWriter struct {
 	states                      map[string]int64 // "<key>=<value>"
 	budget                      int64            // state values "budget", at any depth
 	refStates                   map[string]int64 // raw.media_ref_state
+	refEntries                  map[string]int64 // raw.media_refs[i].state
 	attachments, named          int64
 	entities, reactions         int64
 	incoming, readDecided, read int64
@@ -446,13 +447,18 @@ type tgiosCheckWriter struct {
 
 func (w *tgiosCheckWriter) Add(ctx context.Context, r records.Record) error {
 	if w.types == nil {
-		w.types, w.states, w.refStates = map[string]int64{}, map[string]int64{}, map[string]int64{}
+		w.types, w.states, w.refStates, w.refEntries = map[string]int64{}, map[string]int64{}, map[string]int64{}, map[string]int64{}
 	}
 	w.types[r.Type]++
 	if raw, ok := r.Payload["raw"].(map[string]any); ok {
 		w.walk(raw)
 		if s, ok := raw["media_ref_state"].(string); ok {
 			w.refStates[s]++
+		}
+		refs, _ := raw["media_refs"].([]any)
+		for _, e := range refs {
+			s, _ := e.(map[string]any)["state"].(string)
+			w.refEntries[s]++
 		}
 		if _, ok := raw["entities"]; ok {
 			w.entities++
@@ -527,7 +533,8 @@ func telegramIOSDecode(t *testing.T, e scaleEnv) {
 
 // telegramIOSDecodeRun is the body of tgios-decode on whatever store tgios-gen.json describes (TestScaleParseSmoke runs
 // it on a small one, under -short too). The parser is registered under a synthetic source hash, as the other Telegram
-// phases. The phase fails on any budget state, any undecided state, a media_ref_state other than resolved, attachments
+// phases. The phase fails on any budget state, any undecided state, a media_ref_state other than resolved, refs other
+// than resolved-direct (messages/10 - messages/100) and resolved-embedded (messages/100), attachments
 // other than one per file message and one per embedding message (messages/10 + messages/100), entities or reactions
 // on other than messages/10 records, an incoming message whose read is not decided, or when the database file plus the
 // peak resident set exceed 2 GiB.
@@ -605,6 +612,10 @@ func telegramIOSDecodeRun(t *testing.T, e scaleEnv) {
 	}
 	if want := (n + 6) / 10; w.refStates["resolved"] != want || int64(len(w.refStates)) != 1 {
 		t.Errorf("media_ref_state %v, want resolved on all %d messages with a media ref", w.refStates, want)
+	}
+	// i%10 == 3 names one ref: a Direct file, or for i%100 == 3 a Reference to message i-1, which embeds the file
+	if emb := (n + 96) / 100; w.refEntries["resolved-direct"] != (n+6)/10-emb || w.refEntries["resolved-embedded"] != emb || len(w.refEntries) != 2 {
+		t.Errorf("media_refs states %v, want resolved-direct %d and resolved-embedded %d", w.refEntries, (n+6)/10-emb, emb)
 	}
 	if want := (n+6)/10 + (n+97)/100; w.attachments != want || w.named != want { // i%10 == 3 refers to a file; i%100 == 2 embeds one
 		t.Errorf("%d attachments (%d named), want %d: one per file message and one per embedding message", w.attachments, w.named, want)
