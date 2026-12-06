@@ -27,7 +27,7 @@ whole set. The rules a change must keep are in [invariants.md](invariants.md).
 | [recovery](limitations/recovery.md) | Deleted-file recovery on every filesystem, carving, slack, the recovery checks of `case verify` |
 | [sqlite](limitations/sqlite.md) | The SQLite file library, the table decoder, typed and `db_row` record recovery |
 | [records](limitations/records.md) | The records database, full-text search, JSON output, scale and performance |
-| [parsers](limitations/parsers.md) | The parse host, parser isolation, the decoders (including the TL decoder `decode/tl`), the decoder `decode/postbox`, the Android (telephony, WhatsApp, calendar, Telegram and Google Messages), browser and iOS (telephony, WhatsApp, calendar and Telegram, "Telegram iOS parser") parsers, real-data runs |
+| [parsers](limitations/parsers.md) | The parse host, parser isolation, the decoders (including the TL decoder `decode/tl`), the decoder `decode/postbox`, the Android (telephony, WhatsApp, calendar, Telegram and Google Messages), browser and iOS (telephony, WhatsApp, calendar and Telegram, "Telegram iOS parser": Stage B of plan 4I6b in items 2, 4, 6, 11, 13 and 14-23) parsers, real-data runs |
 
 ## Formats written from memory
 
@@ -37,7 +37,7 @@ named here; what is from memory, and how far it is checked, is in the item the l
 | Format | Code | Item |
 |---|---|---|
 | The iOS databases `sms.db`, `CallHistory.storedata`, `call_history.db`, `AddressBook.sqlitedb`, `AddressBookImages.sqlitedb` and `Manifest.db`, and their nine schema snapshots `backup-manifest.sql`, `sms-ios17.sql`, `sms-ios14.sql`, `sms-ios10.sql`, `callhistory-coredata.sql`, `callhistory-legacy.sql`, `addressbook-current.sql`, `addressbook-older.sql` and `addressbookimages.sql` | `internal/parsers/iossms`, `ioscalls`, `iosaddressbook`, `internal/artparse/backup.go`, `tools/fixtures/schemas/ios/` | [parsers](limitations/parsers.md): "iOS schemas and backup formats are from memory", "iOS backup mapping" |
-| The iOS Telegram facts of `ios.telegram` that no pinned source states: the Swift rendering of nested and generic type names, little-endian value integers, the backup-domain name `AppDomainGroup-group.ph.telegra.Telegraph` and Apple's backup-exclusion semantics | `internal/parsers/iostelegram`, `internal/decode/postbox` | [parsers](limitations/parsers.md): "Telegram iOS parser", item 3 |
+| The iOS Telegram facts of `ios.telegram` that no pinned source states: the Swift rendering of nested and generic type names, little-endian value integers, the backup-domain name `AppDomainGroup-group.ph.telegra.Telegraph`, Apple's backup-exclusion semantics and SQLite `secure_delete` overwrite semantics | `internal/parsers/iostelegram`, `internal/decode/postbox` | [parsers](limitations/parsers.md): "Telegram iOS parser", items 3 (the nested reaction elements: item 20) and 13 |
 | Safari `History.db`, the Chromium package-to-browser table | `internal/parsers/safari`, `internal/parsers/chromium` | [parsers](limitations/parsers.md): "Browser history parsers" |
 | The legacy typedstream archive | `internal/decode/typedstream` | [parsers](limitations/parsers.md): "Decoders" |
 | Carving layouts: JPEG, PNG, GIF, RIFF/WebP, WAV, Ogg, gzip, BMP, ICO and CUR, TIFF and camera raw, ISO-BMFF, the JPEG XL container, SQLite, binary plist, ZIP and PDF | `internal/carve/validate_*.go` | [recovery](limitations/recovery.md): the "Carving, …" items |
