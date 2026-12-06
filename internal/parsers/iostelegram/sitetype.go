@@ -1,26 +1,29 @@
 package iostelegram
 
 import (
+	"crypto/sha256"
+	"encoding/binary"
 	"fmt"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 )
 
-// siteElems reads the elements of f, an object array read at the site (container, f.Key): the first limit element
-// objects, each with its state (siteTable.element, from its stored hash), and the array's count. An element the view
-// cannot give (a refused charge, a seek past the step budget) stops the read with its error.
-func siteElems(f postbox.Field, container string, s siteTable, limit int) (elems []postbox.Object, states []string, total int, err error) {
+// siteElems visits the first n elements of f, an object array read at the site (container, f.Key), in order: each
+// element object with its state (siteTable.element, from its stored hash); it returns the array's count. Nothing is
+// kept between two visits. An element the view cannot give (a refused charge, a seek past the step budget) stops the
+// read with its error.
+func siteElems(f postbox.Field, container string, s siteTable, n int, visit func(i int, el postbox.Object, state string)) (total int, err error) {
 	total = f.Count
-	for i := range min(total, limit) {
+	for i := range min(total, n) {
 		el, err := f.Elem(i)
 		if err != nil {
-			return nil, nil, total, err
+			return total, err
 		}
 		_, st := s.element(container, f.Key, el.Obj.Hash)
-		elems, states = append(elems, el.Obj), append(states, st)
+		visit(i, el.Obj, st)
 	}
-	return elems, states, total, nil
+	return total, nil
 }
 
 // findTyped is the app's typed lookup of key (postbox FindTyped, design 4.6) as a field state: ok with the field for
@@ -97,42 +100,56 @@ func (k *keyReader) done() {
 type siteBuild func(el postbox.Object, k *keyReader)
 
 // siteList is one site-typed array of an object: present false when its key is absent (NilFirst included); else the
-// entries of its first elements and its count (state ""), or the state that bars it (conflict, undecided: the array
-// key, or an element the view cannot give).
+// entries of its first elements, its count and the digest of every entry read (state ""), or the state that bars it
+// (conflict, undecided: the array key, or an element the view cannot give). flags are the copies the typed lookup of
+// the array key saw (stated as <list>_value_flags).
 type siteList struct {
 	items   []any
 	total   int
 	present bool
 	state   string
+	digest  string
+	flags   postbox.Flag
 }
 
-// siteItems reads the array key of o at the site (container, key) and builds the entries of its first limit elements
-// (design 6.3): {index, element_hash_state, ...build's keys, value_flags} for an element mapped as its site's class
-// (match, unverified-rendering); {index, state, hash} with nothing of it mapped for element-hash-mismatch or no-site.
-func siteItems(o postbox.Object, container, key string, s siteTable, limit int, build siteBuild) siteList {
-	f, st, _, ok := findTyped(o, key, postbox.TObjectArray)
+// siteItems reads the array key of o at the site (container, key) and builds the entries of its elements (design
+// 6.3): {index, element_hash_state, ...build's keys, value_flags} for an element mapped as its site's class (match,
+// unverified-rendering); {index, state, hash} with nothing of it mapped for element-hash-mismatch or no-site. Only the
+// first limit entries are kept; whole reads every element (two copies of the attribute are to be compared), each
+// entry past limit built, digested and dropped, so what is held stays the emitted entries.
+func siteItems(o postbox.Object, container, key string, s siteTable, limit int, whole bool, build siteBuild) siteList {
+	f, st, fl, ok := findTyped(o, key, postbox.TObjectArray)
 	if !ok {
-		return siteList{state: st, present: st != ""}
+		return siteList{state: st, present: st != "", flags: fl}
 	}
-	elems, states, total, err := siteElems(f, container, s, limit)
-	if err != nil {
-		return siteList{state: fieldUndecided, present: true}
+	n := limit
+	if whole {
+		n = f.Count
 	}
-	items := make([]any, 0, len(elems))
-	for i, el := range elems {
+	h := sha256.New()
+	var items []any
+	total, err := siteElems(f, container, s, n, func(i int, el postbox.Object, st string) {
 		e := map[string]any{"index": int64(i)}
-		if st := states[i]; st != elemMatch && st != elemUnverified {
+		if st != elemMatch && st != elemUnverified {
 			e["state"], e["hash"] = st, fmt.Sprintf("0x%08x", el.Hash)
-			items = append(items, e)
-			continue
+		} else {
+			e["element_hash_state"] = st
+			k := &keyReader{out: e}
+			build(el, k)
+			k.done()
 		}
-		e["element_hash_state"] = states[i]
-		k := &keyReader{out: e}
-		build(el, k)
-		k.done()
-		items = append(items, e)
+		// fmt prints maps in key order, so two entries print alike exactly when they state the same
+		p := fmt.Sprint(e)
+		_, _ = h.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(p))))
+		_, _ = h.Write([]byte(p))
+		if i < limit {
+			items = append(items, e)
+		}
+	})
+	if err != nil {
+		return siteList{state: fieldUndecided, present: true, flags: fl}
 	}
-	return siteList{items: items, total: total, present: true}
+	return siteList{items: items, total: total, present: true, flags: fl, digest: fmt.Sprintf("%d:%x", total, h.Sum(nil))}
 }
 
 // put states raw.<key>_total (0 included), raw.<key> (the first limit entries) when there is any and
@@ -150,57 +167,67 @@ func (l siteList) put(raw map[string]any, key string, limit int) {
 	}
 }
 
-// listLimit is how many elements of a list are read: limit, or every one when two attributes are compared (whole).
-func listLimit(whole bool, limit int) int {
-	if whole {
-		return postbox.MaxElements
+// listFlags gathers the flags of the array keys of a raw list over every copy read and states them as
+// raw.<list>_value_flags when there is any (beside a list or its state alike).
+type listFlags map[string]postbox.Flag
+
+// put states each list's flags.
+func (lf listFlags) put(raw map[string]any) {
+	for name, fl := range lf {
+		if n := flagNames(fl); n != "" {
+			raw[name+"_value_flags"] = n
+		}
 	}
-	return limit
 }
 
-// siteAttrs maps the decoded attributes of class with build (whole: read every element, there being two or more to
-// compare), never picking a copy (the 4I6 fix round 1 I4 rule): the first value, or the state that bars every value:
-// undecided when an attribute of class was not decoded, else the first state build gives (conflict, undecided), else
-// conflict when two values differ. ok is false when the entry holds no attribute of class.
-func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, whole bool) (V, string)) (v V, state string, ok bool) {
-	decoded := 0
+// siteAttrs maps every decoded attribute of class with build, never picking a copy (the 4I6 fix round 1 I4 rule):
+// build gives a copy's value, its digest and the state that bars it; whole asks it to read every element, there being
+// two or more decoded copies to compare. The answer is the first value, or the state that bars every value: undecided
+// when an attribute of class was not decoded, else the first state a build gives (conflict, undecided), else conflict
+// when two digests differ. Every decoded copy is built (its array keys' flags are stated whatever the answer). ok is
+// false when the entry holds no attribute of class.
+func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, whole bool) (v V, digest, bad string)) (v V, state string, ok bool) {
+	decoded, undecoded := 0, false
 	for _, it := range attrs {
 		if it.Class == class {
 			ok = true
-			if it.State != stateDecoded {
-				state = fieldUndecided
-			} else {
+			if it.State == stateDecoded {
 				decoded++
+			} else {
+				undecoded = true
 			}
 		}
 	}
-	if !ok || state != "" {
-		return v, state, ok
-	}
-	var first string
-	n := 0
+	compare := decoded > 1 && !undecoded
+	var first, bad string
+	n, differ := 0, false
 	for _, it := range attrs {
-		if it.Class != class {
+		if it.Class != class || it.State != stateDecoded {
 			continue
 		}
-		got, bad := build(it.Obj, decoded > 1)
-		if bad != "" {
-			var none V
-			return none, bad, true
-		}
-		if n == 0 {
-			v = got
-		}
-		if decoded > 1 {
-			// fmt prints maps in key order, so two values print alike exactly when they state the same
-			if p := fmt.Sprint(got); n == 0 {
-				first = p
-			} else if p != first {
-				var none V
-				return none, fieldConflict, true
+		got, d, b := build(it.Obj, compare && bad == "")
+		switch {
+		case b != "":
+			if bad == "" {
+				bad = b
 			}
+		case n == 0:
+			v, first = got, d
+		case d != first:
+			differ = true
 		}
-		n++
+		if b == "" {
+			n++
+		}
 	}
-	return v, "", true
+	var none V
+	switch {
+	case undecoded:
+		return none, fieldUndecided, ok
+	case bad != "":
+		return none, bad, ok
+	case differ:
+		return none, fieldConflict, ok
+	}
+	return v, "", ok
 }

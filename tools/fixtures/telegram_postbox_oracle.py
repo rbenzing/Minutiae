@@ -2168,11 +2168,13 @@ def unreferenced_media(v, env):
 # ---------------------------------------------------------------- entities and reactions (design 6.3, 6.6, 6.7)
 
 
-def site_items(o, container, key, env, build):
+def site_items(o, container, key, env, build, flags, name):
     """(entries, None) of the elements of a site-typed array, (None, state) when the array key cannot be read, (None,
     None) when it is absent. Each entry is {index, element_hash_state, ...build's keys}, or {index, state
-    element-hash-mismatch | no-site, hash} with nothing of the element mapped."""
-    kind, elems, _ = find_typed(o, key, T_OBJS)
+    element-hash-mismatch | no-site, hash} with nothing of the element mapped. The flags of the array key's typed lookup
+    join flags[name] (stated as raw.<name>_value_flags, Task 7 fix round 1)."""
+    kind, elems, fl = find_typed(o, key, T_OBJS)
+    flags.setdefault(name, set()).update(fl)
     if kind in ("conflict", "undecided"):
         return None, kind
     if kind == "absent":
@@ -2189,6 +2191,17 @@ def site_items(o, container, key, env, build):
         keys.done()
         out.append(item)
     return out, None
+
+
+def put_list_flags(raw, flags):
+    """raw.<list>_value_flags of every list whose array key's copies were flagged, beside its list or its state."""
+    for name, fl in flags.items():
+        add_flags_to(raw, name + "_value_flags", fl)
+
+
+def add_flags_to(raw, key, fl):
+    if fl:
+        raw[key] = ",".join(n for n in STAGE_B_FLAGS if n in fl)
 
 
 def entity_item(el, item, keys, env):
@@ -2267,13 +2280,17 @@ def entities_raw(raw, attrs, env):
     """raw.entities from the TextEntitiesMessageAttribute items (design 6.6): at most 256, raw.entities_total,
     raw.entities_truncated when cut, raw.entities_offset_unit (facts entity.offset_unit) beside a non-empty list. An
     attribute not decoded or whose array the view cannot give -> raw.entities_state undecided; two whose lists differ
-    -> conflict; then no list."""
+    -> conflict; then no list. The flags of the entities key's typed lookup, over every copy read, are
+    raw.entities_value_flags (Task 7 fix round 1)."""
+
+    flags = {}
 
     def build(o):
-        items, bad = site_items(o, "TextEntitiesMessageAttribute", "entities", env, entity_item)
+        items, bad = site_items(o, "TextEntitiesMessageAttribute", "entities", env, entity_item, flags, "entities")
         return items or [], bad
 
     got, state = _attr_lists(attrs, "TextEntitiesMessageAttribute", build)
+    put_list_flags(raw, flags)
     if state is not None:
         raw["entities_state"] = state
     elif got:
@@ -2353,14 +2370,17 @@ def reactions_raw(raw, attrs, env):
     top, mine, anonymous}), each at most 64 with <list>_total and <list>_truncated, raw.reactions_can_view_list (vl),
     raw.reactions_is_tags (tg); two that differ -> raw.reactions_state conflict, one not decoded -> undecided. A
     PendingReactionsMessageAttribute gives raw.pending_reactions ({index, element_hash_state}, the value not mapped,
-    ruling T2d) and raw.pending_state local-not-sent, never merged into the results. No peer becomes a participant."""
+    ruling T2d) and raw.pending_state local-not-sent, never merged into the results. No peer becomes a participant.
+    The flags of each array key's typed lookup, over every copy read, are raw.<list>_value_flags (Task 7 fix round 1)."""
+    flags = {}
 
     def build(o):
         out = {}
         keys = Keys(out)
         for key in ("r", "rp", "tp"):
             items, bad = site_items(o, "ReactionsMessageAttribute", key, env,
-                                    {"r": result_item, "rp": recent_item, "tp": top_item}[key])
+                                    {"r": result_item, "rp": recent_item, "tp": top_item}[key], flags,
+                                    {"r": "reactions_results", "rp": "reactions_recent", "tp": "reactions_top"}[key])
             if bad:
                 return None, bad
             out[key] = items
@@ -2380,7 +2400,7 @@ def reactions_raw(raw, attrs, env):
         raw.update(r)
 
     def pending(o):
-        items, bad = site_items(o, "PendingReactionsMessageAttribute", "reac", env, pending_item)
+        items, bad = site_items(o, "PendingReactionsMessageAttribute", "reac", env, pending_item, flags, "pending_reactions")
         return items or [], bad
 
     got, state = _attr_lists(attrs, "PendingReactionsMessageAttribute", pending)
@@ -2389,6 +2409,7 @@ def reactions_raw(raw, attrs, env):
     elif got:
         _put_list(raw, "pending_reactions", got[0])
         raw["pending_state"] = "local-not-sent"
+    put_list_flags(raw, flags)
 
 
 # ---------------------------------------------------------------- read state from t14 (design 4.3, 6.8; P10, F12)

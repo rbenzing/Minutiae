@@ -119,3 +119,51 @@ func TestTelegramIOSSiteTypedElements(t *testing.T) {
 		t.Errorf("with the site row: entities %v, want bold", raw["entities"])
 	}
 }
+
+// entitiesAttr is a stored TextEntitiesMessageAttribute of n bold entities, the last one's end set to lastEnd.
+func entitiesAttr(n, lastEnd int) []byte {
+	ents := make([][]byte, n)
+	for i := range ents {
+		end := 1
+		if i == n-1 {
+			end = lastEnd
+		}
+		ents[i] = pbObj("MessageTextEntity", pbI32("start", 0), pbI32("end", end), pbI32("_rawValue", 6))
+	}
+	return pbRoot(pbObj("TextEntitiesMessageAttribute", pbArray("entities", ents...)))
+}
+
+// TestTelegramIOSSiteListCopies (plan 4I6b Task 7 fix round 1, M3, M4; the 4I6 I4 rule): two copies of an attribute
+// are compared whole, past the cap of the list: two lists of 258 entities that differ only in the last are
+// entities_state conflict, two equal ones list 256 of 258; an attribute that does not decode is entities_state
+// undecided; the copies the typed lookup of an array key saw are raw.<list>_value_flags, beside the list (a copy of
+// another type, mixed-type-key) or beside its state (a Nil copy and an array, conflict with nil-and-value).
+func TestTelegramIOSSiteListCopies(t *testing.T) {
+	differ := iostelegram.SiteRawOf([][]byte{entitiesAttr(258, 1), entitiesAttr(258, 2)}, false)
+	if differ["entities_state"] != "conflict" || differ["entities"] != nil {
+		t.Errorf("copies differing past the cap: entities_state %v, entities_total %v, want conflict and no list", differ["entities_state"], differ["entities_total"])
+	}
+	same := iostelegram.SiteRawOf([][]byte{entitiesAttr(258, 2), entitiesAttr(258, 2)}, false)
+	if total, _ := asInt(same["entities_total"]); same["entities_state"] != nil || total != 258 || len(itemsOf(t, same, "entities")) != 256 || same["entities_truncated"] != true {
+		t.Errorf("equal copies: state %v, total %v, %d listed", same["entities_state"], same["entities_total"], len(itemsOf(t, same, "entities")))
+	}
+	whole := entitiesAttr(2, 1)
+	cut := whole[:len(whole)-3] // the stored value ends before its root's declared body
+	if raw := iostelegram.SiteRawOf([][]byte{whole, cut}, false); raw["entities_state"] != "undecided" || raw["entities"] != nil {
+		t.Errorf("an attribute that does not decode: %v, want entities_state undecided", raw)
+	}
+
+	ent := pbObj("MessageTextEntity", pbI32("start", 0), pbI32("end", 1), pbI32("_rawValue", 6))
+	mixed := pbRoot(pbObj("TextEntitiesMessageAttribute", pbI32("entities", 1), pbArray("entities", ent)))
+	if raw := iostelegram.SiteRawOf([][]byte{mixed}, false); raw["entities_value_flags"] != "mixed-type-key" || len(itemsOf(t, raw, "entities")) != 1 {
+		t.Errorf("a copy of another type: %v, want the list with entities_value_flags mixed-type-key", raw)
+	}
+	nilAndArray := pbRoot(pbObj("TextEntitiesMessageAttribute", pbField("entities", postbox.TNil, nil), pbArray("entities", ent)))
+	if raw := iostelegram.SiteRawOf([][]byte{nilAndArray}, false); raw["entities_state"] != "conflict" || raw["entities_value_flags"] != "nil-and-value" {
+		t.Errorf("a Nil copy and an array: %v, want entities_state conflict with entities_value_flags nil-and-value", raw)
+	}
+	reac := pbRoot(pbObj("ReactionsMessageAttribute", pbField("rp", postbox.TNil, nil), pbArray("rp")))
+	if raw := iostelegram.SiteRawOf([][]byte{reac}, false); raw["reactions_state"] != "conflict" || raw["reactions_recent_value_flags"] != "nil-and-value" {
+		t.Errorf("reactions rp Nil and array: %v, want reactions_state conflict with reactions_recent_value_flags nil-and-value", raw)
+	}
+}

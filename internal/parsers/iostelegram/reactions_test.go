@@ -76,11 +76,9 @@ func TestTelegramIOSReactions(t *testing.T) {
 	if len(r53.Times) != 0 {
 		t.Errorf("M53: Times %v, want none (a reaction time is never a record time)", r53.Times)
 	}
-	parts, _ := r53.Payload["participants"].([]any)
-	for _, p := range parts {
-		if a, _ := p.(map[string]any)["address"].(string); a != "user:1000002" {
-			t.Errorf("M53: participant %v: a reaction peer became a participant", p)
-		}
+	parts, _ := partsOf(t, r53)
+	if len(parts) != 1 || parts[0] != "from user:1000002" {
+		t.Errorf("M53: participants %v, want exactly the sender (from user:1000002): no reaction peer becomes one", parts)
 	}
 
 	m54 := itemsOf(t, rawOf(byBody(t, res.Records, "A reaction with no value")), "reactions_results")

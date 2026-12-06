@@ -78,13 +78,16 @@ func entityTypeLabel(n int32) string {
 // raw.entities_total (0 for an attribute without the key) and raw.entities_truncated past the cap, and
 // raw.entities_offset_unit (facts.tsv entity.offset_unit) beside a non-empty list. An attribute not decoded, or whose
 // array the view cannot give, is raw.entities_state undecided; two whose lists differ are conflict; either way no
-// list. The text is never sliced by an entity: its offsets stay the stored integers.
+// list. The copies the entities key's typed lookup saw are raw.entities_value_flags. The text is never sliced by an entity: its offsets stay the stored integers.
 func entitiesRaw(raw map[string]any, attrs []item, s siteTable, j joins) {
-	l, st, ok := siteAttrs(attrs, classTextEntities, func(o postbox.Object, whole bool) (siteList, string) {
-		l := siteItems(o, classTextEntities, "entities", s, listLimit(whole, maxEntities), func(el postbox.Object, k *keyReader) { entityOf(el, k, j) })
+	lf := listFlags{}
+	l, st, ok := siteAttrs(attrs, classTextEntities, func(o postbox.Object, whole bool) (siteList, string, string) {
+		l := siteItems(o, classTextEntities, "entities", s, maxEntities, whole, func(el postbox.Object, k *keyReader) { entityOf(el, k, j) })
+		lf["entities"] |= l.flags
 		l.present = true // an attribute without the array states a total of 0
-		return l, l.state
+		return l, l.digest, l.state
 	})
+	lf.put(raw)
 	switch {
 	case !ok:
 		return

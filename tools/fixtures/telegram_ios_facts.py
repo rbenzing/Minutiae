@@ -1785,6 +1785,8 @@ def go_sites(rows, sites):
     for cls, h, rend, _status, _tags, _source in rows:
         if not re.match(r"^0x[0-9a-f]{8}$", h):
             raise SystemExit("%s: hash %r" % (cls, h))
+        if cls in by_class:
+            raise SystemExit("typehashes.tsv names %s twice" % cls)
         by_class[cls] = (h, rend)
     out = ["// newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling",
            "// T2c): one literal per row present at the pin, in its order, keyed by its container and key, with the element's",
