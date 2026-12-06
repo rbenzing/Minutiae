@@ -916,9 +916,11 @@ def hostile_rows():
 
 
 def stage_b_hostile_rows():
-    """Plan 4I6b's hostile rows: X40-X45 are this variant's only t6 rows (ruling F23), X46 a t14 row beside RS1-RS5,
-    X47-X57 t7 rows (X52-X54: plan 4I6b Task 9; X55-X57: ruling T8d). Each t6 row but X45 is named by one message (X40m-X44m, ids 40-44); X46m (id 46) is a message of
-    X46's peer. Message ids stay below 100 (X100 and its cuts own 100 and above)."""
+    """Plan 4I6b's hostile rows: X40-X45, X58, X65, X66, X70-X72, X79-X81 and X83-X88 are this variant's only t6 rows (ruling
+    F23; X58 onwards: the final review, ruling FR1), X46 a t14 row beside RS1-RS5, X76-X78 t2 rows, X47-X57, X59-X64,
+    X67-X69, X73, X74 and X82 t7 rows (X52-X54: plan 4I6b Task 9; X55-X57: ruling T8d). Each t6 row but X45 is named by
+    one message (X40m-X44m, ids 40-44; X58m, X65m, X66m, X70m, X71m (X71, X72), X79m (X79-X81), X83m, X84m (X84-X87) and X88m, and X82 names X58);
+    X46m (id 46) is a message of X46's peer. Message ids stay below 100 (X100 and its cuts own 100 and above)."""
     rows = []
     small = media_file(0, 9000, "text/plain", 1, "x.txt")
 
@@ -970,6 +972,86 @@ def stage_b_hostile_rows():
         O("TelegramMediaImageRepresentation", ("dx", "i32", 30), ("dy", "i32", 30), ("r", "obj", O("CloudFileMediaResource", ("d", "i32", 2))),
           ("r", "obj", O("CloudFileMediaResource", ("d", "i32", 3))))])))])
     t7("X57", 57, media=[E.root(O("TelegramMediaMap", ("la", "double", 1.5), ("lo", "double", 2.5), ("ve", "obj", sealed_el)))])
+    # plan 4I6b final review (ruling FR1): X58m names X58 (a Direct row) and a key with no row (media_ref_state partial);
+    # X59 an image whose MediaId is 11 bytes; X60 a map whose acc is NaN; X61 a map whose venue is of another decided
+    # class; X62 and X63 two differing ReactionsMessageAttribute and PendingReactionsMessageAttribute copies; X64 a
+    # reaction writing cord twice with two values; X65 and X66 References (named by X65m and X66m) whose index peer is
+    # non-canonical and a namespace-2 peer with no t2 row. Their embedding messages do not exist.
+    t6("X58", 9058, E.t6_direct(media_file(0, 9058, "text/plain", 58, "x58.txt"), 1))
+    t7("X58m", 58, media_refs=[(0, 9058), (0, 9059)])
+    t7("X59", 59, media=[E.root(O("TelegramMediaImage", ("i", "bytes", mid(0, 959)[:22])))])
+    t7("X60", 60, media=[E.root(O("TelegramMediaMap", ("la", "double", 1.5), ("lo", "double", 2.5), ("acc", "double", float("nan"))))])
+    t7("X61", 61, media=[E.root(O("TelegramMediaMap", ("la", "double", 1.5), ("lo", "double", 2.5),
+                                  ("ve", "obj", O("TelegramMediaFile", ("i", "bytes", mid(0, 961))))))])
+
+    def reactions(c):
+        return E.root(O("ReactionsMessageAttribute", ("vl", "bool", False), ("tg", "bool", False),
+                        ("r", "objs", [reaction(("cfid", "i64", 6000000062), c=c)])))
+
+    def pending(n):
+        return E.root(O("PendingReactionsMessageAttribute", ("reac", "objs", [
+            O("PendingReactionsMessageAttribute.PendingReaction", ("val", "obj", O("MessageReaction.Reaction", ("v", "str", "+"))),
+              ("sa", "i64", 0)) for _ in range(n)])))
+    t7("X62", 62, attributes=[reactions(1), reactions(2)])
+    t7("X63", 63, attributes=[pending(1), pending(2)])
+    t7("X64", 64, attributes=[E.root(O("ReactionsMessageAttribute", ("vl", "bool", False), ("tg", "bool", False), ("r", "objs", [
+        O("MessageReaction", ("cfid", "i64", 6000000064), ("c", "i32", 1), ("cord", "i32", 0), ("cord", "i32", 1))])))])
+    t6("X65", 9065, E.t6_reference(7 << 32, 0, 65, D + 65))  # 7 << 32: namespace 7, id 0 is not the canonical .max
+    t7("X65m", 65, media_refs=[(0, 9065)])
+    t6("X66", 9066, E.t6_reference(E.peer(2, 3000066), 0, 66, D + 66))
+    t7("X66m", 66, media_refs=[(0, 9066)])
+    # the rest of the Stage B states a SQLite row can reach (ruling FR1): X67 entities with no _rawValue (type_state
+    # undecided) and two TextMentions, one of a non-canonical peer and one of a namespace-2 peer with no t2 row; X68 an
+    # entities key beside a copy of another type (entities_value_flags); X69 a venue of a class the table does not name;
+    # X70 a t6 Direct medium of such a class (item_state unknown-class); X71 and X72 References whose index peer is .max
+    # and of a namespace facts.tsv does not name (both named by X71m); X73 a ReactionsMessageAttribute, a
+    # PendingReactionsMessageAttribute and a TextEntitiesMessageAttribute none of which reads (each list's state
+    # undecided); X74 an image with two differing i copies and a map with two differing acc and ve copies (conflict);
+    # X67 also names .max, unnamed-namespace and X76-X78's peers in TextMentions; X76-X78 t2 rows at namespace-2 keys (a TelegramUser, a class the table does not name, a TelegramChannel whose read
+    # stops) and the References X79-X81 to them (named by X79m: embedding_peer_class_state class-mismatch, unknown-class,
+    # undecided); X82 a phone call naming X58 (media_ref_state not-resolved: a call resolves nothing); X83 a NULL t6 value;
+    # X84-X87 t6 Direct media that do not read; X88 a Direct entry of negative length.
+    t7("X67", 67, attributes=[E.root(entities_attr([O("MessageTextEntity", ("start", "i32", 0), ("end", "i32", 1)),
+                                                     ent(0, 1, 11, ("peerId", "i64", 7 << 32)),
+                                                     ent(0, 1, 11, ("peerId", "i64", E.peer(2, 3000067))),
+                                                     ent(0, 1, 11, ("peerId", "i64", 0x7FFFFFFF << 32)),
+                                                     ent(0, 1, 11, ("peerId", "i64", E.peer(5, 67)))] +
+                                                    [ent(0, 1, 11, ("peerId", "i64", E.peer(2, n))) for n in (3000076, 3000077, 3000078)]))])
+    t7("X68", 68, attributes=[E.root(O("TextEntitiesMessageAttribute", ("entities", "objs", [ent(0, 1, 6)]),
+                                       ("entities", "str", "x", "unchecked")))])
+    t7("X69", 69, media=[E.root(O("TelegramMediaMap", ("la", "double", 1.5), ("lo", "double", 2.5), ("ve", "obj", O("FixtureUnnamedVenue"))))])
+    t6("X70", 9070, E.t6_direct(O("FixtureUnnamedMedium"), 1))
+    t7("X70m", 70, media_refs=[(0, 9070)])
+    t6("X71", 9071, E.t6_reference(0x7FFFFFFF << 32, 0, 71, D + 71))
+    t6("X72", 9072, E.t6_reference(E.peer(5, 72), 0, 72, D + 72))
+    t7("X71m", 71, media_refs=[(0, 9071), (0, 9072)])
+    bad = bytes([1]) + b"x" + bytes([0xFF]) + b"\0\0\0\0"  # a key of wire type 0xFF: the object does not read (X2's body)
+    t7("X73", 73, attributes=[_attr_raw(bad, cls) for cls in
+                              ("ReactionsMessageAttribute", "PendingReactionsMessageAttribute", "TextEntitiesMessageAttribute")])
+    t7("X74", 74, media=[E.root(O("TelegramMediaImage", ("i", "bytes", mid(0, 974)), ("i", "bytes", mid(0, 975)))),
+                         E.root(O("TelegramMediaMap", ("la", "double", 1.5), ("lo", "double", 2.5), ("acc", "double", 1.0),
+                                  ("acc", "double", 2.0), ("ve", "obj", O("MapVenue", ("ti", "str", "A"))),
+                                  ("ve", "obj", O("MapVenue", ("ti", "str", "B")))))])
+    for name, n, spec in (("X76", 3000076, O("TelegramUser", ("i", "i64", E.peer(2, 3000076)), ("fn", "str", "Chan"))),
+                          ("X77", 3000077, O("FixtureUnnamedPeer"))):
+        rows.append((name, "t2", E.peer(2, n), E.root(spec)))
+    body = E.field_head("i", E.T_I64) + E.i64(E.peer(2, 3000078)) + E.field_head("t", E.T_STR) + E.i32(100) + b"Tr"
+    rows.append(("X78", "t2", E.peer(2, 3000078), E.field_head("_", E.T_OBJ) + E.u32(E.class_hash("TelegramChannel")) + E.i32(len(body)) + body))
+    for name, n in (("X79", 76), ("X80", 77), ("X81", 78)):
+        t6(name, 9000 + int(name[1:]), E.t6_reference(E.peer(2, 3000000 + n), 0, n, D + n))
+    t7("X79m", 79, media_refs=[(0, 9079), (0, 9080), (0, 9081)])
+    call = E.root(O("TelegramMediaAction", ("_rawValue", "i32", 14), ("i", "i64", 9182), ("dr", "i32", 2), ("d", "i32", 5)))
+    rows.append(("X82", "t7", E.message_key(U2, 0, D + 82, 82), E.message_entry(382, flags=4, text="", media=[call], media_refs=[(0, 9058)])[0]))
+    t6("X83", 9083, None)  # a NULL value (the ref's state null)
+    t7("X83m", 83, media_refs=[(0, 9083)])
+    # X84-X87: t6 Direct media that do not read (item_state sealed, malformed, cap, truncated), named by X84m
+    cut = E.field_head("mt", E.T_STR) + E.i32(100) + b"Tr"
+    for name, obj in (("X84", E.root(sealed_el)), ("X85", _attr_raw(bad, "TelegramMediaFile")), ("X86", E.root(_nest(33))),
+                      ("X87", E.field_head("_", E.T_OBJ) + E.u32(E.class_hash("TelegramMediaFile")) + E.i32(len(cut)) + cut)):
+        t6(name, 9000 + int(name[1:]), bytes([0]) + E.i32(len(obj)) + obj + E.i32(1))
+    t7("X84m", 84, media_refs=[(0, 9084), (0, 9085), (0, 9086), (0, 9087)])
+    t6("X88", 9088, bytes([0]) + E.i32(-1) + bytes(8))  # a Direct entry of negative length (the ref's state malformed)
+    t7("X88m", 88, media_refs=[(0, 9088)])
     return rows
 
 
@@ -981,7 +1063,7 @@ def variant_hostile(work):
     st = base_store([], [])
     st["t7r"] = [(k, v) for _, t, k, v in rows if t == "t7"]
     st["t2"] = [(k, v) for _, t, k, v in rows if t == "t2"]
-    st["t6"] = [(k, v) for _, t, k, v in rows if t == "t6"]  # X40-X45 only (ruling F23)
+    st["t6"] = [(k, v) for _, t, k, v in rows if t == "t6"]  # the hostile t6 rows only (rulings F23, FR1)
     st["t14"] = st["t14"] + [(k, v) for _, t, k, v in rows if t == "t14"]  # RS1-RS5 and X46
     st["t16"] = st["t16"] + [(b"", b"")]  # M2 of Task 9's fix round: a key that is not 8 bytes names no peer
     return single(work, st, "tgios-hostile")
@@ -989,7 +1071,7 @@ def variant_hostile(work):
 
 for _name, _t, _k, _v in hostile_rows():  # the hostile rows as literals (their bytes, hex)
     SCENARIOS[_name] = dict({"table": _t, "key": _k.hex() if isinstance(_k, bytes) else _k},
-                            **({"value_text": _v} if isinstance(_v, str) else {"value_hex": _v.hex()}))
+                            **({"value_null": True} if _v is None else {"value_text": _v} if isinstance(_v, str) else {"value_hex": _v.hex()}))
 
 
 def recover_expect(variant, files):

@@ -70,7 +70,16 @@ func (openBudget) Free(int64)        {}
 // values attrs, read through the generated site table, or through an empty one when noSites (no element has a pinned
 // site), joining nothing (the typed pass's joins).
 func SiteRawOf(attrs [][]byte, noSites bool) map[string]any {
-	items, vals := readItems(attrs, newTypeTable(), postboxOpts(openBudget{}))
+	return siteRawWith(attrs, noSites, openBudget{})
+}
+
+// SiteRawRefusedAfter is SiteRawOf under a budget that grants n charges and refuses every later one.
+func SiteRawRefusedAfter(attrs [][]byte, n int) map[string]any {
+	return siteRawWith(attrs, false, &countBudget{n: n})
+}
+
+func siteRawWith(attrs [][]byte, noSites bool, b postbox.Budget) map[string]any {
+	items, vals := readItems(attrs, newTypeTable(), postboxOpts(b))
 	defer func() {
 		for _, v := range vals {
 			v.Release()
@@ -107,6 +116,9 @@ func (*countBudget) Free(int64) {}
 func MediaDetailRefusedAfter(root []byte, n int) map[string]any {
 	return mediaDetailWith(root, &countBudget{n: n})
 }
+
+// MediaDetailWithoutBudget is MediaDetailOf with no budget at all (postbox.ReadRoot refuses the read).
+func MediaDetailWithoutBudget(root []byte) map[string]any { return mediaDetailWith(root, nil) }
 
 func mediaDetailWith(root []byte, b postbox.Budget) map[string]any {
 	items, vals := readItems([][]byte{root}, newTypeTable(), postboxOpts(b))

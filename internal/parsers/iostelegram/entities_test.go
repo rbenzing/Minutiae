@@ -130,3 +130,17 @@ func TestTelegramIOSEntityLabelsMatchTheFacts(t *testing.T) {
 		t.Errorf("%d labels named, want 10", named)
 	}
 }
+
+// TestTelegramIOSMentionInTheTypedPassIsNotJoined (plan 4I6b final review I1, ruling FR1): the typed pass joins nothing,
+// so a TextMention of a namespace-2 peer there is a channel: address with mention_peer_class_state
+// not-joined-recovered, never a class guessed. No recovered fixture message holds a TextMention; SiteRawOf maps through
+// the typed pass's joins. (Mutation: joins.info answering no-peer-row without an env fails it.)
+func TestTelegramIOSMentionInTheTypedPassIsNotJoined(t *testing.T) {
+	peer := int64(2)<<32 | 3000001
+	attr := pbRoot(pbObj("TextEntitiesMessageAttribute", pbArray("entities",
+		pbObj("MessageTextEntity", pbI32("start", 0), pbI32("end", 1), pbI32("_rawValue", 11), pbI64("peerId", peer)))))
+	ents := itemsOf(t, iostelegram.SiteRawOf([][]byte{attr}, false), "entities")
+	if len(ents) != 1 || ents[0]["mention"] != "channel:3000001" || ents[0]["mention_peer_class_state"] != "not-joined-recovered" {
+		t.Errorf("entities %v, want channel:3000001 with mention_peer_class_state not-joined-recovered", ents)
+	}
+}

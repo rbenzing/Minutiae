@@ -399,3 +399,49 @@ func TestTelegramIOSRepresentationRefusedByTheView(t *testing.T) {
 		t.Errorf("cuts before the first resource %d, after it %d: the check proves nothing for one of them", cutBefore, cutAfter)
 	}
 }
+
+// TestTelegramIOSDetailKeysRefusedByTheView (plan 4I6b final review I1, ruling FR1): a key the view cannot give (a
+// charge the budget refuses) is <key>_state undecided with no value, never absent: an image's MediaId (image_id_state),
+// a map's acc (accuracy_m_state) and venue (venue_state), and a reaction's cord (chosen_order_state). No SQLite fixture
+// reaches them (the fixtures run under an open budget), so every refusal point is tried and each state must be met at
+// least once. (Mutation: findTyped's refusal stated as absent, i.e. ok false with no state, fails every one.)
+func TestTelegramIOSDetailKeysRefusedByTheView(t *testing.T) {
+	seen := map[string]bool{}
+	img := pbRoot(pbObj("TelegramMediaImage", pbField("i", postbox.TBytes, cat(le32(12), make([]byte, 12)))))
+	mp := pbRoot(pbObj("TelegramMediaMap", pbDouble("la", 1.5), pbDouble("lo", 2.5), pbDouble("acc", 3),
+		pbField("ve", postbox.TObject, pbObj("MapVenue", pbStr("ti", "Fixture Cafe")))))
+	react := pbRoot(pbObj("ReactionsMessageAttribute", pbArray("r", pbObj("MessageReaction", pbI64("cfid", 7), pbI32("c", 1), pbI32("cord", 2)))))
+	for n := 0; n < 200; n++ {
+		if d := iostelegram.MediaDetailRefusedAfter(img, n); d["image_id_state"] == "undecided" {
+			seen["image_id"] = true
+			if d["image_id"] != nil || d["image_id_namespace"] != nil {
+				t.Errorf("refused after %d: image_id_state undecided beside %v", n, d)
+			}
+		}
+		d := iostelegram.MediaDetailRefusedAfter(mp, n)
+		if d["accuracy_m_state"] == "undecided" {
+			seen["accuracy_m"] = true
+			if d["accuracy_m"] != nil {
+				t.Errorf("refused after %d: accuracy_m_state undecided beside accuracy_m %v", n, d["accuracy_m"])
+			}
+		}
+		if d["venue_state"] == "undecided" {
+			seen["venue"] = true
+			if d["venue_title"] != nil {
+				t.Errorf("refused after %d: venue_state undecided beside venue_title %v", n, d["venue_title"])
+			}
+		}
+		raw := iostelegram.SiteRawRefusedAfter([][]byte{react}, n)
+		if res := itemsOf(t, raw, "reactions_results"); len(res) == 1 && res[0]["chosen_order_state"] == "undecided" {
+			seen["chosen_order"] = true
+			if res[0]["chosen_order"] != nil {
+				t.Errorf("refused after %d: chosen_order_state undecided beside chosen_order %v", n, res[0]["chosen_order"])
+			}
+		}
+	}
+	for _, k := range []string{"image_id", "accuracy_m", "venue", "chosen_order"} {
+		if !seen[k] {
+			t.Errorf("no refusal point gave %s's state undecided: the check proves nothing for it", k)
+		}
+	}
+}

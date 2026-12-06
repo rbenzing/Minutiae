@@ -278,7 +278,9 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 					sub = rest
 				}
 				if k == "media_refs" {
-					if s, _ := sub["state"].(string); !slices.Contains(refStateVocabulary, s) {
+					// a call's refs are listed and never resolved (media_ref_state not-resolved): no ref state (X82)
+					s, has := sub["state"].(string)
+					if (has || m["media_ref_state"] != "not-resolved") && !slices.Contains(refStateVocabulary, s) {
 						t.Errorf("%s.state = %v, not in the vocabulary %v", at, sub["state"], refStateVocabulary)
 					}
 					rest := maps.Clone(sub)
@@ -307,7 +309,7 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 // Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary.
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 	n := 0
-	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted"} {
+	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted", "tgios-securedelete"} {
 		for _, r := range runVariant(t, v).Records {
 			checkStates(t, v+" "+r.Locator, rawOf(r))
 			n++
