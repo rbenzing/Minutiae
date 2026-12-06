@@ -18,7 +18,11 @@ package artparse_test
 // 1 GiB; no undecided join and no budget state; the same 2 GiB bound; both skip under -short), and for plan 4I5 gmessages-gen
 // and gmessages-decode (a bugle_db of 1,000,000 messages and as many parts rows, 1,000 conversations of 3 members and 3,001
 // participants, written by the engine, then parsed with MemBudget 1 GiB; no undecided join, no row warning, parts.joined
-// 1,000,000; the same 2 GiB bound; both skip under -short). Environment:
+// 1,000,000; the same 2 GiB bound; both skip under -short), and for plan 4I6b tgios-gen and tgios-decode (a Postbox
+// db_sqlite of 1,000,000 t7 messages over 1,000 dialogs with t4, t6, t14 and 10,000 t2 users, written by the engine
+// with values from scale_tgios_test.go's own Postbox writer, then parsed with MemBudget 1 GiB; no undecided or budget
+// state, every media ref resolved, the attachments, entities, reactions and read states counted; the same 2 GiB bound;
+// both skip under -short). Environment:
 // MINUTIAE_SCALE_DIR (the work directory; about 4 GiB), MINUTIAE_SCALE_LABEL, MINUTIAE_SCALE_MACHINE,
 // MINUTIAE_SCALE_PHASE, and for gen only MINUTIAE_SCALE_GEN (a comma list of 200m, 1g; both by default).
 //
@@ -84,7 +88,7 @@ func scaleEnvOf(t *testing.T) scaleEnv {
 	t.Helper()
 	e := scaleEnv{phase: os.Getenv("MINUTIAE_SCALE_PHASE")}
 	if e.phase == "" {
-		t.Skip("set MINUTIAE_SCALE_PHASE (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode) to run the parse scale test; it is manual (see docs/testing.md)")
+		t.Skip("set MINUTIAE_SCALE_PHASE (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode, tgios-gen, tgios-decode) to run the parse scale test; it is manual (see docs/testing.md)")
 	}
 	if e.label = os.Getenv("MINUTIAE_SCALE_LABEL"); e.label == "" {
 		t.Fatal("set MINUTIAE_SCALE_LABEL (a name for this run, such as 4h)")
@@ -686,8 +690,12 @@ func TestScaleParse(t *testing.T) {
 		runGenGMessages(t, e)
 	case "gmessages-decode":
 		gmessagesDecode(t, e)
+	case "tgios-gen":
+		runGenTelegramIOS(t, e)
+	case "tgios-decode":
+		telegramIOSDecode(t, e)
 	default:
-		t.Fatalf("unknown MINUTIAE_SCALE_PHASE %q (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode)", e.phase)
+		t.Fatalf("unknown MINUTIAE_SCALE_PHASE %q (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode, tgios-gen, tgios-decode)", e.phase)
 	}
 }
 
@@ -1343,6 +1351,17 @@ func TestScaleParseSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	gmessagesDecodeRun(t, e)
+	// the iOS Telegram phases on a small store, the same way (plan 4I6b Task 12): 2,000 messages over 20 dialogs and
+	// 200 users
+	gi, err = genTelegramIOS(genPath(e, "tgios-1m.db"), 2000, 20, 200)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ib, _ := json.Marshal(tgiosGen{Bytes: gi.Bytes, Rows: tgiosTableRows(2000, 20, 200)})
+	if err := os.WriteFile(genPath(e, "tgios-gen.json"), ib, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	telegramIOSDecodeRun(t, e)
 }
 
 // ---- Android Telegram (plan 4I4 task 13, 4I4-P14) ----
