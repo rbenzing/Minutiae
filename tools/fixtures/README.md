@@ -3736,8 +3736,8 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   the `-wal` of `tgios-main`, so the plan 4I6 rowids stay), `t6` rows MR1-MR8 and `t14` rows RS1-RS5 in place of the
   filler rows of every variant built from `base_store` (`t14` is created with `ddl.int64` and the packed peer as key,
   `facts.tsv` `table.keytype.t14`), key material K9-K14 in keys never read, `tgios-hostile`'s X40-X51 (its `t6` holds
-  X40-X45 only; its `t14` holds RS1-RS5 and X46; plan 4I6b Task 9 adds X52 and X53, webpages with a 4-byte MediaId and
-  no `ct`, and with `ct` 2, two differing `im` copies and a string `du`) and U2's `ci` image with its representations as an object array
+  X40-X45 only; its `t14` holds RS1-RS5 and X46; plan 4I6b Task 9 adds X52-X54, webpages with a 4-byte MediaId and
+  no `ct`, with `ct` 2, two differing `im` copies and a string `du`, and with `ct` written as 0 and as 1) and U2's `ci` image with its representations as an object array
   (`keys.tsv` `TelegramMediaImage.r`). The poll rows (M48, M49, X50) stay media whose detail is not mapped (ruling T2a),
   and the map `adr` and pending-reaction `val` are generated but not mapped (ruling T2d). `STAGE_B` names the oracle
   features switched on (empty until Task 5). The variant `tgios-securedelete` (user 1000005, SD1-SD6, text

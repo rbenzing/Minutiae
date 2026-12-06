@@ -112,6 +112,18 @@ func presentKey(k *keyReader, o postbox.Object, key, name string) {
 	}
 }
 
+// mediaIDKey states the 12-byte MediaId i (design 4.9) as <name>_namespace and <name>, <name>_state malformed for
+// another length.
+func mediaIDKey(k *keyReader, o postbox.Object, name string) {
+	if f, ok := k.get(o, "i", postbox.TBytes, name); ok {
+		if id, err := postbox.ParseMediaID(f.Bytes); err != nil {
+			k.out[name+"_state"] = stateMalformed
+		} else {
+			k.out[name+"_namespace"], k.out[name] = int64(id.Namespace), id.ID
+		}
+	}
+}
+
 // intKey states an int32 or int64 key as stored.
 func intKey(k *keyReader, o postbox.Object, key string, t postbox.Type, name string) {
 	if f, ok := k.get(o, key, t, name); ok {
@@ -124,13 +136,7 @@ func intKey(k *keyReader, o postbox.Object, key string, t postbox.Type, name str
 // representation and resource_present (representations); has_video (vid present); flags with flag_labels (facts.tsv
 // image.flag.<bit>). th is never read (ruling A3).
 func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
-	if f, ok := k.get(o, "i", postbox.TBytes, "image_id"); ok {
-		if id, err := postbox.ParseMediaID(f.Bytes); err != nil {
-			k.out["image_id_state"] = stateMalformed
-		} else {
-			k.out["image_id_namespace"], k.out["image_id"] = int64(id.Namespace), id.ID
-		}
-	}
+	mediaIDKey(k, o, "image_id")
 	if f, ok := k.get(o, "r", postbox.TObjectArray, "representations"); ok {
 		k.out["representations_total"] = int64(f.Count)
 		representations(f, dc.tab, k)

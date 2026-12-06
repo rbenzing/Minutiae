@@ -18,13 +18,7 @@ const classWebpage = "TelegramMediaWebpage"
 // and description (cut at 4 KiB, named in the entry's text_flags), duration with its unit (Q16), and has_image,
 // has_file and has_story, the presence of im, fi and stry.
 func webpageDetail(o postbox.Object, _ detailCtx, k *keyReader) {
-	if f, ok := k.get(o, "i", postbox.TBytes, "webpage_id"); ok {
-		if id, err := postbox.ParseMediaID(f.Bytes); err != nil {
-			k.out["webpage_id_state"] = stateMalformed
-		} else {
-			k.out["webpage_id_namespace"], k.out["webpage_id"] = int64(id.Namespace), id.ID
-		}
-	}
+	mediaIDKey(k, o, "webpage_id")
 	ct, ok := k.get(o, "ct", postbox.TInt32, "content_state")
 	if !ok {
 		if _, stated := k.out["content_state_state"]; !stated {

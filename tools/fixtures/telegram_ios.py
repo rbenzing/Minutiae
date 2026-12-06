@@ -915,7 +915,7 @@ def hostile_rows():
 
 def stage_b_hostile_rows():
     """Plan 4I6b's hostile rows: X40-X45 are this variant's only t6 rows (ruling F23), X46 a t14 row beside RS1-RS5,
-    X47-X53 t7 rows (X52, X53: plan 4I6b Task 9). Each t6 row but X45 is named by one message (X40m-X44m, ids 40-44); X46m (id 46) is a message of
+    X47-X54 t7 rows (X52-X54: plan 4I6b Task 9). Each t6 row but X45 is named by one message (X40m-X44m, ids 40-44); X46m (id 46) is a message of
     X46's peer. Message ids stay below 100 (X100 and its cuts own 100 and above)."""
     rows = []
     small = media_file(0, 9000, "text/plain", 1, "x.txt")
@@ -954,6 +954,9 @@ def stage_b_hostile_rows():
                                   ("du", "str", "30", "unchecked"), ("im", "obj", O("TelegramMediaImage", ("i", "bytes", mid(0, 854)))),
                                   ("im", "obj", O("TelegramMediaImage", ("i", "bytes", mid(0, 855)))),
                                   ("fi", "obj", O("TelegramMediaFile", ("i", "bytes", mid(0, 856))))))])
+    # Task 9 fix round 1: ct written twice (0 and 1) is content_state_state conflict, and neither form's keys are read
+    t7("X54", 54, media=[E.root(O("TelegramMediaWebpage", ("i", "bytes", mid(0, 854)), ("ct", "i32", 0), ("ct", "i32", 1),
+                                  ("pendingUrl", "str", "fixture.invalid/x54-pending"), ("u", "str", "fixture.invalid/x54")))])
     return rows
 
 
