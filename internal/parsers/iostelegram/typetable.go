@@ -80,3 +80,66 @@ func (t typeTable) sealed(hash uint32) bool {
 // postboxOpts are the decoder options of every value the parser reads: the caller's budget and the generated fixed set
 // of sealed hashes (plan P5, rulings B10, B11: Opts.Sealed is a fixed-set lookup).
 func postboxOpts(b postbox.Budget) postbox.Opts { return postbox.Opts{Budget: b, Sealed: sealedHash} }
+
+// The site table (plan 4I6b P3, design 4.7, 6.3, rulings Q4, T2c): an element of an object array the app reads through
+// decodeObjectArrayWithDecoderForKey is built as the class of the container's pinned reader, whatever hash it stores; so
+// an element is typed by its site (container class, key), never by its own hash, and its stored hash is compared with
+// the class's, never trusted alone. newSiteTable (typehashes.go, generated from sites.tsv) holds one row per site.
+
+// siteKey is one site: the container class and the key of its object array.
+type siteKey struct{ Container, Key string }
+
+// siteRow is the element class of a site, its hash and rendering (its typehashes.tsv row: a site row, or the declared
+// row of a registered element, ruling T2c) and the site's source line.
+type siteRow struct {
+	Element   string
+	Hash      uint32
+	Rendering string
+	Source    string
+}
+
+// siteTable maps a site to its element row.
+type siteTable map[siteKey]siteRow
+
+// siteEntry is one generated literal: a site and its row.
+type siteEntry struct {
+	Site siteKey
+	Row  siteRow
+}
+
+// buildSiteTable keys the generated entries by site (sites.tsv holds one row per site, TestTelegramIOSTypeTableMatchesFacts).
+func buildSiteTable(entries []siteEntry) siteTable {
+	t := make(siteTable, len(entries))
+	for _, e := range entries {
+		t[e.Site] = e.Row
+	}
+	return t
+}
+
+// The element states (design 6.3, ruling Q4).
+const (
+	elemMatch      = "match"                 // the stored hash is the site class's
+	elemUnverified = "unverified-rendering"  // the site class's rendering is nested-unverified: mapped, its hash unchecked
+	elemMismatch   = "element-hash-mismatch" // another writer type: nothing of it is mapped
+	elemNoSite     = "no-site"               // no pinned site: never mapped, never named
+)
+
+// renderNestedUnverified is the typehashes.tsv rendering of a nested class whose Swift name rendering is from memory.
+const renderNestedUnverified = "nested-unverified"
+
+// element is the class and state of one element of the array container.key whose stored hash is stored: the site's
+// class with match when stored is its hash, or with unverified-rendering when its rendering is nested-unverified (its
+// hash cannot be checked; the app ignores it, design 4.7); no class and element-hash-mismatch for another hash; no
+// class and no-site when the table has no row for the site (an element is never named from its own hash).
+func (s siteTable) element(container, key string, stored uint32) (class, state string) {
+	r, ok := s[siteKey{Container: container, Key: key}]
+	switch {
+	case !ok:
+		return "", elemNoSite
+	case r.Rendering == renderNestedUnverified:
+		return r.Element, elemUnverified
+	case stored == r.Hash:
+		return r.Element, elemMatch
+	}
+	return "", elemMismatch
+}

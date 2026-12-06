@@ -57,9 +57,10 @@ func hashOf(t *testing.T, s string) uint32 {
 	return uint32(v)
 }
 
-// TestTelegramIOSTypeTableMatchesFacts (design 8, P4): the generated rows equal typehashes.tsv both ways, row for row
-// in its order (every TSV row is a literal, every literal a TSV row), and the table built from them names exactly the
-// top-level declared and historical classes.
+// TestTelegramIOSTypeTableMatchesFacts (design 8, P4; plan 4I6b Task 7: the site table, siteTableMatchesFacts): the
+// generated rows equal typehashes.tsv's registry rows both ways, row for row in its order (every TSV row is a literal,
+// every literal a TSV row), the table built from them names exactly the top-level declared and historical classes, and
+// newSiteTable equals sites.tsv both ways.
 func TestTelegramIOSTypeTableMatchesFacts(t *testing.T) {
 	rows, gen := tsvRows(t), typeRows()
 	if len(rows) != len(gen) {
@@ -92,6 +93,61 @@ func TestTelegramIOSTypeTableMatchesFacts(t *testing.T) {
 	}
 	if name, _ := tab.classOf(postbox.TypeHash("TelegramUser")); name != "TelegramUser" {
 		t.Errorf("TelegramUser is %q", name)
+	}
+	siteTableMatchesFacts(t)
+}
+
+// siteTableMatchesFacts (plan 4I6b Task 7, design 6.3, rulings Q4, T2c): newSiteTable equals sites.tsv both ways: every
+// row present at the pin is one entry, keyed by its container and key, with its element, its source and the hash and
+// rendering of the element's typehashes.tsv row (a site row, or the declared row of a registered element), and the
+// table holds no other entry; a site row's class is never named by the registry table.
+func siteTableMatchesFacts(t *testing.T) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(schemasDir, "sites.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := os.ReadFile(filepath.Join(schemasDir, "typehashes.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	elem := map[string][]string{}
+	for _, l := range strings.Split(strings.TrimRight(string(all), "\n"), "\n")[1:] {
+		f := strings.Split(l, "\t")
+		elem[f[0]] = f
+	}
+	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
+	if !strings.HasPrefix(lines[0], "container\tkey\telement\tsource\t") {
+		t.Fatalf("sites.tsv header %q", lines[0])
+	}
+	s, tab := newSiteTable(), newTypeTable()
+	n := 0
+	for _, l := range lines[1:] {
+		f := strings.Split(l, "\t")
+		if !strings.HasSuffix(f[3], "@24638bc") {
+			continue
+		}
+		n++
+		row, ok := elem[f[2]]
+		if !ok {
+			t.Errorf("sites.tsv %s.%s: element %s has no typehashes.tsv row", f[0], f[1], f[2])
+			continue
+		}
+		want := siteRow{Element: f[2], Hash: hashOf(t, row[1]), Rendering: row[2], Source: f[3]}
+		if got, ok := s[siteKey{Container: f[0], Key: f[1]}]; !ok || got != want {
+			t.Errorf("sites.tsv %s.%s: newSiteTable %+v (present %v), want %+v", f[0], f[1], got, ok, want)
+		}
+		if row[3] == "site" {
+			if name, _ := tab.classOf(want.Hash); name != "" {
+				t.Errorf("the site element %s is named %q by the registry table", f[2], name)
+			}
+		}
+	}
+	if n == 0 || len(s) != n {
+		t.Errorf("newSiteTable has %d entries, sites.tsv %d rows at the pin", len(s), n)
+	}
+	if got := s[siteKey{Container: "TelegramMediaWebpage", Key: "attr"}]; got.Hash != postbox.TypeHash("TelegramMediaWebpageAttribute") || got.Rendering != renderTopLevel {
+		t.Errorf("TelegramMediaWebpage.attr: %+v, want the declared row's hash (ruling T2c)", got)
 	}
 }
 
@@ -150,8 +206,9 @@ func pythonCommand() ([]string, bool) {
 	return nil, false
 }
 
-// TestTelegramIOSTypeTableIsGenerated (P4, ruling F4): typehashes.go and facts.go are gofmt-stable and equal the
-// output of the facts script's --go mode over the committed TSVs (skipped only without a Python 3 interpreter).
+// TestTelegramIOSTypeTableIsGenerated (P4, ruling F4; plan 4I6b Task 7: the site table and the entity facts):
+// typehashes.go (with newSiteTable) and facts.go are gofmt-stable and equal the output of the facts script's --go mode
+// over the committed TSVs (skipped only without a Python 3 interpreter).
 func TestTelegramIOSTypeTableIsGenerated(t *testing.T) {
 	for _, f := range []string{"typehashes.go", "facts.go"} {
 		src, err := os.ReadFile(f)
@@ -164,6 +221,10 @@ func TestTelegramIOSTypeTableIsGenerated(t *testing.T) {
 		if out, err := format.Source(src); err != nil || !bytes.Equal(out, src) {
 			t.Errorf("%s is not gofmt-stable (%v)", f, err)
 		}
+	}
+	// plan 4I6b Task 7: the site table is generated with the type table, in typehashes.go
+	if src, err := os.ReadFile("typehashes.go"); err != nil || !bytes.Contains(src, []byte("\nfunc newSiteTable() siteTable {\n\treturn buildSiteTable([]siteEntry{\n")) {
+		t.Errorf("typehashes.go does not generate newSiteTable (%v)", err)
 	}
 	py, ok := pythonCommand()
 	if !ok {

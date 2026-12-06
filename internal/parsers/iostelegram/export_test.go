@@ -34,7 +34,44 @@ const (
 	UnitForwardDate         = unitForwardDate
 	FileAttrKindFileName    = fileAttrKindFileName
 	ActionRawPhoneCall      = actionRawPhoneCall
+	UnitEntityDate          = unitEntityDate
+	UnitReactionTime        = unitReactionTime
+	EntityOffsetUnit        = entityOffsetUnit
 )
+
+// EntityTypeLabel is the facts' label of a MessageTextEntity type (TestTelegramIOSEntityLabelsMatchTheFacts).
+func EntityTypeLabel(n int32) string { return entityTypeLabel(n) }
+
+// SiteElement is the generated site table's class and state of an element of container.key storing hash stored.
+func SiteElement(container, key string, stored uint32) (class, state string) {
+	return newSiteTable().element(container, key, stored)
+}
+
+// openBudget refuses nothing.
+type openBudget struct{}
+
+func (openBudget) Alloc(int64) error { return nil }
+func (openBudget) Free(int64)        {}
+
+// SiteRawOf is the raw the site-typed attributes of one entry give (entitiesRaw, reactionsRaw) for the stored root
+// values attrs, read through the generated site table, or through an empty one when noSites (no element has a pinned
+// site), joining nothing (the typed pass's joins).
+func SiteRawOf(attrs [][]byte, noSites bool) map[string]any {
+	items, vals := readItems(attrs, newTypeTable(), postboxOpts(openBudget{}))
+	defer func() {
+		for _, v := range vals {
+			v.Release()
+		}
+	}()
+	s := newSiteTable()
+	if noSites {
+		s = siteTable{}
+	}
+	raw := map[string]any{}
+	entitiesRaw(raw, items, s, joins{})
+	reactionsRaw(raw, items, s, joins{})
+	return raw
+}
 
 // CallReasonLabel and UserFlagLabel are the facts' labels of a discard reason and of a TelegramUser flag bit
 // (TestTelegramIOSFactsMatchTheCode).
@@ -75,7 +112,7 @@ func MapMessageRows(m parse.MapContext, rows []parse.Row, live bool) (errs []err
 		e = newEnv("1", budgetOf(m), defaultMediaCap)
 	}
 	sc := newStoreCheck(m.Input())
-	mp := messageMapping(e, newTypeTable(), sc)
+	mp := messageMapping(e, newTypeTable(), newSiteTable(), sc)
 	for _, r := range rows {
 		_, err := mp.Map(m, r)
 		errs = append(errs, err)
@@ -94,7 +131,7 @@ func MapLiveRows(m parse.MapContext, rows []parse.Row, schemaPartial bool) (recs
 	e := newEnv("1", budgetOf(m), defaultMediaCap)
 	e.schemaPartial = schemaPartial
 	defer e.release()
-	mp := messageMapping(e, newTypeTable(), newStoreCheck(m.Input()))
+	mp := messageMapping(e, newTypeTable(), newSiteTable(), newStoreCheck(m.Input()))
 	for _, r := range rows {
 		got, err := mp.Map(m, r)
 		recs, errs = append(recs, got), append(errs, err)
@@ -146,7 +183,7 @@ func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (ent
 // MapRecoveredRows maps rows as the typed pass does once its store check passed (no env: a recovered row joins
 // nothing): each row's records and error.
 func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
-	mp := messageMapping(nil, newTypeTable(), newStoreCheck(m.Input()))
+	mp := messageMapping(nil, newTypeTable(), newSiteTable(), newStoreCheck(m.Input()))
 	for _, r := range rows {
 		got, err := mp.Map(m, r)
 		recs, errs = append(recs, got), append(errs, err)
@@ -158,14 +195,14 @@ func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Re
 // reads of t0 key 1 so far (plan 4I6b Task 1, ruling F16: asserted without an env).
 func TypedMappings() (ms []parse.TableMapping, versionReads func() int) {
 	sc := newStoreCheck(nil)
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), sc)}, func() int { return sc.versionReads }
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc)}, func() int { return sc.versionReads }
 }
 
 // MapTypedRows maps rows as the typed pass does (no env, a store check with gated nil, which gates the input of m and
 // opens its second view): each row's error and the check's reads of t0 key 1.
 func MapTypedRows(m parse.MapContext, rows []parse.Row) (errs []error, versionReads int) {
 	sc := newStoreCheck(nil)
-	mp := messageMapping(nil, newTypeTable(), sc)
+	mp := messageMapping(nil, newTypeTable(), newSiteTable(), sc)
 	for _, r := range rows {
 		_, err := mp.Map(m, r)
 		errs = append(errs, err)

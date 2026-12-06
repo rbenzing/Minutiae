@@ -132,7 +132,7 @@ func (Parser) Meta() parse.Meta {
 // joins nothing) and one store check of its own, which on the first row gates the live view, checks the table
 // signature and the version of a second view of it (plan 4I6b Task 1) and reads the version.
 func (Parser) Mappings() []parse.TableMapping {
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newStoreCheck(nil))}
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), newStoreCheck(nil))}
 }
 
 // refusal is a Probe answer that refuses: loud at the app path (the given status), not-applicable elsewhere.
@@ -345,7 +345,7 @@ func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opt
 	}
 	ce := newCountingEmitter(out, &e.stats)
 	tab, sc := newTypeTable(), newStoreCheck(in)
-	steps := []rowrun.Step{{Mapping: messageMapping(e, tab, sc)}, {Mapping: peerMapping(e, tab, sc)}}
+	steps := []rowrun.Step{{Mapping: messageMapping(e, tab, newSiteTable(), sc)}, {Mapping: peerMapping(e, tab, sc)}}
 	if media == mediaPresent {
 		// after the message step, which collected the named t6 keys (B2); it emits no record
 		steps = append(steps, rowrun.Step{Mapping: mediaTableMapping(e, sc), Optional: true})

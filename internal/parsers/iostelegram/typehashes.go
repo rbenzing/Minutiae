@@ -2,8 +2,9 @@
 
 package iostelegram
 
-// typeRows are the rows of tools/fixtures/schemas/telegram-ios/typehashes.tsv, one literal per row, in its order
-// (plan 4I6-P4). A function, not a package variable: a parser holds no package-level mutable state.
+// typeRows are the rows of tools/fixtures/schemas/telegram-ios/typehashes.tsv, one literal per registry row (status
+// other than site), in its order (plan 4I6-P4, plan 4I6b ruling F1). A function, not a package variable: a parser
+// holds no package-level mutable state.
 func typeRows() []typeRow {
 	return []typeRow{
 		{Hash: 0xcffb6b77, Row: classRow{Name: "AccountBackupDataAttribute", Rendering: "top-level", Status: "historical", Source: "submodules/TelegramCore/Sources/AccountManager.swift:146@release-7.3.1"}},
@@ -299,4 +300,22 @@ func sealedHash(h uint32) bool {
 		return true
 	}
 	return false
+}
+
+// newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling
+// T2c): one literal per row present at the pin, in its order, keyed by its container and key, with the element's
+// hash and rendering from its typehashes.tsv row. A function, not a package variable: each caller builds its own.
+func newSiteTable() siteTable {
+	return buildSiteTable([]siteEntry{
+		{Site: siteKey{Container: "TextEntitiesMessageAttribute", Key: "entities"}, Row: siteRow{Element: "MessageTextEntity", Hash: 0x7d520d1e, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:410@24638bc"}},
+		{Site: siteKey{Container: "ReactionsMessageAttribute", Key: "r"}, Row: siteRow{Element: "MessageReaction", Hash: 0xc654877c, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:414@24638bc"}},
+		{Site: siteKey{Container: "ReactionsMessageAttribute", Key: "rp"}, Row: siteRow{Element: "ReactionsMessageAttribute.RecentPeer", Hash: 0xd030eed5, Rendering: "nested-unverified", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:415@24638bc"}},
+		{Site: siteKey{Container: "ReactionsMessageAttribute", Key: "tp"}, Row: siteRow{Element: "ReactionsMessageAttribute.TopPeer", Hash: 0x8bc807ad, Rendering: "nested-unverified", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:416@24638bc"}},
+		{Site: siteKey{Container: "PendingReactionsMessageAttribute", Key: "reac"}, Row: siteRow{Element: "PendingReactionsMessageAttribute.PendingReaction", Hash: 0x68b579f5, Rendering: "nested-unverified", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_ReactionsMessageAttribute.swift:546@24638bc"}},
+		{Site: siteKey{Container: "TelegramMediaPoll", Key: "te"}, Row: siteRow{Element: "MessageTextEntity", Hash: 0x7d520d1e, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:315@24638bc"}},
+		{Site: siteKey{Container: "TelegramMediaPoll", Key: "os"}, Row: siteRow{Element: "TelegramMediaPollOption", Hash: 0x5d8130f7, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:316@24638bc"}},
+		{Site: siteKey{Container: "TelegramMediaPollOption", Key: "et"}, Row: siteRow{Element: "MessageTextEntity", Hash: 0x7d520d1e, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:23@24638bc"}},
+		{Site: siteKey{Container: "TelegramMediaPollResults", Key: "v"}, Row: siteRow{Element: "TelegramMediaPollOptionVoters", Hash: 0x3fe29b70, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc"}},
+		{Site: siteKey{Container: "TelegramMediaWebpage", Key: "attr"}, Row: siteRow{Element: "TelegramMediaWebpageAttribute", Hash: 0x2b40d132, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:386@24638bc"}},
+	})
 }

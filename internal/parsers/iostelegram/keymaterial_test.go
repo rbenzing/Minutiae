@@ -265,7 +265,8 @@ func rawKeys(v any, out map[string]bool) {
 // output string is the SHA-256 of any sealed object's bytes (a digest of a whole t7 entry is allowed, B12); an access
 // hash appears only as access_hash_present. The files must hold every K1-K5 pattern and every sealed form, so the test
 // is not vacuous. Plan 4I6b Task 6: K14, the representation resource of MR8's t6 Direct image (resolved through M37's
-// ref), is held by the files of both passes and emitted by neither.
+// ref), is held by the files of both passes and emitted by neither. Plan 4I6b Task 7: the raw-key check reaches the
+// entries of the site-typed lists (entities, reactions).
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	ps, ints := keyMaterial()
 	f := newKMFinder(kmNeedles(ps, ints))
@@ -316,6 +317,12 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	keys := map[string]bool{}
 	for _, r := range res.Records {
 		rawKeys(r.Payload, keys)
+	}
+	// plan 4I6b Task 7: the entries of the site-typed lists (entities, reactions) are walked by the raw-key check
+	for _, k := range []string{"entities", "reactions_recent", "pending_reactions", "element_hash_state", "mention", "custom_emoji_id"} {
+		if !keys[k] {
+			t.Errorf("no record holds the raw key %q: the raw-key check proves nothing for the site-typed lists", k)
+		}
 	}
 	for k := range keys {
 		if strings.Contains(k, "access_hash") && k != "access_hash_present" && k != "access_hash_state" {

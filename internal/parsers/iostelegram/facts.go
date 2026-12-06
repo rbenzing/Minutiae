@@ -131,3 +131,75 @@ const namespacePeer3 = "secret-chat"
 
 // namespacePeer7 is facts.tsv namespace.peer.7 = empty at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_Namespaces.swift:57).
 const namespacePeer7 = "empty"
+
+// unitEntityDate is facts.tsv unit.entity_date = seconds at 24638bc (submodules/TextFormat/Sources/DateFormat.swift:10).
+const unitEntityDate = "seconds"
+
+// unitReactionTime is facts.tsv unit.reaction_time = seconds at 24638bc (submodules/Components/ReactionListContextMenuContent/Sources/ReactionListContextMenuContent.swift:697).
+const unitReactionTime = "seconds"
+
+// entityOffsetUnit is facts.tsv entity.offset_unit = utf16 at 24638bc (submodules/TextFormat/Sources/StringWithAppliedEntities.swift:20).
+const entityOffsetUnit = "utf16"
+
+// entityType1 is facts.tsv entity.type.1 = mention at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:112).
+const entityType1 = "mention"
+
+// entityType2 is facts.tsv entity.type.2 = hashtag at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:114).
+const entityType2 = "hashtag"
+
+// entityType3 is facts.tsv entity.type.3 = bot-command at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:116).
+const entityType3 = "bot-command"
+
+// entityType4 is facts.tsv entity.type.4 = url at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:118).
+const entityType4 = "url"
+
+// entityType5 is facts.tsv entity.type.5 = email at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:120).
+const entityType5 = "email"
+
+// entityType6 is facts.tsv entity.type.6 = bold at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:122).
+const entityType6 = "bold"
+
+// entityType7 is facts.tsv entity.type.7 = italic at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:124).
+const entityType7 = "italic"
+
+// entityType8 is facts.tsv entity.type.8 = code at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:126).
+const entityType8 = "code"
+
+// entityType9 is facts.tsv entity.type.9 = pre at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:128).
+const entityType9 = "pre"
+
+// entityType10 is facts.tsv entity.type.10 = text-url at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:130).
+const entityType10 = "text-url"
+
+// entityType11 is facts.tsv entity.type.11 = text-mention at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:132).
+const entityType11 = "text-mention"
+
+// entityType12 is facts.tsv entity.type.12 = phone-number at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:134).
+const entityType12 = "phone-number"
+
+// entityType13 is facts.tsv entity.type.13 = strikethrough at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:136).
+const entityType13 = "strikethrough"
+
+// entityType14 is facts.tsv entity.type.14 = block-quote at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:138).
+const entityType14 = "block-quote"
+
+// entityType15 is facts.tsv entity.type.15 = underline at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:140).
+const entityType15 = "underline"
+
+// entityType16 is facts.tsv entity.type.16 = bank-card at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:142).
+const entityType16 = "bank-card"
+
+// entityType17 is facts.tsv entity.type.17 = spoiler at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:144).
+const entityType17 = "spoiler"
+
+// entityType18 is facts.tsv entity.type.18 = custom-emoji at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:146).
+const entityType18 = "custom-emoji"
+
+// entityType19 is facts.tsv entity.type.19 = formatted-date at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:149).
+const entityType19 = "formatted-date"
+
+// entityType20 is facts.tsv entity.type.20 = ton-address at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:151).
+const entityType20 = "ton-address"
+
+// entityType2147483647 is facts.tsv entity.type.2147483647 = custom at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:153).
+const entityType2147483647 = "custom"

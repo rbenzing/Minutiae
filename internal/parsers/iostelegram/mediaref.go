@@ -70,10 +70,12 @@ const (
 	refSeenCost    = 48 // one distinct ref of a message, while its refs are resolved
 )
 
-// detailCtx is what the detail of a medium may use (ruling F3): the type table, the peer joins, the raw map of the
-// record (text flags) and the label its text flags are named under. Plan 4I6b Task 7 adds the site table.
+// detailCtx is what the detail of a medium may use (ruling F3): the type table, the site table (plan 4I6b Task 7:
+// the site-typed arrays of a medium), the peer joins, the raw map of the record (text flags) and the label its text
+// flags are named under.
 type detailCtx struct {
 	tab   typeTable
+	s     siteTable
 	j     joins
 	raw   map[string]any
 	label string

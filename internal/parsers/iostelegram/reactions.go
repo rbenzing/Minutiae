@@ -1,0 +1,173 @@
+package iostelegram
+
+import (
+	"strconv"
+
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
+)
+
+// The reaction mapping (design 4.8, 6.7, rulings Q4, Q16, T2d, F4, PL1).
+const (
+	classReactions        = "ReactionsMessageAttribute"
+	classPendingReactions = "PendingReactionsMessageAttribute"
+	pendingLocalNotSent   = "local-not-sent"
+)
+
+// reactionLists are the three site-typed arrays of a ReactionsMessageAttribute and the raw list each gives.
+var reactionLists = [...]struct{ key, name string }{
+	{"r", "reactions_results"}, {"rp", "reactions_recent"}, {"tp", "reactions_top"},
+}
+
+// reactionsOut is what one ReactionsMessageAttribute gives: its three lists and the raw keys of its flags.
+type reactionsOut struct {
+	lists [len(reactionLists)]siteList
+	flags map[string]any
+}
+
+// reactionsRaw states the reactions (design 6.7): from a ReactionsMessageAttribute, raw.reactions_results ({value or
+// value_state, count, chosen_order}), raw.reactions_recent ({value, peer, large, unseen, mine, time, time_unit}) and
+// raw.reactions_top ({peer, count, top, mine, anonymous}), each read as its site's class (siteItems), cut at maxItems
+// with <list>_total and <list>_truncated, and raw.reactions_can_view_list (vl) and raw.reactions_is_tags (tg); from a
+// PendingReactionsMessageAttribute, raw.pending_reactions ({index, element_hash_state}: the value is a field object the
+// app decodes through a closure, never mapped, ruling T2d) with raw.pending_state local-not-sent, never merged into the
+// results. An attribute not decoded, or a list the view cannot give, is raw.reactions_state (or
+// pending_reactions_state) undecided; two that differ are conflict; either way nothing of them is listed. A peer is an
+// address (peerInto); no reaction peer becomes a participant.
+func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) {
+	r, st, ok := siteAttrs(attrs, classReactions, func(o postbox.Object, whole bool) (reactionsOut, string) {
+		return reactionsOf(o, s, j, whole)
+	})
+	switch {
+	case !ok:
+	case st != "":
+		raw["reactions_state"] = st
+	default:
+		for i, l := range r.lists {
+			l.put(raw, reactionLists[i].name, maxItems)
+		}
+		for k, v := range r.flags {
+			raw[k] = v
+		}
+	}
+	p, st, ok := siteAttrs(attrs, classPendingReactions, func(o postbox.Object, whole bool) (siteList, string) {
+		l := siteItems(o, classPendingReactions, "reac", s, listLimit(whole, maxItems), func(postbox.Object, *keyReader) {})
+		l.present = true // an attribute without the array states a total of 0
+		return l, l.state
+	})
+	switch {
+	case !ok:
+	case st != "":
+		raw["pending_reactions_state"] = st
+	default:
+		p.put(raw, "pending_reactions", maxItems)
+		raw["pending_state"] = pendingLocalNotSent
+	}
+}
+
+// reactionsOf reads one ReactionsMessageAttribute: its three lists (an absent key gives no list) and its two flags,
+// a flag the view cannot give stating <name>_state; the first list the view cannot give bars the attribute.
+func reactionsOf(o postbox.Object, s siteTable, j joins, whole bool) (reactionsOut, string) {
+	var out reactionsOut
+	build := [len(reactionLists)]siteBuild{
+		reactionResultOf,
+		func(el postbox.Object, k *keyReader) { reactionRecentOf(el, k, j) },
+		func(el postbox.Object, k *keyReader) { reactionTopOf(el, k, j) },
+	}
+	for i, l := range reactionLists {
+		out.lists[i] = siteItems(o, classReactions, l.key, s, listLimit(whole, maxItems), build[i])
+		if st := out.lists[i].state; st != "" {
+			return reactionsOut{}, st
+		}
+	}
+	out.flags = map[string]any{}
+	k := &keyReader{out: out.flags} // the flags' value_flags are not stated (no entry holds them)
+	for _, f := range [...]struct{ key, name string }{{"vl", "reactions_can_view_list"}, {"tg", "reactions_is_tags"}} {
+		if v, ok := k.get(o, f.key, postbox.TBool, f.name); ok {
+			out.flags[f.name] = v.Int != 0
+		}
+	}
+	return out, ""
+}
+
+// reactionValue states a reaction's value (design 4.8): emoji:<v cleaned> for v, paid when star is there, else
+// custom:<cfid>, the first key present deciding; a key the view cannot give is value_state conflict or undecided; no
+// key of them is value_state undecided.
+func reactionValue(el postbox.Object, k *keyReader) {
+	e := k.out
+	for _, key := range [...]struct {
+		key string
+		t   postbox.Type
+	}{{"v", postbox.TString}, {"star", postbox.TInt64}, {"cfid", postbox.TInt64}} {
+		f, st, fl, ok := findTyped(el, key.key, key.t)
+		k.flags |= fl
+		switch {
+		case st != "":
+			e["value_state"] = st
+			return
+		case !ok:
+			continue
+		case key.key == "v":
+			e["value"] = "emoji:" + cleanInto(e, "value", f.Bytes, maxName)
+		case key.key == "star":
+			e["value"] = "paid"
+		default:
+			e["value"] = "custom:" + strconv.FormatInt(f.Int, 10)
+		}
+		return
+	}
+	e["value_state"] = fieldUndecided
+}
+
+// reactionResultOf maps one MessageReaction: its value, count (c) and chosen order (cord, else the legacy s; a key
+// the view cannot give is chosen_order_state).
+func reactionResultOf(el postbox.Object, k *keyReader) {
+	reactionValue(el, k)
+	if c, ok := k.get(el, "c", postbox.TInt32, "count"); ok {
+		k.out["count"] = c.Int
+	}
+	f, st, fl, ok := findTyped(el, "cord", postbox.TInt32)
+	k.flags |= fl
+	if !ok && st == "" {
+		f, st, fl, ok = findTyped(el, "s", postbox.TInt32)
+		k.flags |= fl
+	}
+	switch {
+	case ok:
+		k.out["chosen_order"] = f.Int
+	case st != "":
+		k.out["chosen_order_state"] = st
+	}
+}
+
+// reactionRecentOf maps one ReactionsMessageAttribute.RecentPeer: its value, peer (p, an address), large (l), unseen
+// (u), mine (my) and time (ts as stored with time_unit from facts.tsv: raw only, never a record time, ruling Q16).
+func reactionRecentOf(el postbox.Object, k *keyReader, j joins) {
+	reactionValue(el, k)
+	if p, ok := k.get(el, "p", postbox.TInt64, "peer"); ok {
+		peerInto(k.out, "peer", p.Int, j)
+	}
+	for _, f := range [...]struct{ key, name string }{{"l", "large"}, {"u", "unseen"}, {"my", "mine"}} {
+		if v, ok := k.get(el, f.key, postbox.TInt32, f.name); ok {
+			k.out[f.name] = v.Int != 0
+		}
+	}
+	if ts, ok := k.get(el, "ts", postbox.TInt32, "time"); ok {
+		k.out["time"], k.out["time_unit"] = ts.Int, unitReactionTime
+	}
+}
+
+// reactionTopOf maps one ReactionsMessageAttribute.TopPeer (a paid top sender): peer (p, an address), count (c), top
+// (t), mine (m) and anonymous (anon).
+func reactionTopOf(el postbox.Object, k *keyReader, j joins) {
+	if p, ok := k.get(el, "p", postbox.TInt64, "peer"); ok {
+		peerInto(k.out, "peer", p.Int, j)
+	}
+	if c, ok := k.get(el, "c", postbox.TInt32, "count"); ok {
+		k.out["count"] = c.Int
+	}
+	for _, f := range [...]struct{ key, name string }{{"t", "top"}, {"m", "mine"}, {"anon", "anonymous"}} {
+		if v, ok := k.get(el, f.key, postbox.TBool, f.name); ok {
+			k.out[f.name] = v.Int != 0
+		}
+	}
+}

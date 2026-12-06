@@ -34,10 +34,13 @@ a markdown report: the commit, every file of <srcdir> with its SHA-256, then one
 `absent-at-tag`. At a tag it also checks membership: every class declared there is a typehashes row naming that tag.
 Exit status 1 on any MISMATCH. --assemble writes <schemasdir>/CROSSCHECK.md from the fixed text below and the reports.
 --go (plan 4I6 Task 6, P4, ruling F4) writes the parser's two generated files from the TSVs alone (no source is read):
-<typehashes.go> (one typeRow literal per typehashes.tsv row, and the fixed set of the sealed classes' hashes that the
-parser hands the decoder as Opts.Sealed) and facts.go beside it (one constant per facts.tsv fact the parser follows:
-the Postbox version, the four tables' compaction, the units of ruling Q15, the namespaces, the phone-call action, its
-discard reasons and the user flags; a fact whose value differs between two pins is refused). Both are gofmt-stable.
+<typehashes.go> (one typeRow literal per typehashes.tsv registry row, status other than site; the fixed set of the
+sealed classes' hashes that the parser hands the decoder as Opts.Sealed; and, plan 4I6b Task 7, newSiteTable: one
+literal per sites.tsv row at the pin with its element's typehashes.tsv hash and rendering) and facts.go beside it (one
+constant per facts.tsv fact the parser follows: the Postbox version, the four tables' compaction, the units of ruling
+Q15, the namespaces, the phone-call action, its discard reasons, the user flags and, plan 4I6b Task 7, the entity
+types, the entity offset unit and the entity date and reaction time units; a fact whose value differs between two pins
+is refused). Both are gofmt-stable.
 """
 import hashlib
 import os
@@ -1724,7 +1727,12 @@ GO_FACTS = (
     ("action.raw.phone_call", "actionRawPhoneCall", "int"),
 ) + tuple(("call.reason.%d" % n, "callReason%d" % n, "string") for n in range(4)) + tuple(
     ("user.flag.%d" % n, "userFlag%d" % n, "string") for n in range(9)) + tuple(("namespace.message.%d" % n, "namespaceMessage%d" % n, "string") for n in range(11)) + tuple(
-    ("namespace.peer.%d" % n, "namespacePeer%d" % n, "string") for n in (0, 1, 2, 3, 7))
+    ("namespace.peer.%d" % n, "namespacePeer%d" % n, "string") for n in (0, 1, 2, 3, 7)) + (
+    # plan 4I6b Task 7 (ruling F2): the entity and reaction facts (design 4.8, 6.6, 6.7)
+    ("unit.entity_date", "unitEntityDate", "string"),
+    ("unit.reaction_time", "unitReactionTime", "string"),
+    ("entity.offset_unit", "entityOffsetUnit", "string"),
+) + tuple(("entity.type.%d" % n, "entityType%d" % n, "string") for n in tuple(range(1, 21)) + (2147483647,))
 
 
 def go_string(v):
@@ -1734,11 +1742,12 @@ def go_string(v):
     return '"' + v + '"'
 
 
-def go_typehashes(rows):
-    """The text of typehashes.go for the rows of a typehashes.tsv."""
+def go_typehashes(rows, sites):
+    """The text of typehashes.go for the rows of a typehashes.tsv and of a sites.tsv."""
     out = [GO_HEADER, "", "package iostelegram", "",
-           "// typeRows are the rows of tools/fixtures/schemas/telegram-ios/typehashes.tsv, one literal per row, in its order",
-           "// (plan 4I6-P4). A function, not a package variable: a parser holds no package-level mutable state.",
+           "// typeRows are the rows of tools/fixtures/schemas/telegram-ios/typehashes.tsv, one literal per registry row (status",
+           "// other than site), in its order (plan 4I6-P4, plan 4I6b ruling F1). A function, not a package variable: a parser",
+           "// holds no package-level mutable state.",
            "func typeRows() []typeRow {", "\treturn []typeRow{"]
     for r in rows:
         cls, h, rend, status, _tags, source = r
@@ -1764,7 +1773,33 @@ def go_typehashes(rows):
         seen.add(h)
         out += ["\tcase %s: // %s" % (h, cls), "\t\treturn true"]
     out += ["\t}", "\treturn false", "}", ""]
+    out += go_sites(rows, sites)
     return "\n".join(out)
+
+
+def go_sites(rows, sites):
+    """The lines of newSiteTable (plan 4I6b P3, design 6.3, rulings Q4, F3, T2c): one literal per sites.tsv row present at
+    the pin, in its order, with the element's hash and rendering from its typehashes.tsv row (a site row, or the declared
+    row of a registered element such as TelegramMediaWebpageAttribute) and the site's own source."""
+    by_class = {}
+    for cls, h, rend, _status, _tags, _source in rows:
+        if not re.match(r"^0x[0-9a-f]{8}$", h):
+            raise SystemExit("%s: hash %r" % (cls, h))
+        by_class[cls] = (h, rend)
+    out = ["// newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling",
+           "// T2c): one literal per row present at the pin, in its order, keyed by its container and key, with the element's",
+           "// hash and rendering from its typehashes.tsv row. A function, not a package variable: each caller builds its own.",
+           "func newSiteTable() siteTable {", "\treturn buildSiteTable([]siteEntry{"]
+    for cont, key, elem, source, *_tags in sites:
+        if not source.endswith("@" + PIN):
+            continue
+        if elem not in by_class:
+            raise SystemExit("site %s %s: element %s has no typehashes.tsv row" % (cont, key, elem))
+        h, rend = by_class[elem]
+        out.append("\t\t{Site: siteKey{Container: %s, Key: %s}, Row: siteRow{Element: %s, Hash: %s, Rendering: %s, Source: %s}}," % (
+            go_string(cont), go_string(key), go_string(elem), h, go_string(rend), go_string(source)))
+    out += ["\t})", "}", ""]
+    return out
 
 
 def go_facts(facts):
@@ -1843,7 +1878,8 @@ def main(argv):
         out, schemas = argv[1], argv[2]
         th = load_tsv(os.path.join(schemas, "typehashes.tsv"), TYPEHASHES_HEADER)
         facts = load_tsv(os.path.join(schemas, "facts.tsv"), FACTS_HEADER)
-        write_go(out, go_typehashes(th))
+        sites = load_tsv(os.path.join(schemas, "sites.tsv"), SITES_HEADER)
+        write_go(out, go_typehashes(th, sites))
         write_go(os.path.join(os.path.dirname(out), "facts.go"), go_facts(facts))
         return 0
     raise SystemExit(__doc__)

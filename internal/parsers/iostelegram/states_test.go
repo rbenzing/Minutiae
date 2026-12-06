@@ -207,7 +207,25 @@ var stateVocabulary = map[string][]string{
 	"value_state":                {"malformed", "truncated", "cap", "budget"},                             // a t2 root that did not read whole (T5s)
 	"address_state":              {"not-user-dialog"},
 	"live_key_state":             {"present", "absent", "undecided"},
+	"entities_state":             {"conflict", "undecided"}, // plan 4I6b Task 7 (design 6.6, 6.7)
+	"reactions_state":            {"conflict", "undecided"},
+	"pending_reactions_state":    {"conflict", "undecided"},
+	"pending_state":              {"local-not-sent"},
+	"mention_peer_state":         {"max", "non-canonical", "unknown-namespace"},
+	"mention_peer_class_state":   {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"},
 }
+
+// siteLists are the raw lists of site-typed elements (plan 4I6b Task 7, design 6.3, 6.6, 6.7); siteItemVocabulary is
+// every value a key of their entries may take where it differs from stateVocabulary.
+var (
+	siteLists          = []string{"entities", "reactions_results", "reactions_recent", "reactions_top", "pending_reactions"}
+	siteItemVocabulary = map[string][]string{
+		"state":              {"element-hash-mismatch", "no-site"},
+		"element_hash_state": {"match", "unverified-rendering"},
+		"value_state":        {"conflict", "undecided"},
+		"range_state":        {"invalid"},
+	}
+)
 
 // fieldStates are the states of a value's field (raw.<field>_state, ruling Q13, T2c1, T5v1).
 var fieldStates = []string{"conflict", "too-long", "type-mismatch", "undecided"}
@@ -234,6 +252,18 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 					continue
 				}
 				at := fmt.Sprintf("%s.%s[%d]", where, k, i)
+				if slices.Contains(siteLists, k) {
+					rest := maps.Clone(sub)
+					for key, allowed := range siteItemVocabulary {
+						if v, ok := sub[key]; ok {
+							if s, _ := v.(string); !slices.Contains(allowed, s) {
+								t.Errorf("%s.%s = %v, not in the vocabulary %v", at, key, v, allowed)
+							}
+							delete(rest, key)
+						}
+					}
+					sub = rest
+				}
 				if k == "media_refs" {
 					if s, _ := sub["state"].(string); !slices.Contains(refStateVocabulary, s) {
 						t.Errorf("%s.state = %v, not in the vocabulary %v", at, sub["state"], refStateVocabulary)
@@ -259,7 +289,7 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 	}
 }
 
-// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Task 6):
+// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-7):
 // every raw.*_state value (and every item state, and every media ref state) of every record of every tgios variant
 // Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary.
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {

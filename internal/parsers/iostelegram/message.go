@@ -129,12 +129,12 @@ func messageColumns() []parse.ColumnSpec {
 
 // messageMapping is the mapping of t7: one record per row (design 10.1; ruling B5: the mapping is total). Every row
 // first returns the store check's answer (P8, B4), before any decode. A nil e is the typed recovery pass.
-func messageMapping(e *env, tab typeTable, sc *storeCheck) parse.TableMapping {
+func messageMapping(e *env, tab typeTable, s siteTable, sc *storeCheck) parse.TableMapping {
 	return parse.TableMapping{Table: tableMessages, Columns: messageColumns(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 		if err := sc.check(m); err != nil {
 			return nil, err
 		}
-		return mapMessage(m, row, e, tab, sc)
+		return mapMessage(m, row, e, tab, s, sc)
 	}}
 }
 
@@ -333,11 +333,12 @@ func setBodyFields(msg *message.Message, raw []byte) string {
 // mapMessage turns one t7 row into its message record (design 10.1, 11), or into its call when the entry holds a
 // phone-call action (design 10.3, callOf): the key with its parts, label and time; the
 // entry with its state (a stop keeps every field read before it and nothing after); the attributes and media with
-// their states, the attachments, the reply, edit and autoremove values; direction, kind, status, guid and the text as
+// their states, the attachments, the reply, edit and autoremove values, and for a message the entities and reactions
+// read through their pinned sites (s, plan 4I6b Task 7); direction, kind, status, guid and the text as
 // Body; the participants, the thread title and the join states of the t2 peer join (participantsOf; the typed pass, a
 // nil e, joins nothing, and states raw.live_key_state, noting a failed lookup once on sc). Every decode charges the job
 // budget and is freed before the mapping returns.
-func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, sc *storeCheck) ([]records.Record, error) {
+func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s siteTable, sc *storeCheck) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
 		return nil, err
@@ -419,12 +420,15 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, sc *st
 			mediaRefsRaw(raw, r.en.MediaRefs) // a call carries none of the message-level mappings (plan 4I6b P5)
 			nameRefs(e, r.en.MediaRefs)       // yet the t6 rows it names are referenced (ruling T6d)
 		} else {
-			ratts, err := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, detailCtx{tab: tab, j: j, raw: raw, label: "media_refs"})
+			ratts, err := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media_refs"})
 			if err != nil {
 				return nil, err
 			}
 			// a resolved file is an attachment as an embedded one, after the embedded ones (design 6.4)
 			md.addAttachments(raw, ratts)
+			// the site-typed attributes (design 6.3, 6.6, 6.7): a message's, never a call's (plan 4I6b P5)
+			entitiesRaw(raw, attrs, s, j)
+			reactionsRaw(raw, attrs, s, j)
 		}
 		entryState(raw, r, items)
 	}

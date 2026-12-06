@@ -225,7 +225,7 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 		if live {
 			e = newEnv("1", b, defaultMediaCap)
 		}
-		recs, err := mapMessage(c, fuzzRow{key: k, value: v}, e, newTypeTable(), newStoreCheck(c.in))
+		recs, err := mapMessage(c, fuzzRow{key: k, value: v}, e, newTypeTable(), newSiteTable(), newStoreCheck(c.in))
 		if e != nil {
 			e.release()
 		}
