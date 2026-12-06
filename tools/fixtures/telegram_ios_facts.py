@@ -1735,7 +1735,13 @@ GO_FACTS = (
 ) + tuple(("entity.type.%d" % n, "entityType%d" % n, "string") for n in tuple(range(1, 21)) + (2147483647,)) + (
     # plan 4I6b Task 8 (ruling F2): the map live period unit and the image flag labels (design 4.9, 6.5)
     ("unit.map_live_period", "unitMapLivePeriod", "string"),
-) + tuple(("image.flag.%d" % n, "imageFlag%d" % n, "string") for n in range(2))
+) + tuple(("image.flag.%d" % n, "imageFlag%d" % n, "string") for n in range(2)) + (
+    # plan 4I6b Task 9 (ruling F2): the webpage units (Q16) and content forms (design 4.9, 6.5)
+    ("unit.webpage_duration", "unitWebpageDuration", "string"),
+    ("unit.webpage_pending_date", "unitWebpagePendingDate", "string"),
+    ("webpage.content.0", "webpageContent0", "string"),
+    ("webpage.content.1", "webpageContent1", "string"),
+)
 
 
 def go_string(v):

@@ -272,7 +272,9 @@ func rawKeys(v any, out map[string]bool) {
 // entries of the site-typed lists (entities, reactions). Plan 4I6b Task 8: K9 (M40's representation and video
 // resources, th Bytes, prf, rf, em), K10 (M40's itd) and K13 (M44's dice gos and goa) are held and never emitted, the
 // raw-key check reaches the media detail keys, and th is never read (ruling A3): the string literal "th" appears in no
-// non-test file of the package (go/ast walk).
+// non-test file of the package (go/ast walk). Plan 4I6b Task 9: K11 (M47's webpage image resource, ipd and ip) and K12
+// (M48's and M49's poll and option ids and the quiz's ca; poll detail is 4I6c's, ruling T2a) are held and never
+// emitted, and the raw-key check reaches the webpage detail keys.
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	thNeverRead(t)
 	ps, ints := keyMaterial()
@@ -292,7 +294,7 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	files := variantFiles(t, "tgios-main", true)
 	all := string(files["db"]) + string(files["wal"])
 	held := f.labels(all)
-	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:9", "key:10", "key:13", "key:14", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
+	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:9", "key:10", "key:11", "key:12", "key:13", "key:14", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
 		if !held[want] {
 			t.Errorf("tgios-main's files hold no %s: the check proves nothing for it", want)
 		}
@@ -326,10 +328,11 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		rawKeys(r.Payload, keys)
 	}
 	// plan 4I6b Task 7: the entries of the site-typed lists (entities, reactions) are walked by the raw-key check
-	// plan 4I6b Task 8: and the media detail keys (image, map, contact, dice, story)
+	// plan 4I6b Task 8: and the media detail keys (image, map, contact, dice, story); Task 9: and the webpage detail keys
 	rawWant := []string{
 		"entities", "reactions_recent", "pending_reactions", "element_hash_state", "mention", "custom_emoji_id",
 		"image_id", "resource_present", "latitude", "vcard_sha256", "emoji", "story_id",
+		"webpage_id", "content_state", "description", "has_image",
 	}
 	for _, k := range rawWant {
 		if !keys[k] {

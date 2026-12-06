@@ -212,3 +212,15 @@ const imageFlag0 = "has-stickers"
 
 // imageFlag1 is facts.tsv image.flag.1 = is-live-photo at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:104).
 const imageFlag1 = "is-live-photo"
+
+// unitWebpageDuration is facts.tsv unit.webpage_duration = unestablished at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:358).
+const unitWebpageDuration = "unestablished"
+
+// unitWebpagePendingDate is facts.tsv unit.webpage_pending_date = unestablished at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:621).
+const unitWebpagePendingDate = "unestablished"
+
+// webpageContent0 is facts.tsv webpage.content.0 = pending at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:620-621).
+const webpageContent0 = "pending"
+
+// webpageContent1 is facts.tsv webpage.content.1 = loaded at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:642).
+const webpageContent1 = "loaded"

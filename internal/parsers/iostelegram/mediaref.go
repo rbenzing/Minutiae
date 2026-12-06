@@ -83,8 +83,8 @@ type detailCtx struct {
 
 // mediumDetail is the flat detail of one decoded medium on its raw entry (design 6.5), embedded or resolved: a file's
 // summary (fileDetail: mime, size, name and their states, its cleaned name named <label>.name in the record's
-// text_flags), the detail of an image, a map, a contact, a dice or a story (detailOf, plan 4I6b Task 8); nil for any
-// other class.
+// text_flags), the detail of an image, a map, a contact, a dice or a story (detailOf, plan 4I6b Task 8) or a webpage
+// (Task 9); nil for any other class.
 func mediumDetail(it item, dc detailCtx) map[string]any {
 	if it.Class == classFile {
 		return fileDetail(dc.raw, dc.label+".name", it.Obj, dc.tab)

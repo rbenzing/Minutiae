@@ -30,7 +30,7 @@ func factRows(t *testing.T, key string) map[string]string {
 }
 
 // TestTelegramIOSFactsMatchTheCode (plan P12, ruling F4; plan 4I6b Task 7: the entity date and reaction time units and
-// the entity offset unit; Task 8: the map live period unit; ruling F2): each facts.go constant equals its facts.tsv value at every pin that states it;
+// the entity offset unit; Task 8: the map live period unit; Task 9: the webpage units and content forms; ruling F2): each facts.go constant equals its facts.tsv value at every pin that states it;
 // the four compactions and the version are stated at all six pins.
 func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 	compact := func(b bool) string {
@@ -60,6 +60,10 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		"unit.reaction_time":        {iostelegram.UnitReactionTime, 1},
 		"entity.offset_unit":        {iostelegram.EntityOffsetUnit, 1},
 		"unit.map_live_period":      {iostelegram.UnitMapLivePeriod, 1},
+		"unit.webpage_duration":     {iostelegram.UnitWebpageDuration, 1},
+		"unit.webpage_pending_date": {iostelegram.UnitWebpagePendingDate, 1},
+		"webpage.content.0":         {iostelegram.WebpageContent0, 1},
+		"webpage.content.1":         {iostelegram.WebpageContent1, 1},
 	} {
 		rows := factRows(t, key)
 		if len(rows) != c.pins {

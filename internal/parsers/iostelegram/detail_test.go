@@ -44,6 +44,10 @@ func num(v any) (float64, bool) {
 // accuracy, the live period with the facts' unit, the venue; no geo_* key, its adr is not mapped, T2d); M43's contact
 // (names, the phone as stored, the peer as an address, the vCard's length and SHA-256, never its text); M44's dice;
 // M45's story (its peer an address, story id, mention flag); and M37's referenced image's detail on its ref (F24).
+// Plan 4I6b Task 9 (ruling T2a): M46's pending webpage (its MediaId, content_state from facts.tsv webpage.content.0,
+// the pending URL and date with the facts' unit, Q16); M47's loaded one (content_state webpage.content.1, the URLs and
+// type as stored, the description cut at 4 KiB and named in the entry's text_flags, the duration with the facts' unit,
+// the presence of im, fi and stry, the im never walked); M48's poll and M49's quiz hold no poll key (4I6c's).
 // The Body is the message text and the payload version stays 1: the detail lives in raw only.
 func TestTelegramIOSMediaDetail(t *testing.T) {
 	res := runVariant(t, "tgios-main")
@@ -131,6 +135,44 @@ func TestTelegramIOSMediaDetail(t *testing.T) {
 	ints("M37 ref", r37[0], map[string]int64{"image_id_namespace": 0, "image_id": 563, "representations_total": 1, "largest_width": 640, "largest_height": 480, "flags": 0})
 	if r37[0]["resource_present"] != true || r37[0]["has_video"] != false || attsText(m37) != "" {
 		t.Errorf("M37 ref: resource_present %v, has_video %v, attachments %s", r37[0]["resource_present"], r37[0]["has_video"], attsText(m37))
+	}
+
+	// plan 4I6b Task 9 (media detail II, ruling T2a: webpage only)
+	m46 := item("Pending webpage")
+	ints("M46", m46, map[string]int64{"webpage_id_namespace": 0, "webpage_id": 800, "pending_date": 1700000005})
+	strs("M46", m46, map[string]string{
+		"content_state": factRows(t, "webpage.content.0")["24638bc"], "pending_url": "fixture.invalid/a",
+		"pending_date_unit": factRows(t, "unit.webpage_pending_date")["24638bc"],
+	})
+	if _, ok := m46["url"]; ok {
+		t.Errorf("M46: a pending webpage holds url %v", m46["url"])
+	}
+	m47 := item("Loaded webpage")
+	ints("M47", m47, map[string]int64{"webpage_id_namespace": 0, "webpage_id": 801, "duration": 30})
+	strs("M47", m47, map[string]string{
+		"content_state": factRows(t, "webpage.content.1")["24638bc"], "url": "fixture.invalid/article",
+		"display_url": "fixture.invalid", "type": "article", "site_name": "Fixture Site", "title": "Fixture title",
+		"author": "Fixture Author", "duration_unit": factRows(t, "unit.webpage_duration")["24638bc"], "text_flags": "description",
+	})
+	desc, _ := m47["description"].(string)
+	full := strings.Repeat("Fixture description text for the loaded webpage. ", 200)[:5000]
+	if len(desc) != 4096 || !strings.HasPrefix(full, desc) {
+		t.Errorf("M47: description of %d bytes, want the stored text cut at 4 KiB", len(desc))
+	}
+	if m47["has_image"] != true || m47["has_file"] != false || m47["has_story"] != false {
+		t.Errorf("M47: has_image %v, has_file %v, has_story %v (want true, false, false)", m47["has_image"], m47["has_file"], m47["has_story"])
+	}
+	for _, k := range []string{"image_id", "representations_total", "resource_present", "largest_width"} {
+		if _, ok := m47[k]; ok {
+			t.Errorf("M47 holds %s: the webpage's im is never walked", k)
+		}
+	}
+	for _, body := range []string{"Poll", "Quiz"} {
+		for k := range item(body) {
+			if strings.HasPrefix(k, "poll_") || k == "question" || k == "options_total" || k == "total_voters" {
+				t.Errorf("%s holds %s: poll detail is 4I6c's (ruling T2a)", body, k)
+			}
+		}
 	}
 }
 

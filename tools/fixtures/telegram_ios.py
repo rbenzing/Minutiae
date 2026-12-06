@@ -419,7 +419,7 @@ READ_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t14"]
 # The plan 4I6b oracle features whose expectations are written (P5): telegram_postbox_oracle.FEATURES names them
 # (media-refs, site-elements, media-detail-1, media-detail-2, read-state). A feature task's only oracle change is one
 # name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
-STAGE_B = ("media-refs", "site-elements", "media-detail-1")
+STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2")
 
 
 def entry_of(r):
@@ -915,7 +915,7 @@ def hostile_rows():
 
 def stage_b_hostile_rows():
     """Plan 4I6b's hostile rows: X40-X45 are this variant's only t6 rows (ruling F23), X46 a t14 row beside RS1-RS5,
-    X47-X51 t7 rows. Each t6 row but X45 is named by one message (X40m-X44m, ids 40-44); X46m (id 46) is a message of
+    X47-X53 t7 rows (X52, X53: plan 4I6b Task 9). Each t6 row but X45 is named by one message (X40m-X44m, ids 40-44); X46m (id 46) is a message of
     X46's peer. Message ids stay below 100 (X100 and its cuts own 100 and above)."""
     rows = []
     small = media_file(0, 9000, "text/plain", 1, "x.txt")
@@ -946,6 +946,14 @@ def stage_b_hostile_rows():
                                   ("t", "str", "Many options?"),
                                   ("os", "objs", [O("TelegramMediaPollOption", ("t", "str", "o%d" % i), ("i", "bytes", "%02x" % i)) for i in range(65)])))])
     t7("X51", 51, attributes=[E.root(entities_attr([ent(-1, 2, 6), ent(5, 3, 7)]))])
+    # plan 4I6b Task 9: a webpage whose MediaId is 4 bytes and whose ct is absent (webpage_id_state malformed,
+    # content_state_state undecided), and a loaded one (ct 2: any ct other than 0) with two differing im copies
+    # (has_image_state conflict), a string du (mixed-type-key, no duration) and an fi present
+    t7("X52", 52, media=[E.root(O("TelegramMediaWebpage", ("i", "bytes", "00010203")))])
+    t7("X53", 53, media=[E.root(O("TelegramMediaWebpage", ("i", "bytes", mid(0, 853)), ("ct", "i32", 2), ("u", "str", "fixture.invalid/x53"),
+                                  ("du", "str", "30", "unchecked"), ("im", "obj", O("TelegramMediaImage", ("i", "bytes", mid(0, 854)))),
+                                  ("im", "obj", O("TelegramMediaImage", ("i", "bytes", mid(0, 855)))),
+                                  ("fi", "obj", O("TelegramMediaFile", ("i", "bytes", mid(0, 856))))))])
     return rows
 
 

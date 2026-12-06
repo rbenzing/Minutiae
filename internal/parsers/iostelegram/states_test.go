@@ -219,6 +219,9 @@ var stateVocabulary = map[string][]string{
 	"coordinate_state":           {"invalid"},
 	"accuracy_m_state":           {"invalid", "conflict", "undecided"},
 	"venue_state":                {"class-mismatch", "unknown-class", "ambiguous", "sealed", "conflict", "undecided"},
+	"webpage_id_state":           {"malformed", "conflict", "undecided"}, // plan 4I6b Task 9 (design 6.5)
+	"content_state":              {"pending", "loaded"},                  // a webpage's form (facts.tsv webpage.content.<ct>), not a state of a value
+	"content_state_state":        {"conflict", "undecided"},              // ct absent is undecided: never guessed as pending
 }
 
 // siteLists are the raw lists of site-typed elements (plan 4I6b Task 7, design 6.3, 6.6, 6.7); siteItemVocabulary is
@@ -295,7 +298,7 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 	}
 }
 
-// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-7):
+// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-9):
 // every raw.*_state value (and every item state, and every media ref state) of every record of every tgios variant
 // Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary.
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {

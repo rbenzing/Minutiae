@@ -39,6 +39,10 @@ const (
 	UnitReactionTime        = unitReactionTime
 	EntityOffsetUnit        = entityOffsetUnit
 	UnitMapLivePeriod       = unitMapLivePeriod
+	UnitWebpageDuration     = unitWebpageDuration
+	UnitWebpagePendingDate  = unitWebpagePendingDate
+	WebpageContent0         = webpageContent0
+	WebpageContent1         = webpageContent1
 )
 
 // ImageFlagLabel and ImageFlagLabels are the facts' labels of a TelegramMediaImage flag bit and of a flags value

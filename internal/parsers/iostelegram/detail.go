@@ -56,7 +56,8 @@ func imageFlagLabels(fl int32) string {
 	return strings.Join(out, ",")
 }
 
-// detailOf is the flat detail of a decoded medium of a class of media detail I (nil for any other class).
+// detailOf is the flat detail of a decoded medium of a class of media detail I or II (webpage.go; nil for any other
+// class, a poll included: ruling T2a).
 func detailOf(it item, dc detailCtx) map[string]any {
 	var build func(o postbox.Object, dc detailCtx, k *keyReader)
 	switch it.Class {
@@ -70,6 +71,8 @@ func detailOf(it item, dc detailCtx) map[string]any {
 		build = diceDetail
 	case classStory:
 		build = storyDetail
+	case classWebpage:
+		build = webpageDetail
 	default:
 		return nil
 	}
@@ -97,6 +100,18 @@ func identKey(k *keyReader, o postbox.Object, key, name string) {
 	}
 }
 
+// presentKey states whether an object key is there (its object is never walked): true for a copy of an object, false
+// when absent (NilFirst included), <name>_state when the view cannot give it (conflict, undecided).
+func presentKey(k *keyReader, o postbox.Object, key, name string) {
+	_, st, fl, ok := findTyped(o, key, postbox.TObject)
+	k.flags |= fl
+	if st != "" {
+		k.out[name+"_state"] = st
+	} else {
+		k.out[name] = ok
+	}
+}
+
 // intKey states an int32 or int64 key as stored.
 func intKey(k *keyReader, o postbox.Object, key string, t postbox.Type, name string) {
 	if f, ok := k.get(o, key, t, name); ok {
@@ -120,13 +135,7 @@ func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 		k.out["representations_total"] = int64(f.Count)
 		representations(f, dc.tab, k)
 	}
-	_, st, fl, ok := findTyped(o, "vid", postbox.TObject) // a presence key: absent (NilFirst included) is false
-	k.flags |= fl
-	if st != "" {
-		k.out["has_video_state"] = st
-	} else {
-		k.out["has_video"] = ok
-	}
+	presentKey(k, o, "vid", "has_video")
 	if f, ok := k.get(o, "fl", postbox.TInt32, "flags"); ok {
 		k.out["flags"] = f.Int
 		if l := imageFlagLabels(int32(f.Int)); l != "" { //nolint:gosec // G115: an int32 field
