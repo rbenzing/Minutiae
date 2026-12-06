@@ -67,8 +67,12 @@ func (c *readCache) release() {
 	c.charged, c.m = 0, nil
 }
 
-// get is the readEntry of packed: from the cache, else from one t14 Get (counted in e's readStateGets).
+// get is the readEntry of packed: from the cache, else from one t14 Get (counted in e's readStateGets). A cache with
+// no budget refuses before any Get.
 func (c *readCache) get(m parse.MapContext, e *env, packed int64) (readEntry, error) {
+	if c.b == nil {
+		return readEntry{}, fmt.Errorf("%s: the read-state cache: %w", Name, postbox.ErrNoBudget)
+	}
 	if ent, ok := c.m[packed]; ok {
 		return ent, nil
 	}
@@ -77,21 +81,13 @@ func (c *readCache) get(m parse.MapContext, e *env, packed int64) (readEntry, er
 	if err != nil {
 		return readEntry{}, err
 	}
-	if err := c.alloc(postbox.FieldOverhead); err != nil {
+	if err := c.b.Alloc(postbox.FieldOverhead); err != nil {
 		c.b.Free(ent.States.Charged())
 		return readEntry{}, fmt.Errorf("%s: the read-state cache: %w", Name, err)
 	}
 	c.charged += postbox.FieldOverhead + ent.States.Charged()
 	c.m[packed] = ent
 	return ent, nil
-}
-
-// alloc charges n to the cache's budget; no budget is a refusal.
-func (c *readCache) alloc(n int64) error {
-	if c.b == nil {
-		return postbox.ErrNoBudget
-	}
-	return c.b.Alloc(n)
 }
 
 // lookup reads the t14 row of packed (design 6.8): a missing table (decided only when the schema was read whole), no
@@ -115,9 +111,6 @@ func (c *readCache) lookup(m parse.MapContext, e *env, packed int64) (readEntry,
 	v, st := blobCell(row, m.Column(tableReadState, "value"))
 	if st != "" {
 		return readEntry{State: fieldUndecided}, nil
-	}
-	if c.b == nil {
-		return readEntry{}, fmt.Errorf("%s: the read states: %w", Name, postbox.ErrNoBudget)
 	}
 	rs, err := postbox.ReadPeerReadStates(v, postbox.Opts{Budget: c.b})
 	if err == nil {

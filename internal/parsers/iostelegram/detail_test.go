@@ -338,6 +338,28 @@ func TestTelegramIOSRepresentationsStateWhatTheyCannotDecide(t *testing.T) {
 	}
 }
 
+// TestTelegramIOSHostileImageAndVenueStates (plan 4I6b ruling T8d): the hostile rows the oracle compares reach the
+// image and venue states no other fixture reaches. X55's sized representation without r beside a sealed element is
+// largest_state and resource_present_state undecided with no size and no resource_present; X56's one representation
+// writing r twice with two values (an r conflict) is both undecided too, its duplicate-key flag in value_flags; X57's
+// sealed venue is venue_state sealed with no venue key. (PASSES ON ARRIVAL: mutation, the sealed element read as no
+// representation, fails X55.)
+func TestTelegramIOSHostileImageAndVenueStates(t *testing.T) {
+	res := runVariant(t, "tgios-hostile")
+	undecided := map[string]any{
+		"largest_state": "undecided", "largest_width": nil, "largest_height": nil,
+		"resource_present_state": "undecided", "resource_present": nil,
+	}
+	x55 := mediaItem(t, itemsOf(t, rawOf(byID(t, res, 55)), "media"), "X55")
+	wantDetail(t, "X55", x55, undecided)
+	wantDetail(t, "X55", x55, map[string]any{"representations_total": int64(2), "value_flags": nil})
+	x56 := mediaItem(t, itemsOf(t, rawOf(byID(t, res, 56)), "media"), "X56")
+	wantDetail(t, "X56", x56, undecided)
+	wantDetail(t, "X56", x56, map[string]any{"representations_total": int64(1), "value_flags": "duplicate-key"})
+	x57 := mediaItem(t, itemsOf(t, rawOf(byID(t, res, 57)), "media"), "X57")
+	wantDetail(t, "X57", x57, map[string]any{"venue_state": "sealed", "venue_title": nil, "venue_provider": nil, "latitude": 1.5})
+}
+
 // TestTelegramIOSRepresentationRefusedByTheView (plan 4I6b Task 8 fix round 1, ruling T8b): under a budget that refuses
 // every charge past a point, an image whose r array was read but whose elements the view stops giving states
 // largest_state undecided with no size; when the stop comes before any resource was found resource_present_state is
