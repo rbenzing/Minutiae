@@ -7,6 +7,9 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"encoding/json"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -266,8 +269,12 @@ func rawKeys(v any, out map[string]bool) {
 // hash appears only as access_hash_present. The files must hold every K1-K5 pattern and every sealed form, so the test
 // is not vacuous. Plan 4I6b Task 6: K14, the representation resource of MR8's t6 Direct image (resolved through M37's
 // ref), is held by the files of both passes and emitted by neither. Plan 4I6b Task 7: the raw-key check reaches the
-// entries of the site-typed lists (entities, reactions).
+// entries of the site-typed lists (entities, reactions). Plan 4I6b Task 8: K9 (M40's representation and video
+// resources, th Bytes, prf, rf, em), K10 (M40's itd) and K13 (M44's dice gos and goa) are held and never emitted, the
+// raw-key check reaches the media detail keys, and th is never read (ruling A3): the string literal "th" appears in no
+// non-test file of the package (go/ast walk).
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
+	thNeverRead(t)
 	ps, ints := keyMaterial()
 	f := newKMFinder(kmNeedles(ps, ints))
 	// a window of a key is found in any form (its label may be another pattern that shares the window)
@@ -285,7 +292,7 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	files := variantFiles(t, "tgios-main", true)
 	all := string(files["db"]) + string(files["wal"])
 	held := f.labels(all)
-	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:14", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
+	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:9", "key:10", "key:13", "key:14", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
 		if !held[want] {
 			t.Errorf("tgios-main's files hold no %s: the check proves nothing for it", want)
 		}
@@ -319,7 +326,12 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		rawKeys(r.Payload, keys)
 	}
 	// plan 4I6b Task 7: the entries of the site-typed lists (entities, reactions) are walked by the raw-key check
-	for _, k := range []string{"entities", "reactions_recent", "pending_reactions", "element_hash_state", "mention", "custom_emoji_id"} {
+	// plan 4I6b Task 8: and the media detail keys (image, map, contact, dice, story)
+	rawWant := []string{
+		"entities", "reactions_recent", "pending_reactions", "element_hash_state", "mention", "custom_emoji_id",
+		"image_id", "resource_present", "latitude", "vcard_sha256", "emoji", "story_id",
+	}
+	for _, k := range rawWant {
 		if !keys[k] {
 			t.Errorf("no record holds the raw key %q: the raw-key check proves nothing for the site-typed lists", k)
 		}
@@ -372,6 +384,38 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		if !held[want] {
 			t.Errorf("the WAL-only store's WAL holds no %s: the typed check proves nothing for it", want)
 		}
+	}
+}
+
+// thNeverRead fails when a non-test file of the package holds the string literal "th" (ruling A3: the thumbnail
+// hint of TelegramMediaImageRepresentation, written twice with two types, is never asked for).
+func thNeverRead(t *testing.T) {
+	t.Helper()
+	names, err := filepath.Glob("*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for _, name := range names {
+		if strings.HasSuffix(name, "_test.go") {
+			continue
+		}
+		f, err := parser.ParseFile(token.NewFileSet(), name, nil, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n++
+		ast.Inspect(f, func(nd ast.Node) bool {
+			if lit, ok := nd.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				if s, err := strconv.Unquote(lit.Value); err == nil && s == "th" {
+					t.Errorf("%s holds the string literal %q (ruling A3: th is never read)", name, s)
+				}
+			}
+			return true
+		})
+	}
+	if n < 12 {
+		t.Errorf("%d non-test files scanned", n)
 	}
 }
 

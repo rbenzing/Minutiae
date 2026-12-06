@@ -213,6 +213,12 @@ var stateVocabulary = map[string][]string{
 	"pending_state":              {"local-not-sent"},
 	"mention_peer_state":         {"max", "non-canonical", "unknown-namespace"},
 	"mention_peer_class_state":   {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"},
+	"image_id_state":             {"malformed", "conflict", "undecided"}, // plan 4I6b Task 8 (design 6.5): a media item's detail
+	"largest_state":              {"undecided"},
+	"resource_present_state":     {"undecided"},
+	"coordinate_state":           {"invalid"},
+	"accuracy_m_state":           {"invalid", "conflict", "undecided"},
+	"venue_state":                {"class-mismatch", "conflict", "undecided"},
 }
 
 // siteLists are the raw lists of site-typed elements (plan 4I6b Task 7, design 6.3, 6.6, 6.7); siteItemVocabulary is

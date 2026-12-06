@@ -51,3 +51,17 @@ func TestTelegramIOSSiteAttrsKeepTheFirstBadState(t *testing.T) {
 		t.Errorf("no copy: ok %v, state %q", ok, st)
 	}
 }
+
+// TestTelegramIOSMergeFlagNames (plan 4I6b Task 8): a resolved medium's entry states the union of the trailing bytes
+// of its t6 entry and the flags its detail keys saw, once each, in the vocabulary's order.
+func TestTelegramIOSMergeFlagNames(t *testing.T) {
+	for _, c := range [][3]string{
+		{"trailing-bytes", "nil-and-value", "trailing-bytes,nil-and-value"},
+		{"duplicate-key", "trailing-bytes,duplicate-key", "trailing-bytes,duplicate-key"},
+		{"mixed-type-key", "mixed-type-key", "mixed-type-key"},
+	} {
+		if got := mergeFlagNames(c[0], c[1]); got != c[2] {
+			t.Errorf("mergeFlagNames(%q, %q) = %q, want %q", c[0], c[1], got, c[2])
+		}
+	}
+}

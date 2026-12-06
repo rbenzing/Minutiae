@@ -30,7 +30,7 @@ func factRows(t *testing.T, key string) map[string]string {
 }
 
 // TestTelegramIOSFactsMatchTheCode (plan P12, ruling F4; plan 4I6b Task 7: the entity date and reaction time units and
-// the entity offset unit, ruling F2): each facts.go constant equals its facts.tsv value at every pin that states it;
+// the entity offset unit; Task 8: the map live period unit; ruling F2): each facts.go constant equals its facts.tsv value at every pin that states it;
 // the four compactions and the version are stated at all six pins.
 func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 	compact := func(b bool) string {
@@ -59,6 +59,7 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		"unit.entity_date":          {iostelegram.UnitEntityDate, 1},
 		"unit.reaction_time":        {iostelegram.UnitReactionTime, 1},
 		"entity.offset_unit":        {iostelegram.EntityOffsetUnit, 1},
+		"unit.map_live_period":      {iostelegram.UnitMapLivePeriod, 1},
 	} {
 		rows := factRows(t, key)
 		if len(rows) != c.pins {
@@ -113,5 +114,30 @@ func TestTelegramIOSCallAndUserLabelsMatchTheFacts(t *testing.T) {
 	}
 	if named != 13 {
 		t.Errorf("%d labels named, facts.tsv names 4 reasons and 9 flags", named)
+	}
+}
+
+// TestTelegramIOSImageFlagLabelsMatchTheFacts (design 4.9, 6.5; plan 4I6b Task 8, rulings F2, T5a): every
+// TelegramMediaImage flag bit facts.tsv names at the pin is labelled with its value, one it names not has no label,
+// and the labels of a flags value are the labelled set bits, comma-joined in bit order.
+func TestTelegramIOSImageFlagLabelsMatchTheFacts(t *testing.T) {
+	var all []string
+	for bit := 0; bit < 32; bit++ {
+		want := factRows(t, "image.flag."+strconv.Itoa(bit))["24638bc"]
+		if got := iostelegram.ImageFlagLabel(bit); got != want {
+			t.Errorf("image.flag.%d: label %q, facts.tsv %q", bit, got, want)
+		}
+		if want != "" {
+			all = append(all, want)
+		}
+	}
+	if len(all) != 2 {
+		t.Errorf("%d image flags labelled, facts.tsv names 2", len(all))
+	}
+	if got := iostelegram.ImageFlagLabels(-1); got != strings.Join(all, ",") {
+		t.Errorf("labels of every bit %q, want %q", got, strings.Join(all, ","))
+	}
+	if got := iostelegram.ImageFlagLabels(1 << 30); got != "" {
+		t.Errorf("labels of an unnamed bit %q, want none", got)
 	}
 }

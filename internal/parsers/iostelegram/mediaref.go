@@ -81,13 +81,15 @@ type detailCtx struct {
 	label string
 }
 
-// mediumDetail is the flat detail of one decoded medium on its raw entry (design 6.5; the hook plan 4I6b Tasks 8-9
-// fill): here a file's summary only (fileDetail: mime, size, name and their states); nil for any other class.
+// mediumDetail is the flat detail of one decoded medium on its raw entry (design 6.5), embedded or resolved: a file's
+// summary (fileDetail: mime, size, name and their states, its cleaned name named <label>.name in the record's
+// text_flags), the detail of an image, a map, a contact, a dice or a story (detailOf, plan 4I6b Task 8); nil for any
+// other class.
 func mediumDetail(it item, dc detailCtx) map[string]any {
 	if it.Class == classFile {
 		return fileDetail(dc.raw, dc.label+".name", it.Obj, dc.tab)
 	}
-	return nil
+	return detailOf(it, dc)
 }
 
 // describe is the item part of a resolved medium on its ref (the fields of an embedded item, with item_state for its
@@ -121,6 +123,11 @@ func medium(d map[string]any, it item, dc detailCtx) *message.Attachment {
 		return nil
 	}
 	x := mediumDetail(it, dc)
+	if had, _ := d["value_flags"].(string); had != "" {
+		if got, _ := x["value_flags"].(string); got != "" {
+			x["value_flags"] = mergeFlagNames(had, got) // the entry's trailing bytes beside the copies its keys saw
+		}
+	}
 	maps.Copy(d, x)
 	if it.Class != classFile {
 		return nil

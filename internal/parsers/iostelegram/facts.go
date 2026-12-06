@@ -203,3 +203,12 @@ const entityType20 = "ton-address"
 
 // entityType2147483647 is facts.tsv entity.type.2147483647 = custom at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:153).
 const entityType2147483647 = "custom"
+
+// unitMapLivePeriod is facts.tsv unit.map_live_period = seconds at 24638bc (submodules/TelegramUI/Components/Chat/ChatMessageMapBubbleContentNode/Sources/ChatMessageMapBubbleContentNode.swift:89).
+const unitMapLivePeriod = "seconds"
+
+// imageFlag0 is facts.tsv image.flag.0 = has-stickers at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:103).
+const imageFlag0 = "has-stickers"
+
+// imageFlag1 is facts.tsv image.flag.1 = is-live-photo at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:104).
+const imageFlag1 = "is-live-photo"

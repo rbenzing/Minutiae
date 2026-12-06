@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
@@ -70,6 +71,18 @@ func flagNames(fl postbox.Flag) string {
 		}
 	}
 	return strings.Join(out, ",")
+}
+
+// mergeFlagNames is the union of two value_flags names, in the vocabulary's order.
+func mergeFlagNames(a, b string) string {
+	names := strings.Split(a+","+b, ",")
+	var fl postbox.Flag
+	for _, n := range stageBFlagOrder {
+		if slices.Contains(names, n.name) {
+			fl |= n.f
+		}
+	}
+	return flagNames(fl)
 }
 
 // keyReader reads the keys of one object onto one flat entry by the app's typed lookup: a key the view cannot give

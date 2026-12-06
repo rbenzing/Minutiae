@@ -3,6 +3,7 @@ package iostelegram
 import (
 	"encoding/binary"
 	"fmt"
+	"maps"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
@@ -291,13 +292,14 @@ type mediaOut struct {
 	actionUndecided bool
 }
 
-// mapMedia maps the decoded media items (design 10.1): a TelegramMediaFile is an attachment (fileOf) whose values are
-// also stated on its raw entry; a TelegramMediaAction states its _rawValue on its raw entry as action. entries holds
+// mapMedia maps the decoded media items (design 10.1): a TelegramMediaFile is an attachment (fileAttachment) whose
+// values are also stated on its raw entry; a TelegramMediaAction states its _rawValue on its raw entry as action; any
+// other class states its detail (mediumDetail, plan 4I6b Task 8) on its raw entry. dc.label is "media". entries holds
 // the listed items only (itemList: the first maxItems), so an item past the cap states nothing on a raw entry, yet
 // every item is still read: an action past the cap still decides the call, a file past it is still counted. The
 // attachments are cut at maxItems with raw.attachments_total always and raw.attachments_truncated when cut (final
 // review F4: every cap is counted).
-func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab typeTable) mediaOut {
+func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc detailCtx) mediaOut {
 	var out mediaOut
 	for i, it := range items {
 		if it.State != stateDecoded {
@@ -305,14 +307,18 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, tab ty
 			continue
 		}
 		switch it.Class {
-		case classFile:
-			a, extra := fileOf(raw, it.Obj, tab)
-			if i < len(entries) {
-				for k, v := range extra {
-					entries[i][k] = v
-				}
+		default:
+			if it.Class != classFile && i >= len(entries) {
+				continue // past the cap only a file is still read (it is still counted)
 			}
-			if a.Mime != "" || a.Size != nil || a.Name != "" {
+			extra := mediumDetail(it, dc)
+			if i < len(entries) {
+				maps.Copy(entries[i], extra)
+			}
+			if it.Class != classFile {
+				continue
+			}
+			if a := fileAttachment(extra); a.Mime != "" || a.Size != nil || a.Name != "" {
 				out.attsTotal++
 				if len(out.atts) < maxItems {
 					out.atts = append(out.atts, a)
@@ -360,14 +366,6 @@ func (o *mediaOut) addAttachments(raw map[string]any, atts []message.Attachment)
 		}
 	}
 	o.stateTotals(raw)
-}
-
-// fileOf is the attachment of a TelegramMediaFile embedded in an entry and its raw entry additions (fileDetail, its
-// cleaned name named media.name in raw.text_flags); plan 4I6b Task 6 resolves a referenced file through the same two
-// steps (mediumDetail, fileAttachment), so a resolved file is an attachment exactly as an embedded one.
-func fileOf(raw map[string]any, o postbox.Object, tab typeTable) (message.Attachment, map[string]any) {
-	extra := fileDetail(raw, "media.name", o, tab)
-	return fileAttachment(extra), extra
 }
 
 // fileDetail is the raw entry additions of a TelegramMediaFile (design 4.8, 10.1): mime from mt (an identifier, never

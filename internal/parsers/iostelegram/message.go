@@ -412,7 +412,8 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			}
 		}
 		times = mapAttributes(raw, attrs, j)
-		md = mapMedia(raw, media, entries, tab)
+		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media"}
+		md = mapMedia(raw, media, entries, dc)
 		if e != nil && !r.read(postbox.FMediaRefs) {
 			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)
 		}
@@ -420,7 +421,8 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			mediaRefsRaw(raw, r.en.MediaRefs) // a call carries none of the message-level mappings (plan 4I6b P5)
 			nameRefs(e, r.en.MediaRefs)       // yet the t6 rows it names are referenced (ruling T6d)
 		} else {
-			ratts, err := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media_refs"})
+			dc.label = "media_refs"
+			ratts, err := resolveRefs(m, raw, k, keyOK, r.en.MediaRefs, e, dc)
 			if err != nil {
 				return nil, err
 			}

@@ -1732,7 +1732,10 @@ GO_FACTS = (
     ("unit.entity_date", "unitEntityDate", "string"),
     ("unit.reaction_time", "unitReactionTime", "string"),
     ("entity.offset_unit", "entityOffsetUnit", "string"),
-) + tuple(("entity.type.%d" % n, "entityType%d" % n, "string") for n in tuple(range(1, 21)) + (2147483647,))
+) + tuple(("entity.type.%d" % n, "entityType%d" % n, "string") for n in tuple(range(1, 21)) + (2147483647,)) + (
+    # plan 4I6b Task 8 (ruling F2): the map live period unit and the image flag labels (design 4.9, 6.5)
+    ("unit.map_live_period", "unitMapLivePeriod", "string"),
+) + tuple(("image.flag.%d" % n, "imageFlag%d" % n, "string") for n in range(2))
 
 
 def go_string(v):

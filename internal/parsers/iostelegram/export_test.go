@@ -37,7 +37,13 @@ const (
 	UnitEntityDate          = unitEntityDate
 	UnitReactionTime        = unitReactionTime
 	EntityOffsetUnit        = entityOffsetUnit
+	UnitMapLivePeriod       = unitMapLivePeriod
 )
+
+// ImageFlagLabel and ImageFlagLabels are the facts' labels of a TelegramMediaImage flag bit and of a flags value
+// (TestTelegramIOSImageFlagLabelsMatchTheFacts).
+func ImageFlagLabel(bit int) string   { return imageFlagLabel(bit) }
+func ImageFlagLabels(fl int32) string { return imageFlagLabels(fl) }
 
 // EntityTypeLabel is the facts' label of a MessageTextEntity type (TestTelegramIOSEntityLabelsMatchTheFacts).
 func EntityTypeLabel(n int32) string { return entityTypeLabel(n) }
@@ -71,6 +77,21 @@ func SiteRawOf(attrs [][]byte, noSites bool) map[string]any {
 	entitiesRaw(raw, items, s, joins{})
 	reactionsRaw(raw, items, s, joins{})
 	return raw
+}
+
+// MediaDetailOf is the detail of one stored medium root (mediumDetail) through the generated tables, joining nothing
+// (the typed pass's joins); its text flags named in the record's raw are dropped.
+func MediaDetailOf(root []byte) map[string]any {
+	items, vals := readItems([][]byte{root}, newTypeTable(), postboxOpts(openBudget{}))
+	defer func() {
+		for _, v := range vals {
+			v.Release()
+		}
+	}()
+	if items[0].State != stateDecoded {
+		return map[string]any{"item_state": items[0].State}
+	}
+	return mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, label: "media"})
 }
 
 // CallReasonLabel and UserFlagLabel are the facts' labels of a discard reason and of a TelegramUser flag bit
