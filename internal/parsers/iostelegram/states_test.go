@@ -218,7 +218,7 @@ var stateVocabulary = map[string][]string{
 	"resource_present_state":     {"undecided"},
 	"coordinate_state":           {"invalid"},
 	"accuracy_m_state":           {"invalid", "conflict", "undecided"},
-	"venue_state":                {"class-mismatch", "conflict", "undecided"},
+	"venue_state":                {"class-mismatch", "unknown-class", "ambiguous", "sealed", "conflict", "undecided"},
 }
 
 // siteLists are the raw lists of site-typed elements (plan 4I6b Task 7, design 6.3, 6.6, 6.7); siteItemVocabulary is

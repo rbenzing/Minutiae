@@ -307,6 +307,22 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 			continue
 		}
 		switch it.Class {
+		case classAction:
+			rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
+			switch {
+			case ok:
+				if i < len(entries) {
+					entries[i]["action"] = rv.Int
+				}
+				if !out.hasAction {
+					out.action, out.actionRaw, out.hasAction = it.Obj, rv.Int, true
+				}
+			case st != "":
+				if i < len(entries) {
+					entries[i]["action_state"] = st
+				}
+				out.actionUndecided = true
+			}
 		default:
 			if it.Class != classFile && i >= len(entries) {
 				continue // past the cap only a file is still read (it is still counted)
@@ -323,22 +339,6 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 				if len(out.atts) < maxItems {
 					out.atts = append(out.atts, a)
 				}
-			}
-		case classAction:
-			rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
-			switch {
-			case ok:
-				if i < len(entries) {
-					entries[i]["action"] = rv.Int
-				}
-				if !out.hasAction {
-					out.action, out.actionRaw, out.hasAction = it.Obj, rv.Int, true
-				}
-			case st != "":
-				if i < len(entries) {
-					entries[i]["action_state"] = st
-				}
-				out.actionUndecided = true
 			}
 		}
 	}

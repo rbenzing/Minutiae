@@ -1843,10 +1843,14 @@ def medium_detail(cls, o, item, env, features):
 
 def image_detail(o, item, keys):
     """image_id_namespace, image_id; representations_total; largest_width, largest_height (the representation of the
-    largest dx*dy among those read whole: a decoded TelegramMediaImageRepresentation element with dx and dy; ties
-    keep the first; largest_state undecided when there are representations and none is read whole); has_video (vid
-    present); flags and flag_labels (facts image.flag.<bit>); resource_present (some representation read whole has
-    an r object). No attachment (Q9)."""
+    largest dx*dy among the decoded TelegramMediaImageRepresentation elements with dx and dy; ties keep the first);
+    has_video (vid present); flags and flag_labels (facts image.flag.<bit>); resource_present. Plan 4I6b Task 8 fix
+    round 1 (rulings T8a, T8c): an element is undecidable when it is sealed or its class is not decided (it may be a
+    representation), or when it is a representation whose dx, dy or r is conflict or undecided; an element of another
+    decided class is no representation. largest_state undecided (no size) when any element is undecidable or there
+    are elements and none gives a size; resource_present True once a representation holds an r object, else
+    resource_present_state undecided when any element is undecidable, else False. The representation keys' flags
+    join the image's value_flags. No attachment (Q9)."""
     mid = keys.get(o, "i", T_BYTES, "image_id")
     if mid is not None:
         m = media_id(mid)
@@ -1857,23 +1861,33 @@ def image_detail(o, item, keys):
     reps = keys.get(o, "r", T_OBJS, "representations")
     if reps is not None:
         item["representations_total"] = len(reps)
-        best, res = None, False
+        best, res, undecidable = None, False, False
         for r in reps:
-            if r.sealed or class_of(r.hash) != ("TelegramMediaImageRepresentation", "decoded"):
+            cls, st = class_of(r.hash)
+            if r.sealed or st != "decoded":
+                undecidable = True
                 continue
-            if find_typed(r, "r", T_OBJ)[0] == "ok":
-                res = True
-            dxk, dxv, _ = find_typed(r, "dx", T_I32)
-            dyk, dyv, _ = find_typed(r, "dy", T_I32)
-            if dxk != "ok" or dyk != "ok":
+            if cls != "TelegramMediaImageRepresentation":
                 continue
-            if best is None or dxv * dyv > best[0] * best[1]:
+            rk, _, rfl = find_typed(r, "r", T_OBJ)
+            dxk, dxv, xfl = find_typed(r, "dx", T_I32)
+            dyk, dyv, yfl = find_typed(r, "dy", T_I32)
+            keys.flags |= rfl | xfl | yfl
+            res = res or rk == "ok"
+            if any(k in ("conflict", "undecided") for k in (rk, dxk, dyk)):
+                undecidable = True
+            if dxk == "ok" and dyk == "ok" and (best is None or dxv * dyv > best[0] * best[1]):
                 best = (dxv, dyv)
-        if best is not None:
+        if best is not None and not undecidable:
             item["largest_width"], item["largest_height"] = best
         elif reps:
             item["largest_state"] = "undecided"
-        item["resource_present"] = res
+        if res:
+            item["resource_present"] = True
+        elif undecidable:
+            item["resource_present_state"] = "undecided"
+        else:
+            item["resource_present"] = False
     hv = keys.present(o, "vid", T_OBJ, "has_video")
     if hv is not None:
         item["has_video"] = hv
@@ -1889,7 +1903,8 @@ def map_detail(o, item, keys):
     """latitude, longitude as stored (never rounded); NaN, an infinity or a value outside +-90/+-180 -> coordinate_state
     invalid and latitude_hex/longitude_hex of the 8 stored bytes, no double; accuracy_m, heading, live_period with
     live_period_unit (facts unit.map_live_period); venue_title, venue_address, venue_provider, venue_id, venue_type from
-    a decoded MapVenue (else venue_state class-mismatch). Q10: nothing leaves raw."""
+    a decoded MapVenue (else venue_state: the class word when the class is not decided, sealed for a sealed object,
+    class-mismatch for another decided class; plan 4I6b Task 8 fix round 1, M1). Q10: nothing leaves raw."""
     la = keys.get(o, "la", T_DOUBLE, "latitude")
     lo = keys.get(o, "lo", T_DOUBLE, "longitude")
     bad = any(v is not None and not math.isfinite(v) for v in (la, lo)) or (la is not None and abs(la) > 90) or (
@@ -1918,7 +1933,12 @@ def map_detail(o, item, keys):
         item["live_period"], item["live_period_unit"] = bt, unit("map_live_period")
     ve = keys.get(o, "ve", T_OBJ, "venue")
     if ve is not None:
-        if ve.sealed or class_of(ve.hash) != ("MapVenue", "decoded"):
+        vcls, vst = class_of(ve.hash)
+        if vst != "decoded":
+            item["venue_state"] = vst
+        elif ve.sealed:
+            item["venue_state"] = "sealed"
+        elif vcls != "MapVenue":
             item["venue_state"] = "class-mismatch"
         else:
             text_key(item, keys, ve, "ti", "venue_title", MAX_TEXT)

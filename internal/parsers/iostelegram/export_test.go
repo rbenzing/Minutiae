@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -81,8 +82,28 @@ func SiteRawOf(attrs [][]byte, noSites bool) map[string]any {
 
 // MediaDetailOf is the detail of one stored medium root (mediumDetail) through the generated tables, joining nothing
 // (the typed pass's joins); its text flags named in the record's raw are dropped.
-func MediaDetailOf(root []byte) map[string]any {
-	items, vals := readItems([][]byte{root}, newTypeTable(), postboxOpts(openBudget{}))
+func MediaDetailOf(root []byte) map[string]any { return mediaDetailWith(root, openBudget{}) }
+
+// countBudget grants its first n charges and refuses every later one.
+type countBudget struct{ n int }
+
+func (b *countBudget) Alloc(int64) error {
+	if b.n <= 0 {
+		return errors.New("refused")
+	}
+	b.n--
+	return nil
+}
+func (*countBudget) Free(int64) {}
+
+// MediaDetailRefusedAfter is MediaDetailOf under a budget that grants n charges and refuses every later one (a view
+// that cannot give an element or a key past that point).
+func MediaDetailRefusedAfter(root []byte, n int) map[string]any {
+	return mediaDetailWith(root, &countBudget{n: n})
+}
+
+func mediaDetailWith(root []byte, b postbox.Budget) map[string]any {
+	items, vals := readItems([][]byte{root}, newTypeTable(), postboxOpts(b))
 	defer func() {
 		for _, v := range vals {
 			v.Release()

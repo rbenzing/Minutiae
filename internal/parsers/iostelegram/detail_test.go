@@ -257,3 +257,81 @@ func TestTelegramIOSResolvedDetailMergesValueFlags(t *testing.T) {
 		t.Errorf("ref %v", r)
 	}
 }
+
+// TestTelegramIOSRepresentationsStateWhatTheyCannotDecide (plan 4I6b Task 8 fix round 1, rulings T8a, T8c, M1): an
+// element of r whose class is not decided may be a representation, so beside a sized one it makes largest_state
+// undecided with no size, and with no resource found resource_present_state undecided with no value; a found
+// resource stays resource_present true. A representation whose dy copies differ is undecidable too, and its
+// duplicate-key flag joins the image's value_flags. A venue whose class is not decided states that word, never
+// class-mismatch.
+func TestTelegramIOSRepresentationsStateWhatTheyCannotDecide(t *testing.T) {
+	unknown := pbObj("NoSuchRepresentationClass", pbI32("dx", 9000), pbI32("dy", 9000))
+	for _, c := range []struct {
+		name     string
+		reps     [][]byte
+		resource any // resource_present, or nil when resource_present_state is undecided
+		flags    any
+	}{
+		{"unknown class, resource found", [][]byte{pbRep(20, 20, true), unknown}, true, nil},
+		{"unknown class, no resource found", [][]byte{pbRep(20, 20, false), unknown}, nil, nil},
+		{"dy copies differ", [][]byte{pbRep(20, 20, false), pbObj("TelegramMediaImageRepresentation", pbI32("dx", 5), pbI32("dy", 1), pbI32("dy", 2))}, nil, "duplicate-key"},
+	} {
+		d := iostelegram.MediaDetailOf(pbRoot(pbObj("TelegramMediaImage", pbArray("r", c.reps...))))
+		if d["largest_state"] != "undecided" || d["largest_width"] != nil || d["largest_height"] != nil {
+			t.Errorf("%s: largest_state %v, largest %vx%v; want undecided and no size", c.name, d["largest_state"], d["largest_width"], d["largest_height"])
+		}
+		if c.resource != nil && (d["resource_present"] != c.resource || d["resource_present_state"] != nil) {
+			t.Errorf("%s: resource_present %v, state %v; want %v", c.name, d["resource_present"], d["resource_present_state"], c.resource)
+		}
+		if c.resource == nil && (d["resource_present_state"] != "undecided" || d["resource_present"] != nil) {
+			t.Errorf("%s: resource_present %v, state %v; want resource_present_state undecided and no value", c.name, d["resource_present"], d["resource_present_state"])
+		}
+		if d["value_flags"] != c.flags {
+			t.Errorf("%s: value_flags %v, want %v", c.name, d["value_flags"], c.flags)
+		}
+	}
+	mp := iostelegram.MediaDetailOf(pbRoot(pbObj("TelegramMediaMap", pbField("ve", postbox.TObject, pbObj("NoSuchVenueClass", pbStr("ti", "x"))))))
+	if mp["venue_state"] != "unknown-class" || mp["venue_title"] != nil {
+		t.Errorf("venue of an unknown class: venue_state %v, venue_title %v; want unknown-class and no title", mp["venue_state"], mp["venue_title"])
+	}
+}
+
+// TestTelegramIOSRepresentationRefusedByTheView (plan 4I6b Task 8 fix round 1, ruling T8b): under a budget that refuses
+// every charge past a point, an image whose r array was read but whose elements the view stops giving states
+// largest_state undecided with no size; when the stop comes before any resource was found resource_present_state is
+// undecided with no value, and when an earlier representation already held one resource_present stays true. Every
+// refusal point is tried, so the element read (Elem) and the key reads after it are both cut somewhere.
+func TestTelegramIOSRepresentationRefusedByTheView(t *testing.T) {
+	root := pbRoot(pbObj("TelegramMediaImage", pbArray("r", pbRep(10, 10, true), pbRep(30, 30, false), pbRep(20, 20, false))))
+	whole := iostelegram.MediaDetailOf(root)
+	if w, _ := asInt(whole["largest_width"]); w != 30 || whole["resource_present"] != true {
+		t.Fatalf("whole read: %v", whole)
+	}
+	cutBefore, cutAfter := 0, 0
+	for n := 0; n < 200; n++ {
+		d := iostelegram.MediaDetailRefusedAfter(root, n)
+		if total, ok := asInt(d["representations_total"]); !ok || total != 3 {
+			continue // refused before the array was read
+		}
+		if d["largest_width"] != nil { // the refusal came after every representation was read
+			if d["largest_state"] != nil || d["resource_present"] != true {
+				t.Errorf("refused after %d: a size beside a state: %v", n, d)
+			}
+			continue
+		}
+		if d["largest_state"] != "undecided" {
+			t.Errorf("refused after %d: largest_state %v, want undecided", n, d["largest_state"])
+		}
+		switch {
+		case d["resource_present"] == true && d["resource_present_state"] == nil:
+			cutAfter++
+		case d["resource_present_state"] == "undecided" && d["resource_present"] == nil:
+			cutBefore++
+		default:
+			t.Errorf("refused after %d: resource_present %v, state %v", n, d["resource_present"], d["resource_present_state"])
+		}
+	}
+	if cutBefore == 0 || cutAfter == 0 {
+		t.Errorf("cuts before the first resource %d, after it %d: the check proves nothing for one of them", cutBefore, cutAfter)
+	}
+}

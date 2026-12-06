@@ -1,8 +1,6 @@
 package iostelegram
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"math"
 	"strings"
@@ -30,8 +28,7 @@ const (
 // The detail states (plan "State vocabularies", design 6.5, 6.11).
 const (
 	stateInvalid       = "invalid"        // a NaN, infinite or out-of-range double: kept as the hex of its bytes
-	stateClassMismatch = "class-mismatch" // a field object that is not its key's pinned class
-	maxDetailText      = 4 << 10          // a venue title or address (C4)
+	stateClassMismatch = "class-mismatch" // a field object of a decided class other than its key's pinned one
 )
 
 // imageFlagLabel is the label facts.tsv gives bit of a TelegramMediaImage's fl (image.flag.<bit>, design 4.9), "" for a
@@ -108,12 +105,9 @@ func intKey(k *keyReader, o postbox.Object, key string, t postbox.Type, name str
 }
 
 // imageDetail is a TelegramMediaImage's detail: image_id_namespace and image_id of its 12-byte MediaId i
-// (image_id_state malformed for another length); representations_total, the count of r; largest_width and
-// largest_height, the representation of the largest dx*dy among the decoded TelegramMediaImageRepresentation elements
-// whose dx and dy read (ties keep the first; largest_state undecided when there are representations and none reads);
-// resource_present, whether a decoded representation holds an r object (its body is never asked for); has_video (vid
-// present); flags with flag_labels (facts.tsv image.flag.<bit>). An element the view cannot give (a refused charge)
-// leaves largest and resource_present undecided. th is never read (ruling A3).
+// (image_id_state malformed for another length); representations_total, the count of r, with the largest
+// representation and resource_present (representations); has_video (vid present); flags with flag_labels (facts.tsv
+// image.flag.<bit>). th is never read (ruling A3).
 func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	if f, ok := k.get(o, "i", postbox.TBytes, "image_id"); ok {
 		if id, err := postbox.ParseMediaID(f.Bytes); err != nil {
@@ -124,7 +118,7 @@ func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	}
 	if f, ok := k.get(o, "r", postbox.TObjectArray, "representations"); ok {
 		k.out["representations_total"] = int64(f.Count)
-		representations(f, dc.tab, k.out)
+		representations(f, dc.tab, k)
 	}
 	_, st, fl, ok := findTyped(o, "vid", postbox.TObject) // a presence key: absent (NilFirst included) is false
 	k.flags |= fl
@@ -141,41 +135,58 @@ func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	}
 }
 
-// representations states the largest representation and resource_present of an image's r array (imageDetail). The
-// keys of a representation are read by the typed lookup without stating their flags: the entry is the image's.
-func representations(f postbox.Field, tab typeTable, out map[string]any) {
+// representations states the largest representation and resource_present of an image's r array (rulings T8a, T8c).
+// An element is undecidable when the view cannot give it (a refused charge, a seek past its budget: nothing past it
+// is read), when it is sealed or its class is not decided (unknown-class, ambiguous, sealed: it may be a
+// representation), or when it is a TelegramMediaImageRepresentation whose dx, dy or r is conflict or undecided. An
+// element of another decided class is not a representation. largest_width and largest_height are the largest dx*dy
+// among the representations whose dx and dy read (ties keep the first); largest_state is undecided, with no size, when
+// any element is undecidable or none gives a size. resource_present is true once a representation holds an r object
+// (its body is never asked for), whatever follows; else resource_present_state undecided when any element is
+// undecidable, else false. The flags the representations' keys saw join the image's value_flags.
+func representations(f postbox.Field, tab typeTable, k *keyReader) {
 	var w, h int64
-	best, res := false, false
+	best, res, undecidable := false, false, false
 	for i := range f.Count {
 		el, err := f.Elem(i)
 		if err != nil {
-			out["largest_state"], out["resource_present_state"] = fieldUndecided, fieldUndecided
-			return
+			undecidable = true
+			break
 		}
-		if el.Obj.Sealed {
+		name, st := tab.classOf(el.Obj.Hash)
+		if el.Obj.Sealed || st != "" {
+			undecidable = true
 			continue
 		}
-		if name, st := tab.classOf(el.Obj.Hash); st != "" || name != classImageRep {
+		if name != classImageRep {
 			continue
 		}
-		if _, _, _, ok := findTyped(el.Obj, "r", postbox.TObject); ok {
-			res = true
+		_, rst, rfl, rok := findTyped(el.Obj, "r", postbox.TObject)
+		dx, xst, xfl, okx := findTyped(el.Obj, "dx", postbox.TInt32)
+		dy, yst, yfl, oky := findTyped(el.Obj, "dy", postbox.TInt32)
+		k.flags |= rfl | xfl | yfl
+		res = res || rok
+		if rst != "" || xst != "" || yst != "" {
+			undecidable = true
 		}
-		dx, _, _, okx := findTyped(el.Obj, "dx", postbox.TInt32)
-		dy, _, _, oky := findTyped(el.Obj, "dy", postbox.TInt32)
-		if !okx || !oky {
-			continue
-		}
-		if !best || dx.Int*dy.Int > w*h {
+		if okx && oky && (!best || dx.Int*dy.Int > w*h) {
 			w, h, best = dx.Int, dy.Int, true
 		}
 	}
-	if best {
-		out["largest_width"], out["largest_height"] = w, h
-	} else if f.Count > 0 {
-		out["largest_state"] = fieldUndecided
+	switch {
+	case best && !undecidable:
+		k.out["largest_width"], k.out["largest_height"] = w, h
+	case f.Count > 0:
+		k.out["largest_state"] = fieldUndecided
 	}
-	out["resource_present"] = res
+	switch {
+	case res:
+		k.out["resource_present"] = true
+	case undecidable:
+		k.out["resource_present_state"] = fieldUndecided
+	default:
+		k.out["resource_present"] = false
+	}
 }
 
 // doubleHex is the 8 bytes of a stored double as one hex number (the IEEE bits, most significant first).
@@ -225,12 +236,20 @@ func mapDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	if !ok {
 		return
 	}
-	if name, st := dc.tab.classOf(ve.Obj.Hash); ve.Obj.Sealed || st != "" || name != classMapVenue {
+	name, st := dc.tab.classOf(ve.Obj.Hash)
+	switch {
+	case st != "":
+		k.out["venue_state"] = st // the class is not decided: its word (unknown-class, ambiguous, sealed)
+		return
+	case ve.Obj.Sealed:
+		k.out["venue_state"] = itemSealed
+		return
+	case name != classMapVenue:
 		k.out["venue_state"] = stateClassMismatch
 		return
 	}
-	textKey(k, ve.Obj, "ti", "venue_title", maxDetailText)
-	textKey(k, ve.Obj, "ad", "venue_address", maxDetailText)
+	textKey(k, ve.Obj, "ti", "venue_title", maxText)
+	textKey(k, ve.Obj, "ad", "venue_address", maxText)
 	identKey(k, ve.Obj, "pr", "venue_provider")
 	identKey(k, ve.Obj, "id", "venue_id")
 	identKey(k, ve.Obj, "ty", "venue_type")
@@ -247,8 +266,7 @@ func contactDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 		peerInto(k.out, "peer", p.Int, dc.j)
 	}
 	if vc, ok := k.get(o, "vc", postbox.TString, "vcard"); ok {
-		sum := sha256.Sum256(vc.Bytes)
-		k.out["vcard_len"], k.out["vcard_sha256"] = int64(len(vc.Bytes)), hex.EncodeToString(sum[:])
+		k.out["vcard_len"], k.out["vcard_sha256"] = int64(len(vc.Bytes)), sha256Hex(vc.Bytes)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 const (
 	maxBody  = 256 << 10 // the message text (Body)
 	maxName  = 1 << 10   // a name or a short free text (a file name, an author signature)
+	maxText  = 4 << 10   // a longer free text (a venue title or address, a description)
 	maxIdent = 1 << 10   // an identifier (a mime type, a PSA type): never cut, over it absent
 )
 
