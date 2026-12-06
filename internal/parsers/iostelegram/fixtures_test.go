@@ -151,7 +151,7 @@ func blobRows(t *testing.T, db *sql.DB, q string) [][]byte {
 }
 
 // TestTelegramIOSFixtureSchemas pins the stores' shapes (design 15; ruling C6: the pin's DDL; the key material of
-// design 12 sits in the two tables the parser never requests).
+// design 12 sits in the two tables the parser never requests; plan 4I6b Task 10: tgios-securedelete has no t14).
 func TestTelegramIOSFixtureSchemas(t *testing.T) {
 	forms := ddlForms(t)
 	pinned := pinnedForms(t)
@@ -167,6 +167,10 @@ func TestTelegramIOSFixtureSchemas(t *testing.T) {
 			}
 			if v == "tgios-securedelete" {
 				want["t4"] = forms[pinned["t4"]] // WITHOUT ROWID; t4 exists in this variant only
+				delete(want, "t14")              // plan 4I6b Task 10: no read state was stored (no-read-state-table)
+				if _, ok := masterSQL(t, db, "t14"); ok {
+					t.Error("tgios-securedelete has a t14")
+				}
 			} else if _, ok := masterSQL(t, db, "t4"); ok {
 				t.Error("t4 exists outside tgios-securedelete")
 			}

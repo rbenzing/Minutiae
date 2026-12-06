@@ -419,7 +419,7 @@ READ_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t14"]
 # The plan 4I6b oracle features whose expectations are written (P5): telegram_postbox_oracle.FEATURES names them
 # (media-refs, site-elements, media-detail-1, media-detail-2, read-state). A feature task's only oracle change is one
 # name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
-STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2")
+STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
 
 
 def entry_of(r):
@@ -502,7 +502,8 @@ def create_db(path, st):
     elif st["t7"] == "compact":
         con.execute(ddl("binary.compact", 7))
     con.execute(ddl("int64", 13))
-    con.execute(ddl("int64", 14))  # facts.tsv table.keytype.t14 int64: the packed peer (ruling PF-F8')
+    if "t14" in st:  # every variant but tgios-securedelete (plan 4I6b Task 10: no read state was stored there)
+        con.execute(ddl("int64", 14))  # facts.tsv table.keytype.t14 int64: the packed peer (ruling PF-F8')
     con.execute(ddl("binary.compact", 16))
     con.execute(ddl("fts", 41))
     if st["version"] is not None:
@@ -774,7 +775,8 @@ def variant_securedelete(work):
     WAL's newer frame of that page: typed recovery gives it back from the main file (origin db-under-wal) as an earlier
     version of a live message (ruling A4), the mechanism tgios-deleted uses for M1. A version freed and checkpointed is
     not given back (a freed cell is reached through no cell pointer, and the head of a coalesced freeblock loses its
-    cell header): docs/limitations/parsers.md states it."""
+    cell header): docs/limitations/parsers.md states it. No read state was ever stored, so t14 is not created (the
+    oracle-compared row of read_state no-read-state-table, plan 4I6b Task 10)."""
     sd = {n: SCENARIOS["SD%d" % n] for n in range(1, 7)}
     early5 = entry_of(sd[5])[0]
     late5 = entry_of(dict(sd[5], refs=[], media=[SD5_MEDIUM]))[0]
@@ -783,7 +785,7 @@ def variant_securedelete(work):
     st["t7r"] = [(key_of(sd[n]), entry_of(sd[n])[0]) for n in order]
     st["t4"] = [sd_index(sd[n]) for n in order]
     st["t6"] = [(E.media_key(0, 601), E.t6_direct(media_file(0, 601, "text/plain", 32, "sd5.txt"), 1))]
-    st["t14"] = []
+    del st["t14"]
     path = os.path.join(work, "store.db")
     create_db(path, st)
     app = SecureDelete()

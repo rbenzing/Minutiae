@@ -133,9 +133,10 @@ func (r fuzzRow) Range() (records.Range, parse.FileRole) {
 }
 func (fuzzRow) Locator() (string, bool) { return "sqlite:table=t7;rowid=1", true }
 
-// fuzzCtx is a MapContext over one input: every t2 Get answers a row holding peer (or none when peer is nil), and
-// Match answers by mode, a t7 lookup by its low nibble and a t6 lookup by its high one (plan 4I6b Task 6): a hit (t7:
-// the mapped row itself; t6: a row holding media), a clean miss, a missing table, a damaged table, two rows, or
+// fuzzCtx is a MapContext over one input: every t2 Get answers a row holding peer (or none when peer is nil), every
+// t14 Get answers by rmode (plan 4I6b Task 10: a row holding reads, a clean miss, a missing table or a damaged table),
+// and Match answers by mode, a t7 lookup by its low nibble and a t6 lookup by its high one (plan 4I6b Task 6): a hit
+// (t7: the mapped row itself; t6: a row holding media), a clean miss, a missing table, a damaged table, two rows, or
 // sqlitedb.ErrKeyUndecidable.
 type fuzzCtx struct {
 	in         *parse.Input
@@ -143,6 +144,8 @@ type fuzzCtx struct {
 	mode       byte
 	key, value []byte // the mapped row: a t7 hit answers it
 	media      []byte // the value of a t6 hit
+	reads      []byte // the value of a t14 hit
+	rmode      byte
 }
 
 func (c *fuzzCtx) Input() *parse.Input { return c.in }
@@ -158,6 +161,17 @@ func (c *fuzzCtx) Column(_, col string) int {
 }
 
 func (c *fuzzCtx) Get(table string, _ int64) (parse.Row, bool, error) {
+	if table == tableReadState {
+		switch c.rmode % 4 {
+		case 0:
+			return fuzzRow{key: []byte{1}, value: c.reads}, true, nil
+		case 1:
+			return nil, false, nil
+		case 2:
+			return nil, false, sqlitedb.ErrNoSuchTable
+		}
+		return nil, false, sqlitedb.ErrCorrupt
+	}
 	if table != tablePeers || c.peer == nil {
 		return nil, false, nil
 	}
@@ -184,13 +198,15 @@ func (c *fuzzCtx) Match(table, _ string, k parse.JoinKey) ([]parse.Row, error) {
 	return nil, sqlitedb.ErrKeyUndecidable
 }
 
-// FuzzMapIOSTelegramRows (design 14; extended in plan 4I6b Task 6 with t6 and embedding t7 answers): mapMessage over
-// random keys, values, t2 peer values and t6 values, live (an env with its peer and media caches) and in the typed pass
-// (no env), with the t6 and t7 lookups answered by mode (a hit, a clean miss, a missing table, a damaged table, two
-// rows, an undecidable key), never panics; it gives one message or call record (or a *rowrun.RowError), whose raw
-// states entry_state, entry_len whenever the value is a BLOB, and, in the typed pass only, live_key_state; every media
-// ref of a message has a state; every charge of the decode is given back (the budget holds nothing once the mapping
-// returned and the env's caches were released).
+// FuzzMapIOSTelegramRows (design 14; extended in plan 4I6b Task 6 with t6 and embedding t7 answers, Task 10 with t14
+// answers): mapMessage over random keys, values, t2 peer values, t6 values and t14 values, live (an env with its peer,
+// media and read caches) and in the typed pass (no env), with the t6 and t7 lookups answered by mode (a hit, a clean
+// miss, a missing table, a damaged table, two rows, an undecidable key) and the t14 Get by rmode, never panics; it
+// gives one message or call record (or a *rowrun.RowError), whose raw states entry_state, entry_len whenever the value
+// is a BLOB, and, in the typed pass only, live_key_state; every media ref of a message has a state; a message's read
+// or read_by_peer stands only beside read_basis, and a message of the typed pass states read_state
+// not-joined-recovered; every charge of the decode is given back (the budget holds nothing once the mapping returned
+// and the env's caches were released).
 func FuzzMapIOSTelegramRows(f *testing.F) {
 	key := binary.BigEndian.AppendUint64(nil, 1000002)
 	key = binary.BigEndian.AppendUint32(key, 0)
@@ -208,19 +224,29 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 	self = binary.LittleEndian.AppendUint32(self, 0)
 	self = binary.LittleEndian.AppendUint32(self, 1)
 	self = binary.LittleEndian.AppendUint32(self, 1700000001)
-	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0))
-	f.Add(key, entry, []byte{1, '_', 19}, []byte(nil), true, byte(1))
-	f.Add(key[:19], []byte{0}, []byte(nil), []byte(nil), false, byte(2))
-	f.Add([]byte(nil), []byte(nil), []byte(nil), []byte(nil), true, byte(0))
+	// t14 values: one id-based state of namespace 0 (read up to id 1), one index-based state, a count past its bytes
+	// and a kind no writer writes
+	st0 := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 1), 0)
+	st0 = append(st0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+	st1 := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 1), 0)
+	st1 = append(append(st1, 1), make([]byte, 48)...)
+	bad := append(binary.LittleEndian.AppendUint32(nil, 1), 0, 0, 0, 0, 2)
+	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0), []byte(nil), byte(1))
+	f.Add(key, entry, []byte{1, '_', 19}, []byte(nil), true, byte(1), []byte(nil), byte(1))
+	f.Add(key[:19], []byte{0}, []byte(nil), []byte(nil), false, byte(2), []byte(nil), byte(1))
+	f.Add([]byte(nil), []byte(nil), []byte(nil), []byte(nil), true, byte(0), []byte(nil), byte(1))
 	for _, mode := range []byte{0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x01, 0x02, 0x03, 0x04, 0x05} {
-		f.Add(key, refs, []byte(nil), direct, true, mode)
-		f.Add(key, refs, []byte(nil), self, true, mode)
+		f.Add(key, refs, []byte(nil), direct, true, mode, st0, byte(0))
+		f.Add(key, refs, []byte(nil), self, true, mode, st0, byte(1))
 	}
-	f.Add(key, refs, []byte(nil), direct, false, byte(0))
-	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte) {
+	f.Add(key, refs, []byte(nil), direct, false, byte(0), st0, byte(0))
+	for rmode, reads := range [][]byte{st0, st1, st0[:20], bad, nil, st0, st0} {
+		f.Add(key, entry, []byte(nil), []byte(nil), true, byte(1), reads, byte(rmode%4))
+	}
+	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte, reads []byte, rmode byte) {
 		b := parse.NewBudget(1 << 24).View()
 		in := &parse.Input{Budget: b, Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
-		c := &fuzzCtx{in: in, peer: peer, mode: mode, key: k, value: v, media: media}
+		c := &fuzzCtx{in: in, peer: peer, mode: mode, key: k, value: v, media: media, reads: reads, rmode: rmode}
 		var e *env
 		if live {
 			e = newEnv("1", b, defaultMediaCap)
@@ -233,9 +259,9 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 			t.Fatalf("the budget holds %d bytes after the mapping", used)
 		}
 		if err != nil {
-			// a row error, or a budget refusal of the media ref check (fatal to a run, ruling T6c)
+			// a row error, or a budget refusal of the media ref check or the read states (fatal to a run, ruling T6c)
 			var re *rowrun.RowError
-			if !errors.As(err, &re) && !errors.Is(err, parse.ErrBudget) {
+			if !errors.As(err, &re) && !errors.Is(err, parse.ErrBudget) && !errors.Is(err, postbox.ErrNoBudget) {
 				t.Fatalf("error %v", err)
 			}
 			return
@@ -258,6 +284,17 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 		}
 		if len(list) > 0 && raw["media_ref_state"] == nil {
 			t.Fatal("media refs without media_ref_state")
+		}
+		if recs[0].Type != message.Type {
+			return
+		}
+		_, read := recs[0].Payload["read"]
+		_, byPeer := raw["read_by_peer"]
+		if (read || byPeer) && (raw["read_basis"] != readBasisPeer || raw["read_state"] != nil) {
+			t.Fatalf("read %v, read_by_peer %v beside read_basis %v, read_state %v", recs[0].Payload["read"], raw["read_by_peer"], raw["read_basis"], raw["read_state"])
+		}
+		if !live && raw["read_state"] != joinNotJoined {
+			t.Fatalf("typed pass: read_state %v", raw["read_state"])
 		}
 	})
 }

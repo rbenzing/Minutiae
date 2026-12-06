@@ -2,6 +2,7 @@ package postbox
 
 import (
 	"errors"
+	"runtime"
 	"testing"
 )
 
@@ -75,14 +76,22 @@ func TestPostboxReadStateLayout(t *testing.T) {
 		t.Errorf("kind-0 cut: %+v", r)
 	}
 
-	// A count whose entries at 25 bytes cannot fit is refused before any entry.
-	for _, v := range [][]byte{cat(le32(0x7fffffff), make([]byte, 60)), cat(le32(3), make([]byte, 56))} {
+	// A count whose entries at 25 bytes cannot fit is refused before any entry, with the declared count and the bytes
+	// that remained after it (T3b M1); a negative count is ErrNegativeLength (T3b M2).
+	for _, c := range []struct {
+		v                   []byte
+		declared, remaining int64
+	}{{cat(le32(0x7fffffff), make([]byte, 60)), 0x7fffffff, 60}, {cat(le32(3), make([]byte, 56)), 3, 56}} {
 		bud := open()
-		r, err := ReadPeerReadStates(v, Opts{Budget: bud})
-		wantErr(t, "count", err, ErrCount, 0, "")
-		if len(r.States) != 0 || bud.held != 0 {
-			t.Errorf("count: %+v held %d", r, bud.held)
+		r, err := ReadPeerReadStates(c.v, Opts{Budget: bud})
+		pe := wantErr(t, "count", err, ErrCount, 0, "")
+		if pe.Declared != c.declared || pe.Remaining != c.remaining || len(r.States) != 0 || bud.held != 0 {
+			t.Errorf("count: declared %d, remaining %d (want %d, %d); %+v held %d", pe.Declared, pe.Remaining, c.declared, c.remaining, r, bud.held)
 		}
+	}
+	r, err = ReadPeerReadStates(cat(le32(0xffffffff), e0), opts())
+	if pe := wantErr(t, "negative count", err, ErrNegativeLength, 0, ""); pe.Declared != 0 || len(r.States) != 0 {
+		t.Errorf("negative count: declared %d, %+v", pe.Declared, r)
 	}
 	_, err = ReadPeerReadStates(nil, opts())
 	wantErr(t, "empty", err, ErrTruncated, 0, "")
@@ -115,4 +124,36 @@ func TestPostboxReadStateLayout(t *testing.T) {
 	if _, err = ReadPeerReadStates(states(e0), Opts{}); !errors.Is(err, ErrNoBudget) {
 		t.Errorf("no budget: %v", err)
 	}
+}
+
+// TestPostboxReadStateChargeCoversLiveHeap (plan 4I6b ruling F21, T3b M3): ReadStateCharge (96 bytes) covers what a
+// returned state holds on the heap: the live heap of MaxElements kind-1 states, the largest a value may declare, is at
+// most liveFactor times their charge, as TestPostboxBudgetCoversLiveHeap measures for a Field.
+func TestPostboxReadStateChargeCoversLiveHeap(t *testing.T) {
+	entries := make([][]byte, MaxElements)
+	e1 := kind1(1, MessageIndex{PeerID: 1, ID: 2, Timestamp: 3}, MessageIndex{PeerID: 1, ID: 4, Timestamp: 5}, 0, 0)
+	for i := range entries {
+		entries[i] = e1
+	}
+	v := states(entries...)
+	bud := open()
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	r, err := ReadPeerReadStates(v, Opts{Budget: bud})
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	if err != nil || len(r.States) != MaxElements {
+		t.Fatalf("%d states: %v", len(r.States), err)
+	}
+	live := int64(after.HeapAlloc) - int64(before.HeapAlloc)
+	if want := int64(MaxElements) * ReadStateCharge; r.Charged() != want || bud.held != want {
+		t.Errorf("Charged %d, budget holds %d; want %d", r.Charged(), bud.held, want)
+	}
+	if float64(live) > liveFactor*float64(r.Charged()) {
+		t.Errorf("live heap %d bytes > %.2f x charge %d (%.2fx)", live, liveFactor, r.Charged(), float64(live)/float64(r.Charged()))
+	}
+	t.Logf("live %d bytes, charged %d (%.2fx)", live, r.Charged(), float64(live)/float64(r.Charged()))
+	runtime.KeepAlive(r)
+	runtime.KeepAlive(v)
 }

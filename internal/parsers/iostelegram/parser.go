@@ -25,8 +25,9 @@ const (
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
 // tablePeers, tableMedia (plan 4I6b Task 6: by key for a media ref, and stepped over for t6_unreferenced),
-// tableMessages and tableContacts; tableIndex and tableReadState are only counted; tableText is only looked for. The
-// two tables that hold key material are never named here.
+// tableMessages, tableReadState (plan 4I6b Task 10: by the packed peer, a message's read state) and tableContacts;
+// tableIndex is only counted; tableText is only looked for. The two tables that hold key material are never named
+// here.
 const (
 	tableMeta      = "t0"
 	tablePeers     = "t2"
@@ -304,10 +305,14 @@ func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opt
 	}
 	// the t16 keys, scanned once before the mappings run (ruling B2)
 	keys, cstate, err := scanContacts(ctx, db, bud)
-	var media string
+	var media, reads, readsWhy string
 	if err == nil {
-		// whether t6 can be stepped over (B2): present, absent, or neither decided
-		if media, err = mediaTableState(ctx, db, rep); err != nil {
+		// whether t6 can be stepped over (B2): present, absent, or neither decided; and whether t14 has the pinned
+		// definition, so that a Get by rowid reads it (ruling F8)
+		if media, err = mediaTableState(ctx, db, rep); err == nil {
+			reads, readsWhy, err = readTableState(ctx, db, rep)
+		}
+		if err != nil {
 			keys.release()
 		}
 	}
@@ -327,6 +332,11 @@ func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opt
 	e := newEnv(p.accountNote(), bud, opts.mediaCap)
 	defer e.release() // the caches' charges are freed after the run
 	e.schemaPartial = rep.SchemaSkipped > 0
+	e.readsState = reads
+	if readsWhy != "" {
+		e.readNoted = true
+		out.Note(noteReadLookupUndecided, readsWhy)
+	}
 	if opts.refBudget != nil {
 		e.refKeys = newRefSet(opts.refBudget)
 	}

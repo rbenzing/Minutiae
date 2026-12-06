@@ -222,6 +222,10 @@ var stateVocabulary = map[string][]string{
 	"webpage_id_state":           {"malformed", "conflict", "undecided"}, // plan 4I6b Task 9 (design 6.5)
 	"content_state":              {"pending", "loaded"},                  // a webpage's form (facts.tsv webpage.content.<ct>), not a state of a value
 	"content_state_state":        {"conflict", "undecided"},              // ct absent is undecided: never guessed as pending
+	"read_state": {
+		"no-read-state-table", "no-read-state-row", "no-namespace-state", "unknown-kind", "conflict", "undecided",
+		"not-joined-recovered",
+	}, // plan 4I6b Task 10 (design 6.8, rulings Q6, F8, F12)
 }
 
 // siteLists are the raw lists of site-typed elements (plan 4I6b Task 7, design 6.3, 6.6, 6.7); siteItemVocabulary is

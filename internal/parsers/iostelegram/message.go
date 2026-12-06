@@ -18,8 +18,10 @@ import (
 // env is what a live parse gives a mapping (P9): the account of the path, the t2 peer cache, the t16 key set (or the
 // state of its lookup, ruling B2) and the work counters; plan 4I6b Task 6 adds the media and embedding caches, the set
 // of t6 keys the live messages name and the counts of the t6 step (B2), whether the schema was read in part (an
-// absent t6 is then undecided, never absent) and whether a failed media lookup was noted. A nil *env is the typed
-// recovery pass: a recovered row joins nothing and carries no account.
+// absent t6 is then undecided, never absent) and whether a failed media lookup was noted; Task 10 adds the read-state
+// cache, the state every read-state lookup takes when t14 cannot be read by rowid (ruling F8) and whether a failed
+// read-state lookup was noted. A nil *env is the typed recovery pass: a recovered row joins nothing and carries no
+// account.
 type env struct {
 	Account       string
 	peers         *peerCache
@@ -35,16 +37,22 @@ type env struct {
 	unreferenced   int64
 	unrefUndecided bool
 	refsIncomplete bool // a live t7 value cell was not an entry, or a live entry stopped before its refs (T6d)
+
+	reads      *readCache
+	readsState string // "" when t14 is read by rowid, else the read_state of every lookup (ruling F8)
+	readNoted  bool
 }
 
-// newEnv is the env of one live run: its peer, media and embedding caches charge b (the last two keep at most
-// mediaCap entries each) and count their lookups in the env's counters; its set of named t6 keys charges b.
+// newEnv is the env of one live run: its peer, media, embedding and read-state caches charge b (the media and
+// embedding caches keep at most mediaCap entries each) and count their lookups in the env's counters; its set of
+// named t6 keys charges b.
 func newEnv(account string, b postbox.Budget, mediaCap int) *env {
 	e := &env{Account: account, stats: newCounters()}
 	e.peers = newPeerCache(b, &e.stats.peerGets)
 	e.media = newCache[resolved](b, mediaCap)
 	e.embeds = newCache[embedding](b, mediaCap)
 	e.refKeys = newRefSet(b)
+	e.reads = newReadCache(b)
 	return e
 }
 
@@ -57,6 +65,7 @@ func (e *env) release() {
 	e.media.release()
 	e.embeds.release()
 	e.refKeys.release()
+	e.reads.release()
 }
 
 // The fixed values of the message mapping (design 10.1).
@@ -446,10 +455,15 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			Summary: call.Summary(c.Direction, c.Outcome, c.Address), Payload: c.Payload(),
 		}}, nil
 	}
+	read, err := readRaw(m, raw, k, keyOK, dir, e) // a message's read state (plan 4I6b Task 10); a call takes none
+	if err != nil {
+		return nil, err
+	}
 	msg := message.Message{
 		Channel: channelTelegram, Direction: dir, Kind: kindOf(r, md),
 		Status:      statusOf(dir, r.en.Flags, k, keyOK),
 		Attachments: md.atts,
+		Read:        read,
 	}
 	if keyOK {
 		msg.GUID = strconv.FormatInt(int64(k.Namespace), 10) + ":" + strconv.FormatInt(int64(k.ID), 10)

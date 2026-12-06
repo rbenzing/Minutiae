@@ -53,8 +53,9 @@ type Error struct {
 	Offset int
 	Path   string
 	// Declared and Remaining are set on ErrTruncated (the bytes the read needed: the declared
-	// length, or the size of the primitive or header) and on a count refused by ErrCount (the
-	// declared count and the bytes that remained after it). Both are 0 on every other error.
+	// length, or the size of the primitive or header), on a count refused by ErrCount (the
+	// declared count and the bytes that remained after it), and on ErrKeySize and ErrMediaIDSize
+	// (the size the app reads and the bytes given). Both are 0 on every other error.
 	Declared, Remaining int64
 }
 

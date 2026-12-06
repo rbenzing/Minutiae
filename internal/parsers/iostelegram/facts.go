@@ -224,3 +224,9 @@ const webpageContent0 = "pending"
 
 // webpageContent1 is facts.tsv webpage.content.1 = loaded at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:642).
 const webpageContent1 = "loaded"
+
+// compactT14 is facts.tsv table.compact.t14 = rowid at 24638bc (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-5.11 (submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift:20), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-11.5 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-12.6 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20).
+const compactT14 = false
+
+// keyTypeT14 is facts.tsv table.keytype.t14 = int64 at 24638bc (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-5.11 (submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift:20), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-11.5 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-12.6 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20).
+const keyTypeT14 = "int64"

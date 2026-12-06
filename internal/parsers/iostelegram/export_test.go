@@ -43,6 +43,8 @@ const (
 	UnitWebpagePendingDate  = unitWebpagePendingDate
 	WebpageContent0         = webpageContent0
 	WebpageContent1         = webpageContent1
+	CompactT14              = compactT14
+	KeyTypeT14              = keyTypeT14
 )
 
 // ImageFlagLabel and ImageFlagLabels are the facts' labels of a TelegramMediaImage flag bit and of a flags value
@@ -217,13 +219,14 @@ func IsSecondViewError(err error) bool {
 	return errors.As(err, &sv)
 }
 
-// ParseCounters is Parse returning the run's entry decodes and t2 peer Gets (TestTelegramIOSWorkCounters).
-func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes, peerGets int64, err error) {
+// ParseCounters is Parse returning the run's entry decodes, t2 peer Gets and t14 read-state Gets
+// (TestTelegramIOSWorkCounters; plan 4I6b ruling F19).
+func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes, peerGets, readStateGets int64, err error) {
 	e, err := parseStore(ctx, in, out)
 	if e != nil {
-		entryDecodes, peerGets = e.stats.entryDecodes, e.stats.peerGets
+		entryDecodes, peerGets, readStateGets = e.stats.entryDecodes, e.stats.peerGets, e.stats.readStateGets
 	}
-	return entryDecodes, peerGets, err
+	return entryDecodes, peerGets, readStateGets, err
 }
 
 // MapRecoveredRows maps rows as the typed pass does once its store check passed (no env: a recovered row joins

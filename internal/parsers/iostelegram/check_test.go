@@ -46,11 +46,13 @@ func (r fakeRow) Range() (records.Range, parse.FileRole) {
 func (r fakeRow) Locator() (string, bool) { return "sqlite:table=" + r.table + ";rowid=1", true }
 
 // fakeCtx is a MapContext whose t0 key 1 holds version (nil: no row); it counts the Gets. match answers Match (nil:
-// an error that is not a join answer), and keys keeps every key Match was asked for.
+// an error that is not a join answer), reads answers a t14 Get (nil: an error that is not a lookup answer, plan 4I6b
+// Task 10), and keys keeps every key Match was asked for.
 type fakeCtx struct {
 	version []byte
 	gets    int
 	match   func(table, col string, key parse.JoinKey) ([]parse.Row, error)
+	reads   func(rowid int64) (parse.Row, bool, error)
 	keys    []parse.JoinKey
 	notes   [][2]string
 	in      *parse.Input // made on the first Input call and kept: one input per context (final review F1)
@@ -67,7 +69,7 @@ func (c *fakeCtx) Note(k, v string) { c.notes = append(c.notes, [2]string{k, v})
 
 func (c *fakeCtx) Column(table, col string) int {
 	switch {
-	case table == "t0" && col == "value", table == "t7" && col == "value", table == "t6" && col == "value":
+	case table == "t0" && col == "value", table == "t7" && col == "value", table == "t6" && col == "value", table == "t14" && col == "value":
 		return 1
 	case col == "key":
 		return 0
@@ -77,6 +79,9 @@ func (c *fakeCtx) Column(table, col string) int {
 
 func (c *fakeCtx) Get(table string, rowid int64) (parse.Row, bool, error) {
 	c.gets++
+	if table == "t14" && c.reads != nil {
+		return c.reads(rowid)
+	}
 	if table != "t0" || rowid != 1 {
 		return nil, false, errors.New("only t0 key 1 is read")
 	}

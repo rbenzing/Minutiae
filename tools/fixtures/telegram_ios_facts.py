@@ -1741,6 +1741,9 @@ GO_FACTS = (
     ("unit.webpage_pending_date", "unitWebpagePendingDate", "string"),
     ("webpage.content.0", "webpageContent0", "string"),
     ("webpage.content.1", "webpageContent1", "string"),
+    # plan 4I6b Task 10 (ruling F8): t14's definition, checked before it is read by rowid
+    ("table.compact.t14", "compactT14", "compact"),
+    ("table.keytype.t14", "keyTypeT14", "string"),
 )
 
 

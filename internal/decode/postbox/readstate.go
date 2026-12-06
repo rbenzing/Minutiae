@@ -35,7 +35,8 @@ type ReadStates struct {
 func (r ReadStates) Charged() int64 { return r.charged }
 
 // ReadStateCharge is what one returned NamespaceReadState charges (the 80-byte state on 64-bit
-// and its share of the slice's growth; ruling F21).
+// and its share of the slice's growth; ruling F21). The live heap of MaxElements returned states
+// measured 0.93 times their charge (TestPostboxReadStateChargeCoversLiveHeap).
 const ReadStateCharge = 96
 
 // The entry sizes of facts.tsv layout.t14.entry.kind0 (25) and kind1 (53, ruling A5).
@@ -47,8 +48,9 @@ const (
 // ReadPeerReadStates reads the t14 value v (design section 4.3;
 // PB/MessageHistoryReadStateTable.swift:46-99, facts.tsv layout.t14.entry.kind0 and kind1): an
 // int32 entry count, then per entry the namespace, the kind byte and a kind-0 (25-byte) or
-// kind-1 (53-byte) body. The count is checked against MaxElements and against the bytes left at
-// 25 per entry before any entry (ErrCount, path ""). Each entry is read whole before it is kept,
+// kind-1 (53-byte) body. A negative count is ErrNegativeLength, and the count is checked against
+// MaxElements and against the bytes left at 25 per entry before any entry (ErrCount, path "",
+// Declared the count and Remaining the bytes after it). Each entry is read whole before it is kept,
 // and each kept state charges ReadStateCharge to o.Budget (no budget or a refusal: ErrNoBudget).
 // A kind other than 0 and 1 is ErrKind at the kind byte (the app reads any kind other than 0 as
 // index-based but writes only 0 and 1, :56, :72, :529, :542); a cut entry is ErrTruncated at the

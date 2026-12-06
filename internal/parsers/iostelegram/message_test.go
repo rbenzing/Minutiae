@@ -120,14 +120,16 @@ func TestTelegramIOSUnknownClassIsStated(t *testing.T) {
 // TestTelegramIOSWorkCounters (design 16, ruling Q14; plan Task 7, extended in Task 8): Parse of tgios-main hands the
 // decoder each t7 entry once: entryDecodes equals the rows of t7; and it asks t2 once for each distinct addressable
 // peer among the t7 keys (one Get each, hit or miss), whatever the number of rows per peer: peerGets equals the
-// distinct canonical peers of namespace 0-3 the oracle's records name in raw.peer.
+// distinct canonical peers of namespace 0-3 the oracle's records name in raw.peer. Plan 4I6b Task 10 (ruling F19): it asks
+// t14 once for each distinct peer of its messages (a call takes no read state): readStateGets equals the distinct
+// canonical peers the oracle's message records name in raw.peer.
 func TestTelegramIOSWorkCounters(t *testing.T) {
 	f := parsertest.LoadFixture(t, "testdata", "tgios-main")
 	h := parsertest.NewHarness(t)
 	p := iostelegram.Parser{}
 	in := bundleOf(h, variantFiles(t, "tgios-main", true), appRemote, appLogical).Input(h, p, false)
 	out := &noteEmitter{notes: map[string]string{}}
-	n, gets, err := iostelegram.ParseCounters(context.Background(), in, out)
+	n, gets, readGets, err := iostelegram.ParseCounters(context.Background(), in, out)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,6 +155,22 @@ func TestTelegramIOSWorkCounters(t *testing.T) {
 	}
 	if gets != int64(len(peers)) {
 		t.Errorf("peerGets %d, want %d (the distinct peers of the t7 keys)", gets, len(peers))
+	}
+	readPeers, msgs := map[int64]bool{}, 0
+	for _, r := range f.Expect.Records {
+		raw := rawOfPayload(r.Payload)
+		if r.Type != "message" || raw["peer"] == nil {
+			continue
+		}
+		packed, _ := asInt(raw["peer_packed"])
+		readPeers[packed] = true
+		msgs++
+	}
+	if len(readPeers) < 5 || msgs <= len(readPeers) {
+		t.Fatalf("%d peers over %d messages: the count proves nothing", len(readPeers), msgs)
+	}
+	if readGets != int64(len(readPeers)) {
+		t.Errorf("readStateGets %d, want %d (the distinct peers of the messages)", readGets, len(readPeers))
 	}
 }
 

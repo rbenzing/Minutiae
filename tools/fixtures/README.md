@@ -3741,7 +3741,8 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   (`keys.tsv` `TelegramMediaImage.r`). The poll rows (M48, M49, X50) stay media whose detail is not mapped (ruling T2a),
   and the map `adr` and pending-reaction `val` are generated but not mapped (ruling T2d). `STAGE_B` names the oracle
   features switched on (empty until Task 5). The variant `tgios-securedelete` (user 1000005, SD1-SD6, text
-  `TGIOS-SD-<n>`, each with its `t4` row; `t4` exists in this variant only, `WITHOUT ROWID`) deletes as the app does
+  `TGIOS-SD-<n>`, each with its `t4` row; `t4` exists in this variant only, `WITHOUT ROWID`; it has no `t14`, so its
+  messages are the oracle-compared `read_state` `no-read-state-table`, plan 4I6b Task 10) deletes as the app does
   (design §4.4): `SecureDelete` keeps the connection's `secure_delete` cache, false at open, and sets the pragma before a
   remove only when the remove site's flag differs (`facts.tsv` `secure.pragma`; `secure.t4.*`, `secure.t6.*`,
   `secure.t14.*` false, `secure.t7.*`, `secure.ft41.*` true); an insert or an upsert calls no remove. `t4` removes run
