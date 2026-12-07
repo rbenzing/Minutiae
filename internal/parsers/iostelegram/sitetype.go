@@ -35,6 +35,11 @@ func siteElems(f postbox.Field, container string, s siteTable, n int, visit func
 // saw: mixed-type-key, nil-and-value, duplicate-key (copies of t that differ are duplicates too).
 func findTyped(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, postbox.Flag, bool) {
 	f, found, err := o.FindTyped(key, t)
+	return typedAnswer(f, found, err)
+}
+
+// typedAnswer is findTyped's answer for what o.FindTyped returned.
+func typedAnswer(f postbox.Field, found postbox.Found, err error) (postbox.Field, string, postbox.Flag, bool) {
 	fl := f.Flags & (postbox.FlagMixedTypeKey | postbox.FlagNilAndValue | postbox.FlagDuplicateKey)
 	switch {
 	case err != nil:

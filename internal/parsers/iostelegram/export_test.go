@@ -47,6 +47,7 @@ const (
 	CompactT14              = compactT14
 	CompactT18              = compactT18
 	KeyTypeT14              = keyTypeT14
+	KeyTypeT18              = keyTypeT18
 	CompactT4               = compactT4
 	T4Supersession          = t4Supersession
 	PollKind0               = pollKind0
@@ -398,4 +399,9 @@ func FieldSiteOf(root []byte, container, key, name string, noSites bool) (out ma
 // AboutRawNilEnv is aboutRaw of the typed pass (a nil env): it looks nothing up and states nothing (plan 4I6c Task 11).
 func AboutRawNilEnv(m parse.MapContext, raw map[string]any, packed int64) error {
 	return aboutRaw(m, raw, packed, nil, newTypeTable())
+}
+
+// RefusingInput is an Input whose budget refuses every charge, being of no bytes (plan 4I6c Task 11 fix round 1, ruling T11a).
+func RefusingInput() *parse.Input {
+	return &parse.Input{Budget: parse.NewBudget(0).View(), Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
 }

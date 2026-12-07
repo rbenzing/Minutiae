@@ -184,20 +184,26 @@ func TestTelegramIOSAboutStates(t *testing.T) {
 		t.Errorf("a failed Get: %d t18 Gets for two contacts, want 2", c.gets18)
 	}
 
-	// a refused budget is fatal: ReadRoot refuses when the context holds no budget (the only refusal of its check); the
-	// error is returned and no record is emitted, never a state or a note
+	// a refused budget is fatal (ruling T11a): the budget refuses every charge, so reading a is refused; the error names
+	// t18 and the about read, no record is emitted, and neither a state nor a note stands for it
 	row18 := fakeRow{table: "t18", cells: [][]byte{{1}, pbRoot(pbObj("CachedUserData", pbStr("a", "x")))}}
-	c = &aboutCtx{
-		fakeCtx: &fakeCtx{version: []byte{0x19, 0, 0, 0}, in: &parse.Input{Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}},
-		cached:  func(int64) (parse.Row, bool, error) { return row18, true, nil },
+	refuse := func(in *parse.Input, what string) {
+		t.Helper()
+		c := &aboutCtx{
+			fakeCtx: &fakeCtx{version: []byte{0x19, 0, 0, 0}, in: in},
+			cached:  func(int64) (parse.Row, bool, error) { return row18, true, nil },
+		}
+		recs, errs := iostelegram.MapPeerRows(c, []parse.Row{user}, false)
+		if err := errs[0]; err == nil || (!errors.Is(err, postbox.ErrNoBudget) && !errors.Is(err, parse.ErrBudget)) || !strings.Contains(err.Error(), "t18") || len(recs[0]) != 0 {
+			t.Errorf("%s: error %v, %d records; want a budget error naming t18 and none", what, errs[0], len(recs[0]))
+		}
+		if notes := aboutNotes(c); len(notes) != 0 {
+			t.Errorf("%s: notes %q; the refusal is fatal, not a note", what, notes)
+		}
 	}
-	recs, errs = iostelegram.MapPeerRows(c, []parse.Row{user}, false)
-	if !errors.Is(errs[0], postbox.ErrNoBudget) || len(recs[0]) != 0 {
-		t.Errorf("a refusing budget: error %v, %d records; want ErrNoBudget and none", errs[0], len(recs[0]))
-	}
-	if notes := aboutNotes(c); len(notes) != 0 {
-		t.Errorf("a refusing budget: notes %q; the refusal is fatal, not a note", notes)
-	}
+	refuse(iostelegram.RefusingInput(), "a budget that refuses every charge")
+	// defensive: Parse never gives a mapping an Input without a budget, but ReadRoot then refuses and so does the read
+	refuse(&parse.Input{Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}, "no budget")
 
 	// the rest, over a store of the pinned definition
 	a := func(t postbox.Type, v []byte) []byte { return pbField("a", t, v) }

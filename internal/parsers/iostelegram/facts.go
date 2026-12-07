@@ -240,6 +240,9 @@ const t4Supersession = "id-change-unjoinable"
 // compactT18 is facts.tsv table.compact.t18 = rowid at 24638bc (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-5.11 (submodules/Postbox/Postbox/CachedPeerDataTable.swift:5), release-7.3.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-9.4.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-11.5 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-12.6 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5).
 const compactT18 = false
 
+// keyTypeT18 is facts.tsv table.keytype.t18 = int64 at 24638bc (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-5.11 (submodules/Postbox/Postbox/CachedPeerDataTable.swift:5), release-7.3.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-9.4.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-11.5 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-12.6 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5).
+const keyTypeT18 = "int64"
+
 // pollKind0 is facts.tsv poll.kind.0 = poll at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:212).
 const pollKind0 = "poll"
 
