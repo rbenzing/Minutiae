@@ -296,7 +296,9 @@ func stageBOracleFacts(t *testing.T) {
 // deleted rows and replaced values come back with no rowid, absent-from-live and superseded-version, that written holds
 // exactly the old versions, that the rowid table's history is unchanged, that an unflagged want is never taken from an
 // index leaf, and that a key under another collation (read from the engine), a key not in the engine's order, a rowid
-// alias column and a key that does not lead the columns are refused. Skipped only without a Python 3 interpreter.
+// alias column and a key that does not lead the columns are refused. Plan 4I6c Task 4: with_relation passes each
+// history row's relation to expect_fn, and a rowless row answered Unmapped(reason) or None (nobody) is listed unmapped
+// with its cell. Skipped only without a Python 3 interpreter.
 func TestRecoverOracleModelsWithoutRowid(t *testing.T) {
 	py, ok := iostelegram.PythonCommand()
 	if !ok {

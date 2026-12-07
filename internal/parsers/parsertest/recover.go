@@ -405,8 +405,8 @@ func digestProblems(want RecoverExpect, recs []recoverEmitted) []string {
 
 // unmappedProblems is check (c): a want with a rowid (or one whose rowid was lost, naming no cell) needs some report of
 // its table, with that rowid, whose reason contains Contains. A rowless want (no rowid, its cell named) takes its own
-// report at that cell, one each; a rowless report at a cell of a table with rowless wants that no want takes is a
-// problem too.
+// report at that cell, one each. A report whose captured row has no rowid and that no want takes is a problem in any
+// table; a report with no capture (its table absent, so never mapped) is one in a table with rowless wants.
 func unmappedProblems(want RecoverExpect, got []recoverUnmapped) []string {
 	var out []string
 	taken := make([]bool, len(got))
@@ -414,9 +414,10 @@ func unmappedProblems(want RecoverExpect, got []recoverUnmapped) []string {
 	for _, u := range want.Unmapped {
 		if u.Rowid != nil || u.File == "" {
 			found := false
-			for _, g := range got {
-				found = found || (strings.EqualFold(g.facts.Table, u.Table) && strings.Contains(g.reason, u.Contains) &&
-					ridMatches(u.Rowid, g.row))
+			for i, g := range got {
+				if strings.EqualFold(g.facts.Table, u.Table) && strings.Contains(g.reason, u.Contains) && ridMatches(u.Rowid, g.row) {
+					taken[i], found = true, true
+				}
 			}
 			if !found {
 				out = append(out, fmt.Sprintf("unmapped %s rowid %s: no row was reported unmapped with a reason containing %q", u.Table, ridString(u.Rowid), u.Contains))
@@ -439,7 +440,7 @@ func unmappedProblems(want RecoverExpect, got []recoverUnmapped) []string {
 		}
 	}
 	for i, g := range got {
-		if !taken[i] && !hasRowid(g.row) && cellTables[strings.ToLower(g.facts.Table)] {
+		if !taken[i] && !hasRowid(g.row) && (g.row != nil || cellTables[strings.ToLower(g.facts.Table)]) {
 			out = append(out, fmt.Sprintf("unmapped %s: a rowless row was reported unmapped that the oracle does not list (reason %q)", g.facts.Locator, g.reason))
 		}
 	}

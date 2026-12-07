@@ -119,6 +119,15 @@ func TestRecoverKitUnmappedByCell(t *testing.T) {
 		{"a report at a third cell with no want", two, []recoverUnmapped{a, b, report(4, 300, "relation undecided")}, 1},
 		{"two reports at one wanted cell", two[:1], []recoverUnmapped{a, a}, 1},
 		{"the reason does not hold Contains", two[:1], []recoverUnmapped{report(3, 100, "something else")}, 2},
+		{"a captured rowless report in a table with no rowless want", nil, []recoverUnmapped{report(3, 100, "relation undecided")}, 1},
+		{
+			"a captured rowless report beside a rowid want of another table",
+			[]RecoverExpectUnmapped{ridWant},
+			[]recoverUnmapped{ridReport, report(3, 100, "relation undecided")},
+			1,
+		},
+		{"a report with no capture in a table with no rowless want", nil, []recoverUnmapped{{facts: kitFacts("t4", 3, 100, 20), reason: "table t4 is absent"}}, 0},
+		{"a report with no capture at a third cell of a table with rowless wants", two, []recoverUnmapped{a, b, {facts: kitFacts("t4", 4, 300, 20), reason: "x"}}, 1},
 		{"a rowid want, reported", []RecoverExpectUnmapped{ridWant}, []recoverUnmapped{ridReport}, 0},
 		{"a rowid want, not reported", []RecoverExpectUnmapped{ridWant}, nil, 1},
 		{
@@ -136,7 +145,7 @@ func TestRecoverKitUnmappedByCell(t *testing.T) {
 }
 
 // A row the runner reports unmapped without mapping it (its table is absent) carries no captured row: the capture of
-// the last mapped row, of another table, must not be taken for it.
+// the last mapped row, of another table, must not be taken for it. A row of the table the capture belongs to keeps it.
 func TestRecoverKitUnmappedNeverTakesAnotherTablesCapture(t *testing.T) {
 	e := &recoverRecorder{t: t, notes: map[string]string{}}
 	e.cur = rowidRow(9, map[string]any{"v": "x"}) // the last row mapped, of table r
@@ -145,5 +154,13 @@ func TestRecoverKitUnmappedNeverTakesAnotherTablesCapture(t *testing.T) {
 	}
 	if e.unmapped[0].row != nil {
 		t.Errorf("the unmapped t4 report carries the capture of table %s rowid %d", e.unmapped[0].row.table, e.unmapped[0].row.rowid)
+	}
+	own := rowlessRow(map[string]any{"key": "K1"}) // the t4 row just mapped
+	e.cur = own
+	if err := e.Unmapped(context.Background(), kitFacts("t4", 3, 100, 20), "relation undecided"); err != nil {
+		t.Fatal(err)
+	}
+	if e.unmapped[1].row != own {
+		t.Errorf("the unmapped t4 report lost the capture of its own row: %v", e.unmapped[1].row)
 	}
 }
