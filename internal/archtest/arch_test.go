@@ -70,6 +70,7 @@ var allowed = map[string][]string{
 	"internal/decode/sqlitedb/census":      {"internal/decode/sqlitedb", "internal/parse", "internal/sqlitefile"},
 	"internal/decode/sqlitedb/cellx":       {"internal/decode/sqlitedb", "internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/parse"},
 	"internal/decode/sqlitedb/recrun":      {"internal/decode/sqlitedb", "internal/decode/sqlitedb/rowrun", "internal/parse", "internal/records", "internal/sqlitefile"},
+	"internal/decode/sqlitedb/resrun":      {"internal/decode/sqlitedb", "internal/parse", "internal/records"},
 	"internal/records":                     {"internal/evidence", "internal/version"},
 	"internal/decode/ts":                   {},
 	"internal/decode/wajid":                {},

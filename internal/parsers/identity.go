@@ -44,6 +44,14 @@ func RecoveryRunnerPath() string {
 	return strings.TrimSuffix(parsersPath, "/parsers") + "/decode/sqlitedb/recrun"
 }
 
+// ResidueRunnerPath is the import path of the typed residue runner, whose source is hashed
+// into the "<name>.recover" identity of every claiming parser that declares residue mappings
+// (parse.ResidueMapper), and of no other. It is derived like RecoveryRunnerPath;
+// TestResidueRunnerPathIsTheRunnerPackage pins it to the real package of resrun.Report.
+func ResidueRunnerPath() string {
+	return strings.TrimSuffix(parsersPath, "/parsers") + "/decode/sqlitedb/resrun"
+}
+
 // RecoveryHashOf returns the generated source hash of the typed recovery identity of
 // p ("<name>.recover" at p's version, defined by p's package), false when p claims
 // nothing or has none.

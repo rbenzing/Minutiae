@@ -23,7 +23,8 @@ import (
 
 // Entry is one identity as the registry reports it: a compiled-in parser, or the
 // typed recovery identity "<name>.recover" of a claiming parser. Extra lists the
-// further packages the hash covers (the recovery runner); Package alone is the
+// further packages the hash covers (the recovery runner, and the residue runner for a
+// parser that declares residue mappings); Package alone is the
 // parser's own package for both.
 type Entry struct {
 	Name, Version, Package string
@@ -39,19 +40,26 @@ const (
 )
 
 func entriesFromRegistry() []Entry {
-	return entriesFor(parsers.All(), parsers.PackagePath, parsers.RecoveryRunnerPath())
+	return entriesFor(parsers.All(), parsers.PackagePath, parsers.RecoveryRunnerPath(), parsers.ResidueRunnerPath())
 }
 
 // entriesFor lists every parser, and after each claiming parser its
-// "<name>.recover" identity, whose hash also covers the runner package.
-func entriesFor(ps []parse.Parser, pkgOf func(parse.Parser) string, runner string) []Entry {
+// "<name>.recover" identity, whose hash also covers the runner package, and the
+// residue runner package when the parser declares residue mappings
+// (parse.ResidueMapper; plan 4I6d rulings Q1, BC1): a residue runner change moves
+// only the recover identities of the parsers it runs.
+func entriesFor(ps []parse.Parser, pkgOf func(parse.Parser) string, runner, residueRunner string) []Entry {
 	var out []Entry
 	for _, p := range ps {
 		m := p.Meta()
 		pkg := pkgOf(p)
 		out = append(out, Entry{Name: m.Name, Version: m.Version, Package: pkg})
 		if len(m.Claims) != 0 {
-			out = append(out, Entry{Name: parse.RecoveryName(m.Name), Version: m.Version, Package: pkg, Extra: []string{runner}})
+			extra := []string{runner}
+			if _, ok := p.(parse.ResidueMapper); ok {
+				extra = append(extra, residueRunner)
+			}
+			out = append(out, Entry{Name: parse.RecoveryName(m.Name), Version: m.Version, Package: pkg, Extra: extra})
 		}
 	}
 	return out

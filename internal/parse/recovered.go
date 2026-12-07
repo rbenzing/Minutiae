@@ -93,6 +93,7 @@ const (
 // success. Basis is schema or fit only: a guess or an unlabelled row is never typed (4G-R3). WAL
 // facts belong to a row of role wal, or of role db and origin OriginDBUnderWAL; journal facts to a
 // row of role journal, or of role db and origin OriginDBRolledBack; no other combination is valid.
+// Facts of origin OriginLiveStructure (a residue finding) also obey validateLiveStructure.
 func (f RecoveredFacts) Validate() error {
 	switch {
 	case !validRecoveryMethod(f.Method):
@@ -111,6 +112,27 @@ func (f RecoveredFacts) Validate() error {
 		return fmt.Errorf("%w: WAL facts on role %q, origin %q", ErrBadRecoveredFacts, f.Role, f.Origin)
 	case f.Journal != nil && f.Role != RoleJournal && (f.Role != RoleDB || f.Origin != OriginDBRolledBack):
 		return fmt.Errorf("%w: journal facts on role %q, origin %q", ErrBadRecoveredFacts, f.Role, f.Origin)
+	case f.Origin == OriginLiveStructure:
+		return f.validateLiveStructure()
+	}
+	return nil
+}
+
+// validateLiveStructure is the rule of the live-structure origin (plan 4I6d): the facts name the live
+// cell that holds the residue. Its view states no WAL salts or journal record, and none is invented (a
+// WAL frame is named in the locator); the row is committed and whole.
+func (f RecoveredFacts) validateLiveStructure() error {
+	switch {
+	case f.Basis != "schema":
+		return fmt.Errorf("%w: basis %q of a live-structure row", ErrBadRecoveredFacts, f.Basis)
+	case f.Role != RoleDB && f.Role != RoleWAL:
+		return fmt.Errorf("%w: role %q of a live-structure row", ErrBadRecoveredFacts, f.Role)
+	case f.WAL != nil || f.Journal != nil:
+		return fmt.Errorf("%w: WAL or journal facts on a live-structure row", ErrBadRecoveredFacts)
+	case f.Relation == "uncommitted":
+		return fmt.Errorf("%w: relation %q of a live-structure row", ErrBadRecoveredFacts, f.Relation)
+	case f.Truncated:
+		return fmt.Errorf("%w: a truncated live-structure row", ErrBadRecoveredFacts)
 	}
 	return nil
 }
