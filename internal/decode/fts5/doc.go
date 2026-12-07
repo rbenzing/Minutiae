@@ -56,5 +56,7 @@
 // Bounds (errors.go) are constants: Opts may narrow the step and entry limits, never widen them.
 // Leaves are visited by strictly increasing page number within [First, Last], every read
 // advances its offset, and every page, term, rowid and position read is a step against
-// MaxSteps. A recovered panic is ErrInternal.
+// MaxSteps. A panic of the decoder is recovered as ErrInternal; a panic of a caller's callback
+// is the caller's. Entry.Term and Entry.Pos carry no spare capacity, so a caller's append never
+// writes into the reader's buffers, and a reader's error is terminal.
 package fts5

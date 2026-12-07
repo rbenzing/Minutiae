@@ -2,6 +2,7 @@ package fts5
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 )
 
@@ -82,54 +83,52 @@ func ParseStructure(b []byte) (st Structure, err error) {
 	st.Levels = make([]Level, 0, min(nLevel, (len(b)-i)/2))
 	for lvl := range nLevel {
 		at := i
-		path := fmt.Sprintf("structure: level %d", lvl)
 		if i >= len(b) {
-			return Structure{}, fail(ErrTruncated, RowidStructure, at, path)
+			return Structure{}, fail(ErrTruncated, RowidStructure, at, levelPath(lvl))
 		}
 		var merge, n int
-		if merge, i, err = r.u32(i, len(b), path); err != nil {
-			return Structure{}, err
+		if merge, i, err = r.u32(i, len(b), ""); err != nil {
+			return Structure{}, withPath(err, levelPath(lvl))
 		}
-		if n, i, err = r.u32(i, len(b), path); err != nil {
-			return Structure{}, err
+		if n, i, err = r.u32(i, len(b), ""); err != nil {
+			return Structure{}, withPath(err, levelPath(lvl))
 		}
 		if merge > n || n > left {
-			return Structure{}, fail(ErrCount, RowidStructure, at, path)
+			return Structure{}, fail(ErrCount, RowidStructure, at, levelPath(lvl))
 		}
 		left -= n
 		segs := make([]Segment, 0, min(n, (len(b)-i)/3))
 		for k := range n {
 			sat := i
-			spath := fmt.Sprintf("%s segment %d", path, k)
 			if i >= len(b) {
-				return Structure{}, fail(ErrTruncated, RowidStructure, sat, spath)
+				return Structure{}, fail(ErrTruncated, RowidStructure, sat, segmentPath(lvl, k))
 			}
 			var id, first, last int
-			if id, i, err = r.u32(i, len(b), spath); err != nil {
-				return Structure{}, err
+			if id, i, err = r.u32(i, len(b), ""); err != nil {
+				return Structure{}, withPath(err, segmentPath(lvl, k))
 			}
-			if first, i, err = r.u32(i, len(b), spath); err != nil {
-				return Structure{}, err
+			if first, i, err = r.u32(i, len(b), ""); err != nil {
+				return Structure{}, withPath(err, segmentPath(lvl, k))
 			}
-			if last, i, err = r.u32(i, len(b), spath); err != nil {
-				return Structure{}, err
+			if last, i, err = r.u32(i, len(b), ""); err != nil {
+				return Structure{}, withPath(err, segmentPath(lvl, k))
 			}
 			switch {
 			case id < 1 || id > maxSegid:
-				return Structure{}, fail(ErrCount, RowidStructure, sat, spath)
+				return Structure{}, fail(ErrCount, RowidStructure, sat, segmentPath(lvl, k))
 			case seen[id/64]&(1<<(id%64)) != 0:
-				return Structure{}, fail(ErrOrder, RowidStructure, sat, spath+": listed twice")
+				return Structure{}, fail(ErrOrder, RowidStructure, sat, segmentPath(lvl, k)+": listed twice")
 			case last < first || first == 0 && last != 0:
-				return Structure{}, fail(ErrOrder, RowidStructure, sat, spath+": page range")
+				return Structure{}, fail(ErrOrder, RowidStructure, sat, segmentPath(lvl, k)+": page range")
 			}
 			seen[id/64] |= 1 << (id % 64)
 			segs = append(segs, Segment{ID: uint32(id), First: uint32(first), Last: uint32(last)})
 		}
 		if lvl > 0 && st.Levels[lvl-1].Merge > 0 && n == 0 {
-			return Structure{}, fail(ErrCount, RowidStructure, at, path+": empty below a merge in progress")
+			return Structure{}, fail(ErrCount, RowidStructure, at, levelPath(lvl)+": empty below a merge in progress")
 		}
 		if lvl == nLevel-1 && merge > 0 {
-			return Structure{}, fail(ErrCount, RowidStructure, at, path+": a merge in progress on the last level")
+			return Structure{}, fail(ErrCount, RowidStructure, at, levelPath(lvl)+": a merge in progress on the last level")
 		}
 		st.Levels = append(st.Levels, Level{Merge: merge, Segments: segs})
 	}
@@ -137,4 +136,19 @@ func ParseStructure(b []byte) (st Structure, err error) {
 		return Structure{}, fail(ErrCount, RowidStructure, i, "structure: the level totals")
 	}
 	return st, nil
+}
+
+// levelPath and segmentPath name a level and a segment of the structure record in an error; they
+// are built only on the failure path (Task 5 review M6).
+func levelPath(lvl int) string { return fmt.Sprintf("structure: level %d", lvl) }
+
+func segmentPath(lvl, k int) string { return fmt.Sprintf("structure: level %d segment %d", lvl, k) }
+
+// withPath names the part being read in err, an *Error of reader.
+func withPath(err error, path string) error {
+	var fe *Error
+	if errors.As(err, &fe) {
+		fe.Path = path
+	}
+	return err
 }

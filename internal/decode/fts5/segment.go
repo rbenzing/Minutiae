@@ -26,7 +26,9 @@ type Opts struct {
 }
 
 // Pages is the caller's source of %_data leaf records, by rowid. found false is a leaf the table
-// does not hold; err is the source's own failure.
+// does not hold; err is the source's own failure. The returned b must stay valid and unmodified
+// until the read that asked for it (ReadSegment, Resolve, CurrentEntries) returns: entries are
+// decoded from it in place.
 type Pages interface {
 	Leaf(ctx context.Context, rowid int64) (b []byte, found bool, err error)
 }
@@ -93,7 +95,8 @@ func (r *run) step(rowid int64, off int, path string) error {
 // continues at the next leaf's first rowid and a poslist cut at a page end continues at offset
 // 4 of the next leaf (fts5.doclist.continuation, fts5.poslist.split). Every format error is an
 // *Error (errors.go); fn's error, the page source's error (wrapped with the leaf rowid) and the
-// context's error come back unchanged in errors.Is terms. A recovered panic is ErrInternal.
+// context's error come back unchanged in errors.Is terms. A panic of the decoder is recovered as
+// ErrInternal; a panic of fn is fn's and is not recovered.
 func ReadSegment(ctx context.Context, s Segment, pages Pages, o Opts, fn func(Entry) error) (steps int64, err error) {
 	r, err := o.check()
 	if err != nil {
@@ -104,13 +107,8 @@ func ReadSegment(ctx context.Context, s Segment, pages Pages, o Opts, fn func(En
 		return 0, err
 	}
 	defer c.close()
-	defer func() {
-		if recover() != nil {
-			steps, err = r.steps, fail(ErrInternal, c.leaf, 0, "segment")
-		}
-	}()
 	for {
-		ok, err := c.next(ctx)
+		ok, err := c.safeNext(ctx)
 		if err != nil || !ok {
 			return r.steps, err
 		}
@@ -120,7 +118,9 @@ func ReadSegment(ctx context.Context, s Segment, pages Pages, o Opts, fn func(En
 	}
 }
 
-// cursor reads one segment entry by entry (next); Task 6's resolver merges one per segment.
+// cursor reads one segment entry by entry (next); the resolver merges one per segment. next has
+// no recover of its own: its caller supplies one (safeNext). An error of next is terminal: every
+// later call returns it again and reads nothing.
 type cursor struct {
 	seg   Segment
 	pages Pages
@@ -150,6 +150,7 @@ type cursor struct {
 	charged int64
 	e       Entry
 	done    bool
+	err     error // the terminal error, once next has failed
 }
 
 func newCursor(s Segment, pages Pages, r *run) (*cursor, error) {
@@ -176,11 +177,33 @@ func (c *cursor) charge(n int64, off int) error {
 	return nil
 }
 
-// next reads the next entry into c.e; false at the end of the segment.
+// safeNext is next with a recover: a panic of the decoder is ErrInternal at the leaf being
+// read, and terminal.
+func (c *cursor) safeNext(ctx context.Context) (ok bool, err error) {
+	defer func() {
+		if recover() != nil {
+			c.done, c.err = true, fail(ErrInternal, c.leaf, 0, "segment")
+			ok, err = false, c.err
+		}
+	}()
+	return c.next(ctx)
+}
+
+// next reads the next entry into c.e; false at the end of the segment. Any error ends the cursor
+// (c.err).
 func (c *cursor) next(ctx context.Context) (bool, error) {
 	if c.done {
-		return false, nil
+		return false, c.err
 	}
+	ok, err := c.advance(ctx)
+	if err != nil {
+		c.done, c.err = true, err
+	}
+	return ok, err
+}
+
+// advance does next's work.
+func (c *cursor) advance(ctx context.Context) (bool, error) {
 	for {
 		switch {
 		case c.b != nil && c.i < c.end:
@@ -391,7 +414,7 @@ func (c *cursor) entry(ctx context.Context) error {
 		return err
 	}
 	n := size >> 1
-	c.e = Entry{Term: c.term[1:], Rowid: rowid, Delete: size&1 == 1, Leaf: c.leaf, Offset: at}
+	c.e = Entry{Term: c.term[1:len(c.term):len(c.term)], Rowid: rowid, Delete: size&1 == 1, Leaf: c.leaf, Offset: at}
 	c.pos = c.pos[:0]
 	c.pd.reset()
 	if i+n <= c.end {
@@ -513,6 +536,6 @@ func (c *cursor) endPoslist() error {
 	case d.need:
 		return fail(ErrColumn, c.e.Leaf, c.e.Offset, "poslist: a column marker with no position")
 	}
-	c.e.Pos = c.pos
+	c.e.Pos = c.pos[:len(c.pos):len(c.pos)]
 	return nil
 }

@@ -415,6 +415,9 @@ func TestFTS5BoundsAreTypedErrors(t *testing.T) {
 		{"a zero position varint", seg, one1(x("01 02 00")), ErrVarint, l1, 9},
 		{"a position past 2^31-1", seg, one1(x(hex.EncodeToString(cat(hx("01"), pv(20), pv(math.MaxInt32), pv(math.MaxInt32))))), ErrCount, l1, 14},
 		{"a 10-byte varint (the poslist size)", seg, one1(x("01 ffffffffffffffffff ff")), ErrVarint, l1, 8},
+		// the stated oracle difference at its real boundary: a poslist size field of 2^31 (a 1 GiB
+		// poslist) is ErrVarint, where 2^31-1 is read and cut (TestFTS5NeverAllocatesFromDeclaredSize)
+		{"a poslist size field of 2^31", seg, one1(x(hex.EncodeToString(cat(hx("01"), pv(1<<31), hx("02"))))), ErrVarint, l1, 8},
 		{"poslist size past the next term", seg, one1(mutate(one, 9, hx("10"))), ErrTruncated, l1, 8},
 		{"a varint past the end", seg, one1(x("84")), ErrTruncated, l1, 7},
 		{"bytes before any term", seg, one1(page(0, cat(hx("0202 02"), []byte("0x"), hx("0100")), 6)), ErrFooter, l1, 4},
@@ -546,4 +549,90 @@ type emptyPages struct{}
 
 func (emptyPages) Leaf(context.Context, int64) ([]byte, bool, error) {
 	return hx("0000 0004"), true, nil
+}
+
+// Task 5 review M1 (ruling T5b): Entry.Term and Entry.Pos carry no spare capacity, so a
+// caller's append copies them and never writes into the reader's buffers: the appended slices
+// keep their bytes and the entries read after them are unchanged.
+func TestFTS5EntrySlicesHaveNoSpareCapacity(t *testing.T) {
+	m := map[int64][]byte{leaf(1, 1): one}
+	want, _, err := readAll(t, Segment{1, 1, 1}, pagesOf(m), Opts{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	type kept struct {
+		term []byte
+		pos  []Pos
+		want got
+	}
+	var ks []kept
+	var after []got
+	b := &testBudget{}
+	_, err = ReadSegment(context.Background(), Segment{1, 1, 1}, pagesOf(m), Opts{Columns: 4, Budget: b}, func(e Entry) error {
+		if cap(e.Term) != len(e.Term) || cap(e.Pos) != len(e.Pos) {
+			t.Errorf("entry %+v: Term %d/%d, Pos %d/%d (len/cap)", copyEntry(e), len(e.Term), cap(e.Term), len(e.Pos), cap(e.Pos))
+		}
+		g := copyEntry(e)
+		after = append(after, g)
+		ks = append(ks, kept{append(e.Term, '!'), append(e.Pos, Pos{9, 9}), g})
+		return nil
+	})
+	if err != nil || b.used != 0 {
+		t.Fatalf("%v, %d bytes charged", err, b.used)
+	}
+	if !reflect.DeepEqual(after, want) {
+		t.Fatalf("entries read after the appends:\n got %+v\nwant %+v", after, want)
+	}
+	for _, k := range ks {
+		if string(k.term) != k.want.Term+"!" || !reflect.DeepEqual(k.pos, append(append([]Pos{}, k.want.Pos...), Pos{9, 9})) {
+			t.Errorf("the appended slices of %+v were overwritten by the reader: %q %+v", k.want, k.term, k.pos)
+		}
+	}
+}
+
+// Task 5 review M3 (ruling T5b): a panic of the caller's callback is the caller's: it is not
+// recovered as the decoder's ErrInternal, and the read's charges are still freed.
+func TestFTS5CallbackPanicIsTheCallers(t *testing.T) {
+	b := &testBudget{}
+	defer func() {
+		if r := recover(); r != "callback" {
+			t.Fatalf("recovered %v, want the callback's panic", r)
+		}
+		if b.used != 0 {
+			t.Fatalf("%d bytes charged after the panic", b.used)
+		}
+	}()
+	_, err := ReadSegment(context.Background(), Segment{1, 1, 1}, pagesOf(map[int64][]byte{leaf(1, 1): one}), Opts{Columns: 4, Budget: b}, func(Entry) error { panic("callback") })
+	t.Fatalf("ReadSegment returned %v", err)
+}
+
+// Task 5 review M4 (ruling T5b): an error of the cursor is terminal: next returns it again
+// without reading, stepping or looking up anything more.
+func TestFTS5CursorErrorIsTerminal(t *testing.T) {
+	r, err := Opts{Columns: 4, Budget: &testBudget{}}.check()
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := pagesOf(map[int64][]byte{leaf(1, 1): mutate(one, 15, hx("00"))}) // rowid delta 0 at offset 15
+	c, err := newCursor(Segment{1, 1, 1}, p, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer c.close()
+	if ok, err := c.next(context.Background()); !ok || err != nil {
+		t.Fatalf("first entry: %v %v", ok, err)
+	}
+	_, err1 := c.next(context.Background())
+	if !errors.Is(err1, ErrOrder) {
+		t.Fatalf("second entry: %v, want ErrOrder", err1)
+	}
+	steps, calls := r.steps, len(p.calls)
+	for range 3 {
+		if ok, err := c.next(context.Background()); ok || err != err1 { //nolint:errorlint // the same error value
+			t.Fatalf("after the error: %v %v, want false and the same error", ok, err)
+		}
+	}
+	if r.steps != steps || len(p.calls) != calls {
+		t.Fatalf("after the error: %d steps (was %d), %d lookups (was %d)", r.steps, steps, len(p.calls), calls)
+	}
 }

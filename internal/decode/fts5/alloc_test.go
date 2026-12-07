@@ -57,3 +57,22 @@ func (b *peakBudget) Alloc(n int64) error {
 }
 
 func (b *peakBudget) Free(n int64) { b.used -= n }
+
+// Task 5 review M6 (ruling T5b): a valid structure record builds no error path string: its
+// allocations are its level slice and one segment slice per level.
+func TestFTS5StructureBuildsNoPathWhenValid(t *testing.T) {
+	const levels = 100
+	v := []uint64{levels, levels, 0}
+	for k := range levels {
+		v = append(v, 0, 1, uint64(k+1), 1, 1)
+	}
+	b := structureOf(7, v...)
+	n := testing.AllocsPerRun(20, func() {
+		if _, err := ParseStructure(b); err != nil {
+			t.Fatal(err)
+		}
+	})
+	if n > levels+1 {
+		t.Errorf("%v allocations for %d levels, want at most %d", n, levels, levels+1)
+	}
+}
