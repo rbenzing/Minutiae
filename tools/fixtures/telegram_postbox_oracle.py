@@ -2606,9 +2606,13 @@ TRACE_REASONS = {
 def table_check(con, name):
     """None when the live table name is as pinned (its facts.tsv ddl form, from table.keytype.<name> and
     table.compact.<name>: the same columns, types and keys as that form creates, and its rowid form), else "absent",
-    ("differs", why) or ("unreadable", why) (a read of its definition or of any row fails: a damaged page)."""
-    if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is None:
-        return "absent"
+    ("differs", why) or ("unreadable", why) (a read of the schema, of its definition or of any row fails: a damaged
+    page)."""
+    try:
+        if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is None:
+            return "absent"
+    except sqlite3.DatabaseError as e:
+        return ("unreadable", str(e))
     compact = fact("table.compact." + name) == "without-rowid"
     form = fact("ddl.%s%s" % (fact("table.keytype." + name), ".compact" if compact else "")).replace("<id>", name[1:])
     ref = sqlite3.connect(":memory:")
@@ -2901,8 +2905,9 @@ def join_voters(rs, opts, keys):
     """voters_state and the voter keys of each option (design 6.6, P7, P8): the results entry of an option is the one
     element of rs.v whose opaque i equals the option's byte for byte. rs.v absent -> results-absent; its key conflict or
     undecided -> undecided; else per option: its i not readable -> undecided; another option with the same i, or two
-    entries with it -> ambiguous; an entry undecidable (not of the site's class, or its i not readable) -> undecided;
-    one entry -> voters (c; voters_count_state when c is not read), selected (s), correct (cr), recent_voters_total (orv
+    entries with it -> ambiguous; an entry undecidable (not of the site's class, or its i not readable) or another
+    option's i unknown (not readable, or its element of another class: it may carry the same i; ruling T6c) ->
+    undecided; one entry -> voters (c; voters_count_state when c is not read), selected (s), correct (cr), recent_voters_total (orv
     count); none -> no-results-entry."""
     kind, vs, fl = find_typed(rs, "v", T_OBJS)
     keys.flags |= fl
@@ -2924,6 +2929,7 @@ def join_voters(rs, opts, keys):
             continue
         entries.append((eid, el))
     ids = [oid for _, oid in opts if isinstance(oid, bytes)]  # an empty id is an id too: compared as bytes
+    unknown_id = any(not isinstance(oid, bytes) for _, oid in opts)  # ruling T6c: P8 cannot be decided for any option
     for r, oid in opts:
         if oid is None:
             continue  # an element of another hash: nothing of it is mapped
@@ -2933,7 +2939,7 @@ def join_voters(rs, opts, keys):
         match = [el for eid, el in entries if eid == oid]
         if ids.count(oid) > 1 or len(match) > 1:
             r["voters_state"] = "ambiguous"
-        elif undecidable:
+        elif undecidable or unknown_id:
             r["voters_state"] = "undecided"
         elif not match:
             r["voters_state"] = "no-results-entry"
@@ -3055,6 +3061,19 @@ def stage_c_self_test():
     ps = struct.unpack_from(">H", img, 16)[0]
     img[(root - 1) * ps:(root - 1) * ps + 8] = b"\xff" * 8  # the root page's header is no b-tree page
     assert index_check(bytes(img), None) == TRACE_REASONS["unreadable"]
+    img[100:108] = b"\xff" * 8  # page 1's b-tree header too: the schema itself cannot be read
+    assert index_check(bytes(img), None) == TRACE_REASONS["unreadable"]
+    # the voter join (ruling T6c): an option whose i is unknown leaves every other option undecided, unless ambiguous
+    vt = Obj(HASH_OF["TelegramMediaPollOptionVoters"], 0)
+    vt.fields = [(b"i", T_BYTES, b"A", b"A"), (b"c", T_I32, 3, struct.pack("<i", 3))]
+    rs_o = Obj(HASH_OF["TelegramMediaPollResults"], 0)
+    rs_o.fields = [(b"v", T_OBJS, [vt], b"")]
+    for other, want in ((b"B", ["voters", "no-results-entry"]), (False, ["undecided", "undecided"]),
+                        (None, ["undecided", None]), (b"A", ["ambiguous", "ambiguous"])):
+        opts = [({}, b"A"), ({}, other)]
+        join_voters(rs_o, opts, Keys({}))
+        got = ["voters" if "voters" in r else r.get("voters_state") for r, _ in opts]
+        assert got == want, (other, got)
     # a field object: match; another class's hash; an Int32 at the key (absent, mixed-type-key)
     item, keys = {}, Keys({})
     kn = Obj(HASH_OF["TelegramMediaPollKind"], 0)

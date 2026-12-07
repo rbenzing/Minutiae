@@ -3823,14 +3823,15 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   `-noversion`, `-nosig`, `-sigmismatch` and `-walonly` (`tgios-hostile`'s `t18` holds X120-X124 only;
   `tgios-securedelete`, `tgios-indextrace` and the header source, which keeps the plan 4I6 store, have no `t18`); and `tgios-hostile`'s X89 (a Reference whose
   index peer is a secret chat: `embedding_peer_namespace_label`), X110-X119 (polls: hashes of other classes, unknown
-  values, caps, an opaque id twice, a results entry whose `i` is an Int32, a 4-byte `i`, `kn` twice) and X120-X124 (`t18` rows: a TEXT
+  values, caps, an opaque id twice, a results entry whose `i` is an Int32, a 4-byte `i`, `kn` twice), X125 (message id 86,
+  ruling T6c: an option whose `i` is an Int32 beside one whose `i` the one results entry carries) and X120-X124 (`t18` rows: a TEXT
   value, a cut root, a sealed root, an empty and a 5,000-byte `a`). K12 moves to the option and voter ids, `ca` and
   `ph`; K15 (image resources) and K16 (three `t4` tail bytes) are new key material. The app-faithful variant
-  `tgios-indextrace` (self 1000001, user 1000007, secret chat 4000002; `t0`, `t2`, `t4`, `t6`, `t7` and `t14` only)
-  holds IT1-IT16: IT7 deleted and checkpointed (its `t4` key stays in the main file's free space, its entry is zeroed);
+  `tgios-indextrace` (self 1000001, user 1000007, secret chat 4000002, group 2000017 with no `t2` row; `t0`, `t2`, `t4`,
+  `t6`, `t7` and `t14` only) holds IT1-IT17 (IT17, ruling T6d: an incoming group message, deleted as IT8): IT7 deleted and checkpointed (its `t4` key stays in the main file's free space, its entry is zeroed);
   then in the WAL IT1 inserted and its cells written again by IT2's timestamp update (two committed frames), IT3
   removed and re-inserted with another timestamp, IT4's id change (namespace 1 to namespace 0 id 5001), IT5's `t4` row
-  removed with its `t7` row left live, IT1, IT8, IT9, IT14, IT15 and the malformed `t4` rows IT10-IT13 and IT16
+  removed with its `t7` row left live, IT1, IT8, IT9, IT14, IT15, IT17 and the malformed `t4` rows IT10-IT13 and IT16
   deleted (`t4` first), and IT6's `t4` row inserted in a transaction that spills to the WAL and never commits (its
   expectation states the reader's `wal-frames-not-applied` warning, which the oracle, reading committed frames only,
   does not model). Its recover scenario declares `t4` `WITHOUT ROWID` (`Scenario(without_rowid={"t4": ("key",)})`)

@@ -973,10 +973,11 @@ def variant_securedelete(work, features=STAGE_B + STAGE_C):
 # ---------------------------------------------------------------- tgios-indextrace (plan 4I6c Task 5, design 4.1-4.3, 7.2)
 # Self 1000001, user 1000007 and the secret chat 4000002; the tables t0, t2, t4, t6 (empty), t7 and t14 (empty), in WAL
 # mode. Deletes as the app makes them (SecureDelete: secure_delete off before each t4 remove, on before each t7
-# remove; t4 removes first). The message rows IT<n> have id n (IT4 namespace 1, re-keyed to namespace 0 id 5001) and
+# remove; t4 removes first). The message rows IT<n> have id n (IT4 namespace 1, re-keyed to namespace 0 id 5001; IT17
+# in the group 2000017) and
 # the text TGIOS-IT-<n>; IT6, IT10-IT13 and IT16 are t4 rows only. K16 is IT9's three tail bytes. Defined after
 # MSG_ROWS, so tgios-main holds none of them.
-IT_PEER, IT_SECRET = uid(1000007), E.peer(3, 4000002)
+IT_PEER, IT_SECRET, IT_GROUP = uid(1000007), E.peer(3, 4000002), E.peer(1, 2000017)
 K16 = bytes([0xA5, 0x16, 0xA5])
 IT = {}  # name -> the scenario row of a message IT row
 
@@ -993,6 +994,7 @@ for _n in (2, 3, 5, 7, 8, 9):
 it_msg("IT4", 4, ns=1)
 it_msg("IT14", 14, peer=IT_SECRET)
 it_msg("IT15", 15, ts=0)
+it_msg("IT17", 17, peer=IT_GROUP)  # ruling T6d: an incoming group message, deleted as IT8 (no t2 row: no join is made)
 peer_row("IU7", "t2", IT_PEER, user(1000007, "Gina", "Example"))
 peer_row("IS2", "t2", IT_SECRET, O("TelegramSecretChat", ("i", "i64", IT_SECRET), ("r", "i64", IT_PEER), ("d", "i32", D - 1000),
                                    ("o", "i32", 0), ("s", "i32", 0), ("at", "i32", 0)))
@@ -1050,16 +1052,16 @@ def wal_frames_of(wal):
 
 
 def variant_indextrace(work, features=STAGE_B + STAGE_C):
-    """The plan's IT1-IT16. In the main file, checkpointed: IT2-IT5, IT7-IT9, IT14 and IT15 with their t4 rows, and the
+    """The plan's IT1-IT17. In the main file, checkpointed: IT2-IT5, IT7-IT9, IT14, IT15 and IT17 with their t4 rows, and the
     t4 rows IT10-IT13 and IT16; IT7 is then deleted and checkpointed (its t4 cell, freed with the pragma off, stays in
     the live t4 page's free space; its t7 cell, freed with it on, is zeroed). Then in the WAL, one connection (cache
     false at open): IT1 inserted (commit A); IT2's timestamp update, its t4 key removed and set again and its t7 row
     re-keyed (commit B, so IT1's cells lie in a second committed frame of each page); IT3 removed (C) and re-inserted
     with another timestamp under the same t4 key (D); IT4's id change, both rows removed and added under namespace 0 id
-    5001 (E); IT5's t4 row removed, its t7 row left live (F); IT1, IT8, IT9, IT14, IT15 and the t4-only rows deleted, t4
+    5001 (E); IT5's t4 row removed, its t7 row left live (F); IT1, IT8, IT9, IT14, IT15, IT17 and the t4-only rows deleted, t4
     first (G); and IT6's t4 row inserted in a transaction that spills to the WAL and never commits (H)."""
     r = IT
-    early = ["IT2", "IT3", "IT4", "IT5", "IT7", "IT8", "IT9", "IT14", "IT15"]
+    early = ["IT2", "IT3", "IT4", "IT5", "IT7", "IT8", "IT9", "IT14", "IT15", "IT17"]
     t4main = [it_index(r[n], flags=0xFE, tail=K16) if n == "IT9" else it_index(r[n]) for n in early]
     t4main += [IT_T4[n] for n in ("IT10", "IT11", "IT12", "IT13", "IT16")]
     t7main = [(it_key7(r[n]), entry_of(r[n])[0]) for n in early]
@@ -1081,7 +1083,7 @@ def variant_indextrace(work, features=STAGE_B + STAGE_C):
         raise SystemExit("tgios-indextrace: the main file does not hold IT7's freed t4 cell, or still holds its entry")
     ts2, ts3 = r["IT2"]["ts"] + 1000, r["IT3"]["ts"] + 2000
     it4 = dict(r["IT4"], ns=0, id=5001)
-    gone = ["IT1", "IT8", "IT9", "IT14", "IT15"]
+    gone = ["IT1", "IT8", "IT9", "IT14", "IT15", "IT17"]
     app = SecureDelete()  # the WAL's connection: the cache is false again
     v7 = {n: entry_of(r[n])[0] for n in r}
     stmts = ["begin", ins("t7", it_key7(r["IT1"]), v7["IT1"]), ins("t4", *it_index(r["IT1"])), "commit"]
@@ -1112,10 +1114,10 @@ def variant_indextrace(work, features=STAGE_B + STAGE_C):
         raise SystemExit("tgios-indextrace: IT1's t4 cell is not in two committed WAL frames")
     if not any(b"".join(IT_T4["IT6"]) in page for _, page, _ in frames[last + 1:]):
         raise SystemExit("tgios-indextrace: IT6's t4 cell is in no frame after the last commit (no spill)")
-    # t7 rowids: the main rows 1-9 in insert order (IT7, rowid 5, deleted); the WAL inserts IT1, IT2', IT3', IT4' get
-    # 10-13 (the largest rowid plus one)
+    # t7 rowids: the main rows 1-10 in insert order (IT7, rowid 5, deleted); the WAL inserts IT1, IT2', IT3', IT4' get
+    # 11-14 (the largest rowid plus one)
     for i, k in enumerate([it_key7(r["IT1"]), it_key7(r["IT2"], ts2), it_key7(r["IT3"], ts3), it_key7(it4)]):
-        rowid[k] = 10 + i
+        rowid[k] = 11 + i
     live = {bytes(k): rid for rid, k, _ in P.view(files["db"], files["wal"])["t7"]}
     want_live = {k: rowid[k] for k in (it_key7(r["IT2"], ts2), it_key7(r["IT3"], ts3), it_key7(it4), it_key7(r["IT5"]))}
     if live != want_live:
@@ -1374,7 +1376,8 @@ def stage_c_hostile_rows():
     namespace with no address form (embedding_peer_packed with embedding_peer_namespace_label), named by X89m. X110-X119
     (message ids 90-99; X50 is the 65-option poll): a poll whose kn is stored with another class's hash, kn's _v 7, 65
     recent voters, two options with one opaque id and one results entry, kn an Int32, pb 5, rs stored with another
-    class's hash, an rs.v entry whose i is an Int32, a 4-byte i, kn written twice and differing. X120-X124: t18 rows of
+    class's hash, an rs.v entry whose i is an Int32, a 4-byte i, kn written twice and differing; X125 (message id 86,
+    ruling T6c): option A's i readable and the one rs.v entry's, option B's i an Int32. X120-X124: t18 rows of
     users 1000010-1000014 (X120p and X124p are the t2 rows of the two users no earlier hostile row has; X11-X13 are the
     other three): a TEXT value, a root cut inside a, a sealed class's root (written with no body), an empty a and a
     5,000-byte a."""
@@ -1412,7 +1415,11 @@ def stage_c_hostile_rows():
             ("X117", 97, p(117, ("pb", "i32", 1), kn, ("t", "str", "X117?"), opts, ("rs", "obj", rs_bad_i))),
             ("X118", 98, E.root(O("TelegramMediaPoll", ("i", "bytes", "00010203"), ("pb", "i32", 1), kn, ("t", "str", "X118?"), opts,
                                   ("rs", "obj", rs)))),
-            ("X119", 99, p(119, ("pb", "i32", 1), kn, ("kn", "obj", poll_kind(1, 0)), ("t", "str", "X119?"), opts, ("rs", "obj", rs)))):
+            ("X119", 99, p(119, ("pb", "i32", 1), kn, ("kn", "obj", poll_kind(1, 0)), ("t", "str", "X119?"), opts, ("rs", "obj", rs))),
+            ("X125", 86, p(125, ("pb", "i32", 1), kn, ("t", "str", "X125?"),
+                            ("os", "objs", [option("A", k12(0x41)),
+                                            O("TelegramMediaPollOption", ("t", "str", "B"), ("i", "i32", 0x41, "unchecked"))]),
+                            ("rs", "obj", rs)))):
         t7(name, mid, media)
     for name, n in (("X120p", 1000010), ("X124p", 1000014)):
         rows.append((name, "t2", uid(n), E.root(O("TelegramUser", ("i", "i64", uid(n)), ("fn", "str", "About%d" % n)))))
@@ -1456,7 +1463,7 @@ def recover_expect(variant, files, features=STAGE_B + STAGE_C, log=None):
     reason = P.index_check(files["db"], files.get("wal")) if "index-traces" in features else None
 
     def cell(v):  # recover_oracle hands a TEXT cell on as bytes and a BLOB as C.Blob
-        return bytes(v) if isinstance(v, C.Blob) else v.decode("utf-8") if isinstance(v, bytes) else v
+        return bytes(v) if isinstance(v, C.Blob) else v.decode("utf-8", errors="surrogateescape") if isinstance(v, bytes) else v
 
     def expect_fn(table, d, env, file, relation):
         if table == "t4":
@@ -1801,6 +1808,7 @@ def check_hostile(exp, features):
         need("X117", votes(97) == ["undecided", "undecided"], "an rs.v entry whose i cannot be read")
         need("X118", it(98).get("poll_id_state") == "malformed" and "poll_id" not in it(98), "a 4-byte poll i")
         need("X119", it(99).get("kind_state") == "conflict", "kn twice, differing")
+        need("X125", votes(86) == ["undecided", "undecided"], "an option whose i cannot be read: P8 undecidable (T6c)")
     cs = contacts_of(exp)
     if "about" not in features:
         need("off:about", not any(k in c for c in cs.values() for k in ABOUT_KEYS), "no about")
@@ -1871,7 +1879,7 @@ def check_recover(name, obj, log, exp, features):
         raw = x["record"]["payload"]["raw"]
         n = next((k for k, v in IT.items() if (v["ns"], v["id"]) == (raw["namespace"], raw["id"])), "?")
         trace.setdefault(n, []).append(x)
-    need("traces of IT1, IT4, IT8, IT9, IT14, IT15 only", sorted(trace) == ["IT1", "IT14", "IT15", "IT4", "IT8", "IT9"])
+    need("traces of IT1, IT4, IT8, IT9, IT14, IT15, IT17 only", sorted(trace) == ["IT1", "IT14", "IT15", "IT17", "IT4", "IT8", "IT9"])
 
     def one(n):
         return (trace.get(n) or [{"record": {"payload": {"raw": {}}}}])[0]["record"]
@@ -1886,6 +1894,9 @@ def check_recover(name, obj, log, exp, features):
     r9 = one("IT9")["payload"]["raw"]
     need("IT9 flags 254, 3 tail bytes", (r9.get("flags"), r9.get("tail_len"), one("IT9")["payload"].get("direction")) == (254, 3, "in"))
     need("IT14 a secret chat", one("IT14").get("summary", "").startswith("telegram secret ") and parts(one("IT14")) == [])
+    r17 = one("IT17")
+    need("IT17 an incoming group trace: the author is not reached (T6d)", r17["payload"].get("direction") == "in"
+         and parts(r17) == [] and r17["payload"].get("participants_unknown") is True and "sender_state" not in r17["payload"]["raw"])
     r15 = one("IT15")
     need("IT15 no time", r15.get("time") is None and (r15["payload"]["raw"].get("timestamp"), r15["payload"]["raw"].get("timestamp_status"))
          == (0, "sentinel"))
@@ -2103,9 +2114,11 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
         if name in RECOVER_VARIANTS:
             work = tempfile.mkdtemp(prefix="telegram-ios-selftest-")
             try:
-                VARIANTS[name](work, features)  # only for its recover scenario, claimed as the features say
+                again, _ = VARIANTS[name](work, features)  # for its recover scenario, claimed as the features say
             finally:
                 shutil.rmtree(work, ignore_errors=True)
+            if again != files:  # the scenario is the committed files' only when they are the bytes generated again
+                raise SystemExit("%s: the files generated again are not the committed ones" % name)
             log = []
             obj = recover_expect(name, files, features, log)
             check_recover(name, obj, log, exp, features)
