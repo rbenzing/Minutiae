@@ -18,7 +18,7 @@ import (
 // ruling F14), each with the expectation Task 5's oracle writes.
 var variants = []string{
 	"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly", "tgios-hostile",
-	"tgios-securedelete",
+	"tgios-securedelete", "tgios-indextrace",
 }
 
 // headerVerdict is one entry of testdata/headers/headers.expect.json: the oracle's design-5 verdict of a header
@@ -70,8 +70,8 @@ func hostileFacts(t *testing.T, exp parsertest.Expect) {
 }
 
 // TestTelegramIOSOracleFacts pins the oracle's output against the plan's scenario (plan 4I6 Task 5, design 15): every
-// variant has an expect.json whose file hashes match the committed files; tgios-main expects 50 message (M1-M24 and,
-// since plan 4I6b Task 4, M30-M37 and M40-M57), 6 call (C1-C6) and 7 contact (U1-U6, U9) records; the four refused variants expect no record (ruling F8: their errors
+// variant has an expect.json whose file hashes match the committed files; tgios-main expects 54 message (M1-M24 and,
+// since plan 4I6b Task 4, M30-M37 and M40-M57; plan 4I6c Task 5: M60-M62 and M64), 6 call (C1-C6) and 7 contact (U1-U6, U9) records; the four refused variants expect no record (ruling F8: their errors
 // are asserted by Task 6's tests); headers.expect.json gives each header shape its verdict (ruling F13: the Go side,
 // TestTelegramIOSGateVerdicts, is Task 6's).
 func TestTelegramIOSOracleFacts(t *testing.T) {
@@ -84,8 +84,8 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 			}
 			switch v {
 			case "tgios-main":
-				if n["message"] != 50 || n["call"] != 6 || n["contact"] != 7 || len(f.Expect.Records) != 63 {
-					t.Errorf("records by type %v, want 50 message, 6 call, 7 contact", n)
+				if n["message"] != 54 || n["call"] != 6 || n["contact"] != 7 || len(f.Expect.Records) != 67 {
+					t.Errorf("records by type %v, want 54 message, 6 call, 7 contact", n)
 				}
 			case "tgios-securedelete":
 				// SD5 and SD6 are live (SD1-SD4 deleted), beside U1 and U5 (plan 4I6b Task 4)
@@ -114,7 +114,7 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 			}
 		})
 	}
-	for _, v := range []string{"tgios-deleted", "tgios-securedelete"} {
+	for _, v := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace"} {
 		if _, err := os.Stat(filepath.Join("testdata", v+".recover.expect.json")); err != nil {
 			t.Errorf("%s has no typed recovery oracle: %v", v, err)
 		}
@@ -287,6 +287,23 @@ func stageBOracleFacts(t *testing.T) {
 	}
 	if p, r := msg("M22", "Scheduled"); p["read"] != nil || r["read_state"] != "no-namespace-state" {
 		t.Errorf("M22: read %v, read_state %v, want no read and no-namespace-state (Review Focus 2)", p["read"], r["read_state"])
+	}
+}
+
+// TestTelegramIOSGeneratorSelfTest (plan 4I6c Task 5, ruling T2a): the generator's --self-test passes. It pins the
+// guards of secure_flags, the app's secure_delete model the app-faithful variants delete by: the committed facts.tsv
+// gives the pinned flags, a malformed secure.<table> row, two remove sites of one table that disagree, another
+// secure.pragma and a missing table stop the generator, and the text-index remove row is no remove site. Skipped only
+// without a Python 3 interpreter.
+func TestTelegramIOSGeneratorSelfTest(t *testing.T) {
+	py, ok := iostelegram.PythonCommand()
+	if !ok {
+		t.Skip("no usable Python 3 (python3, python or py -3)")
+	}
+	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")
+	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--self-test")
+	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
+		t.Fatalf("the generator self-test: %v: %s", err, out)
 	}
 }
 

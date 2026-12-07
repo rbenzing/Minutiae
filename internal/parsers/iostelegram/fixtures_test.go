@@ -27,7 +27,7 @@ import (
 
 const factsPath = "../../../tools/fixtures/schemas/telegram-ios/facts.tsv"
 
-var engineVariants = []string{"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-hostile", "tgios-securedelete"}
+var engineVariants = []string{"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-hostile", "tgios-securedelete", "tgios-indextrace"}
 
 func gunzip(t *testing.T, path string) []byte {
 	t.Helper()
@@ -151,7 +151,8 @@ func blobRows(t *testing.T, db *sql.DB, q string) [][]byte {
 }
 
 // TestTelegramIOSFixtureSchemas pins the stores' shapes (design 15; ruling C6: the pin's DDL; the key material of
-// design 12 sits in the two tables the parser never requests; plan 4I6b Task 10: tgios-securedelete has no t14).
+// design 12 sits in the two tables the parser never requests; plan 4I6b Task 10: tgios-securedelete has no t14; plan
+// 4I6c Task 5: tgios-indextrace holds t0, t2, t4, t6, t7 and t14 only).
 func TestTelegramIOSFixtureSchemas(t *testing.T) {
 	forms := ddlForms(t)
 	pinned := pinnedForms(t)
@@ -165,14 +166,26 @@ func TestTelegramIOSFixtureSchemas(t *testing.T) {
 				"t0": forms["int64"], "t2": forms["int64"], "t7": forms["binary"], "t16": forms["binary.compact"],
 				"t6": forms[pinned["t6"]], "t14": forms[pinned["t14"]], // plan 4I6b Task 4: the facts' compaction and key type
 			}
-			if v == "tgios-securedelete" {
-				want["t4"] = forms[pinned["t4"]] // WITHOUT ROWID; t4 exists in this variant only
+			switch v {
+			case "tgios-securedelete":
+				want["t4"] = forms[pinned["t4"]] // WITHOUT ROWID; t4 exists in this variant and tgios-indextrace only
 				delete(want, "t14")              // plan 4I6b Task 10: no read state was stored (no-read-state-table)
 				if _, ok := masterSQL(t, db, "t14"); ok {
 					t.Error("tgios-securedelete has a t14")
 				}
-			} else if _, ok := masterSQL(t, db, "t4"); ok {
-				t.Error("t4 exists outside tgios-securedelete")
+			case "tgios-indextrace":
+				// plan 4I6c Task 5: t0, t2, t4, t6, t7 and t14 only (no key material in t1 or t13, no t16)
+				want["t4"] = forms[pinned["t4"]]
+				delete(want, "t16")
+				for _, tab := range []string{"t1", "t13", "t16"} {
+					if _, ok := masterSQL(t, db, tab); ok {
+						t.Errorf("tgios-indextrace has a %s", tab)
+					}
+				}
+			default:
+				if _, ok := masterSQL(t, db, "t4"); ok {
+					t.Error("t4 exists outside tgios-securedelete and tgios-indextrace")
+				}
 			}
 			if v == "tgios-sigmismatch" {
 				want["t7"] = forms["binary.compact"] // created against its pin
@@ -208,14 +221,17 @@ func TestTelegramIOSFixtureSchemas(t *testing.T) {
 				}
 			}
 			if v == "tgios-main" {
-				// the scenario rows MR1-MR8 and RS1-RS5 (plan 4I6b "Fixture scenario additions")
-				for tab, n := range map[string]int{"t6": 8, "t14": 5} {
+				// the scenario rows MR1-MR8 and RS1-RS5 (plan 4I6b "Fixture scenario additions"); MR9 (plan 4I6c)
+				for tab, n := range map[string]int{"t6": 9, "t14": 5} {
 					if got := len(blobRows(t, db, "select value from "+tab)); got != n {
 						t.Errorf("%s holds %d rows, want %d", tab, got, n)
 					}
 				}
 			}
-			// K1 and K2 (design 12): key material in t1 and t13 of every store
+			if v == "tgios-indextrace" {
+				return
+			}
+			// K1 and K2 (design 12): key material in t1 and t13 of every store but tgios-indextrace
 			a5 := bytes.Repeat([]byte{0xA5}, 32)
 			for tab, n := range map[string]string{"t1": "1", "t13": "2"} {
 				rows := blobRows(t, db, "select value from "+tab)
@@ -249,9 +265,10 @@ func TestTelegramIOSFixtureValuesDecode(t *testing.T) {
 	o := postbox.Opts{Budget: noBudget{}, Sealed: func(h uint32) bool { return sealed[h] }}
 	db := openVariant(t, "tgios-main")
 	entries := blobRows(t, db, "select value from t7")
-	if len(entries) != 56 {
-		t.Fatalf("t7 holds %d rows, want 56 (M1-M24, C1-C6, M30-M37, M40-M57)", len(entries))
+	if len(entries) != 60 {
+		t.Fatalf("t7 holds %d rows, want 60 (M1-M24, C1-C6, M30-M37, M40-M57, M60-M62, M64)", len(entries))
 	}
+	polls := 0
 	for i, v := range entries {
 		e, err := postbox.ReadMessageEntry(v, o)
 		if err != nil || e.Done != postbox.FEnd {
@@ -262,6 +279,13 @@ func TestTelegramIOSFixtureValuesDecode(t *testing.T) {
 				t.Errorf("t7 row %d: an embedded object does not check: %v", i, err)
 			}
 		}
+		if string(e.Text) == "Poll" {
+			polls++
+			pollIDIs(t, "M48", e.Media, o, postbox.MediaRef{Namespace: 0, ID: 900})
+		}
+	}
+	if polls != 1 {
+		t.Errorf("%d t7 rows hold M48's text, want 1", polls)
 	}
 	peers := blobRows(t, db, "select value from t2")
 	if len(peers) != 11 {
@@ -283,6 +307,7 @@ func mediaValuesDecode(t *testing.T, db *sql.DB, o postbox.Opts) {
 	want := map[int64]postbox.MediaKind{
 		555: postbox.MediaDirect, 556: postbox.MediaReference, 558: postbox.MediaReference, 559: postbox.MediaReference,
 		560: postbox.MediaReference, 561: postbox.MediaDirect, 562: postbox.MediaDirect, 563: postbox.MediaDirect,
+		564: postbox.MediaDirect, // MR9 (plan 4I6c Task 5): a Direct TelegramMediaPoll
 	}
 	rows, err := db.Query("select key, value from t6")
 	if err != nil {
@@ -376,6 +401,95 @@ func readStatesDecode(t *testing.T, db *sql.DB, o postbox.Opts) {
 	}
 	if seen != 5 {
 		t.Errorf("t14 holds %d rows, want 5 (RS1-RS5)", seen)
+	}
+}
+
+// pollIDIs checks that items (root objects) hold exactly one TelegramMediaPoll whose i is the 12-byte MediaId want
+// (plan 4I6c Task 5: the poll's id is a MediaId; the key material K12 moved to the option and voter ids).
+func pollIDIs(t *testing.T, row string, items [][]byte, o postbox.Opts, want postbox.MediaRef) {
+	t.Helper()
+	n := 0
+	for _, item := range items {
+		val, root, err := postbox.ReadRoot(item, o)
+		if err != nil || root.Hash != postbox.TypeHash("TelegramMediaPoll") {
+			continue
+		}
+		n++
+		f, st, err := root.Find("i")
+		if err != nil || st != postbox.Unique {
+			t.Errorf("%s: the poll's i is %v (%v)", row, st, err)
+		} else if got, err := postbox.ParseMediaID(f.Bytes); err != nil || got != want {
+			t.Errorf("%s: the poll's i %x reads as %+v (%v), want the MediaId %+v", row, f.Bytes, got, err, want)
+		}
+		o.Budget.Free(val.Charged())
+	}
+	if n != 1 {
+		t.Errorf("%s: %d TelegramMediaPoll items, want 1", row, n)
+	}
+}
+
+// TestTelegramIOSStageCFixtureRows (plan 4I6c Task 5, design 7.2, the plan's "Fixture scenario additions"): the new
+// variant tgios-indextrace loads with its expectation and its main file holds IT7's 16-byte t4 key (a checkpointed
+// delete whose cell stays in a live page's free space); tgios-main holds MR9, a Direct TelegramMediaPoll at (0, 564)
+// whose i is that MediaId, and the six t18 rows CU1-CU6 keyed by the packed ids of users 1000002-1000006 and 1000009,
+// each a root of the class the scenario gives it; tgios-securedelete and tgios-indextrace have no t18.
+func TestTelegramIOSStageCFixtureRows(t *testing.T) {
+	parsertest.LoadFixture(t, "testdata", "tgios-indextrace")
+	main := gunzip(t, filepath.Join("testdata", "tgios-indextrace.db.gz"))
+	if it7 := indexKey(postbox.PeerID{Namespace: 0, ID: 1000007}.Pack(), 0, 7); !bytes.Contains(main, it7) {
+		t.Errorf("IT7: the main file of tgios-indextrace lacks its 16-byte t4 key %x", it7)
+	}
+	o := postbox.Opts{Budget: noBudget{}}
+	db := openVariant(t, "tgios-main")
+	mr9 := blobRows(t, db, "select value from t6 where key = x'000000000000000000000234'") // (0, 564)
+	if len(mr9) != 1 {
+		t.Fatalf("t6 (0, 564): %d rows, want MR9", len(mr9))
+	}
+	e, err := postbox.ReadMediaEntry(mr9[0])
+	if err != nil || e.Kind != postbox.MediaDirect {
+		t.Fatalf("MR9: kind %d, %v; want a Direct entry", e.Kind, err)
+	}
+	pollIDIs(t, "MR9", [][]byte{e.Object}, o, postbox.MediaRef{Namespace: 0, ID: 564})
+	wantClass := map[int64]uint32{
+		1000002: postbox.TypeHash("CachedUserData"), 1000003: postbox.TypeHash("CachedUserData"),
+		1000004: postbox.TypeHash("CachedUserData"), 1000005: postbox.TypeHash("CachedUserData"),
+		1000006: postbox.TypeHash("CachedGroupData"), 1000009: postbox.TypeHash("NotACachedClass"),
+	}
+	rows, err := db.Query("select key, value from t18 order by key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = rows.Close() }()
+	seen := 0
+	for rows.Next() {
+		var k int64
+		var v []byte
+		if err := rows.Scan(&k, &v); err != nil {
+			t.Fatal(err)
+		}
+		seen++
+		h, ok := wantClass[k]
+		if !ok {
+			t.Errorf("t18 key %d is not CU1-CU6", k)
+			continue
+		}
+		if postbox.SplitPeerID(k) != (postbox.PeerID{Namespace: 0, ID: k, Canonical: true}) {
+			t.Errorf("t18 key %d is not a canonical user peer", k)
+		}
+		if _, root, err := postbox.ReadRoot(v, o); err != nil || root.Hash != h {
+			t.Errorf("t18 %d: root hash %#x (%v), want %#x", k, root.Hash, err, h)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	if seen != len(wantClass) {
+		t.Errorf("t18 holds %d rows, want %d (CU1-CU6)", seen, len(wantClass))
+	}
+	for _, v := range []string{"tgios-securedelete", "tgios-indextrace"} {
+		if _, ok := masterSQL(t, openVariant(t, v), "t18"); ok {
+			t.Errorf("%s has a t18 (no-cached-data-table)", v)
+		}
 	}
 }
 

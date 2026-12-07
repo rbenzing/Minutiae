@@ -124,6 +124,15 @@ func TestTelegramIOSHostileReachesEveryEmittedState(t *testing.T) {
 	if len(x66) != 1 || x66[0]["embedding_peer"] != "channel:3000066" || x66[0]["embedding_peer_class_state"] != "no-peer-row" {
 		t.Errorf("X66m: refs %v, want embedding_peer channel:3000066 with embedding_peer_class_state no-peer-row", x66)
 	}
+	// plan 4I6c Task 5 (ruling T2a): X89 is a Reference whose index peer is a canonical secret chat (namespace 3), a
+	// namespace with no address form: embedding_peer_packed with the label facts.tsv namespace.peer.3 gives
+	x89 := refsOf(t, byID(t, res, 89))
+	if len(x89) != 1 || x89[0]["embedding_peer_namespace_label"] != "secret-chat" || x89[0]["embedding_peer"] != nil ||
+		x89[0]["embedding_peer_state"] != nil || x89[0]["state"] != "embedding-message-absent" {
+		t.Errorf("X89m: refs %v, want one embedding-message-absent with embedding_peer_namespace_label secret-chat", x89)
+	} else if p, ok := x89[0]["embedding_peer_packed"].(int64); !ok || p != 3<<32|4000089 {
+		t.Errorf("X89m: embedding_peer_packed %v (%T), want the secret chat's packed id", x89[0]["embedding_peer_packed"], x89[0]["embedding_peer_packed"])
+	}
 	x67 := itemsOf(t, rawOf(byID(t, res, 67)), "entities")
 	if len(x67) != 8 || x67[0]["type_state"] != "undecided" || x67[0]["type"] != nil {
 		t.Fatalf("X67: entities %v, want 8, the first type_state undecided with no type", x67)

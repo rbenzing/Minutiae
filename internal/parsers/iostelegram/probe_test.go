@@ -228,7 +228,9 @@ func TestTelegramIOSGateReadsWALPageOne(t *testing.T) {
 	}
 	wal := files["wal"]
 	const slot = 24 + 4096
-	const slots = 21 // the base store's pages since plan 4I6b Task 4 (its t6 and t14 scenario rows and messages)
+	// the base store's pages: plan 4I6b Task 4's t6 and t14 scenario rows and messages; plan 4I6c Task 5 adds t18's page
+	// and a sixth t7 page (M60-M64 and the polls with every key)
+	const slots = 23
 	if len(wal) != 32+slots*slot {
 		t.Fatalf("the walonly WAL is %d bytes, want %d slots (page 1 first, the commit last)", len(wal), slots)
 	}

@@ -1273,8 +1273,10 @@ def encode_writes(src, cls):
 def alternatives(lines, depths, a, b):
     """Whether the writes at lines a < b sit in two branches of one if/else or switch: some line after a, up to b's own
     line, opens an else or a case at a depth t no deeper than either write, and no line between is shallower than t
-    (plan 4I6c Task 1: b's own line counts, for a one-line `else { <write> }` branch). A bare `else` (its if closed on
-    an earlier line) counts only when the if it belongs to holds write a (plan 4I6c Task 2, ruling T1b M3)."""
+    (plan 4I6c Task 1: b's own line counts, for a one-line `else { <write> }` branch). Every else line, a bare `else`
+    (its if closed on an earlier line) or a `} else` / `} else if` line, counts only when the if it belongs to holds
+    write a (plan 4I6c Task 2, ruling T1b M3; Task 5, ruling T2b M1): a bare else belongs to the if at its own depth t,
+    a `} else` line (its depth t is the branch's, inside the brace it closes) to the if at depth t - 1."""
     for j in range(a + 1, b + 1):
         s = lines[j - 1].strip()
         if not (s.startswith("} else") or s.startswith("else") or s.startswith("case ") or s.startswith("default:")):
@@ -1284,14 +1286,17 @@ def alternatives(lines, depths, a, b):
             continue
         if s.startswith("else") and not if_holds(lines, depths, a, j, t):
             continue
+        if s.startswith("} else") and not if_holds(lines, depths, a, j, t - 1):
+            continue
         return True
     return False
 
 
 def if_holds(lines, depths, a, j, t):
-    """Whether the if a bare `else` at line j (depth t) belongs to holds the write at line a: that if opens at the last
+    """Whether the if an else at line j belongs to, at depth t, holds the write at line a: that if opens at the last
     line before j at depth t (a one-line if is that line itself), which must be line a or precede it and start with
-    `if `. A `} else if` line starts deeper than t, so an else-if chain resolves to its first if."""
+    `if ` (a condition over several lines starts on the line before each line that ends in a comma). A `} else if` line
+    starts deeper than t, so an else-if chain resolves to its first if."""
     k = j - 1
     while k > a and depths[k] > t:
         k -= 1
@@ -1299,13 +1304,16 @@ def if_holds(lines, depths, a, j, t):
         return False  # the if opens after write a
     while depths[k] > t and k - 1 in depths:
         k -= 1
+    while k - 1 in depths and depths[k - 1] == t and lines[k - 2].split("//", 1)[0].rstrip().endswith(","):
+        k -= 1
     return depths[k] == t and lines[k - 1].strip().startswith("if ")
 
 
 # Plan 4I6c Task 2 (ruling T1b M3): fictional encode bodies (not app source) and the dupkey rows double_writes must give
 # for them. Accepted: two writes of one key in the branches of one if/else (each branch one line, several lines, or an
 # else-if chain closed by a bare else); rejected: an unconditional write, then an if whose bare else writes the key
-# again (the if does not hold the first).
+# again (the if does not hold the first). Plan 4I6c Task 5 (ruling T2b M1): the same for `} else` and `} else if`
+# lines, and an if whose condition runs over several lines.
 SELF_TEST_ENCODES = [
     ("one-line if, one-line else", [
         "if let v = self.v { encoder.encodeInt32(v, forKey: \"k\") }",
@@ -1338,6 +1346,38 @@ SELF_TEST_ENCODES = [
         "encoder.encodeInt32(1, forKey: \"k\")",
         "if self.c { encoder.encodeInt32(2, forKey: \"x\") }",
         "else { encoder.encodeNil(forKey: \"k\") }"], {"k": "int32,nil"}),
+    # plan 4I6c Task 5 (ruling T2b M1): a `} else` line's if must hold the first write too
+    ("unconditional write, then if/else-if/else", [
+        "encoder.encodeInt32(1, forKey: \"k\")",
+        "if self.c {",
+        "    encoder.encodeInt32(2, forKey: \"x\")",
+        "} else if self.d {",
+        "    encoder.encodeInt32(3, forKey: \"x\")",
+        "} else {",
+        "    encoder.encodeNil(forKey: \"k\")",
+        "}"], {"k": "int32,nil"}),
+    ("unconditional write, then if/else-if writing the key", [
+        "encoder.encodeInt32(1, forKey: \"k\")",
+        "if self.c {",
+        "    encoder.encodeInt32(2, forKey: \"x\")",
+        "} else if self.d {",
+        "    encoder.encodeNil(forKey: \"k\")",
+        "}"], {"k": "int32,nil"}),
+    ("multi-line condition, if/else", [
+        "if let v = self.v,",
+        "   let w = self.w {",
+        "    encoder.encodeInt32(v + w, forKey: \"k\")",
+        "} else {",
+        "    encoder.encodeNil(forKey: \"k\")",
+        "}"], {}),
+    ("if/else-if/else, each branch writing the key", [
+        "if let v = self.v {",
+        "    encoder.encodeInt32(v, forKey: \"k\")",
+        "} else if let w = self.w {",
+        "    encoder.encodeInt64(w, forKey: \"k\")",
+        "} else {",
+        "    encoder.encodeNil(forKey: \"k\")",
+        "}"], {}),
 ]
 
 

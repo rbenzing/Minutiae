@@ -3813,3 +3813,30 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
 
       py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata --variant tgios-deleted tgios-securedelete
       py -3 -I -B tools/fixtures/telegram_ios.py --features media-refs,site-elements,media-detail-1,media-detail-2,read-state --out <scratch>/oracle
+
+- Telegram iOS Stage C fixtures (plan 4I6c Task 5; design §4.1-§4.6, §7.2): the encoder adds a field written as raw
+  wire bytes under a chosen type (`"wire"`: `[<type>, <hex>]`, unchecked), for a value cut inside an object. The
+  generator writes the polls M48 and M49 with every key the pin reads (`i` a MediaId, `pb`, `kn`, `t`, `te`, `os` with
+  `t`, `et`, `i`, `md`, `d`, `ab`, the quiz's `ca`, `rs` with `v`, `t`, `rv`, `sol`, `solent`, `solmd`, `uns`, `cvs`,
+  then `ic`, `dt`, `dd`, `ph`, `oa`, `rd`, `sa`, `hr`, `cr`, `am`, `sub`, `cnt`), an older-shape poll (M60), voters
+  matched by opaque id (M61, M62) and a message whose ref names MR9, a `t6` Direct poll (M64); the `t18` rows CU1-CU6
+  (`CachedUserData` with `a`, without, `a` Nil, `a` Nil then a string, a `CachedGroupData` root, an unknown class;
+  CU1 also holds the photo key `facts.tsv` `cached_user.photo_key` names) in every variant built from `base_store` but
+  `tgios-securedelete` (the header source keeps the plan 4I6 store); and `tgios-hostile`'s X89 (a Reference whose
+  index peer is a secret chat: `embedding_peer_namespace_label`), X110-X119 (polls: hashes of other classes, unknown
+  values, caps, an opaque id twice, a cut results element, a 4-byte `i`, `kn` twice) and X120-X124 (`t18` rows: a TEXT
+  value, a cut root, a sealed root, an empty and a 5,000-byte `a`). K12 moves to the option and voter ids, `ca` and
+  `ph`; K15 (image resources) and K16 (three `t4` tail bytes) are new key material. The app-faithful variant
+  `tgios-indextrace` (self 1000001, user 1000007, secret chat 4000002; `t0`, `t2`, `t4`, `t6`, `t7` and `t14` only)
+  holds IT1-IT16: IT7 deleted and checkpointed (its `t4` key stays in the main file's free space, its entry is zeroed);
+  then in the WAL IT1 inserted and its cells written again by IT2's timestamp update (two committed frames), IT3
+  removed and re-inserted with another timestamp, IT4's id change (namespace 1 to namespace 0 id 5001), IT5's `t4` row
+  removed with its `t7` row left live, IT1, IT8, IT9, IT14, IT15 and the malformed `t4` rows IT10-IT13 and IT16
+  deleted (`t4` first), and IT6's `t4` row inserted in a transaction that spills to the WAL and never commits (its
+  expectation states the reader's `wal-frames-not-applied` warning, which the oracle, reading committed frames only,
+  does not model). Its recover scenario declares `t4` `WITHOUT ROWID` (`Scenario(without_rowid={"t4": ("key",)})`)
+  and is built with `recover_oracle(with_relation=True)`; `t4` is claimed only once `STAGE_C` names `index-traces`.
+  `telegram_ios.py --self-test` checks the generator's `secure_delete` model guards (`TestTelegramIOSGeneratorSelfTest`).
+
+      py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata --variant tgios-deleted tgios-securedelete tgios-indextrace
+      py -3 -I tools/fixtures/telegram_ios.py --self-test

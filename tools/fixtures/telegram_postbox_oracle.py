@@ -2051,9 +2051,10 @@ def resolve_refs(raw, k, refs, env, features):
     embedding-packed, plan 4I6c), then: the message's own index -> self-reference (no lookup); its t7 row absent ->
     embedding-message-absent; present: the decoded medium whose i (12-byte MediaId) equals the ref ->
     resolved-embedded, source t6-embedded, mapped; none -> embedded-media-absent, or undecided when the embedding
-    entry's media were not read whole, a medium was not read whole or its i is unreadable, or two media match. One hop: a Reference never leads to another t6 read. media_refs lists the first 64
-    refs (media_refs_total and media_refs_truncated when more); every ref is resolved and counted. media_ref_state:
-    resolved (every ref that is not a duplicate), partial, none-resolved, or not-joined-recovered.
+    entry's media were not read whole, a medium was not read whole or its i is unreadable, or two media match. One
+    hop: a Reference never leads to another t6 read. media_refs lists the first 64 refs (media_refs_total and
+    media_refs_truncated when more); every ref is resolved and counted. media_ref_state: resolved (every ref that is
+    not a duplicate), partial, none-resolved, or not-joined-recovered.
     raw.media_refs_lookup_state undecided only for a lookup that failed (never in a committed fixture: the oracle reads
     the store whole)."""
     entries, atts, seen = [], [], set()

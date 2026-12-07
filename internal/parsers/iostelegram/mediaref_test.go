@@ -304,7 +304,8 @@ func TestTelegramIOSMediaRefStatesArePinned(t *testing.T) {
 }
 
 // TestTelegramIOSMediaRefWorkCounters (design 6.4): Parse of tgios-main asks t6 once per distinct MediaKey its
-// messages name (8: M36's repeated ref and M19's and M36's shared key are asked once each) and the live t7 once per
+// messages name (9: M36's repeated ref and M19's and M36's shared key are asked once each; plan 4I6c Task 5 adds M64's
+// (0, 564)) and the live t7 once per
 // distinct embedding index (2: M31's, named by MR2 and MR4, and the absent index of MR3; M35's self-reference is decided
 // by comparing the ref with the row's own key, before any lookup), whatever the number of refs.
 func TestTelegramIOSMediaRefWorkCounters(t *testing.T) {
@@ -315,8 +316,8 @@ func TestTelegramIOSMediaRefWorkCounters(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if media != 8 || embeds != 2 {
-		t.Errorf("mediaGets %d, embedGets %d; want 8 and 2", media, embeds)
+	if media != 9 || embeds != 2 {
+		t.Errorf("mediaGets %d, embedGets %d; want 9 and 2", media, embeds)
 	}
 }
 
@@ -336,7 +337,7 @@ func (e *recEmitter) Progress(int64, int64)                      {}
 
 // TestTelegramIOSMediaCacheCapRepeatsLookups (Review Focus 5, Q17, ruling F6): with a cache cap of 0 (no entry kept)
 // Parse of tgios-main gives records identical to the default run's (serialised), while every ref that is not a
-// duplicate asks t6 again (mediaGets 9 against 8: M19 and M36 both name (0, 555)) and every embedding lookup is
+// duplicate asks t6 again (mediaGets 10 against 9: M19 and M36 both name (0, 555)) and every embedding lookup is
 // repeated (embedGets 3 against 2: MR2 and MR4 both embed in M31). The budget is back at its start after both runs.
 func TestTelegramIOSMediaCacheCapRepeatsLookups(t *testing.T) {
 	h := parsertest.NewHarness(t)
@@ -360,8 +361,8 @@ func TestTelegramIOSMediaCacheCapRepeatsLookups(t *testing.T) {
 	if string(def) != string(capped) {
 		t.Error("the records with cap 0 differ from the default run's")
 	}
-	if dm != 8 || cm != 9 || de != 2 || ce != 3 {
-		t.Errorf("mediaGets %d (cap 0: %d), embedGets %d (cap 0: %d); want 8 (9), 2 (3)", dm, cm, de, ce)
+	if dm != 9 || cm != 10 || de != 2 || ce != 3 {
+		t.Errorf("mediaGets %d (cap 0: %d), embedGets %d (cap 0: %d); want 9 (10), 2 (3)", dm, cm, de, ce)
 	}
 	if got := in.Budget.Used(); got != start {
 		t.Errorf("the budget holds %d after both runs, %d before", got, start)
