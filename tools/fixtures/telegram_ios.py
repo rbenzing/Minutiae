@@ -6,7 +6,8 @@
     py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
     py -3 -I tools/fixtures/telegram_ios.py --self-test # the generator's guards (secure_flags), prints self-test ok
     py -3 -I tools/fixtures/telegram_ios.py --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
-        --out <scratch>                                 # oracle self-test over the committed fixtures (plan 4I6b P5)
+        --out <scratch>                                 # oracle self-test over the committed fixtures (plan 4I6b P5;
+                                                        # plan 4I6c adds embedding-packed,index-traces,field-sites,poll,about)
 
 Needs Python 3 with its bundled sqlite3 (FTS5) only. Every value is written by telegram_postbox_encode.py from the
 pinned facts in schemas/telegram-ios; every random byte comes from random.Random(4006). A WAL written by the engine
@@ -34,6 +35,11 @@ Plan 4I6c Task 5 adds the plan's Stage C rows: the polls M48 and M49 with every 
 -nosig, -sigmismatch and -walonly; tgios-hostile's t18 holds X120-X124 only, and tgios-securedelete,
 tgios-indextrace and the header source have no t18), the hostile rows X89 and X110-X124, and the app-faithful variant tgios-indextrace (IT1-IT16, the
 t4 message-index rows whose traces Stage C maps). K15 and K16 are fixture key bytes like K1-K14.
+
+Plan 4I6c Task 6: the oracle's Stage C features (index-traces, field-sites, poll, about) are checked by --features
+against the Stage C rows (check_stage_c, check_hostile) and, for the variants of RECOVER_SCENARIOS, against the
+recover rows (check_recover); recover_expect hands each t4 row's cells and history relation to the oracle. --check
+also requires the committed header shapes to be the generated ones (ruling T5d).
 """
 import argparse
 import gzip
@@ -520,6 +526,12 @@ STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "r
 STAGE_C = ("embedding-packed",)
 
 
+def claimed_of(features):
+    """The tables the typed recovery registry claims under the oracle features: t7 (ruling B5), and t4 once
+    index-traces maps its rows (plan 4I6c, design 6.3)."""
+    return CLAIMED + ("t4",) if "index-traces" in features else CLAIMED
+
+
 def entry_of(r):
     return E.message_entry(
         r["stable_id"], flags=r["flags"], forward=_forward(r["forward"]), author=r["author"], text=r["text"],
@@ -794,7 +806,7 @@ def variant_main(work):
     return files, exp_of("tgios-main", files)
 
 
-def variant_deleted(work):
+def variant_deleted(work, features=STAGE_B + STAGE_C):
     """The main rows, with M1 and U9 added/removed through committed WAL frame sets: M1's older image in the first
     frame set and its edit in the second; M2 and M5 deleted in the third, M3 in a later fourth; U9 deleted from t2."""
     base = [n for n in MSG_ROWS if n != "M1"]
@@ -815,7 +827,7 @@ def variant_deleted(work):
     live = {bytes(k): r for r, k, _ in P.view(files["db"], files["wal"])["t7"]}
     if any(live.get(key_of(SCENARIOS[n])) not in (None, rowid[n]) for n in rowid) or live.get(k1) != rowid["M1"]:
         raise SystemExit("tgios-deleted: the live t7 rowids are not the insert order")
-    scen = RECOVER_SCENARIOS["tgios-deleted"] = C.Scenario(CLAIMED)
+    scen = RECOVER_SCENARIOS["tgios-deleted"] = C.Scenario(claimed_of(features))  # no t4 table: t4 claims no row
     scen.columns["t7"] = ["key", "value"]
     scen.write("t7", [(rowid[n], {"key": key_of(SCENARIOS[n]), "value": entry_of(SCENARIOS[n])[0]}) for n in base])
     scen.write("t7", [(rowid["M1"], {"key": k1, "value": older}), (rowid["M1"], {"key": k1, "value": edited})])
@@ -879,7 +891,7 @@ def sd_index(r):
     return E.index_key(r["peer"], r["ns"], r["id"]), E.index_value(not r["out"], r["ts"])
 
 
-def variant_securedelete(work):
+def variant_securedelete(work, features=STAGE_B + STAGE_C):
     """Deletes as the app makes them (SecureDelete: facts.tsv secure.pragma; secure.t4.1-2, secure.t6.1-4 false;
     secure.t7.1-2 true), t4 before t7 (removeMessages). Checkpointed: SD1 and SD2 deleted together (their t4 rows
     with the pragma off, so their freed t4 keys stay in the main file; their t7 rows with it on, so the main file keeps
@@ -891,7 +903,10 @@ def variant_securedelete(work):
     version of a live message (ruling A4), the mechanism tgios-deleted uses for M1. A version freed and checkpointed is
     not given back (a freed cell is reached through no cell pointer, and the head of a coalesced freeblock loses its
     cell header): docs/limitations/parsers.md states it. No read state was ever stored, so t14 is not created (the
-    oracle-compared row of read_state no-read-state-table, plan 4I6b Task 10)."""
+    oracle-compared row of read_state no-read-state-table, plan 4I6b Task 10). Plan 4I6c: once index-traces claims t4,
+    every t4 version stored is written and the deleted ones are wanted (SD1 and SD2's cells, freed with the pragma off
+    and checkpointed, lie in a live page's free space, which no reader recovers; SD3 and SD4's lie in earlier WAL
+    frames)."""
     sd = {n: SCENARIOS["SD%d" % n] for n in range(1, 7)}
     early5 = entry_of(sd[5])[0]
     late5 = entry_of(dict(sd[5], refs=[], media=[SD5_MEDIUM]))[0]
@@ -904,6 +919,12 @@ def variant_securedelete(work):
     del st["t18"]  # plan 4I6c Task 5: no cached peer data was stored (about_state no-cached-data-table)
     path = os.path.join(work, "store.db")
     create_db(path, st)
+    claimed = claimed_of(features)
+    scen = C.Scenario(claimed, without_rowid={"t4": ("key",)} if "t4" in claimed else None)
+    if "t4" in claimed:
+        con = sqlite3.connect(path)
+        scen.snap(con, "t4")
+        con.close()
     app = SecureDelete()
     stmts = ["begin"]
     stmts += app.delete("t4", sd_index(sd[1])[0]) + app.delete("t4", sd_index(sd[2])[0])
@@ -936,8 +957,11 @@ def variant_securedelete(work):
     live = {bytes(k): r for r, k, _ in P.view(files["db"], files["wal"])["t7"]}
     if live != {key_of(sd[5]): 3, key_of(sd[6]): 4}:
         raise SystemExit("tgios-securedelete: the live t7 rowids are not SD5 3 and SD6 4")
-    scen = RECOVER_SCENARIOS["tgios-securedelete"] = C.Scenario(CLAIMED)
+    RECOVER_SCENARIOS["tgios-securedelete"] = scen
     scen.columns["t7"] = ["key", "value"]
+    if "t4" in claimed:
+        scen.write("t4", [(None, dict(zip(("key", "value"), sd_index(sd[n])))) for n in (1, 2, 5, 6, 3, 4)])
+        scen.want("t4", [(None, dict(zip(("key", "value"), sd_index(sd[n])))) for n in (1, 2, 3, 4)])
     scen.write("t7", [(rowid[n], {"key": key_of(sd[n]), "value": entry_of(sd[n])[0]}) for n in (1, 2, 5, 6, 3, 4)])
     scen.write("t7", [(rowid[5], {"key": key_of(sd[5]), "value": late5})])
     scen.want("t7", [(rowid[n], {"key": key_of(sd[n]), "value": entry_of(sd[n])[0]}) for n in (1, 2, 3, 4)])
@@ -1025,7 +1049,7 @@ def wal_frames_of(wal):
     return out
 
 
-def variant_indextrace(work):
+def variant_indextrace(work, features=STAGE_B + STAGE_C):
     """The plan's IT1-IT16. In the main file, checkpointed: IT2-IT5, IT7-IT9, IT14 and IT15 with their t4 rows, and the
     t4 rows IT10-IT13 and IT16; IT7 is then deleted and checkpointed (its t4 cell, freed with the pragma off, stays in
     the live t4 page's free space; its t7 cell, freed with it on, is zeroed). Then in the WAL, one connection (cache
@@ -1042,8 +1066,7 @@ def variant_indextrace(work):
     t2 = [(SCENARIOS[n]["key"], value_of(SCENARIOS[n])) for n in ("U1", "IU7", "IS2")]
     path = os.path.join(work, "store.db")
     create_indextrace_db(path, t2, t4main, t7main)
-    claimed = CLAIMED + ("t4",) if "index-traces" in STAGE_C else CLAIMED
-    scen = RECOVER_SCENARIOS["tgios-indextrace"] = C.Scenario(claimed, without_rowid={"t4": ("key",)})
+    scen = RECOVER_SCENARIOS["tgios-indextrace"] = C.Scenario(claimed_of(features), without_rowid={"t4": ("key",)})
     con = sqlite3.connect(path, isolation_level=None)
     rowid = {bytes(d["key"]): rid for rid, d in scen.snap(con, "t7")}
     scen.snap(con, "t4")
@@ -1423,16 +1446,28 @@ for _name, _t, _k, _v in hostile_rows():  # the hostile rows as literals (their 
                             **({"value_null": True} if _v is None else {"value_text": _v} if isinstance(_v, str) else {"value_hex": _v.hex()}))
 
 
-def recover_expect(variant, files):
-    """The <variant>.recover.expect.json: every recovered t7 row (the only claimed table, B5) through the oracle with
-    env None, raw.live_key_state by its own key against the live t7 keys (P10). Each history row's relation is passed
-    (plan 4I6c Task 5); t4 is claimed only once the oracle feature index-traces is on (Task 6 maps it)."""
+def recover_expect(variant, files, features=STAGE_B + STAGE_C, log=None):
+    """The <variant>.recover.expect.json: every recovered row of a claimed table through the oracle with env None. A t7
+    row (B5) states raw.live_key_state by its own key against the live t7 keys (P10). A t4 row (claimed under the
+    feature index-traces, plan 4I6c design 6.3) is a message-index trace or a row unmapped with the oracle's reason,
+    from its cells (a TEXT cell handed on as text), the history row's relation (plan 4I6c Task 4) and the store check
+    of the live t4. log, a list: each mapped row as (table, key, value, relation, the record or the reason)."""
     live = P.live_t7_keys(files["db"], files.get("wal"))
+    reason = P.index_check(files["db"], files.get("wal")) if "index-traces" in features else None
+
+    def cell(v):  # recover_oracle hands a TEXT cell on as bytes and a BLOB as C.Blob
+        return bytes(v) if isinstance(v, C.Blob) else v.decode("utf-8") if isinstance(v, bytes) else v
 
     def expect_fn(table, d, env, file, relation):
+        if table == "t4":
+            key, value = cell(d["key"]), cell(d["value"])
+            got = P.recovered(None, key, value, live, file, features, table="t4", relation=relation, index_reason=reason)
+            if log is not None:
+                log.append((table, key, value, relation, got))
+            return C.Unmapped(got) if isinstance(got, str) else got
         if table != "t7":
-            raise SystemExit("%s: the oracle maps no recovered %s row before the index-traces feature" % (variant, table))
-        return P.recovered(d["rowid"], d["key"], d["value"], live, file, STAGE_B + STAGE_C)
+            raise SystemExit("%s: the oracle maps no recovered %s row" % (variant, table))
+        return P.recovered(d["rowid"], d["key"], d["value"], live, file, features)
 
     return C.recover_oracle(variant, files, RECOVER_SCENARIOS[variant], lambda f: None, expect_fn, with_relation=True)
 
@@ -1512,6 +1547,7 @@ def check_scenario(exp, features=()):
     need("U5", {"table": "t2", "rowid": SCENARIOS["U5"]["key"], "contains": "t2 user row has no name, phone or username"} in exp["warnings"], "warned")
     need("U6", pl("U6")["raw"].get("bot") is True, "bot")
     check_stage_b(exp, features, need, pl, rec)
+    check_stage_c(exp, features, need, pl, rec)
     text = json.dumps(exp, sort_keys=True)
     for pattern in ("TGIOS-K", "a5a5a5a5", "pa" + "Wl" * 4, "TGIOS-AH"):
         need("K", pattern not in text, "no key material: " + pattern)
@@ -1633,7 +1669,8 @@ def check_stage_b(exp, features, need, pl, rec):
              and m47.get("text_flags") == "description" and (m47.get("has_image"), m47.get("has_file"), m47.get("has_story")) == (True, False, False)
              and (m47.get("url"), m47.get("display_url"), m47.get("site_name"), m47.get("duration_unit"))
              == ("fixture.invalid/article", "fixture.invalid", "Fixture Site", P.unit("webpage_duration")), "loaded webpage")
-        need("M48", not any(k in raw["M48"]["media"][0] for k in ("poll_kind", "question")), "poll detail is 4I6c's (ruling T2a)")
+        if "poll" not in features:
+            need("M48", not any(k in raw["M48"]["media"][0] for k in ("kind", "question", "options")), "poll detail is 4I6c's (ruling T2a)")
     if "read-state" in features:
         def rd(n):
             return pl(n).get("read")
@@ -1657,6 +1694,207 @@ def check_stage_b(exp, features, need, pl, rec):
         need("C", not any(k.startswith("read") for n in ("C1", "C2", "C3", "C4", "C5", "C6") for k in list(pl(n)) + list(raw[n])),
              "calls take no read state")
 
+
+POLL_KEYS = ("kind", "kind_state", "question", "options_total", "public", "public_state", "results_state", "poll_id")
+ABOUT_KEYS = ("about", "about_state", "about_class", "about_hash", "about_value_flags")
+
+
+def poll_item(raw, ref=False):
+    """The TelegramMediaPoll item of a record's raw: its embedded medium, or with ref its first media_refs entry."""
+    items = raw.get("media_refs" if ref else "media", [])
+    return next((m for m in items if m.get("class") == "TelegramMediaPoll"), {})
+
+
+def contacts_of(exp):
+    """{packed user id: the contact record's payload, raw merged in} of every contact record."""
+    return {x["rowid"]: dict(x["payload"], **x["payload"].get("raw", {})) for x in exp["records"] if x["type"] == "contact"}
+
+
+def check_stage_c(exp, features, need, pl, rec):
+    """The plan 4I6c scenario rows of tgios-main for each feature named: polls M48, M49, M60-M62 and M64 (poll, design
+    6.6), and the t18 about of every contact (CU1-CU6 and the self row; about, design 6.7). A feature not named leaves
+    its keys out; the literals the parser takes from facts.tsv are read from it here too."""
+    raw = {n: pl(n)["raw"] for n in rec}
+    if "poll" not in features:
+        need("off:poll", not any(k in poll_item(raw[n]) for n in ("M48", "M49", "M60", "M61", "M62") for k in POLL_KEYS)
+             and not any("poll_options" in r or "poll_recent_voters" in r for r in raw.values()), "no poll detail")
+    else:
+        for n, kind, multiple in (("M48", "poll", True), ("M49", "quiz", False)):
+            m = poll_item(raw[n])
+            yes, no = (raw[n].get("poll_options", []) + [{}, {}])[:2]
+            need(n, (m.get("poll_id_namespace"), m.get("poll_id"), m.get("kind"), m.get("multiple_answers"), m.get("public"))
+                 == (0, 900 if n == "M48" else 901, kind, multiple, True) and kind == P.fact("poll.kind.%d" % (n == "M49"))
+                 and (m.get("options_total"), m.get("total_voters"), m.get("recent_voters_total"), m.get("attached_media_present"))
+                 == (2, 4, 2, True) and m.get("deadline") == D + 86400 and m.get("deadline_unit") == P.unit("poll_deadline")
+                 and m.get("question") == "Fixture question?" and m.get("question_entities_total") == 1
+                 and (yes.get("text"), yes.get("voters"), yes.get("selected"), yes.get("correct"), yes.get("added_by"), yes.get("media_present"))
+                 == ("Yes", 3, True, n == "M49", "user:1000003", True)
+                 and (no.get("text"), no.get("voters"), no.get("added_by_state")) == ("No", 1, "absent")
+                 and [r.get("peer") for r in raw[n].get("poll_recent_voters", [])] == ["user:1000002", "user:1000003"]
+                 and all((r.get("media_list"), r.get("media_index")) == ("media", 0) for r in raw[n]["poll_options"] + raw[n]["poll_recent_voters"]),
+                 "every read key of the pin")
+        m49 = poll_item(raw["M49"])
+        need("M49", (m49.get("solution"), m49.get("solution_entities_total"), m49.get("solution_media_present")) == ("Fixture solution", 1, True)
+             and not any(k.startswith("correct_answer") for k in m49), "quiz solution; ca never read")
+        m60 = poll_item(raw["M60"])
+        need("M60", all(m60.get(k + "_state") == "absent" for k in ("public", "kind", "question_entities_total", "deadline", "results"))
+             and "kind" not in m60 and [o.get("voters_state") for o in raw["M60"].get("poll_options", [])] == ["results-absent"] * 2,
+             "an older shape states every absent key")
+        o61 = raw["M61"].get("poll_options", [])
+        need("M61", [(o.get("text"), o.get("voters"), o.get("voters_state")) for o in o61] == [("A", 2, None), ("B", None, "no-results-entry")],
+             "voters matched by the opaque id")
+        need("M62", [o.get("voters_state") for o in raw["M62"].get("poll_options", [])] == ["ambiguous", "no-results-entry"],
+             "two entries for one option")
+        if "media-refs" in features:
+            m64 = poll_item(raw["M64"], ref=True)
+            need("M64", (m64.get("poll_id"), m64.get("kind"), m64.get("question"), m64.get("options_total")) == (564, "poll", "Referenced question?", 2)
+                 and [(o.get("media_list"), o.get("text"), o.get("voters")) for o in raw["M64"].get("poll_options", [])]
+                 == [("media_refs", "Up", 1), ("media_refs", "Down", None)], "the poll detail on the ref")
+    cs = contacts_of(exp)
+    unmapped = exp["notes"].get("unmapped_tables", "").split(",")
+    if "about" not in features:
+        need("off:about", not any(k in c for c in cs.values() for k in ABOUT_KEYS) and "t18" in unmapped, "no about; t18 unmapped")
+        return
+    want = {1000001: {"about_state": "no-cached-data-row"}, 1000002: {"about": "Fixture about text"},
+            1000003: {"about_state": "absent"}, 1000004: {"about_state": "absent"},
+            1000005: {"about_state": "conflict", "about_value_flags": "nil-and-value"},
+            1000006: {"about_state": "class-mismatch", "about_class": "CachedGroupData"},
+            1000009: {"about_state": "unknown-class", "about_hash": "0x%08x" % P.type_hash("NotACachedClass")}}
+    for n, w in want.items():
+        got = {k: cs.get(uid(n), {}).get(k) for k in ABOUT_KEYS if k in cs.get(uid(n), {})}
+        need("about:%d" % n, got == w, "about %s" % w)
+    need("notes", exp["notes"].get("rows.t18") == "6" and "t18" not in unmapped, "t18 read, six rows")
+
+
+def check_hostile(exp, features):
+    """The plan 4I6c rows of tgios-hostile (X50, X110-X124) for each feature named."""
+    bad = []
+
+    def need(name, cond, what):
+        if not cond:
+            bad.append("%s: %s" % (name, what))
+
+    polls = {}
+    for x in exp["records"]:
+        r = x["payload"].get("raw", {})
+        if x["table"] == "t7" and r.get("peer_packed") == U2 and r.get("namespace") == 0 and poll_item(r):
+            polls[r["id"]] = r
+    if "poll" not in features:
+        need("off:poll", not any(k in poll_item(r) for r in polls.values() for k in POLL_KEYS), "no poll detail")
+    else:
+        def it(i):
+            return poll_item(polls.get(i, {}))
+
+        def votes(i):
+            return [o.get("voters_state") for o in polls.get(i, {}).get("poll_options", [])]
+
+        need("X50", (it(50).get("options_total"), it(50).get("options_truncated"), len(polls.get(50, {}).get("poll_options", [])))
+             == (65, True, 64), "65 options, 64 rows")
+        need("X110", it(90).get("kind_state") == "element-hash-mismatch" and "kind" not in it(90), "kn of another hash")
+        need("X111", (it(91).get("kind_state"), it(91).get("kind_value")) == ("unknown-value", 7), "_v 7")
+        need("X112", (it(92).get("recent_voters_total"), it(92).get("recent_voters_truncated"), len(polls.get(92, {}).get("poll_recent_voters", [])))
+             == (65, True, 64), "65 recent voters, 64 rows")
+        need("X113", votes(93) == ["ambiguous", "ambiguous"], "two options, one id")
+        need("X114", it(94).get("kind_state") == "absent" and "mixed-type-key" in it(94).get("value_flags", ""), "kn an Int32")
+        need("X115", (it(95).get("public_state"), it(95).get("public_value")) == ("unknown-value", 5), "pb 5")
+        need("X116", it(96).get("results_state") == "element-hash-mismatch" and "total_voters" not in it(96), "rs of another hash")
+        need("X117", votes(97) == ["undecided", "undecided"], "an rs.v entry whose i cannot be read")
+        need("X118", it(98).get("poll_id_state") == "malformed" and "poll_id" not in it(98), "a 4-byte poll i")
+        need("X119", it(99).get("kind_state") == "conflict", "kn twice, differing")
+    cs = contacts_of(exp)
+    if "about" not in features:
+        need("off:about", not any(k in c for c in cs.values() for k in ABOUT_KEYS), "no about")
+    else:
+        def ab(n):
+            return cs.get(uid(n), {})
+
+        need("X120", ab(1000010).get("about_state") == "type-mismatch", "a TEXT value")
+        need("X121", ab(1000011).get("about_state") == "undecided", "a root cut")
+        need("X122", (ab(1000012).get("about_state"), ab(1000012).get("about_hash")) == ("sealed", "0x%08x" % P.type_hash("SecretChatState")),
+             "a sealed class's root")
+        need("X123", ab(1000013).get("about") == "" and "about_state" not in ab(1000013), "an empty about is kept")
+        a124 = ab(1000014).get("about", "")
+        need("X124", len(a124.encode()) == 4096 and "about" in ab(1000014).get("text_flags", "").split(","), "cut at 4 KiB")
+    if bad:
+        raise SystemExit("the oracle disagrees with the hostile rows:\n" + "\n".join(bad))
+
+
+def check_recover(name, obj, log, exp, features):
+    """The plan 4I6c recover rows (PF-F3): tgios-indextrace's IT1-IT16, tgios-securedelete's t4 rows and tgios-deleted
+    (no t4 table) against the recover oracle's records and the reason of each t4 row (log, from recover_expect). With
+    index-traces off, t4 is not claimed and no t4 row is mapped."""
+    bad = []
+
+    def need(what, cond):
+        if not cond:
+            bad.append("%s: %s" % (name, what))
+
+    traces = [x for x in obj["records"] if x["table"] == "t4"]
+    if "index-traces" not in features:
+        need("t4 unclaimed", "t4" not in obj["claimed"] and not traces and not log)
+    if "about" in features and name != "tgios-deleted":
+        need("no cached data table", all(c.get("about_state") == "no-cached-data-table" for c in contacts_of(exp).values()))
+    for x in traces:
+        r = x["record"]
+        raw = r["payload"]["raw"]
+        need("a trace claims no deletion and no content", x["relation"] == "absent-from-live" and r["body"] is None
+             and r["payload"]["kind"] == "unknown" and r["payload"]["status"] == "unknown"
+             and (raw.get("trace"), raw.get("content_state"), raw.get("live_index_state"), raw.get("live_message_state"))
+             == ("message-index", "not-in-index", "absent", "absent")
+             and (raw.get("supersession"), raw.get("supersession_basis")) == ("not-excluded", P.fact("t4.supersession")))
+    if name == "tgios-deleted":
+        need("no t4 table, no t4 row", not traces and not log)
+    if name == "tgios-securedelete" and "index-traces" in features:
+        got = sorted({(x["record"]["payload"]["raw"]["namespace"], x["record"]["payload"]["raw"]["id"]) for x in traces})
+        want = sorted((SCENARIOS[n]["ns"], SCENARIOS[n]["id"]) for n in ("SD3", "SD4"))
+        need("SD3 and SD4 traced (SD1 and SD2 secure-deleted and checkpointed)", got == want and all(not isinstance(g, str) for *_, g in log))
+    if name != "tgios-indextrace" or "index-traces" not in features:
+        if bad:
+            raise SystemExit("the recover oracle disagrees with the scenario:\n" + "\n".join(bad))
+        return
+    names = {it_index(IT[n])[0]: n for n in IT}
+    names.update({k: n for n, (k, _) in IT_T4.items()})
+    by = {}
+    for _, key, _, relation, got in log:
+        by.setdefault(names.get(key, "?"), []).append((relation, got))
+    need("every t4 row named", "?" not in by)
+    need("IT7 not recovered (checkpointed, its cell in a live page's free space)", "IT7" not in by)
+    reasons = {"IT2": "its key is in the live t4", "IT3": "its key is in the live t4", "IT5": "its t7 key is live",
+               "IT6": "live index state undecided", "IT10": "entry type 1", "IT11": "the key is not", "IT16": "the key is not",
+               "IT12": "the value is not", "IT13": "the value is not"}
+    for n, words in reasons.items():
+        rows = by.get(n, [])
+        need("%s unmapped: %s" % (n, words), rows and all(isinstance(g, str) and words in g for _, g in rows))
+    need("IT6 uncommitted (C2)", all(rel == "uncommitted" for rel, _ in by.get("IT6", [])))
+    trace = {}
+    for x in traces:
+        raw = x["record"]["payload"]["raw"]
+        n = next((k for k, v in IT.items() if (v["ns"], v["id"]) == (raw["namespace"], raw["id"])), "?")
+        trace.setdefault(n, []).append(x)
+    need("traces of IT1, IT4, IT8, IT9, IT14, IT15 only", sorted(trace) == ["IT1", "IT14", "IT15", "IT4", "IT8", "IT9"])
+
+    def one(n):
+        return (trace.get(n) or [{"record": {"payload": {"raw": {}}}}])[0]["record"]
+
+    def parts(r):
+        return [(q["role"], q["address"]) for q in r["payload"].get("participants", [])]
+
+    need("IT1 one trace per frame image (Q21)", len({(x["file"], x["page"], x["offset"]) for x in trace.get("IT1", [])}) >= 2
+         and all(x["record"]["payload"]["direction"] == "out" and parts(x["record"]) == [("to", "user:1000007")] for x in trace.get("IT1", [])))
+    need("IT4 the old key, not excluded", one("IT4")["payload"]["raw"].get("namespace") == 1)
+    need("IT8 incoming", one("IT8")["payload"].get("direction") == "in" and parts(one("IT8")) == [("from", "user:1000007")])
+    r9 = one("IT9")["payload"]["raw"]
+    need("IT9 flags 254, 3 tail bytes", (r9.get("flags"), r9.get("tail_len"), one("IT9")["payload"].get("direction")) == (254, 3, "in"))
+    need("IT14 a secret chat", one("IT14").get("summary", "").startswith("telegram secret ") and parts(one("IT14")) == [])
+    r15 = one("IT15")
+    need("IT15 no time", r15.get("time") is None and (r15["payload"]["raw"].get("timestamp"), r15["payload"]["raw"].get("timestamp_status"))
+         == (0, "sentinel"))
+    need("no key material", K16.hex() not in json.dumps(obj))
+    if bad:
+        raise SystemExit("the recover oracle disagrees with the scenario:\n" + "\n".join(bad))
+
+
+RECOVER_VARIANTS = ("tgios-deleted", "tgios-securedelete", "tgios-indextrace")  # the variants of RECOVER_SCENARIOS
 
 VARIANTS = {"tgios-main": variant_main, "tgios-deleted": variant_deleted, "tgios-v24": variant_v24,
             "tgios-noversion": variant_noversion, "tgios-nosig": variant_nosig, "tgios-sigmismatch": variant_sigmismatch,
@@ -1776,8 +2014,28 @@ HEADERS = ("plaintext", "cipher", "cipher-pagetype", "cipher-odd-size", "cipher-
            "mixed-high-entropy", "random", "text", "short")
 
 
+def check_committed_headers(files, hdir):
+    """Ruling T5d (plan 4I6c Task 6): the committed headers/<name>.bin.gz are the generated header shapes byte for byte,
+    no other shape is committed, and headers.expect.json is the oracle's verdict of each. Returns the failures."""
+    bad = []
+    names = sorted(f[:-len(".bin.gz")] for f in os.listdir(hdir) if f.endswith(".bin.gz"))
+    if names != sorted(files):
+        bad.append("headers: committed %s, generated %s" % (names, sorted(files)))
+    for name, data in files.items():
+        path = os.path.join(hdir, name + ".bin.gz")
+        if os.path.exists(path):
+            with gzip.open(path, "rb") as f:
+                if f.read() != data:
+                    bad.append("headers/%s.bin.gz is not the generated shape" % name)
+    with open(os.path.join(hdir, "headers.expect.json"), encoding="utf-8") as f:
+        if json.load(f) != json.loads(json.dumps(header_expect(files))):
+            bad.append("headers/headers.expect.json is not the oracle's verdict of the generated shapes")
+    return bad
+
+
 def check():
-    """Generates every variant and header twice and compares the bytes; also the type-hash self-check."""
+    """Generates every variant and header twice and compares the bytes; the committed header shapes must be the
+    generated ones (check_committed_headers); also the type-hash self-check."""
     E.check_table_hashes()
     for name, fn in VARIANTS.items():
         runs = []
@@ -1801,6 +2059,10 @@ def check():
         raise SystemExit("the header fixtures are not deterministic")
     header_expect(h1)
     print("deterministic headers", sorted(h1))
+    bad = check_committed_headers(h1, os.path.join(TESTDATA, "headers"))
+    if bad:
+        raise SystemExit("\n".join(bad))
+    print("committed headers are the generated ones")
 
 
 TESTDATA = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -1811,7 +2073,10 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
     """The oracle self-test of plan 4I6b (P5): the expectations of the committed fixtures with the named oracle
     features, written to out as <variant>.expect.json (a scratch directory: nothing committed is written). Each
     variant's files must be the ones its committed expect.json pins; tgios-main is checked against the scenario table
-    for those features (check_scenario). The refused variants and tgios-walonly state no record and are skipped."""
+    for those features (check_scenario), tgios-hostile against its rows (check_hostile). The refused variants and
+    tgios-walonly state no record and are skipped. Each variant with a recover scenario (plan 4I6c Task 6, PF-F3) is
+    generated again with the features (its claimed tables follow them), and its <variant>.recover.expect.json is
+    computed from the committed files and checked (check_recover)."""
     features = P.check_features(features)
     os.makedirs(out, exist_ok=True)
     for name in names or [n for n in VARIANTS if n not in REFUSED and n != "tgios-walonly"]:
@@ -1828,11 +2093,24 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
         exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, features))
         if name == "tgios-main":
             check_scenario(exp, features)
+        if name == "tgios-hostile":
+            check_hostile(exp, features)
         exp["oracle_features"] = list(features)
         with open(os.path.join(out, name + ".expect.json"), "w", encoding="utf-8", newline="\n") as f:
             json.dump(exp, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             f.write("\n")
         print("self-test", name, len(exp["records"]), "records, features", ",".join(features) or "-")
+        if name in RECOVER_VARIANTS:
+            work = tempfile.mkdtemp(prefix="telegram-ios-selftest-")
+            try:
+                VARIANTS[name](work, features)  # only for its recover scenario, claimed as the features say
+            finally:
+                shutil.rmtree(work, ignore_errors=True)
+            log = []
+            obj = recover_expect(name, files, features, log)
+            check_recover(name, obj, log, exp, features)
+            C.write_recover_expect(out, name, obj)
+            print("self-test", name, "recover", len(obj["records"]), "records,", len(obj.get("unmapped", [])), "unmapped")
 
 
 def self_test():

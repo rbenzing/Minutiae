@@ -17,7 +17,8 @@ What it computes:
                            hint against its own entropy estimate.
   live_image(db, wal)      the database the live view reads: the main file with the WAL's committed frames applied.
   expect(...)              the records, notes and warnings of a variant (the parsertest.Expect shape).
-  recovered(...)           the typed-pass record of one recovered t7 row (env None: no join; B5, P10).
+  recovered(...)           the typed-pass record of one recovered t7 row (env None: no join; B5, P10), and under
+                           index-traces the message-index trace of a recovered t4 row or the reason it maps nothing.
 
 Reading rules (design 7 restated; the error kinds map to the item and entry states of the plan's vocabulary):
   truncated        fewer bytes than a value, a length, a count or a declared length needs (4I4 T7)
@@ -87,6 +88,12 @@ the generator's STAGE_B and STAGE_C name the ones whose expectations are committ
 keys on a raw list item and every list sits at the top of raw (P2: the payload depth bound); each function below
 states its keys and states. The typed pass (env None) maps a recovered row's own bytes and states every join
 not-joined-recovered (P7).
+
+Plan 4I6c (Task 6; design 6.3-6.7, the plan's P4 and P6-P8) adds the features index-traces (an independent t4 key and
+value reader; a recovered t4 row whose history relation is absent-from-live and whose t7 key is not live is a
+message-index trace, any other row is unmapped with its reason, rulings C1, C2 and C6), field-sites (a field read at a
+sites.tsv field row is read as its site's class), poll (the TelegramMediaPoll detail and raw.poll_options,
+raw.poll_recent_voters; needs field-sites) and about (t18, the CachedUserData about of each canonical user contact).
 """
 import argparse
 import hashlib
@@ -788,6 +795,19 @@ def view(db, wal):
             for k, val in con.execute("select key, value from t6 order by rowid"):
                 out["t6"].setdefault(bytes(k) if isinstance(k, (bytes, memoryview)) else k, []).append(_cell(val))
         out["t14"] = {r[0]: _cell(r[1]) for r in con.execute("select key, value from t14")} if "t14" in tables else None
+        # plan 4I6c (design 6.7): t18 checked once against its pinned definition, then its rows by key (a list: the
+        # mapping states a second row, never picks one); differs or unreadable -> t18_state undecided, no rows
+        out["t18"], out["t18_state"] = None, None
+        if "t18" in tables:
+            verdict = table_check(con, "t18")
+            if verdict is None:
+                out["t18"] = {}
+                for k, val in con.execute("select key, value from t18 order by rowid"):
+                    out["t18"].setdefault(k, []).append(_cell(val))
+                out["rows"]["t18"] = sum(len(x) for x in out["t18"].values())  # the note rows.t18 (about only)
+            else:
+                out["t18_state"] = "undecided"
+                out["t18_reason"] = verdict
     finally:
         con.close()
     return out
@@ -904,6 +924,10 @@ class Env:
         self.t6 = v.get("t6")
         self.t7 = {bytes(k): _cell(val) for _, k, val in v["t7"]}
         self.t14 = v.get("t14")
+        # plan 4I6c: the t18 rows by packed user id (None: no table), the state of a t18 that is not as pinned, and
+        # whether a contact met it (the note about_lookup_undecided)
+        self.t18, self.t18_state, self.t18_reason = v.get("t18"), v.get("t18_state"), v.get("t18_reason")
+        self.t18_undecided = 0
 
 
 def get(o, key, typ):
@@ -1034,6 +1058,35 @@ def item_list(raw, key, items, out_states):
     return decoded
 
 
+def key_raw(raw, k):
+    """The raw a message key (peer, namespace, timestamp, id) gives (design 10.2, 10.5): the key parts, namespace_label,
+    time_basis, peer {namespace, id} or peer_state, peer_namespace_label, timestamp_status. A t7 key and a t4 trace's key
+    with its index timestamp (plan 4I6c P4) give the same."""
+    peer, ns, ts, mid = k
+    raw["peer_packed"], raw["namespace"], raw["timestamp"], raw["id"] = peer, ns, ts, mid
+    label = FACTS.get("namespace.message.%d" % ns)
+    if label:
+        raw["namespace_label"] = label
+    if ns in (3, 4):
+        raw["time_basis"] = "scheduled"
+    pns, pid, mx, canon = split_peer(peer)
+    if mx:
+        raw["peer_state"] = "max"
+    elif not canon:
+        raw["peer_state"] = "non-canonical"
+    else:
+        raw["peer"] = {"namespace": pns, "id": pid}
+        if pns > 3:  # no address form (design 10.2): a namespace facts.tsv names is labelled, another is unknown
+            plabel = FACTS.get("namespace.peer.%d" % pns)
+            if plabel:
+                raw["peer_namespace_label"] = plabel
+            else:
+                raw["peer_state"] = "unknown-namespace"
+    st = time_status(ts)
+    if st:
+        raw["timestamp_status"] = st
+
+
 def entry_raw(raw, env, key, value, item_states):
     """The key and entry fields of a t7 row into raw; returns (key tuple or None, Entry, attrs, media)."""
     if env is not None:
@@ -1042,29 +1095,7 @@ def entry_raw(raw, env, key, value, item_states):
     if k is None:
         raw["key_state"] = "malformed"
     else:
-        peer, ns, ts, mid = k
-        raw["peer_packed"], raw["namespace"], raw["timestamp"], raw["id"] = peer, ns, ts, mid
-        label = FACTS.get("namespace.message.%d" % ns)
-        if label:
-            raw["namespace_label"] = label
-        if ns in (3, 4):
-            raw["time_basis"] = "scheduled"
-        pns, pid, mx, canon = split_peer(peer)
-        if mx:
-            raw["peer_state"] = "max"
-        elif not canon:
-            raw["peer_state"] = "non-canonical"
-        else:
-            raw["peer"] = {"namespace": pns, "id": pid}
-            if pns > 3:  # no address form (design 10.2): a namespace facts.tsv names is labelled, another is unknown
-                plabel = FACTS.get("namespace.peer.%d" % pns)
-                if plabel:
-                    raw["peer_namespace_label"] = plabel
-                else:
-                    raw["peer_state"] = "unknown-namespace"
-        st = time_status(ts)
-        if st:
-            raw["timestamp_status"] = st
+        key_raw(raw, k)
     if value is None or isinstance(value, (str, int, float)):
         # a value cell that holds no BLOB (ruling T7a): its state is the entry's, with the length and digest of a text
         raw["entry_state"] = "null" if value is None else "type-mismatch"
@@ -1316,6 +1347,7 @@ def map_t7(rowid, key, value, env, item_states, file="any", features=()):
     direction = "unknown" if flags is None else ("in" if flags & 4 else "out")
     map_attributes(raw, attrs, env, times)
     atts, action, action_undecided = map_media(raw, media, env, features)
+    place_poll_rows(raw, "media")
     time = None
     if k is not None and not time_status(k[2]) and unit("key_timestamp") == "seconds":
         time = iso(k[2])
@@ -1324,6 +1356,7 @@ def map_t7(rowid, key, value, env, item_states, file="any", features=()):
     # kind (design 10.1): needs the media and refs read whole
     if "media-refs" in features and f.get("media_refs"):
         ref_atts = resolve_refs(raw, k, f["media_refs"], env, features)
+        place_poll_rows(raw, "media_refs")
         if ref_atts:  # a resolved file adds to attachments as an embedded one, after the embedded ones (design 6.4)
             atts = atts + ref_atts
             attachments_totals(raw, atts)
@@ -1518,9 +1551,10 @@ def map_call(rowid, k, raw, action, direction, time, file):
 FIND_STATE = {"conflict": "conflict", "type": "type-mismatch", "undecided": "undecided"}
 
 
-def map_t2(key, peer, env, file="any"):
+def map_t2(key, peer, env, file="any", features=()):
     """The contact record of a t2 row whose root class is TelegramUser (design 10.4), else None; and whether it is
-    warned (no name, phone or username, none undecidable)."""
+    warned (no name, phone or username, none undecidable). Plan 4I6c: with about, a contact with a canonical user key
+    takes its about text from t18 (about_raw)."""
     if peer.cls != "TelegramUser":
         return None, False
     raw = {}
@@ -1615,6 +1649,8 @@ def map_t2(key, peer, env, file="any"):
             pass
         elif g[0] != "absent":  # presence undecidable: never stated as absent
             raw[("bot" if k == "bi" else "access_hash") + "_state"] = FIND_STATE[g[0]]
+    if "about" in features and env is not None and not key_state:
+        about_raw(raw, key, env)
     p["raw"] = raw
     body = "\n".join(x for x in (display, phones[0] if phones else None, username) if x) or None
     warn = not (display or phones or username) and not stated
@@ -1628,7 +1664,8 @@ def map_t2(key, peer, env, file="any"):
 # typehashes.tsv (plan 4I6b Task 5); no Go code was read. Each mapping applies only when its feature is named (P5).
 
 FEATURES = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state",
-            "embedding-packed")  # the last: plan 4I6c Task 2 (ruling Q13)
+            "embedding-packed",  # plan 4I6c Task 2 (ruling Q13)
+            "index-traces", "field-sites", "poll", "about")  # plan 4I6c Task 6 (design 7.4)
 MAX_ENTITIES = 256
 MAX_TEXT = 4 << 10  # descriptions, titles (C4)
 T6_DIRECT, T6_REFERENCE = 0, 1  # facts.tsv layout.t6.direct type:int8=0, layout.t6.reference type:int8=1
@@ -1643,6 +1680,9 @@ def check_features(features):
     for f in features:
         if f not in FEATURES:
             raise SystemExit("unknown oracle feature %r (known: %s)" % (f, ",".join(FEATURES)))
+    if "poll" in features and "field-sites" not in features:
+        # the poll reads kn and rs at their field sites (design 6.5, 6.6): Task 9 switches field-sites on before Task 10
+        raise SystemExit("the oracle feature poll needs field-sites")
     return features
 
 
@@ -1653,22 +1693,26 @@ def _load_class_rows():
 
 
 def _load_sites():
-    """(container, key) -> element class of the sites.tsv rows present at the pin (P3)."""
-    _, rows = _tsv("sites.tsv")
-    return {(r[0], r[1]): r[2] for r in rows if r[3].endswith("@" + PIN)}
+    """(container, key) -> (element class, form) of the sites.tsv rows present at the pin (P3); the form (the last
+    column, plan 4I6c) is array (a site array) or field (a field object decoded through a closure, design 6.5)."""
+    head, rows = _tsv("sites.tsv")
+    if head[-1] != "form":
+        raise SystemExit("sites.tsv: the last column is %r, the oracle reads the form there" % head[-1])
+    return {(r[0], r[1]): (r[2], r[-1]) for r in rows if r[3].endswith("@" + PIN)}
 
 
 CLASS_ROWS = _load_class_rows()
 SITES = _load_sites()
 
 
-def element_state(container, key, stored):
-    """(element class, state) of one element of a site-typed array (design 6.3, Q4): the site's class; its stored hash
-    against the class's row: equal -> match; a nested-unverified rendering -> unverified-rendering whatever the stored
-    hash (the rendering of a nested name is from memory, so the hash cannot be checked; the app ignores it, design
-    4.7); else element-hash-mismatch. A container without a pinned site row -> no-site (never mapped)."""
-    el = SITES.get((container, key))
-    if el is None or el not in CLASS_ROWS:
+def element_state(container, key, stored, form="array"):
+    """(element class, state) of one element of a site-typed array (design 6.3, Q4), or of a field object read at a
+    field site (form field, plan 4I6c design 6.5): the site's class; its stored hash against the class's row: equal ->
+    match; a nested-unverified rendering -> unverified-rendering whatever the stored hash (the rendering of a nested
+    name is from memory, so the hash cannot be checked; the app ignores it, design 4.7); else element-hash-mismatch. A
+    container without a pinned site row of that form -> no-site (never mapped)."""
+    el, f = SITES.get((container, key), (None, None))
+    if el is None or el not in CLASS_ROWS or f != form:
         return None, "no-site"
     h, rendering, _ = CLASS_ROWS[el]
     if rendering == "nested-unverified":
@@ -1722,6 +1766,16 @@ class Keys:
             return v
         if kind in ("conflict", "undecided"):
             self.item[out + "_state"] = kind
+        return None
+
+    def want(self, o, key, typ, out):
+        """get, and <out>_state absent for a key with no copy of typ (plan 4I6c: an absent key is stated, never an app
+        default)."""
+        kind, v, fl = find_typed(o, key, typ)
+        self.flags |= fl
+        if kind == "ok":
+            return v
+        self.item[out + "_state"] = kind
         return None
 
     def present(self, o, key, typ, out):
@@ -1840,6 +1894,8 @@ def medium_detail(cls, o, item, env, features):
                 item["is_mention"] = m != 0
     if "media-detail-2" in features and cls == "TelegramMediaWebpage":
         webpage_detail(o, item, keys)
+    if "poll" in features and cls == "TelegramMediaPoll":
+        poll_detail(o, item, keys, env)
     keys.done()
 
 
@@ -2526,6 +2582,496 @@ def read_raw(raw, k, direction, env):
     return is_read(st, k, False)
 
 
+# ---------------------------------------------------------------- plan 4I6c Stage C (design 4.1-4.6, 6.3, 6.5-6.7)
+# Written from the design, the plan's calls P4 and P6-P9, its state vocabularies and the rows of facts.tsv, keys.tsv,
+# sites.tsv and typehashes.tsv (plan 4I6c Task 6); no Go code was read. Each mapping applies only when its feature is
+# named (P5): index-traces (the typed pass over t4), field-sites (the closure rule, read by poll), poll, about.
+
+T4_KEY_LEN, T4_ENTRY_LEN = 16, 5  # facts.tsv layout.t4.key (8 + 4 + 4 bytes), layout.t4.value (flags, timestamp)
+T4_TYPE_MASK, T4_INCOMING = 1, 2  # facts.tsv layout.t4.flags: bit 0 the entry type (0 a message), bit 1 incoming
+MAX_POLL_ROWS = 64  # raw.poll_options and raw.poll_recent_voters, per poll
+TRACE_REASONS = {
+    "key": "message-index row: the key is not a 16-byte BLOB; it names no message",
+    "value": "message-index row: the value is not a 5-byte index entry",
+    "type": "message-index entry type %d is not a message entry of the pinned writer",
+    "superseded": "message-index trace of a live message: its key is in the live t4 (an earlier version freed by a "
+                  "timestamp update or a re-insert)",
+    "undecided": "message-index row: live index state undecided",
+    "t7-live": "message-index trace of a live message: its t7 key is live",
+    "differs": "Postbox table t4 differs from the pinned definition",
+    "unreadable": "Postbox table t4 could not be read",
+}
+
+
+def table_check(con, name):
+    """None when the live table name is as pinned (its facts.tsv ddl form, from table.keytype.<name> and
+    table.compact.<name>: the same columns, types and keys as that form creates, and its rowid form), else "absent",
+    ("differs", why) or ("unreadable", why) (a read of its definition or of any row fails: a damaged page)."""
+    if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is None:
+        return "absent"
+    compact = fact("table.compact." + name) == "without-rowid"
+    form = fact("ddl.%s%s" % (fact("table.keytype." + name), ".compact" if compact else "")).replace("<id>", name[1:])
+    ref = sqlite3.connect(":memory:")
+    try:
+        ref.execute(form)
+        want = list(ref.execute("pragma table_xinfo(%s)" % name))
+    finally:
+        ref.close()
+    try:
+        got = list(con.execute("pragma table_xinfo(%s)" % name))
+        if got != want:
+            return ("differs", "columns %s, pinned %s" % (got, want))
+        try:
+            con.execute("select rowid from %s limit 0" % name)
+            rowid = True
+        except sqlite3.OperationalError:
+            rowid = False
+        if rowid == compact:
+            return ("differs", "a rowid table" if rowid else "a WITHOUT ROWID table")
+        for _ in con.execute("select * from %s" % name):
+            pass
+    except sqlite3.DatabaseError as e:
+        return ("unreadable", str(e))
+    return None
+
+
+def index_check(db, wal):
+    """The store check of t4 on the live view (design 6.3.2): None (as pinned, or absent: the host then delivers no t4
+    row, ruling C6) or the reason every recovered t4 row is unmapped with (differs | could not be read)."""
+    con = open_image(live_image(db, wal))
+    try:
+        v = table_check(con, "t4")
+    finally:
+        con.close()
+    if v is None or v == "absent":
+        return None
+    return TRACE_REASONS[v[0]]
+
+
+def index_key(k):
+    """(peer, namespace, id) of a t4 key (facts.tsv layout.t4.key: 16 bytes big-endian), else None (not a 16-byte
+    BLOB)."""
+    if not isinstance(k, bytes) or len(k) != T4_KEY_LEN:
+        return None
+    return struct.unpack(">qii", k)
+
+
+def index_entry(v):
+    """(flags 0-255, timestamp, tail length) of a t4 value (facts.tsv layout.t4.value: flags int8, timestamp int32le,
+    then any tail a timestamp update keeps), else None (not a BLOB of at least 5 bytes). The tail is never read."""
+    if not isinstance(v, bytes) or len(v) < T4_ENTRY_LEN:
+        return None
+    return v[0], struct.unpack_from("<i", v, 1)[0], len(v) - T4_ENTRY_LEN
+
+
+def index_trace(key, value, relation, live_keys, index_reason, file):
+    """The typed-pass record of one recovered t4 row (design 6.3.2 steps 1-6, 6.3.3; rulings C1, C2; P4), or the reason
+    it is unmapped (a string). In order: the store check's reason; the key; the value; the entry type; the relation
+    (superseded-version -> the superseded reason; anything but absent-from-live -> undecided, C2); the trace's own t7
+    key against the live t7 keys (live -> unmapped; None, an undecided lookup -> live_message_state undecided). The
+    record is a message of kind and status unknown with the key's raw, guid, thread and time exactly as a t7 key with
+    the index timestamp gives them, direction from flags bit 1, the participants a key-only record has with no join
+    (the dialog's address for a user dialog, from or to; every other sender unknown, its join states
+    not-joined-recovered as the typed pass states them), and the trace labels; never a body, never deleted."""
+    if index_reason:
+        return index_reason
+    k = index_key(key)
+    if k is None:
+        return TRACE_REASONS["key"]
+    e = index_entry(value)
+    if e is None:
+        return TRACE_REASONS["value"]
+    flags, ts, tail = e
+    if flags & T4_TYPE_MASK:
+        return TRACE_REASONS["type"] % (flags & T4_TYPE_MASK)
+    if relation == "superseded-version":
+        return TRACE_REASONS["superseded"]
+    if relation != "absent-from-live":
+        return TRACE_REASONS["undecided"]
+    peer, ns, mid = k
+    k7 = (peer, ns, ts, mid)
+    if live_keys is None:
+        live = "undecided"
+    elif struct.pack(">qiii", *k7) in live_keys:
+        return TRACE_REASONS["t7-live"]
+    else:
+        live = "absent"
+    raw = {}
+    key_raw(raw, k7)
+    raw.update({"trace": "message-index", "content_state": "not-in-index", "live_index_state": "absent",
+                "live_message_state": live, "supersession": "not-excluded",
+                "supersession_basis": fact("t4.supersession"), "flags": flags})
+    if tail:
+        raw["tail_len"] = tail
+    direction = "in" if flags & T4_INCOMING else "out"
+    time = iso(ts) if not time_status(ts) and unit("key_timestamp") == "seconds" else None
+    p = {"channel": "telegram", "direction": direction, "kind": "unknown", "status": "unknown"}
+    # a user or secret dialog's counterparty is its peer (a t7 entry with no author); a group's sender is not indexed
+    f = {"author": None} if split_peer(peer)[0] in (0, 3) else {}
+    parts, unknown, thread, secret = participants(raw, k7, f, None, direction)
+    p["participants"] = parts
+    if unknown:
+        p["participants_unknown"] = True
+    if thread is not None:
+        p["thread"] = thread
+    p["guid"] = "%d:%d" % (ns, mid)
+    p["raw"] = raw
+    cp = parts[0]["address"] if parts else ""
+    summary = message_summary("telegram secret" if secret else "telegram", direction, cp, "")
+    return record("t4", None, "message", time, None, {}, None, summary, p, file)
+
+
+def field_object(o, container, key, item, name, keys):
+    """A field object read at a sites.tsv field site (design 6.5, facts.tsv lookup.closure: the app types it by its call
+    site and never compares the hash): read as Object through the typed lookup (its flags join keys); absent, conflict
+    or undecided -> <name>_state; its stored hash against the site class's row: match | unverified-rendering ->
+    <name>_hash_state and the object; element-hash-mismatch | no-site -> <name>_state, nothing of it mapped."""
+    kind, v, fl = find_typed(o, key, T_OBJ)
+    keys.flags |= fl
+    if kind != "ok":
+        item[name + "_state"] = kind
+        return None
+    _, st = element_state(container, key, v.hash, form="field")
+    if st in ("element-hash-mismatch", "no-site"):
+        item[name + "_state"] = st
+        return None
+    item[name + "_hash_state"] = st
+    return v
+
+
+POLL_ROWS = "\x00poll_rows"  # a medium entry's poll rows until the message places them (P6)
+
+
+def place_poll_rows(raw, name):
+    """Moves the poll rows of each medium entry of raw.<name> (media | media_refs) to raw.poll_options and
+    raw.poll_recent_voters, each row led by media_list (name) and media_index (the entry's index in its list)."""
+    for i, e in enumerate(raw.get(name, [])):
+        rows = e.pop(POLL_ROWS, None)
+        if rows is None:
+            continue
+        for out, key in (("poll_options", "options"), ("poll_recent_voters", "voters")):
+            for r in rows[key]:
+                raw.setdefault(out, []).append(dict({"media_list": name, "media_index": e.get("index", i)}, **r))
+
+
+def poll_detail(o, item, keys, env):
+    """The detail of one decoded TelegramMediaPoll on its medium entry (design 6.6, P6-P8): flat item keys, and the rows
+    of raw.poll_options and raw.poll_recent_voters (64 each per poll, every element read and counted) kept on the entry
+    for place_poll_rows. Every key is read with the typed lookup; an absent key is <key>_state absent, never the app's
+    default. kn and rs are field objects (field_object); when one is not read, kind_state or results_state covers every
+    key built from it (P7). Never read: ca, ph, sub, cnt, rd, sa, hr, and the bodies of am, an option's md and solmd
+    (presence only). An option's and a voter entry's opaque i are compared as bytes, never emitted."""
+    rows = {"options": [], "voters": []}
+    item[POLL_ROWS] = rows
+    b = keys.want(o, "i", T_BYTES, "poll_id")
+    if b is not None:
+        m = media_id(b)
+        if m is None:
+            item["poll_id_state"] = "malformed"
+        else:
+            item["poll_id_namespace"], item["poll_id"] = m
+    pb = keys.want(o, "pb", T_I32, "public")
+    if pb is not None:
+        # facts.tsv poll.public: TelegramMediaPollPublicity, whose two cases take the raw values 0 (anonymous) and 1
+        if pb == int(fact("poll.public")):
+            item["public"] = True
+        elif pb == 0:
+            item["public"] = False
+        else:
+            item["public_state"], item["public_value"] = "unknown-value", pb
+    kn = field_object(o, "TelegramMediaPoll", "kn", item, "kind", keys)
+    if kn is not None:
+        v = keys.want(kn, "_v", T_I32, "kind")
+        if v is not None:
+            label = FACTS.get("poll.kind.%d" % v)
+            if label:
+                item["kind"] = label
+            else:
+                item["kind_state"], item["kind_value"] = "unknown-value", v
+        m = keys.want(kn, "m", T_I32, "multiple_answers")
+        if m is not None:
+            item["multiple_answers"] = m != 0
+    t = keys.want(o, "t", T_STR, "question")
+    if t is not None:
+        item["question"] = clean_cut(item, "question", t, MAX_TEXT)
+    te = keys.want(o, "te", T_OBJS, "question_entities_total")
+    if te is not None:
+        item["question_entities_total"] = len(te)
+    for key, out in (("ic", "closed"), ("cr", "is_creator"), ("oa", "open_answers")):
+        v = keys.want(o, key, T_I32, out)
+        if v is not None:
+            item[out] = v != 0
+    for key, out, u in (("dd", "deadline", "poll_deadline"), ("dt", "deadline_timeout", "poll_deadline_timeout")):
+        v = keys.want(o, key, T_I32, out)
+        if v is not None:  # never a record time: raw with its unit (P12)
+            item[out], item[out + "_unit"] = v, unit(u)
+    am = keys.present(o, "am", T_OBJ, "attached_media_present")
+    if am is not None:
+        item["attached_media_present"] = am
+    opts = poll_options(o, item, keys, env, rows)
+    rs = field_object(o, "TelegramMediaPoll", "rs", item, "results", keys)
+    if rs is None:
+        if item.get("results_state") == "absent":  # the app's "not loaded": stated on every option (P7)
+            for r, oid in opts:
+                if oid is not None:
+                    r["voters_state"] = "results-absent"
+        return
+    v = keys.want(rs, "t", T_I32, "total_voters")
+    if v is not None:
+        item["total_voters"] = v
+    rv = keys.want(rs, "rv", T_I64A, "recent_voters_total")
+    if rv is not None:
+        item["recent_voters_total"] = len(rv)
+        if len(rv) > MAX_POLL_ROWS:
+            item["recent_voters_truncated"] = True
+        for n in rv[:MAX_POLL_ROWS]:
+            r = {}
+            peer_into(r, "peer", n, env)
+            rows["voters"].append(r)
+    sol = keys.want(rs, "sol", T_STR, "solution")
+    if sol is not None:
+        item["solution"] = clean_cut(item, "solution", sol, MAX_TEXT)
+    se = keys.want(rs, "solent", T_OBJS, "solution_entities_total")
+    if se is not None:
+        item["solution_entities_total"] = len(se)
+    sm = keys.present(rs, "solmd", T_OBJ, "solution_media_present")
+    if sm is not None:
+        item["solution_media_present"] = sm
+    for key, out in (("uns", "has_unseen_votes"), ("cvs", "can_view_stats")):
+        v = keys.want(rs, key, T_BOOL, out)
+        if v is not None:
+            item[out] = v != 0
+    join_voters(rs, opts, keys)
+
+
+def poll_options(o, item, keys, env, rows):
+    """raw.poll_options of one poll (the first 64 rows; options_total, options_truncated): each element of the site
+    array os typed by its site (element_hash_state, or a row {index, state, hash} with nothing mapped); per option:
+    text (4 KiB, its text_flags), entities_total, media_present, added_by (an address, else added_by_packed with
+    added_by_state), date with date_unit, value_flags. Returns every option as (row, its opaque i: bytes, False when
+    it cannot be read, None for an element of another hash, of which nothing is mapped)."""
+    els = keys.want(o, "os", T_OBJS, "options_total")
+    if els is None:
+        return []
+    item["options_total"] = len(els)
+    if len(els) > MAX_POLL_ROWS:
+        item["options_truncated"] = True
+    out = []
+    for n, el in enumerate(els):
+        _, st = element_state("TelegramMediaPoll", "os", el.hash)
+        if st in ("element-hash-mismatch", "no-site"):
+            out.append(({"index": n, "state": st, "hash": "0x%08x" % el.hash}, None))
+            continue
+        r = {"index": n, "element_hash_state": st}
+        out.append((r, option_keys(el, r, env)))
+    rows["options"].extend(r for r, _ in out[:MAX_POLL_ROWS])
+    return out
+
+
+def option_keys(el, r, env):
+    """The keys of one option element on its row; returns its opaque i (bytes) or False when it cannot be read."""
+    rk = Keys(r)
+    t = rk.want(el, "t", T_STR, "text")
+    if t is not None:
+        r["text"] = clean_cut(r, "text", t, MAX_TEXT)
+    et = rk.want(el, "et", T_OBJS, "entities_total")
+    if et is not None:
+        r["entities_total"] = len(et)
+    md = rk.present(el, "md", T_OBJ, "media_present")
+    if md is not None:
+        r["media_present"] = md
+    ab = rk.want(el, "ab", T_I64, "added_by")
+    if ab is not None:
+        a = peer_address(ab, env, r, "added_by_class_state")
+        if a:
+            r["added_by"] = a
+        else:
+            r["added_by_packed"] = ab
+            peer_state_into(r, "added_by", ab)
+    d = rk.want(el, "d", T_I32, "date")
+    if d is not None:
+        r["date"], r["date_unit"] = d, unit("poll_option_date")
+    kind, oid, fl = find_typed(el, "i", T_BYTES)
+    rk.flags |= fl
+    rk.done()
+    return oid if kind == "ok" else False
+
+
+def join_voters(rs, opts, keys):
+    """voters_state and the voter keys of each option (design 6.6, P7, P8): the results entry of an option is the one
+    element of rs.v whose opaque i equals the option's byte for byte. rs.v absent -> results-absent; its key conflict or
+    undecided -> undecided; else per option: its i not readable -> undecided; another option with the same i, or two
+    entries with it -> ambiguous; an entry undecidable (not of the site's class, or its i not readable) -> undecided;
+    one entry -> voters (c; voters_count_state when c is not read), selected (s), correct (cr), recent_voters_total (orv
+    count); none -> no-results-entry."""
+    kind, vs, fl = find_typed(rs, "v", T_OBJS)
+    keys.flags |= fl
+    if kind != "ok":
+        for r, oid in opts:
+            if oid is not None:
+                r["voters_state"] = "results-absent" if kind == "absent" else "undecided"
+        return
+    entries, undecidable = [], False
+    for el in vs:
+        _, st = element_state("TelegramMediaPollResults", "v", el.hash)
+        if st in ("element-hash-mismatch", "no-site"):
+            undecidable = True
+            continue
+        k, eid, efl = find_typed(el, "i", T_BYTES)
+        keys.flags |= efl
+        if k != "ok":
+            undecidable = True
+            continue
+        entries.append((eid, el))
+    ids = [oid for _, oid in opts if isinstance(oid, bytes)]  # an empty id is an id too: compared as bytes
+    for r, oid in opts:
+        if oid is None:
+            continue  # an element of another hash: nothing of it is mapped
+        if oid is False:
+            r["voters_state"] = "undecided"
+            continue
+        match = [el for eid, el in entries if eid == oid]
+        if ids.count(oid) > 1 or len(match) > 1:
+            r["voters_state"] = "ambiguous"
+        elif undecidable:
+            r["voters_state"] = "undecided"
+        elif not match:
+            r["voters_state"] = "no-results-entry"
+        else:
+            voter_keys(r, match[0])
+
+
+def voter_keys(r, el):
+    """The keys of an option's one results entry on its row: voters (c, else voters_count_state), selected (s),
+    correct (cr), recent_voters_total (the orv count); the entry's flags join the row's value_flags."""
+    rk = Keys(r)
+    kind, c, fl = find_typed(el, "c", T_I32)
+    rk.flags |= fl
+    if kind == "ok":
+        r["voters"] = c
+    else:
+        r["voters_count_state"] = kind
+    for key, out in (("s", "selected"), ("cr", "correct")):
+        v = rk.want(el, key, T_I32, out)
+        if v is not None:
+            r[out] = v != 0
+    orv = rk.want(el, "orv", T_I64A, "recent_voters_total")
+    if orv is not None:
+        r["recent_voters_total"] = len(orv)
+    rk.done()
+
+
+def about_raw(raw, key, env):
+    """The about text of the contact of user key (design 6.7): from the t18 row at its packed id, a CachedUserData
+    root's a. no-cached-data-table (no t18), undecided (t18 not as pinned: once noted about_lookup_undecided),
+    no-cached-data-row, null | type-mismatch (a value cell that holds no BLOB), undecided (the root does not read
+    whole), sealed (+ about_hash), unknown-class (+ about_hash), class-mismatch (+ about_class); then a by the typed
+    lookup: about (4 KiB, raw.text_flags about when cut; an empty text kept as stored), absent (no copy, or Nil), conflict
+    or undecided, with about_value_flags for the lookup's flags. Two rows at one key -> undecided (never one picked)."""
+    if env.t18_state:
+        raw["about_state"] = env.t18_state
+        env.t18_undecided += 1
+        return
+    if env.t18 is None:
+        raw["about_state"] = "no-cached-data-table"
+        return
+    vals = env.t18.get(key, [])
+    if not vals:
+        raw["about_state"] = "no-cached-data-row"
+        return
+    if len(vals) > 1:
+        raw["about_state"] = "undecided"
+        return
+    v = vals[0]
+    if v is None or isinstance(v, (str, int, float)):
+        raw["about_state"] = "null" if v is None else "type-mismatch"
+        return
+    o, stop, _ = read_root(v)
+    if o is None or stop is not None:
+        raw["about_state"] = "undecided"
+        return
+    cls, st = class_of(o.hash)
+    if st == "sealed":
+        raw["about_state"], raw["about_hash"] = "sealed", "0x%08x" % o.hash
+        return
+    if cls is None:
+        raw["about_state"], raw["about_hash"] = "unknown-class", "0x%08x" % o.hash
+        return
+    if cls != "CachedUserData":
+        raw["about_state"], raw["about_class"] = "class-mismatch", cls
+        return
+    kind, a, fl = find_typed(o, "a", T_STR)
+    add_flags_to(raw, "about_value_flags", fl)
+    if kind == "ok":
+        raw["about"] = clean_cut(raw, "about", a, MAX_TEXT)
+    else:
+        raw["about_state"] = kind
+
+
+def stage_c_self_test():
+    """The plan 4I6c readers against the facts they restate and on hand-made values."""
+    if (fact("layout.t4.key"), fact("layout.t4.value"), fact("layout.t4.flags")) != (
+            "peer:int64be,namespace:int32be,id:int32be", "flags:int8,timestamp:int32le,tail:bytes",
+            "bit0:entry-type(0=message),bit1:incoming"):
+        raise SystemExit("facts.tsv: the t4 layout is not the one the oracle reads")
+    if (fact("table.compact.t4"), fact("table.keytype.t4"), fact("table.compact.t18"), fact("table.keytype.t18")) != (
+            "without-rowid", "binary", "rowid", "int64"):
+        raise SystemExit("facts.tsv: the t4 or t18 definition is not the one the oracle checks")
+    if fact("lookup.closure") != "site-typed" or fact("t4.supersession") != "id-change-unjoinable":
+        raise SystemExit("facts.tsv: lookup.closure or t4.supersession is not the rule the oracle applies")
+    for c, k, el in (("TelegramMediaPoll", "kn", "TelegramMediaPollKind"), ("TelegramMediaPoll", "rs", "TelegramMediaPollResults")):
+        if SITES.get((c, k)) != (el, "field") or CLASS_ROWS[el][0] != type_hash(el):
+            raise SystemExit("sites.tsv: %s.%s is not a field site of %s" % (c, k, el))
+    # the t4 readers and the step order
+    key = struct.pack(">qii", 1000007, 0, 9)
+    assert index_key(key) == (1000007, 0, 9) and index_key(key[:15]) is None and index_key(key.decode("latin-1")) is None
+    assert index_entry(b"\x02" + struct.pack("<i", 1700000000)) == (2, 1700000000, 0)
+    assert index_entry(b"\xfe" + struct.pack("<i", 5) + b"abc") == (254, 5, 3) and index_entry(b"\x02abc") is None
+    val = b"\x02" + struct.pack("<i", 1700000000)
+    live = {struct.pack(">qiii", 1000007, 0, 1700000000, 9)}
+    assert index_trace(key, val, "absent-from-live", live, None, "db") == TRACE_REASONS["t7-live"]
+    assert index_trace(key, val, "unknown", set(), None, "db") == TRACE_REASONS["undecided"]
+    assert index_trace(key, val, "superseded-version", set(), None, "db") == TRACE_REASONS["superseded"]
+    assert index_trace(key, b"\x01" + val[1:], "superseded-version", set(), None, "db") == TRACE_REASONS["type"] % 1
+    assert index_trace(key, val, "absent-from-live", set(), TRACE_REASONS["unreadable"], "db") == TRACE_REASONS["unreadable"]
+    rec = index_trace(key, val, "absent-from-live", None, None, "wal")
+    raw = rec["payload"]["raw"]
+    assert raw["live_message_state"] == "undecided" and "tail_len" not in raw and rec["payload"]["direction"] == "in"
+    assert rec["payload"]["participants"] == [{"role": "from", "address": "user:1000007"}] and rec["body"] is None
+    # the store check: as pinned; a rowid t4 differs; a t4 whose root page is damaged could not be read
+    con = sqlite3.connect(":memory:")
+    con.execute(fact("ddl.binary.compact").replace("<id>", "4"))
+    con.executemany("insert into t4 values (?, ?)", [(struct.pack(">qii", 1, 0, i), val) for i in range(400)])
+    assert table_check(con, "t4") is None and table_check(con, "t18") == "absent"
+    img = bytearray(con.serialize())
+    con.close()
+    con = sqlite3.connect(":memory:")
+    con.execute(fact("ddl.binary").replace("<id>", "4"))
+    assert table_check(con, "t4")[0] == "differs"
+    con.close()
+    probe = open_image(bytes(img))
+    root = probe.execute("select rootpage from sqlite_master where name = 't4'").fetchone()[0]
+    probe.close()
+    ps = struct.unpack_from(">H", img, 16)[0]
+    img[(root - 1) * ps:(root - 1) * ps + 8] = b"\xff" * 8  # the root page's header is no b-tree page
+    assert index_check(bytes(img), None) == TRACE_REASONS["unreadable"]
+    # a field object: match; another class's hash; an Int32 at the key (absent, mixed-type-key)
+    item, keys = {}, Keys({})
+    kn = Obj(HASH_OF["TelegramMediaPollKind"], 0)
+    poll_o = Obj(HASH_OF["TelegramMediaPoll"], 0)
+    poll_o.fields = [(b"kn", T_OBJ, kn, b"")]
+    assert field_object(poll_o, "TelegramMediaPoll", "kn", item, "kind", keys) is kn and item == {"kind_hash_state": "match"}
+    kn.hash, item = type_hash("NotAPollKind"), {}
+    assert field_object(poll_o, "TelegramMediaPoll", "kn", item, "kind", keys) is None and item == {"kind_state": "element-hash-mismatch"}
+    poll_o.fields, item = [(b"kn", T_I32, 0, b"\x00\x00\x00\x00")], {}
+    assert field_object(poll_o, "TelegramMediaPoll", "kn", item, "kind", keys) is None and item == {"kind_state": "absent"}
+    assert keys.flags == {"mixed-type-key"}
+    item = {}
+    assert field_object(poll_o, "TelegramMediaPoll", "os", item, "kind", keys) is None and item == {"kind_state": "absent"}
+    poll_o.fields = [(b"os", T_OBJ, kn, b"")]
+    assert field_object(poll_o, "TelegramMediaPoll", "os", item, "kind", keys) is None and item == {"kind_state": "no-site"}
+
+
 # ---------------------------------------------------------------- the expect.json of a variant
 
 
@@ -2556,7 +3102,7 @@ def expect(db, wal, account, features=()):
     for key, value in v["t2"]:
         peer = env.peers[key]
         peer_states[peer.state] = peer_states.get(peer.state, 0) + 1
-        rec, warn = map_t2(key, peer, env)
+        rec, warn = map_t2(key, peer, env, features=features)
         if warn == "unmappable":
             warnings.append({"table": "t2", "rowid": key, "contains": "names no one"})
             continue
@@ -2592,13 +3138,18 @@ def expect(db, wal, account, features=()):
              "ft41_present": "true" if "ft41" in v["tables"] else "false"}
     if item_states:
         notes["object_states"] = counts_text(item_states, ITEM_STATES)
+    read = READ_TABLES + (("t18",) if "about" in features else ())  # plan 4I6c: about reads t18 (P5)
     for t, n in v["rows"].items():
-        notes["rows." + t] = str(n)
-    unmapped = [t for t in v["tables"] if t not in READ_TABLES and not t.startswith("ft41_")]
+        if t in read:
+            notes["rows." + t] = str(n)
+    unmapped = [t for t in v["tables"] if t not in read and not t.startswith("ft41_")]
     if unmapped:
         notes["unmapped_tables"] = note_list(unmapped)
     if env.contacts_state:
         notes["contacts"] = env.contacts_state
+    if env.t18_undecided:  # plan 4I6c (design 6.7): one note for a t18 that is not as pinned
+        notes["about_lookup_undecided"] = "Postbox table t18 %s" % (
+            "could not be read" if env.t18_reason[0] == "unreadable" else "differs from the pinned definition")
     if "media-refs" in features and env.t6 is not None:
         n, upper = unreferenced_media(v, env)
         notes["t6_unreferenced"] = str(n)
@@ -2607,13 +3158,21 @@ def expect(db, wal, account, features=()):
     return {"notes": notes, "records": recs, "warnings": warnings}
 
 
-def recovered(rowid, key, value, live_keys, file, features=()):
+def recovered(rowid, key, value, live_keys, file, features=(), table="t7", relation=None, index_reason=None):
     """The typed-pass record of a recovered t7 row (P10, B5): env None, no join, raw.live_key_state by its own key
     against the live t7 keys (live_keys: a set of bytes, or None when undecidable). Plan 4I6b P7: the row's own bytes
     are mapped as live (media detail, entities, reactions) and every join is stated not-joined-recovered. The record
     states recovered provenance and the live-key state, never a deletion (ruling A4: a row recovered from the main file
-    may be an earlier version of a live message)."""
+    may be an earlier version of a live message). Plan 4I6c, table t4 under index-traces: index_trace of the row's cells
+    (a BLOB as bytes, a TEXT as str), its relation and the t4 store check's reason (index_check): a record, or the
+    reason it is unmapped (a string)."""
     features = check_features(features)
+    if table == "t4":
+        if "index-traces" not in features:
+            raise SystemExit("the oracle maps no recovered t4 row without the feature index-traces")
+        return index_trace(key, value, relation, live_keys, index_reason, file)
+    if table != "t7":
+        raise SystemExit("the oracle maps no recovered %s row" % table)
     rec = map_t7(rowid, bytes(key), value if not isinstance(value, (bytes, memoryview)) else bytes(value), None, {}, file,
                  features=features)
     raw = rec["payload"]["raw"]
@@ -2674,6 +3233,7 @@ def self_test():
     rec, warn = map_t2(1000017, peer, None)
     assert not warn and rec["payload"]["raw"]["given_name_state"] == "undecided" and "names" not in rec["payload"]
     stage_b_self_test()
+    stage_c_self_test()
     print("ok")
 
 

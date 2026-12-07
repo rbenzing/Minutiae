@@ -1,8 +1,10 @@
 package iostelegram_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -120,6 +122,7 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 		}
 	}
 	t.Run("stage-b-self-test", stageBOracleFacts)
+	t.Run("stage-c-self-test", stageCOracleFacts)
 	raw, err := os.ReadFile(filepath.Join("testdata", "headers", "headers.expect.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -287,6 +290,179 @@ func stageBOracleFacts(t *testing.T) {
 	}
 	if p, r := msg("M22", "Scheduled"); p["read"] != nil || r["read_state"] != "no-namespace-state" {
 		t.Errorf("M22: read %v, read_state %v, want no read and no-namespace-state (Review Focus 2)", p["read"], r["read_state"])
+	}
+}
+
+// stageCFeatures are the plan 4I6c oracle features (P5), in the order Tasks 2 and 8-11 switch them on.
+var stageCFeatures = []string{"embedding-packed", "index-traces", "field-sites", "poll", "about"}
+
+// stageCLiterals pins the literal facts the Stage C oracle reads from facts.tsv and sites.tsv (design 7.4): the trace's
+// supersession basis, the poll kind and publicity values, and the two closure-decoded field sites of a poll.
+func stageCLiterals(t *testing.T) {
+	const pin = "24638bc"
+	for key, want := range map[string]string{
+		"t4.supersession": "id-change-unjoinable", "poll.kind.0": "poll", "poll.kind.1": "quiz", "poll.public": "1",
+	} {
+		if got := factRows(t, key)[pin]; got != want {
+			t.Errorf("facts.tsv %s at %s is %q, want %q", key, pin, got, want)
+		}
+	}
+	raw, err := os.ReadFile(filepath.Join(filepath.Dir(factsPath), "sites.tsv"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	field := map[string]string{}
+	for _, line := range strings.Split(strings.TrimRight(string(raw), "\n"), "\n")[1:] {
+		f := strings.Split(line, "\t")
+		if len(f) > 4 && f[len(f)-1] == "field" && strings.HasSuffix(f[3], "@"+pin) {
+			field[f[0]+"."+f[1]] = f[2]
+		}
+	}
+	if want := map[string]string{"TelegramMediaPoll.kn": "TelegramMediaPollKind", "TelegramMediaPoll.rs": "TelegramMediaPollResults"}; !maps.Equal(field, want) {
+		t.Errorf("sites.tsv field rows at the pin %v, want %v", field, want)
+	}
+}
+
+// stageCOracleFacts (plan 4I6c Task 6, design 7.4, P5, rulings PF-F3, C1, C2): the oracle's self-test with every Stage
+// B and Stage C feature on runs over every variant with records and the typed recovery oracle of every variant that has
+// one, and checks every scenario row of the plan (check_scenario and its Stage C checks: polls, t18 about, the hostile
+// rows, the IT rows). Here: the literal facts it reads; IT1's traces, one per delivered t4 cell (Review Focus 1), each a
+// message-index trace that never claims a live message (supersession not-excluded, live_index_state and
+// live_message_state absent); every other t4 row of tgios-indextrace unmapped with a named reason; M48 and M49's poll
+// kind and publicity from facts.tsv; CU1's about text. Skipped only without a Python 3 interpreter.
+func stageCOracleFacts(t *testing.T) {
+	stageCLiterals(t)
+	py, ok := iostelegram.PythonCommand()
+	if !ok {
+		t.Skip("no usable Python 3 (python3, python or py -3)")
+	}
+	dir := t.TempDir()
+	features := append(append([]string(nil), stageBFeatures...), stageCFeatures...)
+	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")
+	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--features", strings.Join(features, ","), "--out", dir)
+	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
+		t.Fatalf("the oracle self-test: %v: %s", err, out)
+	}
+	type record struct {
+		Type    string         `json:"type"`
+		Table   string         `json:"table"`
+		Time    *string        `json:"time"`
+		Body    *string        `json:"body"`
+		Payload map[string]any `json:"payload"`
+	}
+	load := func(name string, v any) {
+		raw, err := os.ReadFile(filepath.Join(dir, name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		d := json.NewDecoder(bytes.NewReader(raw))
+		d.UseNumber()
+		if err := d.Decode(v); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+	}
+	for _, v := range variants {
+		if slices.Contains([]string{"tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly"}, v) {
+			continue
+		}
+		var exp struct {
+			Features []string `json:"oracle_features"`
+		}
+		load(v+".expect.json", &exp)
+		if !slices.Equal(exp.Features, features) {
+			t.Errorf("%s: the self-test ran features %v, want %v", v, exp.Features, features)
+		}
+	}
+	var rec struct {
+		Claimed []string `json:"claimed"`
+		Records []struct {
+			Table  string `json:"table"`
+			Page   int    `json:"page"`
+			Offset int    `json:"offset"`
+			File   string `json:"file"`
+			Record record `json:"record"`
+		} `json:"records"`
+		Unmapped []struct {
+			Table    string `json:"table"`
+			Contains string `json:"contains"`
+		} `json:"unmapped"`
+	}
+	load("tgios-indextrace.recover.expect.json", &rec)
+	if !slices.Contains(rec.Claimed, "t4") {
+		t.Errorf("tgios-indextrace claims %v with index-traces on, want t4 among them", rec.Claimed)
+	}
+	basis := factRows(t, "t4.supersession")["24638bc"]
+	cells := map[string]bool{}
+	for _, r := range rec.Records {
+		if r.Table != "t4" {
+			continue
+		}
+		raw, _ := r.Record.Payload["raw"].(map[string]any)
+		if r.Record.Type != "message" || raw["trace"] != "message-index" || raw["supersession"] != "not-excluded" ||
+			raw["supersession_basis"] != basis || raw["live_index_state"] != "absent" || raw["live_message_state"] != "absent" ||
+			raw["content_state"] != "not-in-index" || r.Record.Body != nil || r.Record.Payload["kind"] != "unknown" {
+			t.Errorf("t4 record at %s page %d offset %d: %v, want a message-index trace (C1, C2)", r.File, r.Page, r.Offset, r.Record.Payload)
+		}
+		if raw["namespace"] == json.Number("0") && raw["id"] == json.Number("1") {
+			cells[fmt.Sprintf("%s:%d:%d", r.File, r.Page, r.Offset)] = true
+		}
+	}
+	if len(cells) < 2 {
+		t.Errorf("IT1: %d distinct trace cells, want one trace per delivered cell, at least 2 (Review Focus 1)", len(cells))
+	}
+	prefixes := []string{
+		"message-index row: the key is not a 16-byte BLOB; it names no message",
+		"message-index row: the value is not a 5-byte index entry",
+		"message-index entry type 1 is not a message entry of the pinned writer",
+		"message-index trace of a live message: its key is in the live t4 (an earlier version freed by a timestamp update or a re-insert)",
+		"message-index row: live index state undecided",
+		"message-index trace of a live message: its t7 key is live",
+	}
+	seen := map[string]bool{}
+	for _, u := range rec.Unmapped {
+		if u.Table != "t4" {
+			continue
+		}
+		i := slices.IndexFunc(prefixes, func(p string) bool { return strings.HasPrefix(u.Contains, p) })
+		if i < 0 {
+			t.Errorf("t4 unmapped reason %q is not one of the named reasons", u.Contains)
+			continue
+		}
+		seen[prefixes[i]] = true
+	}
+	for _, p := range prefixes {
+		if !seen[p] {
+			t.Errorf("no t4 row of tgios-indextrace is unmapped with %q", p)
+		}
+	}
+	var main struct {
+		Records []record `json:"records"`
+	}
+	load("tgios-main.expect.json", &main)
+	polls := map[string]map[string]any{}
+	about := map[string]any{}
+	for _, r := range main.Records {
+		raw, _ := r.Payload["raw"].(map[string]any)
+		if r.Type == "contact" && r.Body != nil && strings.HasPrefix(*r.Body, "Alice Example") {
+			about = raw
+		}
+		if r.Type != "message" || r.Body == nil {
+			continue
+		}
+		media, _ := raw["media"].([]any)
+		for _, m := range media {
+			if it, _ := m.(map[string]any); it["class"] == "TelegramMediaPoll" {
+				polls[*r.Body] = it
+			}
+		}
+	}
+	for body, want := range map[string]string{"Poll": factRows(t, "poll.kind.0")["24638bc"], "Quiz": factRows(t, "poll.kind.1")["24638bc"]} {
+		if it := polls[body]; it["kind"] != want || it["public"] != true || it["kind_hash_state"] != "match" || it["results_hash_state"] != "match" {
+			t.Errorf("%s: poll item %v, want kind %s, public, both field sites match", body, it, want)
+		}
+	}
+	if about["about"] != "Fixture about text" {
+		t.Errorf("CU1: contact raw %v, want about \"Fixture about text\"", about)
 	}
 }
 

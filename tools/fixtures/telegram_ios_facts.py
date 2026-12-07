@@ -2043,6 +2043,33 @@ Key drift (plan 4I6c): of the 20 Stage C `keys.tsv` rows, 15 are absent at one o
 `dt`, `oa`, `cr`, `am`; `TelegramMediaPollOption` `md`, `d`, `ab`; `TelegramMediaPollResults` `rv`, `sol`, `solent`,
 `solmd`, `uns`, `cvs`, which only the pin reads; `TelegramMediaPollOptionVoters` `cr`, `orv`). None differs in type at
 any tag.
+
+## Second hand read (plan 4I6c Task 6)
+
+Reader 2 of 2 for Stage C (design §7.4, the ruling B3 precedent): the oracle task re-read the three hand-laid rows at
+the pin `24638bc` on 2026-12-06, independently of the first read and of the decoder task. The two files were fetched
+one by one from the repository host's raw-file service over TLS with a generic user agent into scratch (not in the
+repository) and deleted after the read; each one's SHA-256 equals its `file` row in the pin section below
+(`MessageHistoryIndexTable.swift` `8b467f6ad4ffcd8fb1ed323676f7d07ca89c2b625991c9cfd7bed34dfa21c677`, `Coding.swift`
+`33a43a51e3cea199af4fead0a64d85e711490360683e90313e8c7eb2bac41131`). Facts only; no code is copied. Each row is
+compared with its `facts.tsv` value and with what the oracle's independent `t4` reader does.
+
+- `layout.t4.value` (`MessageHistoryIndexTable.swift`): readHistoryIndexEntry (:20-27) reads the flags as one byte
+  (:21-22), then a timestamp Int32 in native (little-endian) order (:23-24), and takes the id from the key (:25); the
+  flags it reads are not used. The writer, justInsertMessage (:173-191), writes the flags byte then the timestamp
+  (:182-183), 5 bytes, and sets the row under the message's key (:184). A timestamp update,
+  modifyHistoryIndexEntryTimestamp (:29-35), rewrites the timestamp and keeps every byte past the fifth (:34). The key
+  (:59-65) is a 16-byte ValueBoxKey: the peer Int64 at 0, the namespace Int32 at 8, the id Int32 at 12, big-endian
+  (`ValueBoxKey` order). A removal, justRemove (:193-200), deletes the key with secure false. Verdict `agrees`.
+- `layout.t4.flags` (`MessageHistoryIndexTable.swift:16-18`): the entry type mask is bit 0 with 0 a message entry, the
+  incoming mask bit 1; justInsertMessage starts from the message entry type and adds bit 1 for an incoming message
+  (:177-180); no reader keeps a flag. Verdict `agrees`.
+- `lookup.closure` (`Coding.swift:1282-1298`): decodeObjectForKey(_:decoder:) positions on the key with the type
+  Object (:1283), reads the stored type hash (:1284-1286) and never compares it, reads the length (:1288-1289), builds
+  the inner decoder over those bytes (:1291) and returns the caller's closure applied to it (:1294); a key not found
+  gives nil (:1295-1297). decodeOptionalObjectArrayWithDecoderForKey (:1452) types its elements by the caller in the
+  same way (the `array` site form). So `TelegramMediaPoll.kn` and `.rs` are typed by their `field` sites, as the oracle
+  reads them. Verdict `agrees`.
 """
 
 
