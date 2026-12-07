@@ -3,6 +3,7 @@ package fts5
 import (
 	"context"
 	"errors"
+	"reflect"
 	"testing"
 )
 
@@ -95,6 +96,80 @@ func FuzzFTS5Leaf(f *testing.F) {
 		}
 		if bud.used != 0 {
 			t.Fatalf("%d bytes still charged", bud.used)
+		}
+	})
+}
+
+// Design 6.7: any three one-page segments (two in level 0, one in level 1) resolve to an error and
+// the zero Result, or to a residue every entry of which has positions, is an entry of its own
+// segment and is superseded by an entry of the same (term, rowid) in a newer segment; every
+// charge is the result's and Release frees it.
+func FuzzFTS5Resolve(f *testing.F) {
+	f.Add(one, markers, twoA)
+	f.Add(markers, one, one)
+	f.Add(one, one, one)
+	f.Add(splitA, bareA, splitC)
+	f.Fuzz(func(t *testing.T, a, b, c []byte) {
+		// age order, newest first: segment 2, segment 1 (level 0), segment 3 (level 1)
+		st := Structure{Levels: []Level{{Segments: []Segment{{1, 1, 1}, {2, 1, 1}}}, {Segments: []Segment{{3, 1, 1}}}}}
+		age := map[uint32]int{2: 0, 1: 1, 3: 2}
+		rank := map[uint32]int{2: 0, 1: 1, 3: 0}
+		rows := map[int64][]byte{leaf(1, 1): a, leaf(2, 1): b, leaf(3, 1): c}
+		bud := &testBudget{}
+		o := Opts{Columns: 4, Budget: bud, StepLimit: 1 << 16}
+		res, err := Resolve(context.Background(), st, pagesOf(rows), o)
+		if err != nil {
+			if !typed(err) {
+				t.Fatalf("untyped error %v", err)
+			}
+			if !reflect.DeepEqual(res, Result{}) || bud.used != 0 {
+				t.Fatalf("error %v with result %+v, %d bytes charged", err, res, bud.used)
+			}
+			return
+		}
+		type key struct {
+			term  string
+			rowid int64
+		}
+		entries := map[uint32]map[key]got{}
+		for _, l := range st.Levels {
+			for _, s := range l.Segments {
+				g, _, err := readAll(t, s, pagesOf(rows), Opts{StepLimit: 1 << 16})
+				if err != nil {
+					t.Fatalf("segment %d reads alone with %v, yet resolved", s.ID, err)
+				}
+				entries[s.ID] = map[key]got{}
+				for _, e := range g {
+					entries[s.ID][key{e.Term, e.Rowid}] = e
+				}
+			}
+		}
+		for _, v := range res.Residue {
+			if v.AgeRank != rank[v.Segment] || v.Level != map[bool]int{true: 1, false: 0}[v.Segment == 3] {
+				t.Fatalf("version %+v: level or age rank", v)
+			}
+			for _, e := range v.Entries {
+				k := key{string(e.Term), e.Rowid}
+				if own, ok := entries[v.Segment][k]; !ok || len(e.Pos) == 0 || e.Rowid != v.Rowid || !reflect.DeepEqual(own, copyEntry(e)) {
+					t.Fatalf("version %+v entry %+v is not a positioned entry of its segment", v, copyEntry(e))
+				}
+				newer := false
+				for id, es := range entries {
+					if _, ok := es[k]; ok && age[id] < age[v.Segment] {
+						newer = true
+					}
+				}
+				if !newer {
+					t.Fatalf("version %+v entry %+v has no newer entry of its key", v, copyEntry(e))
+				}
+			}
+		}
+		if bud.used != res.Charged() {
+			t.Fatalf("the budget holds %d, the result %d", bud.used, res.Charged())
+		}
+		res.Release(bud)
+		if bud.used != 0 {
+			t.Fatalf("%d bytes charged after Release", bud.used)
 		}
 	})
 }

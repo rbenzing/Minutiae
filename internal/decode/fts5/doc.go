@@ -53,6 +53,17 @@
 // field above 2^31-1 (a poslist of 1 GiB or more) is ErrVarint here, where the oracle reads the
 // size and refuses only when the leaves do not hold it.
 //
+// Resolution (resolve.go, plan 4I6d design 6.2): Resolve merges one cursor per non-empty
+// segment, newest first (level 0 first and, within a level, the last-listed segment first,
+// sqlite3.c:260912-260937), and applies the engine's newest-wins rule (fts5MultiIterDoCompare,
+// sqlite3.c:259981-260022): for each (term, rowid) the newest entry is current and every older one
+// is superseded. Superseded entries with positions are grouped by (segment, rowid) into Versions;
+// groups of delete markers only are counted, never returned. Current entries are live data,
+// returned only as rowids (Result.Current) and by CurrentEntries. Any error leaves no result: the
+// merge cannot tell superseded from current once a segment stops reading. Each kept entry is
+// copied out of the reader and charged (EntryOverhead, budget.go) until the caller releases it;
+// more kept entries than the entry limit is ErrLimit, a cap rather than hostile input.
+//
 // Bounds (errors.go) are constants: Opts may narrow the step and entry limits, never widen them.
 // Leaves are visited by strictly increasing page number within [First, Last], every read
 // advances its offset, and every page, term, rowid and position read is a step against

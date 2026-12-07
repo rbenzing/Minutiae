@@ -22,21 +22,55 @@ const ft41DDL = "CREATE VIRTUAL TABLE ft41 USING fts5(collectionId, itemId, cont
 var ft41Columns = map[string]int{"collectionId": 0, "itemId": 1, "contents": 2, "tags": 3}
 
 type engineStore struct {
-	t  *testing.T
-	db *sql.DB
+	t    *testing.T
+	db   *sql.DB
+	path string // the store file, a rollback-journal database
 }
 
 func newEngineStore(t *testing.T) *engineStore {
 	t.Helper()
-	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fts.db"))
+	path := filepath.Join(t.TempDir(), "fts.db")
+	db, err := sql.Open("sqlite", path)
 	if err != nil {
 		t.Fatal(err)
 	}
 	db.SetMaxOpenConns(1)
 	t.Cleanup(func() { _ = db.Close() })
-	s := &engineStore{t, db}
+	s := &engineStore{t, db, path}
 	s.exec(ft41DDL)
 	return s
+}
+
+// openEngineStore opens an existing store file.
+func openEngineStore(t *testing.T, path string) *engineStore {
+	t.Helper()
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	t.Cleanup(func() { _ = db.Close() })
+	return &engineStore{t, db, path}
+}
+
+// close closes the store, so another reader (the oracle) sees the whole file.
+func (s *engineStore) close() {
+	s.t.Helper()
+	if err := s.db.Close(); err != nil {
+		s.t.Fatal(err)
+	}
+}
+
+// remove deletes an item by its itemId, the app's statement (PB/SqliteValueBox.swift:1602).
+func (s *engineStore) remove(item string) {
+	s.t.Helper()
+	s.exec("DELETE FROM ft41 WHERE itemId=?", item)
+}
+
+// insertRow inserts one row with every column given.
+func (s *engineStore) insertRow(item, contents, tags string) {
+	s.t.Helper()
+	s.exec("INSERT INTO ft41 (collectionId, itemId, contents, tags) VALUES(?, ?, ?, ?)", "p4000002", item, contents, tags)
 }
 
 func (s *engineStore) exec(q string, args ...any) {
