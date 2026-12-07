@@ -103,7 +103,7 @@ func TestResidueLocationIsTheHosts(t *testing.T) {
 		{"absent row", finding("d", "block", 99, 0, "absent-from-live"), "no row"},
 		{"offset at the blob's end", finding("d", "block", 7, 150, "absent-from-live"), "outside"},
 		{"negative offset", finding("d", "block", 7, -1, "absent-from-live"), "negative"},
-		{"text value", finding("x", "body", 1, 0, "absent-from-live"), "not a BLOB"},
+		{"text value", finding("x", "body", 1, 0, "absent-from-live"), `column "body" of rowid 1 in table "x" is in state present, not a readable BLOB`},
 		{"relation uncommitted", finding("d", "block", 7, 0, "uncommitted"), "invalid recovered-row facts"},
 	}
 	var all []parse.Residue
@@ -131,6 +131,15 @@ func TestResidueLocationIsTheHosts(t *testing.T) {
 	}
 	if got := rep.Mappings[0]; got != (resrun.MappingCounts{Name: "fake", Versions: 7, Skipped: 7}) || rep.Skipped != 7 {
 		t.Errorf("report %+v", rep)
+	}
+
+	// a value that is not a readable BLOB is named by its state, never as a type fact about an unknown value
+	em = newEmitter(t)
+	if _, err := resrun.Run(t.Context(), input(db, wal), em, []parse.ResidueMapping{fake(nil, finding("x", "body", 2, 0, "absent-from-live"))}); err != nil {
+		t.Fatal(err)
+	}
+	if want := `residue skipped: column "body" of rowid 2 in table "x" is in state null, not a readable BLOB`; len(em.warns) != 1 || em.warns[0].Reason != want || len(em.recs) != 0 {
+		t.Errorf("a NULL value: warnings %v, want %q", em.warns, want)
 	}
 
 	// a finding is a record or a reason: neither, or both, is skipped

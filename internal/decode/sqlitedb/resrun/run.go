@@ -242,7 +242,9 @@ func (r *runner) resolve(f parse.Residue, method string, confidence int) (facts 
 	b, ok := row.Blob(col)
 	switch {
 	case !ok:
-		return facts, fmt.Sprintf("the value of column %q of rowid %d in table %q is not a BLOB", f.Column, f.Rowid, f.Table), nil
+		// Blob answers false for NULL, another storage class and an unknown value (clipped, unread, ...): the
+		// state names which, so an unknown value is never reported as a type fact.
+		return facts, fmt.Sprintf("column %q of rowid %d in table %q is in state %s, not a readable BLOB", f.Column, f.Rowid, f.Table, row.State(col)), nil
 	case f.Offset >= int64(len(b)):
 		return facts, fmt.Sprintf("blob offset %d is outside the %d-byte value", f.Offset, len(b)), nil
 	}

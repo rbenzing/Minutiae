@@ -120,7 +120,8 @@ func (f RecoveredFacts) Validate() error {
 
 // validateLiveStructure is the rule of the live-structure origin (plan 4I6d): the facts name the live
 // cell that holds the residue. Its view states no WAL salts or journal record, and none is invented (a
-// WAL frame is named in the locator); the row is committed and whole.
+// WAL frame is named in the locator); the row is committed and whole, so its relation is one of
+// absent-from-live, superseded-version and unknown (an allow-list).
 func (f RecoveredFacts) validateLiveStructure() error {
 	switch {
 	case f.Basis != "schema":
@@ -129,7 +130,7 @@ func (f RecoveredFacts) validateLiveStructure() error {
 		return fmt.Errorf("%w: role %q of a live-structure row", ErrBadRecoveredFacts, f.Role)
 	case f.WAL != nil || f.Journal != nil:
 		return fmt.Errorf("%w: WAL or journal facts on a live-structure row", ErrBadRecoveredFacts)
-	case f.Relation == "uncommitted":
+	case f.Relation != "absent-from-live" && f.Relation != "superseded-version" && f.Relation != "unknown":
 		return fmt.Errorf("%w: relation %q of a live-structure row", ErrBadRecoveredFacts, f.Relation)
 	case f.Truncated:
 		return fmt.Errorf("%w: a truncated live-structure row", ErrBadRecoveredFacts)

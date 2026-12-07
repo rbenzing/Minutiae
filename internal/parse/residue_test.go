@@ -43,6 +43,14 @@ func TestRecoveredFactsLiveStructure(t *testing.T) {
 			t.Errorf("%s: Validate = %v, want ErrBadRecoveredFacts", c.name, err)
 		}
 	}
+	// the relation is an allow-list: absent-from-live, superseded-version or unknown, nothing else
+	for _, rel := range []string{"uncommitted", "live", "", "Unknown", "absent-from-live "} {
+		f := liveStructureFacts()
+		f.Relation = rel
+		if err := f.Validate(); !errors.Is(err, ErrBadRecoveredFacts) {
+			t.Errorf("relation %q: Validate = %v, want ErrBadRecoveredFacts", rel, err)
+		}
+	}
 	// the rule binds the live-structure origin only: a history row of another origin keeps its own rules
 	f := validFacts()
 	f.Basis, f.Relation, f.Truncated = "fit", "uncommitted", true

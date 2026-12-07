@@ -101,6 +101,7 @@ func residueStore(t testing.TB) (db, wal []byte) {
 	}
 	x := b.CreateTable("x", "CREATE TABLE x(id INTEGER PRIMARY KEY, body TEXT)")
 	x.Insert(1, nil, "text, not a blob")
+	x.Insert(2, nil, nil)
 	db = b.Bytes()
 	snap := b.Snapshot()
 	w := b.NewWAL(false, 0x51, 0x52, 0)
