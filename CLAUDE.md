@@ -87,6 +87,11 @@ Auto-fix formatting with `go tool golangci-lint fmt`.
 - Use `git` only. Never `gh` (not installed). For GitHub use the web UI or REST API via `curl`.
 - Never commit `cases/`, real evidence, or device dumps. `docs/superpowers/` stays local.
 - Commit after each green task.
+- A plan lands on `main` only by `git merge --ff-only <branch>`, after its RACE gate passes on
+  that exact branch head. Then, in the same session: `git push origin main`; remove the plan's
+  worktrees (`git worktree remove`, then `git worktree prune`); delete its branch locally and on
+  `origin` if pushed; `git fetch --prune`. Afterwards `git worktree list` shows only the main
+  checkout, `git branch -a` shows no merged branch, and `main` is level with `origin/main`.
 - Never name competing forensic tools or their vendors anywhere: docs, code, comments, tests,
   commit messages, specs or plans (not even in a deny-list). Describe capabilities
   generically ("commercial forensic suites"). Review every diff for this before committing.
