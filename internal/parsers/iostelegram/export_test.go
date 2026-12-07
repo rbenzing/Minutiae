@@ -297,7 +297,7 @@ func RelationOf(row parse.Row) (sqlitefile.Relation, bool)   { return relationOf
 
 // MapIndexRows maps rows with one t4 mapping and one store check over the input of m taken as gated (only t0 key 1 is
 // read, through m; no second view, so no t4 store check), as MapRecoveredRows does for t7: each row's records and
-// error, and the store check's index reason ("" here).
+// error.
 func MapIndexRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
 	mp := indexMapping(newStoreCheck(m.Input()))
 	for _, r := range rows {

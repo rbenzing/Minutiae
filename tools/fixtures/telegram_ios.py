@@ -1868,6 +1868,15 @@ def check_recover(name, obj, log, exp, features):
         if bad:
             raise SystemExit("the recover oracle disagrees with the scenario:\n" + "\n".join(bad))
         return
+    # the written versions of this variant include live ones (its fit labels, plan 4I6c Task 8 fix round 1): no typed
+    # t7 record may still be a live t7 row, the same key and the same whole entry (the live expectation's records)
+    def t7row(raw):
+        return tuple(raw.get(k) for k in ("peer_packed", "namespace", "timestamp", "id", "entry_sha256"))
+
+    live = {t7row(r["payload"]["raw"]) for r in exp["records"] if "entry_sha256" in r["payload"].get("raw", {})}
+    need("the live expectation names live t7 rows", bool(live))
+    need("no typed t7 record is a live t7 row", not [x for x in obj["records"]
+                                                     if x["table"] == "t7" and t7row(x["record"]["payload"]["raw"]) in live])
     names = {it_index(IT[n])[0]: n for n in IT}
     names.update({k: n for n, (k, _) in IT_T4.items()})
     by = {}
