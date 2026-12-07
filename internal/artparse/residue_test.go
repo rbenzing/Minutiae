@@ -239,7 +239,7 @@ func TestResidueUnmappedIsCounted(t *testing.T) {
 func TestResidueSkippedMakesTheJobIncomplete(t *testing.T) {
 	db, wal := residueBundle(t, true)
 	rc, j := residueRun(t, db, wal, newResParser(residueMapping(resrun.MethodFTS5SegmentResidue, nil, residueAt(99, residueRecord()))), nil)
-	if j.Outcome != artparse.OutcomeIncomplete || j.Reason != "1 residue versions skipped: the host could not locate them" || j.SkippedInvalid != 1 {
+	if j.Outcome != artparse.OutcomeIncomplete || j.Reason != "1 residue versions skipped: the host could not locate or validate them" || j.SkippedInvalid != 1 {
 		t.Fatalf("job %+v", j)
 	}
 	if got := warnings(rc)["sqlite:table=d;rowid=99;blob_offset=4"]; len(got) != 1 || !strings.HasPrefix(got[0], "residue skipped: ") {
@@ -332,7 +332,29 @@ func TestResidueRunsAfterTheTypedRunner(t *testing.T) {
 	calls, typedErr = nil, nil
 	rc := newRecCaseOf(t, db, wal)
 	sum := recoverOK(t, rc.host(seams, regRec(t, newRecParser("rm", "t7"))), artparse.RecoverOptions{})
+	if len(sum.Jobs) != 1 {
+		t.Fatalf("%d jobs: %+v", len(sum.Jobs), sum.Jobs)
+	}
 	if sum.Jobs[0].Outcome != artparse.OutcomeComplete || !slices.Equal(calls, []string{"recrun"}) {
 		t.Errorf("job %s, runners %v: want complete with the typed runner alone", sum.Jobs[0].Outcome, calls)
+	}
+}
+
+// A parser that declares residue mappings but claims no table would never have them run (the typed pass
+// runs only claiming parsers, and only those have a ".recover" identity): New refuses it.
+func TestResidueMapperWithoutClaimsRefused(t *testing.T) {
+	p := newResParser(residueMapping(resrun.MethodFTS5SegmentResidue, nil))
+	p.claims = nil
+	reg := regFake(t, p, p.name)
+	_, err := artparse.New(newCase(t), []artparse.Registered{reg}, artparse.Options{Limits: parse.DefaultLimits()})
+	if !errors.Is(err, artparse.ErrResiduesWithoutClaims) {
+		t.Fatalf("New = %v, want ErrResiduesWithoutClaims", err)
+	}
+	if !strings.Contains(err.Error(), "rp") {
+		t.Errorf("the error %q does not name the parser", err)
+	}
+	// the same parser with a claim is accepted
+	if _, err := artparse.New(newCase(t), []artparse.Registered{regFake(t, newResParser(), "rp")}, artparse.Options{Limits: parse.DefaultLimits()}); err != nil {
+		t.Errorf("New with a claiming residue parser = %v", err)
 	}
 }

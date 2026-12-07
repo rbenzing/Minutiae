@@ -33,7 +33,7 @@ type JobResult struct {
 	Claims             []string // the tables the parser claims
 	LiveParser         string   // "name version" of the live parser the recover identity belongs to
 	Unmapped           int64    // claimed rows that produced no record (counted warnings)
-	SkippedInvalid     int64    // claimed rows whose facts were invalid: neither typed nor unmapped; the job is incomplete
+	SkippedInvalid     int64    // claimed rows or residue versions skipped (both runners' Report.Skipped): neither typed nor unmapped; the job is incomplete
 	BelowMinConfidence int64
 	Narrowed           []string
 	// UnmappedLocators are LocatorDigests of the unmapped rows' locators, sorted and de-duplicated, at

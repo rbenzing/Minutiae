@@ -175,7 +175,7 @@ type RecoverJobEnd struct {
 	UnmappedRecovered   int64    `json:"unmapped_recovered"`
 	BelowMinConfidence  int64    `json:"below_min_confidence"`
 	Narrowed            []string `json:"narrowed"`
-	SkippedInvalidFacts int64    `json:"skipped_invalid_facts"` // claimed rows whose facts were invalid: not typed, not unmapped
+	SkippedInvalidFacts int64    `json:"skipped_invalid_facts"` // claimed rows or residue versions skipped (both runners' Report.Skipped): not typed, not unmapped
 	UnmappedOverflow    bool     `json:"unmapped_overflow"`
 }
 

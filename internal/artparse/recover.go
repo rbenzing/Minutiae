@@ -178,9 +178,9 @@ func (c *recoveryReport) get() (recrun.Report, resrun.Report) {
 // on the guarded goroutine, like Parse. A parser that declares residue mappings (parse.ResidueMapper) has
 // them run by the residue runner after the typed runner, in the same job and only when the typed runner
 // succeeded (plan 4I6d P6): the typed runner writes the job's incomplete.<role> notes, so the residue
-// runner needs none. Both runners open a view of the same files and forward its library warnings; the
-// residue runner's copy of a warning the typed runner already forwarded is dropped (sharedWarnings), so
-// one copy reaches the job.
+// runner needs none. Both runners open a view of the same files and forward its library warnings, so a
+// warning the residue runner gives that equals, locator and reason, any warning the typed runner already
+// forwarded is dropped (sharedWarnings): one copy reaches the job.
 func runTyped(ctx context.Context, run typedRunner, runResidue residueRunner, reg Registered, in *parse.Input, rem *recoveryEmitter, rep *recoveryReport) error {
 	rm, ok := reg.p.(parse.RowMapper)
 	if !ok {
@@ -249,7 +249,7 @@ func (r *run) settleRecovery(st *jobState, rem *recoveryEmitter, rep recrun.Repo
 		cause = errors.New(reason)
 	}
 	if cause == nil && res.Skipped > 0 {
-		reason = fmt.Sprintf("%d residue versions skipped: the host could not locate them", res.Skipped)
+		reason = fmt.Sprintf("%d residue versions skipped: the host could not locate or validate them", res.Skipped)
 		cause = errors.New(reason)
 	}
 	if cause == nil && len(st.res.Narrowed) > 0 {

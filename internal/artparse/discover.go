@@ -117,6 +117,9 @@ func New(c *evidence.Case, ps []Registered, opt Options) (*Host, error) {
 		if len(r.meta.Claims) > 0 && r.recoverHash == "" {
 			return nil, fmt.Errorf("artparse: parser %s: %w", r.meta.Name, ErrNoRecoveryIdentity)
 		}
+		if _, residues := r.p.(parse.ResidueMapper); residues && len(r.meta.Claims) == 0 {
+			return nil, fmt.Errorf("artparse: parser %s: %w", r.meta.Name, ErrResiduesWithoutClaims)
+		}
 	}
 	if err := checkClaimUniqueness(ps); err != nil {
 		return nil, err

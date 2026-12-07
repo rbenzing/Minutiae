@@ -86,6 +86,11 @@ func (r Registered) Identity() records.Parser {
 // claim is honored through the typed pass, which writes under the "<name>.recover" identity.
 var ErrNoRecoveryIdentity = errors.New("a parser that claims tables needs a recovery identity")
 
+// ErrResiduesWithoutClaims is returned by New for a parser that declares residue mappings
+// (parse.ResidueMapper) but claims no table: its residues run only in its typed recovery job, which only a
+// claiming parser has, so they would never run and nothing would say so.
+var ErrResiduesWithoutClaims = errors.New("a parser that declares residue mappings must claim tables")
+
 // WithRecoveryHash returns r with the source hash of its "<name>.recover" identity. It refuses a
 // parser without claims and a malformed hash.
 func (r Registered) WithRecoveryHash(hash string) (Registered, error) {
