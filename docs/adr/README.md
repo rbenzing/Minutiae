@@ -45,3 +45,4 @@ below in numeric order, and link the record from the rule it explains.
 | [0001](0001-cgo-only-where-no-pure-go-route-exists.md) | cgo is allowed only where no pure-Go route exists, fenced in its own packages, and the default release stays pure Go | Accepted | 2026-10-07 |
 | [0002](0002-the-case-database-has-one-connection.md) | The case database is reached through one connection; only `case verify` adds read-only connections | Accepted | 2026-10-23 |
 | [0003](0003-parsers-run-in-process.md) | Parsers run in-process and compiled in, with no worker process | Accepted | 2026-10-30 |
+| [0004](0004-residue-in-live-rows-is-stamped-by-a-hashed-host-runner.md) | Residue inside live rows is stamped as recovered by a hashed host runner in the typed pass | Accepted | 2026-12-07 |
