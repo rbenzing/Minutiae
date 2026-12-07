@@ -87,7 +87,7 @@ func SiteRawOf(attrs [][]byte, noSites bool) map[string]any {
 }
 
 // SiteRawRefusedAfter is SiteRawOf under a budget that grants n charges and refuses every later one: the raw, or the
-// fatal error of a refused read (ruling T11b) and no raw.
+// fatal error of a refused read (plan 4I6c ruling T11b) and no raw.
 func SiteRawRefusedAfter(attrs [][]byte, n int) (map[string]any, error) {
 	return siteRawErr(attrs, false, &countBudget{n: n})
 }
@@ -138,7 +138,7 @@ func (b *countBudget) Alloc(int64) error {
 func (*countBudget) Free(int64) {}
 
 // MediaDetailRefusedAfter is MediaDetailOf under a budget that grants n charges and refuses every later one (a view
-// that cannot give an element or a key past that point): the detail, or the fatal error of a refused read (ruling
+// that cannot give an element or a key past that point): the detail, or the fatal error of a refused read (plan 4I6c ruling
 // T11b) and no detail.
 func MediaDetailRefusedAfter(root []byte, n int) (map[string]any, error) {
 	return mediaDetailErr(root, &countBudget{n: n})

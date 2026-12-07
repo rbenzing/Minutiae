@@ -23,7 +23,7 @@ func secretDialog(k postbox.MessageKey, keyOK bool) bool {
 // counterparty, with raw.secret_chat and raw.counterparty_state when the row gives none. raw.peer_class is the
 // dialog's Postbox class (user, group, channel, community, secret) when its decoded row's class fits the namespace,
 // else raw.peer_class_state (classFor, ruling T8d). A group or channel thread takes its title from the row, or states
-// raw.thread_title_state. th is the key's thread. The error is a refused budget of the t2 join (ruling T11b).
+// raw.thread_title_state. th is the key's thread. The error is a refused budget of the t2 join (plan 4I6c ruling T11b).
 func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Thread, j joins) (string, error) {
 	info, err := j.info(packed)
 	if err != nil {
@@ -78,7 +78,7 @@ func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Th
 // cannot give states raw.author_peer_class_state, an author without an address raw.author_peer_state or
 // raw.author_peer_namespace_label, rulings T8b, T8e), else from the dialog of a user or secret
 // chat, else none with raw.sender_state absent (a group or channel post with no author). An author the entry did not
-// reach leaves the sender undecided: none, with no sender state. The error is a refused budget of the t2 join (ruling
+// reach leaves the sender undecided: none, with no sender state. The error is a refused budget of the t2 join (plan 4I6c ruling
 // T11b).
 func participantsOf(raw map[string]any, k postbox.MessageKey, keyOK bool, th *message.Thread, r entryRead, dir string, j joins) ([]message.Participant, bool, error) {
 	if !keyOK {

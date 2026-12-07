@@ -35,7 +35,7 @@ type reactionsOut struct {
 // pending_reactions_state) undecided; two that differ are conflict; either way nothing of them is listed. The copies
 // the typed lookup of each array key saw are raw.<list>_value_flags (reactions_results, reactions_recent,
 // reactions_top, pending_reactions). A peer is an
-// address (peerInto); no reaction peer becomes a participant. The error is a refused budget (ruling T11b).
+// address (peerInto); no reaction peer becomes a participant. The error is a refused budget (plan 4I6c ruling T11b).
 func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) error {
 	lf := listFlags{}
 	r, st, ok, err := siteAttrs(attrs, classReactions, func(o postbox.Object, whole bool) (reactionsOut, string, string, error) {
@@ -83,7 +83,7 @@ func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) error 
 // reactionsOf reads one ReactionsMessageAttribute: its three lists (an absent key gives no list), their array keys'
 // flags gathered in lf, and its two bools, one the view cannot give stating <name>_state; the first list the view
 // cannot give bars the attribute (the lists after it are not read). The digest covers the lists and the bools. The
-// error is a refused budget (ruling T11b).
+// error is a refused budget (plan 4I6c ruling T11b).
 func reactionsOf(o postbox.Object, s siteTable, j joins, whole bool, lf listFlags) (reactionsOut, string, string, error) {
 	var out reactionsOut
 	build := [len(reactionLists)]siteBuild{

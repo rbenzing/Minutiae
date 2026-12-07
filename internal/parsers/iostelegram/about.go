@@ -41,7 +41,7 @@ func aboutTablePinned() pinnedTable {
 // (copies that differ, a Nil beside a value; about_value_flags names the copies seen) or undecided, each state it;
 // a string is about, cleaned and cut at 4 KiB (about named in text_flags; an empty string is kept as stored). A failed
 // Get is undecided and noted once per run. A refused budget, of the Get, in ReadRoot or in the read of a, is fatal: it
-// is returned and no record is emitted (rulings T11a, T11b).
+// is returned and no record is emitted (plan 4I6c rulings T11a, T11b).
 func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab typeTable) error {
 	if e == nil {
 		return nil
@@ -54,7 +54,7 @@ func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab 
 	row, found, err := m.Get(tableCachedPeer, packed)
 	switch {
 	case budgetRefused(err):
-		return fmt.Errorf("%s: the %s lookup of user key %d: %w", Name, tableCachedPeer, packed, err)
+		return budgetErr(fmt.Sprintf("the %s lookup of user key %d", tableCachedPeer, packed), err)
 	case errors.Is(err, sqlitedb.ErrNoSuchTable) && !e.schemaPartial:
 		raw["about_state"] = aboutNoTable
 		return nil
@@ -77,7 +77,7 @@ func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab 
 	val, root, err := postbox.ReadRoot(v, postboxOpts(budgetOf(m)))
 	defer val.Release()
 	if budgetRefused(err) {
-		return fmt.Errorf("%s: the %s root of user key %d: %w", Name, tableCachedPeer, packed, err)
+		return budgetErr(fmt.Sprintf("the %s root of user key %d", tableCachedPeer, packed), err)
 	}
 	if err != nil {
 		raw["about_state"] = fieldUndecided

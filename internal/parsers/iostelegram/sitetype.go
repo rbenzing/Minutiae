@@ -13,7 +13,7 @@ import (
 // siteElems visits the first n elements of f, an object array read at the site (container, f.Key), in order: each
 // element object with its state (siteTable.element in the array form, from its stored hash); it returns the array's
 // count. Nothing is kept between two visits. An element the view cannot give (a seek past the step budget) stops the
-// read, stopped; a refused budget (ruling T11b), or an error visit returns, stops it with that error.
+// read, stopped; a refused budget (plan 4I6c ruling T11b), or an error visit returns, stops it with that error.
 func siteElems(f postbox.Field, container string, s siteTable, n int, visit func(i int, el postbox.Object, state string) error) (total int, stopped bool, err error) {
 	total = f.Count
 	for i := range min(total, n) {
@@ -33,7 +33,7 @@ func siteElems(f postbox.Field, container string, s siteTable, n int, visit func
 // one copy of type t or several equal ones; absent ("" state) for none, a Nil copy alone included (NilFirst, facts.tsv
 // lookup.nil); conflict for copies that differ or a Nil copy beside a value; undecided when the view cannot decide (a
 // stopped or sealed object: a failure confined to this value). A refused budget is the error with no state, fatal to
-// the run (ruling T11b, which withdraws 4I6b ruling T8b). The flags are the copies FindTyped saw: mixed-type-key,
+// the run (plan 4I6c ruling T11b, which withdraws 4I6b ruling T8b). The flags are the copies FindTyped saw: mixed-type-key,
 // nil-and-value, duplicate-key (copies of t that differ are duplicates too).
 func findTyped(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, postbox.Flag, bool, error) {
 	f, found, err := o.FindTyped(key, t)
@@ -92,7 +92,7 @@ func mergeFlagNames(a, b string) string {
 
 // keyReader reads the keys of one object onto one flat entry by the app's typed lookup: a key the view cannot give
 // states <name>_state (conflict, undecided) and no value; the flags of every key read are gathered for value_flags.
-// err is the first refused budget of a read (ruling T11b): that read gives nothing and states nothing, and whoever
+// err is the first refused budget of a read (plan 4I6c ruling T11b): that read gives nothing and states nothing, and whoever
 // made the reader returns err once the entry is built, so an entry with a refused read is never emitted.
 type keyReader struct {
 	out   map[string]any
@@ -165,7 +165,7 @@ type siteList struct {
 // unverified-rendering); {index, state, hash} with nothing of it mapped for element-hash-mismatch or no-site. Only the
 // first limit entries are kept; whole reads every element (two copies of the attribute are to be compared), each
 // entry past limit built, digested and dropped, so what is held stays the emitted entries. The error is a refused
-// budget of the array key, an element or a key of an entry, naming the site (ruling T11b).
+// budget of the array key, an element or a key of an entry, naming the site (plan 4I6c ruling T11b).
 func siteItems(o postbox.Object, container, key string, s siteTable, limit int, whole bool, build siteBuild) (siteList, error) {
 	f, st, fl, ok, err := findTyped(o, key, postbox.TObjectArray)
 	if err != nil {
@@ -244,7 +244,7 @@ func (lf listFlags) put(raw map[string]any) {
 // two or more decoded copies to compare. The answer is the first value, or the state that bars every value: undecided
 // when an attribute of class was not decoded, else the first state a build gives (conflict, undecided), else conflict
 // when two digests differ. Every decoded copy is built (its array keys' flags are stated whatever the answer). ok is
-// false when the entry holds no attribute of class. The error is a build's (a refused budget, ruling T11b).
+// false when the entry holds no attribute of class. The error is a build's (a refused budget, plan 4I6c ruling T11b).
 func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, whole bool) (v V, digest, bad string, err error)) (v V, state string, ok bool, err error) {
 	decoded, undecoded := 0, false
 	for _, it := range attrs {

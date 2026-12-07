@@ -11,7 +11,7 @@ import (
 // <p>_state unknown-namespace (T5p). A namespace-2 address whose class the t2 join cannot give states <p>_class_state
 // beside it (rulings T8b, T8d). p is role+"_peer" for a peer named in a role ("author_peer"), "peer" for the peer
 // itself and the role for a key that is itself the peer (an option's added_by, plan 4I6c Task 10). The error is a
-// refused budget of the t2 join (ruling T11b), with nothing stated.
+// refused budget of the t2 join (plan 4I6c ruling T11b), with nothing stated.
 func peerInto(m map[string]any, role, p string, n int64, j joins) error {
 	a, st, err := j.addr(n)
 	switch {
@@ -52,7 +52,7 @@ func peerStateInto(m map[string]any, p string, n int64) {
 // source peer as addresses, the date with its unit from facts.tsv (raw only, design 10.5), the source message
 // {peer, namespace, id}, the author signature cleaned at 1 KiB, the PSA type as an identifier (never cut) and the
 // forward flags, each only when its bit was set; a peer without an address keeps its packed id (peerInto). The error
-// is a refused budget of a peer's t2 join (ruling T11b).
+// is a refused budget of a peer's t2 join (plan 4I6c ruling T11b).
 func forwardRaw(raw map[string]any, f *postbox.Forward, j joins) error {
 	out := map[string]any{}
 	if f.Author != 0 {

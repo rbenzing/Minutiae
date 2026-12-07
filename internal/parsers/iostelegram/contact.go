@@ -86,7 +86,7 @@ type userRead struct {
 }
 
 // get is lookup of key with the copies noted: Agree and Conflict both mean the key occurs more than once. The error is
-// a refused budget (ruling T11b).
+// a refused budget (plan 4I6c ruling T11b).
 func (u *userRead) get(key string, t postbox.Type) (postbox.Field, string, bool, error) {
 	f, found, st, ok, err := find(u.o, key, t)
 	if found == postbox.Agree || found == postbox.Conflict {

@@ -79,7 +79,7 @@ func entityTypeLabel(n int32) string {
 // raw.entities_offset_unit (facts.tsv entity.offset_unit) beside a non-empty list. An attribute not decoded, or whose
 // array the view cannot give, is raw.entities_state undecided; two whose lists differ are conflict; either way no
 // list. The copies the entities key's typed lookup saw are raw.entities_value_flags. The text is never sliced by an entity: its offsets stay the stored integers.
-// The error is a refused budget (ruling T11b).
+// The error is a refused budget (plan 4I6c ruling T11b).
 func entitiesRaw(raw map[string]any, attrs []item, s siteTable, j joins) error {
 	lf := listFlags{}
 	l, st, ok, err := siteAttrs(attrs, classTextEntities, func(o postbox.Object, whole bool) (siteList, string, string, error) {

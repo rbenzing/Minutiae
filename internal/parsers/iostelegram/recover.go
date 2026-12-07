@@ -48,7 +48,7 @@ func liveKeyState(m parse.MapContext, sc *storeCheck, key []byte) (string, error
 	rows, err := m.Match(tableMessages, "key", parse.JoinKey{Kind: parse.JoinBlob, S: string(key), Class: parse.ClassBlob})
 	switch {
 	case budgetRefused(err):
-		return "", fmt.Errorf("%s: the live %s.key lookup: %w", Name, tableMessages, err)
+		return "", budgetErr(fmt.Sprintf("the live %s.key lookup", tableMessages), err)
 	case err != nil:
 		if sc != nil && !sc.liveNoted {
 			sc.liveNoted = true

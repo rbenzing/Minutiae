@@ -58,7 +58,7 @@ func (md mediaOut) phoneCall() (postbox.Object, bool) {
 // T9d), a Nil one included (design 10.3 says nothing of Nil, so it stays type-mismatch, ruling T9c); the address
 // user:<id> only for a canonical user dialog (else raw.address_state not-user-dialog). start is the key timestamp's
 // time (nil when there is none). It returns the call and its end time; the action's fields are added to raw. The error
-// is a refused budget of a key read, naming the action (ruling T11b).
+// is a refused budget of a key read, naming the action (plan 4I6c ruling T11b).
 func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, act postbox.Object, raw map[string]any) (call.Call, *records.Time, error) {
 	c := call.Call{Direction: dir, Outcome: call.OutcomeUnknown, Kind: call.KindVoice, Service: channelTelegram}
 	refused := func(err error) (call.Call, *records.Time, error) {

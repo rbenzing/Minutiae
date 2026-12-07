@@ -105,10 +105,10 @@ func (c *peerCache) get(m parse.MapContext, tab typeTable, packed int64) (peerIn
 // readPeer reads the t2 row of packed (design 4.6, 10.2): the class of its root through the type table only, then
 // the title of a namespace 1 or 2 peer (`t`) or the counterparty of a namespace 3 peer (`r`, of a TelegramSecretChat
 // row only), each through the find-by-key view. A value read in part is blob-undecided whole (ruling T5s). A refused
-// budget, of the Get, the root or a key, is the error naming the row, fatal to the run (ruling T11b).
+// budget, of the Get, the root or a key, is the error naming the row, fatal to the run (plan 4I6c ruling T11b).
 func readPeer(m parse.MapContext, tab typeTable, packed int64) (peerInfo, error) {
 	refused := func(err error) (peerInfo, error) {
-		return peerInfo{}, fmt.Errorf("%s: the %s row of peer %d: %w", Name, tablePeers, packed, err)
+		return peerInfo{}, budgetErr(fmt.Sprintf("the %s row of peer %d", tablePeers, packed), err)
 	}
 	row, found, err := m.Get(tablePeers, packed)
 	switch {
@@ -255,7 +255,7 @@ type joins struct {
 }
 
 // info is the peerInfo of packed: not-joined-recovered in the typed pass, else the cache's. The error is a refused
-// budget of the t2 join (ruling T11b).
+// budget of the t2 join (plan 4I6c ruling T11b).
 func (j joins) info(packed int64) (peerInfo, error) {
 	if j.e == nil || j.e.peers == nil {
 		return peerInfo{State: joinNotJoined}, nil
@@ -264,7 +264,7 @@ func (j joins) info(packed int64) (peerInfo, error) {
 }
 
 // addr is the address of a packed peer named in an entry or an attribute and its join state: only a namespace-2 peer
-// asks t2 (its class names channel or community). The error is a refused budget of the t2 join (ruling T11b).
+// asks t2 (its class names channel or community). The error is a refused budget of the t2 join (plan 4I6c ruling T11b).
 func (j joins) addr(packed int64) (string, string, error) {
 	p := postbox.SplitPeerID(packed)
 	var info peerInfo

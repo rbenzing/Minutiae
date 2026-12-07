@@ -57,7 +57,7 @@ func imageFlagLabels(fl int32) string {
 }
 
 // detailOf is the flat detail of a decoded medium of a class of media detail I or II (webpage.go) or a poll (poll.go,
-// plan 4I6c Task 10) and the poll's rows; nil for any other class. The error is a refused budget of a key read (ruling
+// plan 4I6c Task 10) and the poll's rows; nil for any other class. The error is a refused budget of a key read (plan 4I6c ruling
 // T11b) or a poll's refused charge of its voter join (ruling T6c), fatal to the run: the medium then states nothing.
 func detailOf(it item, dc detailCtx) (map[string]any, pollRows, error) {
 	var build func(o postbox.Object, dc detailCtx, k *keyReader)
@@ -181,7 +181,7 @@ func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 // any element is undecidable or none gives a size. resource_present is true once a representation holds an r object
 // (its body is never asked for), whatever follows; else resource_present_state undecided when any element is
 // undecidable, else false. The flags the representations' keys saw join the image's value_flags. A refused budget
-// (ruling T11b) is kept on k and stops the read.
+// (plan 4I6c ruling T11b) is kept on k and stops the read.
 func representations(f postbox.Field, tab typeTable, k *keyReader) {
 	var w, h int64
 	best, res, undecidable := false, false, false

@@ -9,13 +9,16 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
-// budgetRefusal says err is a refused budget: the postbox sentinel, the job budget's or the page reader's.
+// budgetRefusal says err is a refused budget the host names as one (plan 4I6c ruling T11c): it wraps parse.ErrBudget,
+// which the host's failure reason and the hostile-input check (parsertest.HostileOK) both read, whichever reader
+// refused (the postbox view, the job budget or the page reader).
 func budgetRefusal(err error) bool {
-	return errors.Is(err, postbox.ErrNoBudget) || errors.Is(err, parse.ErrBudget) || errors.Is(err, sqlitefile.ErrBudget)
+	return errors.Is(err, parse.ErrBudget) && parsertest.HostileOK(err)
 }
 
 // budgetInput is an Input whose budget holds limit bytes.
@@ -58,7 +61,9 @@ func TestTelegramIOSFieldBudgetRefusalIsFatal(t *testing.T) {
 			case "t6":
 				return []parse.Row{fakeRow{table: "t6", cells: [][]byte{t6Key(700), t6Reference(peerUser, 3, 1700000003)}}}, nil
 			case "t7":
-				return []parse.Row{fakeRow{table: "t7", cells: [][]byte{embedKey, media(pbRoot(pbObj("TelegramMediaImage", mediaID(700))))}}}, nil
+				// media refs follow the media: a refusal there comes after the media were read whole
+				entry := refEntry("", [][]byte{pbRoot(pbObj("TelegramMediaImage", mediaID(700)))}, [2]int64{0, 1}, [2]int64{0, 2})
+				return []parse.Row{fakeRow{table: "t7", cells: [][]byte{embedKey, entry}}}, nil
 			}
 			return nil, errors.New("unexpected lookup")
 		}}
@@ -123,7 +128,9 @@ func TestTelegramIOSFieldBudgetRefusalIsFatal(t *testing.T) {
 				pbArray("os", pollOption("Yes", []byte{1})), pollResults(pbI32("t", 3), pbArray("v", pollVoters([]byte{1}, pbI32("c", 3))))))),
 			[]string{`TelegramMediaPoll detail`, `key "pb"`, `key "kn"`, `key "_v"`, `key "rs"`, `key "os"`, `key "v"`, `key "c"`},
 		},
-		{"embedded MediaId", embedded, []string{`embedded medium`, `key "i"`}},
+		// path "media_refs": the embedding entry refused after its media were read whole is fatal too (T11b fix round 1, M1);
+		// a refusal of the row's own entry is its stated entry_state budget, never an error
+		{"embedded MediaId", embedded, []string{`embedded medium`, `key "i"`, `embedding entry`, `(path "media_refs")`}},
 		{"about", about, []string{`t18`, `about read`, `key "a"`}},
 		{"t2 peer join", peerJoin, []string{`t2 row of peer`, `key "t"`}},
 	} {
@@ -134,7 +141,8 @@ func TestTelegramIOSFieldBudgetRefusalIsFatal(t *testing.T) {
 		want := recordText(open[0])
 		named := map[string]bool{}
 		const maxLimit = 1 << 14
-		for limit := int64(0); limit <= maxLimit; limit++ {
+		held := false
+		for limit := int64(0); limit <= maxLimit && !held; limit++ {
 			recs, err := c.run(budgetInput(limit))
 			if err != nil {
 				if !budgetRefusal(err) || len(recs) != 0 {
@@ -150,7 +158,7 @@ func TestTelegramIOSFieldBudgetRefusalIsFatal(t *testing.T) {
 				continue
 			}
 			if rawOf(recs[0])["entry_state"] == "budget" {
-				continue // the one stated refusal: the entry itself was not read whole (4I6b, out of T11b)
+				continue // the one stated refusal: the entry itself was not read whole (4I6b, out of plan 4I6c ruling T11b)
 			}
 			if got := recordText(recs[0]); got != want {
 				t.Errorf("%s, limit %d: a refusal changed the record:\n got %s\nwant %s", c.name, limit, got, want)
@@ -222,4 +230,28 @@ func TestTelegramIOSFieldBudgetRefusalIsFatal(t *testing.T) {
 			}
 		}
 	}
+}
+
+// TestTelegramIOSFieldRefusalIsABudgetFailure (plan 4I6c ruling T11c): the postbox view refuses with its own sentinel
+// (postbox.ErrNoBudget), which does not wrap parse.ErrBudget; the fatal error of a refused field read wraps both, so
+// the host gives the memory-budget reason (raise --mem-budget), never "parser failed", the hostile-input check accepts
+// it, and the decoder's sentinel stays visible.
+func TestTelegramIOSFieldRefusalIsABudgetFailure(t *testing.T) {
+	entry := pbEntry(4, nil, "x", [][]byte{pbRoot(pbObj("EditedMessageAttribute", pbI32("d", 1700000060)))}, nil, nil)
+	row := fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 7), entry}}
+	for limit := int64(0); limit <= 1<<14; limit++ {
+		recs, errs := iostelegram.MapLiveRows(&fakeCtx{version: []byte{0x19, 0, 0, 0}, in: budgetInput(limit)}, []parse.Row{row}, false)
+		err := errs[0]
+		if err == nil || !strings.Contains(err.Error(), `key "d"`) {
+			continue
+		}
+		if !errors.Is(err, parse.ErrBudget) || !errors.Is(err, postbox.ErrNoBudget) || !parsertest.HostileOK(err) {
+			t.Errorf("limit %d: %v: want parse.ErrBudget and postbox.ErrNoBudget, a hostile-input error", limit, err)
+		}
+		if len(recs[0]) != 0 {
+			t.Errorf("limit %d: %d records beside the fatal error", limit, len(recs[0]))
+		}
+		return
+	}
+	t.Fatal("no limit refused the read of key d")
 }

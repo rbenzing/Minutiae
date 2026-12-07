@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/binary"
 	"errors"
-	"fmt"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
@@ -69,7 +68,7 @@ func scanContacts(ctx context.Context, db *sqlitedb.DB, b postbox.Budget) (*keyS
 	case err != nil:
 		return nil, "", err
 	case b == nil:
-		return nil, "", fmt.Errorf("%s: the contact key set: %w", Name, postbox.ErrNoBudget)
+		return nil, "", budgetErr("the contact key set", postbox.ErrNoBudget)
 	}
 	col := t.Col("key")
 	ks := &keySet{m: map[int64]struct{}{}, b: b}
@@ -90,7 +89,7 @@ func scanContacts(ctx context.Context, db *sqlitedb.DB, b postbox.Budget) (*keyS
 			return nil
 		}
 		if err := b.Alloc(keyEntryCost); err != nil {
-			return err
+			return budgetErr("the contact key set", err)
 		}
 		ks.charged += keyEntryCost
 		ks.m[packed] = struct{}{}

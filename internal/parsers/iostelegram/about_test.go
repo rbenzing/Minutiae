@@ -184,7 +184,7 @@ func TestTelegramIOSAboutStates(t *testing.T) {
 		t.Errorf("a failed Get: %d t18 Gets for two contacts, want 2", c.gets18)
 	}
 
-	// a refused budget is fatal (rulings T11a, T11b): under every byte limit up to the one that holds the whole mapping,
+	// a refused budget is fatal (plan 4I6c rulings T11a, T11b): under every byte limit up to the one that holds the whole mapping,
 	// a refusal is the budget error and no record, with neither a state nor a note for it; some limit grants the t2
 	// row's reads and refuses the read of a, so the error names t18 and the about read
 	row18 := fakeRow{table: "t18", cells: [][]byte{{1}, pbRoot(pbObj("CachedUserData", pbStr("a", "x")))}}

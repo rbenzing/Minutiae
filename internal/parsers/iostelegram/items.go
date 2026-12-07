@@ -121,24 +121,35 @@ const (
 // budgetRefused says err is a refused budget (plan 4I6c ruling T11b): a charge the postbox view, the job budget or the
 // page reader refused, or a database given no budget. A refusal is a limit of the run, not a property of the evidence:
 // wherever it is met the mapping returns it, fatal to the run, and states nothing for it (never undecided, never a
-// note). The one stated refusal is the decoder's word budget of a whole entry, item or t2 value (errState).
+// note). Two refusals are stated instead: the decoder's word budget of a whole entry, item or t2 value (errState), and
+// the run-wide t6_unreferenced note left undecided by a refused named-key charge (refSet), a note, not a record value.
 func budgetRefused(err error) bool {
 	return errors.Is(err, postbox.ErrNoBudget) || errors.Is(err, parse.ErrBudget) ||
 		errors.Is(err, sqlitefile.ErrBudget) || errors.Is(err, sqlitedb.ErrNoBudget)
 }
 
-// refusedKey is the fatal error of a read of key the budget refused (ruling T11b), naming the key.
+// budgetErr is the fatal error of a refused budget at site (plan 4I6c rulings T11b, T11c): it wraps parse.ErrBudget, so
+// the host gives the memory-budget reason and a hostile-input check accepts it, as well as err itself (a decoder's own
+// sentinel, postbox.ErrNoBudget among them, stays visible). An err that already wraps parse.ErrBudget is wrapped once.
+func budgetErr(site string, err error) error {
+	if errors.Is(err, parse.ErrBudget) {
+		return fmt.Errorf("%s: %s: %w", Name, site, err)
+	}
+	return fmt.Errorf("%s: %s: %w: %w", Name, site, parse.ErrBudget, err)
+}
+
+// refusedKey is the fatal error of a read of key the budget refused (plan 4I6c ruling T11b), naming the key.
 func refusedKey(key string, err error) error {
-	return fmt.Errorf("%s: a refused budget reading key %q: %w", Name, key, err)
+	return budgetErr(fmt.Sprintf("a refused budget reading key %q", key), err)
 }
 
 // elemOf is element i of the array field f: failed when the view cannot give it (a seek past the step budget, a
-// recovered panic); a refused budget is the fatal error naming the element (ruling T11b).
+// recovered panic); a refused budget is the fatal error naming the element (plan 4I6c ruling T11b).
 func elemOf(f postbox.Field, i int) (el postbox.Field, failed bool, err error) {
 	el, err = f.Elem(i)
 	switch {
 	case budgetRefused(err):
-		return postbox.Field{}, true, fmt.Errorf("%s: a refused budget reading element %d of key %q: %w", Name, i, f.Key, err)
+		return postbox.Field{}, true, budgetErr(fmt.Sprintf("a refused budget reading element %d of key %q", i, f.Key), err)
 	case err != nil:
 		return postbox.Field{}, true, nil
 	}
@@ -146,7 +157,7 @@ func elemOf(f postbox.Field, i int) (el postbox.Field, failed bool, err error) {
 }
 
 // lookup reads key of type t from o through the find-by-key view: ok with the field when every copy agrees, else
-// absent (state "") or the field state. Nothing else of o is materialised. The error is a refused budget (ruling T11b).
+// absent (state "") or the field state. Nothing else of o is materialised. The error is a refused budget (plan 4I6c ruling T11b).
 func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool, error) {
 	f, _, st, ok, err := find(o, key, t)
 	if !ok {
@@ -156,7 +167,7 @@ func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string
 }
 
 // find is lookup that also returns the view's Found state (Undecided for a failed read) and, on type-mismatch, the
-// field as found (its Type says which wire type it holds). A refused budget is the error, with no state (ruling T11b).
+// field as found (its Type says which wire type it holds). A refused budget is the error, with no state (plan 4I6c ruling T11b).
 func find(o postbox.Object, key string, t postbox.Type) (postbox.Field, postbox.Found, string, bool, error) {
 	f, found, err := o.Find(key)
 	switch {
@@ -213,7 +224,7 @@ func attrKey(class string) string {
 // AutoremoveTimeoutMessageAttribute to raw.autoremove. No copy is ever picked (rulings Q13, T2c1): when an attribute of
 // a mapped class was not decoded (its value could differ), the key is raw.<key>_state undecided with no value and no
 // time; two decoded attributes of one class that map to different values are raw.<key>_state conflict with none. The
-// error is a refused budget, naming the attribute's class (ruling T11b).
+// error is a refused budget, naming the attribute's class (plan 4I6c ruling T11b).
 func mapAttributes(raw map[string]any, items []item, j joins) ([]records.NamedTime, error) {
 	got := map[string]attrOut{}
 	state := map[string]string{}
@@ -356,7 +367,7 @@ type mediaOut struct {
 // the listed items only (itemList: the first maxItems), so an item past the cap states nothing on a raw entry, yet
 // every item is still read: an action past the cap still decides the call, a file past it is still counted. The
 // attachments are cut at maxItems with raw.attachments_total always and raw.attachments_truncated when cut (final
-// review F4: every cap is counted). The error is a refused budget (ruling T11b) or a poll's refused charge of its voter
+// review F4: every cap is counted). The error is a refused budget (plan 4I6c ruling T11b) or a poll's refused charge of its voter
 // join (ruling T6c), fatal to the run.
 func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc detailCtx) (mediaOut, error) {
 	var out mediaOut
@@ -390,7 +401,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 			}
 			extra, polls, err := mediumDetail(it, dc)
 			if err != nil {
-				return mediaOut{}, err // a refused budget, fatal to the run (rulings T6c, T11b)
+				return mediaOut{}, err // a refused budget, fatal to the run (plan 4I6c rulings T6c, T11b)
 			}
 			if i < len(entries) {
 				maps.Copy(entries[i], extra)
@@ -438,7 +449,7 @@ func (o *mediaOut) addAttachments(raw map[string]any, atts []message.Attachment)
 // size as stored, name) and its states (mime_state with mime_len and mime_sha256, size_state, file_name_state:
 // conflict for two names, type-mismatch or undecided when the at list cannot give one), so the states of one file
 // never overwrite another's (ruling T7d). A cleaned name is named nameFlag in raw.text_flags. Nothing is ever a
-// source_ref. The error is a refused budget (ruling T11b).
+// source_ref. The error is a refused budget (plan 4I6c ruling T11b).
 func fileDetail(raw map[string]any, nameFlag string, o postbox.Object, tab typeTable) (map[string]any, error) {
 	extra := map[string]any{}
 	mt, ok, err := lookupInto(extra, "mime_state", o, "mt", postbox.TString)
@@ -504,7 +515,7 @@ func fileAttachment(extra map[string]any) message.Attachment {
 // name in fn), in order. The state says why the list gives no name (fix round 1 I3): the state of the at key;
 // undecided for an element that cannot be read or is sealed (its body is never read, so its class is unknown); for a
 // FileName attribute, type-mismatch when its t or fn has another wire type, undecided when either is undecidable,
-// conflict when fn's copies differ. The first such element decides. The error is a refused budget (ruling T11b).
+// conflict when fn's copies differ. The first such element decides. The error is a refused budget (plan 4I6c ruling T11b).
 func fileNames(o postbox.Object, tab typeTable) ([][]byte, string, error) {
 	at, st, ok, err := lookup(o, "at", postbox.TObjectArray)
 	if !ok {

@@ -432,11 +432,11 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			}
 		}
 		if times, err = mapAttributes(raw, attrs, j); err != nil {
-			return nil, err // a refused budget (ruling T11b)
+			return nil, err // a refused budget (plan 4I6c ruling T11b)
 		}
 		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media", b: bud}
 		if md, err = mapMedia(raw, media, entries, dc); err != nil {
-			return nil, err // a refused budget, or a refused charge of a poll's voter join (rulings T6c, T11b)
+			return nil, err // a refused budget, or a refused charge of a poll's voter join (plan 4I6c rulings T6c, T11b)
 		}
 		if e != nil && !r.read(postbox.FMediaRefs) {
 			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)
