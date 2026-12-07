@@ -89,3 +89,14 @@ func TestPostboxNeverAllocatesFromDeclaredSize(t *testing.T) {
 		}
 	}
 }
+
+// TestPostboxIndexReadersNeverAllocate (plan 4I6c Task 7): both t4 readers allocate nothing.
+func TestPostboxIndexReadersNeverAllocate(t *testing.T) {
+	k, v := indexKeyBytes(1, 0, 42), []byte{2, 0x10, 0x27, 0, 0, 1, 2}
+	if n := testing.AllocsPerRun(100, func() { _, _ = ParseIndexKey(k) }); n != 0 {
+		t.Errorf("ParseIndexKey allocs = %v", n)
+	}
+	if n := testing.AllocsPerRun(100, func() { _, _ = ReadIndexEntry(v) }); n != 0 {
+		t.Errorf("ReadIndexEntry allocs = %v", n)
+	}
+}

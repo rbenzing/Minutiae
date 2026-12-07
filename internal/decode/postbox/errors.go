@@ -41,6 +41,9 @@ var (
 	// ErrKind: a t6 media entry type or a t14 read-state kind other than 0 and 1, the only ones
 	// the app writes (plan 4I6b, ruling PL4).
 	ErrKind = errors.New("postbox: entry kind is not 0 or 1")
+	// ErrIndexKeySize: a message-index (t4) key that is not exactly 16 bytes. Declared is 16 and
+	// Remaining the bytes given.
+	ErrIndexKeySize = errors.New("postbox: message index key is not 16 bytes")
 	// ErrMediaIDSize: a MediaId that is not exactly 12 bytes. Declared is 12 and Remaining the
 	// bytes given.
 	ErrMediaIDSize = errors.New("postbox: media id is not 12 bytes")
@@ -54,7 +57,7 @@ type Error struct {
 	Path   string
 	// Declared and Remaining are set on ErrTruncated (the bytes the read needed: the declared
 	// length, or the size of the primitive or header), on a count refused by ErrCount (the
-	// declared count and the bytes that remained after it), and on ErrKeySize and ErrMediaIDSize
+	// declared count and the bytes that remained after it), and on ErrKeySize, ErrIndexKeySize and ErrMediaIDSize
 	// (the size the app reads and the bytes given). Both are 0 on every other error.
 	Declared, Remaining int64
 }

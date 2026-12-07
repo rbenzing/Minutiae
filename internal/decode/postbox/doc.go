@@ -65,6 +65,12 @@
 //     The app reads any kind other than 0 as index-based but writes only 0 and 1 (:56, :72, :529,
 //     :542): ReadPeerReadStates (readstate.go) refuses another kind with ErrKind.
 //   - A t7 key is MessageKey.Bytes: peer int64, namespace, timestamp and id int32, big-endian.
+//   - A t4 key is an IndexKey: peer int64, namespace and id int32, big-endian, 16 bytes
+//     (PB/MessageHistoryIndexTable.swift:16-27): ParseIndexKey; the key has no timestamp. A t4
+//     value is a flags byte (bit 0 the entry type, bit 1 incoming) and the timestamp as a
+//     little-endian int32, then any further bytes (:59-65): ReadIndexEntry reads the fixed 5
+//     bytes and states the tail length; fewer is ErrTruncated. IndexKey.MessageKey joins the key
+//     and the timestamp into the t7 key.
 //
 // ReadRoot checks a whole value once (value.go): every length and count against the bytes of
 // the enclosing object, every type byte, the nesting against MaxDepth, the fields of an object

@@ -295,3 +295,30 @@ func FuzzPostboxReadState(f *testing.F) {
 		}
 	})
 }
+
+// FuzzPostboxIndexEntry (plan 4I6c Task 7): ReadIndexEntry never panics, never reports a negative
+// tail, and succeeds only on at least 5 bytes.
+func FuzzPostboxIndexEntry(f *testing.F) {
+	f.Add([]byte{2, 0x10, 0x27, 0, 0})
+	f.Add([]byte{2, 0x10, 0x27, 0, 0, 1, 2, 3})
+	f.Add([]byte{1, 2, 3, 4})
+	f.Add([]byte{})
+	f.Fuzz(func(t *testing.T, v []byte) {
+		e, err := ReadIndexEntry(v)
+		if e.TailLen < 0 {
+			t.Fatalf("TailLen %d", e.TailLen)
+		}
+		if err == nil && len(v) < 5 {
+			t.Fatalf("no error for %d bytes", len(v))
+		}
+		if err == nil && e.TailLen != len(v)-5 {
+			t.Fatalf("TailLen %d for %d bytes", e.TailLen, len(v))
+		}
+		if err != nil {
+			var pe *Error
+			if !errors.As(err, &pe) || (pe.Err != ErrTruncated && pe.Err != ErrInternal) {
+				t.Fatalf("unexpected error %v", err)
+			}
+		}
+	})
+}
