@@ -273,6 +273,66 @@ the pin's `fts5.source_id`; stores in scratch only, WAL mode, the app's `ft41` s
   (`internal/decode/sqlitedb/context.go`: `Input`, `Note`, `Column`, `Err`, `Get`, `Match`, `Joins`, `Close`,
   `UndecidedHits`). Answer: no.
 
+## Second hand read (plan 4I6d Task 4)
+
+Reader 2 of 2 for Stage D (design §7.3, ruling Q8, the ruling B3 precedent): the oracle task re-read the FTS5 format
+at the pin `24638bc` on 2026-12-07, independently of the first read and before any Go reader of it existed.
+`submodules/sqlcipher/Sources/sqlite3.c` was fetched again with a shallow blobless fetch of the pin with a generic user
+agent into scratch (not in the repository) and deleted after the read; its SHA-256 equals its `file` row in the pin
+section below (`8640c653acadf665cce6331646f60b5b74a4690746f2c4a2d8f688a0570a0c0c`). Facts only (layouts, constants,
+`file:line`); no code is copied. `tools/fixtures/fts5_oracle.py` is written from this read and the plan, and each item
+is compared with its `facts.tsv` rows.
+
+- The format comment (`sqlite3.c:257000-257187`): the structure record is a 4-byte cookie, then (V2 only, the marker
+  `FF 00 00 01` of :256997) the varints nLevel, nSegment and the write counter, then per level nMerge, nSeg and per
+  segment, oldest to newest, segid, first and last leaf page (:257010-257039); a leaf starts with two big-endian u16,
+  the offset of a first rowid that comes before the first term (else 0) and the footer offset, and its footer is one
+  delta-coded varint per term start (:257093-257110); a term is its size and bytes when it is the first of a page,
+  else the shared-prefix length, the new-byte count and the bytes (:257050-257064); a doclist is a literal first
+  rowid, its poslist, then (rowid delta > 0, poslist) (:257066-257073); a poslist is its size times 2 plus the delete
+  flag, the column-0 collist, then (`0x01`, column, collist), and a collist is offset + 2 then delta + 2
+  (:257075-257091); a doclist that leaves a page goes on at the next page's literal first rowid, and every page's
+  first term is stored whole (:257112-257125). Rowids: averages 1 and structure 10 (:257193-257194); leaves
+  `fts5_dri(segid, 0, 0, pgno)` with segid 16 bits and pgno 31 bits (:257207-257219). Verdict `agrees` with
+  `fts5.rowid.*`, `fts5.structure.*`, `fts5.leaf.*`, `fts5.term.layout`, `fts5.doclist.*` and `fts5.poslist.*`.
+- The structure decoder (`fts5StructureDecode`, :258042-258140): the cookie (:258059), the V2 marker (:258063); more
+  than 2000 levels or segments (:258072-258075), nSeg below nMerge (:258096), a last page before the first (:258123),
+  an empty level below a merging one (:258128), a merge in the last level (:258129) and level totals that do not sum
+  to nSegment (:258132) are corrupt. It does not refuse segment id 0, a segment listed twice or a first page 0 with a
+  last page above it; the oracle refuses those too (a segment read twice would make its own entries superseded).
+  Agrees with `fts5.structure.max_segment` and design §6.7.
+- The writers: the first term on a page is written whole (`fts5WriteAppendTerm`, :261428); the first rowid of a page
+  sets the header offset and is written literally (`fts5WriteAppendRowid`, :261492-261497), after a full page is
+  flushed (:261484-261486), so in a merge a term may end its page and its doclist start at the next page's first
+  rowid; a flush copies the poslist size with its poslist and cuts a poslist that does not fit at a varint boundary
+  (:262663, `fts5PoslistPrefix` :262687), and a merge copies whole varints up to the page size
+  (`fts5WriteAppendPoslistData`, :261527), so the rowid and the poslist size of an entry are on one page and only the
+  poslist body continues on the next. Agrees with `fts5.poslist.split` and `fts5.doclist.continuation`.
+- The poslist reader (`sqlite3Fts5PoslistNext64`, :251673-251705): a value of 1 starts a column (column, then its first
+  offset + 2) (:251689), a value below 2 there is corrupt (:251698), offsets are 31 bits. Agrees with
+  `fts5.poslist.layout`.
+- Segment order (`fts5MultiIterNew`, :260872-260937): with all levels it sets up the pending hash first (:260919),
+  then level 0 to the last level (:260921), each level from its last-listed segment down (:260922); a merge reads the
+  first nMerge segments of one level the same way (:260934). For an equal term and rowid `fts5MultiIterDoCompare`
+  (:259988) returns the later, older iterator as the duplicate (:260020-260021). Level 0 is the newest and the last
+  listed segment of a level its newest. Agrees with `fts5.newest_wins` and `fts5.segment.age`.
+- The merge loop (`fts5IndexMergeLevel`, :261698-261840): `bOldest` holds when the output is the only segment of the
+  last level (:261764); an incremental merge stops only at a new term once enough leaves are written (:261778); an
+  entry without positions is dropped when `bOldest` or when it has no delete flag (:261786), else its rowid and size
+  are written (:261796, :261807); a finished merge removes its inputs (:261826) and clears nMerge (:261836). Agrees with
+  `fts5.annihilation`.
+- An unfinished merge leaves an exhausted input listed with pages 0 and 0 (`fts5TrimSegments`, :261632), else rewrites
+  the input's first remaining leaf with its term whole at offset 4 (:261636-261675); a segment iterator reads nothing
+  for first page 0 (`fts5SegIterInit`, :258944) and skips leading 4-byte leaves (:258961). Agrees with
+  `fts5.segment.empty`.
+- Ruling T1b M1: the `version` row is stored as `FTS5_CURRENT_VERSION` at :270810, not at :270809 (the guard line
+  before the call). `ddl.fts5.config` now cites :270805-270810 and the `fts5.version` note :270810.
+
+The oracle's self-test builds stores by plain statements on this host's engine (`fts5_source_id()` equal to
+`fts5.source_id`) and checks its current entries against the rows' own tokens: residue present before an annihilating
+merge and absent after it, an edit, a poslist split over termless leaves, a doclist index, a merge stopped part-way
+that leaves an empty segment listed, and a superseded group of delete markers only.
+
 ## Pin 24638bc
 
 Commit 24638bc69bd083981b178dd1e7f921eebbf7fc46 (`master` tip of 2026-11-27, the recon's pin).
@@ -943,7 +1003,7 @@ Fetched files (path at this pin, SHA-256):
 | fact | ddl.binary | verified | CREATE TABLE IF NOT EXISTS t<id> (key BLOB PRIMARY KEY, value BLOB) at submodules/Postbox/Sources/SqliteValueBox.swift:902 |
 | fact | ddl.binary.compact | verified | CREATE TABLE IF NOT EXISTS t<id> (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID at submodules/Postbox/Sources/SqliteValueBox.swift:904 |
 | fact | ddl.fts | verified | CREATE VIRTUAL TABLE IF NOT EXISTS ft<id> USING fts5(collectionId, itemId, contents, tags) at submodules/Postbox/Sources/SqliteValueBox.swift:918 |
-| fact | ddl.fts5.config | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:270805-270809 | CREATE TABLE ft<id>_config(k PRIMARY KEY, v) WITHOUT ROWID |
+| fact | ddl.fts5.config | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:270805-270810 | CREATE TABLE ft<id>_config(k PRIMARY KEY, v) WITHOUT ROWID |
 | fact | ddl.fts5.config.stored | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:270720 | CREATE TABLE 'ft<id>_config'(k PRIMARY KEY, v) WITHOUT ROWID |
 | fact | ddl.fts5.content | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:270774-270790 | CREATE TABLE ft<id>_content(id INTEGER PRIMARY KEY, c0, c1, c2, c3) |
 | fact | ddl.fts5.content.stored | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:270720 | CREATE TABLE 'ft<id>_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3) |

@@ -3709,9 +3709,10 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   age order of segments, `fts5.source_id`), `fts.tokenizer`, `fts.write.insert`, `fts.write.remove`,
   `fts.remove.paths`, `fts.config_commands` and the stored forms `ddl.fts.stored` and
   `ddl.fts5.{content,config,data}.stored`; it corrects the `fts5.version` note (version 5 follows a removal under the
-  `secure-delete` option) and adds no fetched file. All are checked by `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
-  TelegramMessenger/Telegram-iOS at the pin `24638bc69bd083981b178dd1e7f921eebbf7fc46` and the tags `release-5.11`
-  (`97eca304f8cee20fad75185bce2189cdb3e98005`), `release-7.3.1` (`42a48b83602fecc6ba2d2173d14b4f0116404b30`),
+  `secure-delete` option) and adds no fetched file. All are checked by `TestTelegramIOSFactsCiteTheirSource`
+  (`internal/archtest`). Their source is the app repository TelegramMessenger/Telegram-iOS at the pin
+  `24638bc69bd083981b178dd1e7f921eebbf7fc46` and the tags `release-5.11` (`97eca304f8cee20fad75185bce2189cdb3e98005`),
+  `release-7.3.1` (`42a48b83602fecc6ba2d2173d14b4f0116404b30`),
   `release-9.4.1` (`5bb8089449f1dbd1558a6cf3501fe05f9d3cf6ae`), `release-11.5` (`8b6389e2a8a5aacba7971fc2fc7cace7fba937f2`)
   and `release-12.6` (`b3d4c97da45b8932dbbfdde498138bf6fb152f27`); a tag's commit is confirmed with
   `git ls-remote <repository> refs/tags/<tag> refs/tags/<tag>^{}`. Fetch with a blobless clone
@@ -3852,3 +3853,22 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
 
       py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata --variant tgios-deleted tgios-securedelete tgios-indextrace
       py -3 -I tools/fixtures/telegram_ios.py --self-test
+
+- FTS5 segment oracle (plan 4I6d Task 4; design §7.3; ruling Q8; preflight F6): `fts5_oracle.py` is an independent
+  reader of the FTS5 `%_data` records (structure, segment leaves, doclists, poslists split across leaves, empty
+  segments) and of the engine's newest-wins rule, written from `sqlite3.c` at the pin (its second hand read is in
+  `schemas/telegram-ios/CROSSCHECK.md`) and the plan, before any Go reader. It reads `<table>_data` by a plain `SELECT
+  id, block` from a copy of the store (the copy in a new directory under `TMPDIR`, `TEMP` or `TMP`, removed after the
+  read), never through the module's query path, and imports only `argparse`, `json`, `os`, `sqlite3`, `struct` and
+  `sys` (`TestFTS5OracleIsIndependent`). `--resolve` prints the structure, the current entries, the residue versions
+  (superseded entries with positions, grouped by segment and rowid, newest first) and the count of marker-only groups
+  as JSON, or `"state": "undecided"` with the reason when the structure or a leaf does not read (its docstring states
+  the format). `--self-test` runs hand-written vectors of every record kind and the refusals of design §6.7, then
+  refuses to go on unless `fts5_source_id()` equals `facts.tsv` `fts5.source_id` and builds stores by plain statements
+  (residue before an annihilating merge and none after, an edit, a split poslist, a doclist index, a merge stopped
+  part-way that leaves an empty segment, a marker-only group), each checked against its rows' own tokens; it prints
+  `self-test ok` (`TestFTS5OracleSelfTest`). `--keep-stores DIR` keeps those stores, for the decoder's comparison with
+  `--resolve`:
+
+      py -3 -I tools/fixtures/fts5_oracle.py --self-test [--keep-stores <scratch>/stores]
+      py -3 -I tools/fixtures/fts5_oracle.py --resolve <db> [--wal <wal>] [--table ft41]

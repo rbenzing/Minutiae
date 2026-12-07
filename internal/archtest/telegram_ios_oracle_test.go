@@ -15,6 +15,9 @@ import (
 var postboxOracleModules = map[string]bool{
 	"argparse": true, "base64": true, "hashlib": true, "json": true, "math": true, "os": true, "sqlite3": true,
 	"struct": true, "sys": true,
+	// plan 4I6d Task 4 (design 7.4): the Stage D mappings read the text-index segments through the independent
+	// segment oracle, itself pinned by TestFTS5OracleIsIndependent
+	"fts5_oracle": true,
 }
 
 // postboxOracleBanned are the names and calls the oracle never holds: the modules it must be independent of, and every
@@ -29,9 +32,9 @@ func postboxOracleBanned() []string {
 // pyOpenGoRE finds a Go source path in the oracle (a ".go" string end): the oracle reads no Go file.
 var pyOpenGoRE = regexp.MustCompile(`\.go["']`)
 
-// postboxOracleFindings lists what breaks the oracle's independence in src: an import of a module outside
-// postboxOracleModules wherever it stands, a banned name or call, a .py or .go path.
-func postboxOracleFindings(src string) []string {
+// oracleFindings lists what breaks an oracle's independence in src: an import of a module outside modules wherever it
+// stands, a banned name or call, a .py or .go path (plan 4I6d Task 4: shared by the Postbox and the FTS5 oracle).
+func oracleFindings(src string, modules map[string]bool, banned []string) []string {
 	var out []string
 	joined := strings.ReplaceAll(strings.ReplaceAll(src, "\r\n", "\n"), "\\\n", " ")
 	var mods []string
@@ -47,13 +50,13 @@ func postboxOracleFindings(src string) []string {
 	}
 	for _, mod := range mods {
 		top, _, _ := strings.Cut(mod, ".")
-		if !postboxOracleModules[top] || top != mod {
-			out = append(out, fmt.Sprintf("imports %q: only the modules of postboxOracleModules are allowed", mod))
+		if !modules[top] || top != mod {
+			out = append(out, fmt.Sprintf("imports %q: not an allowed module", mod))
 		}
 	}
-	for _, banned := range postboxOracleBanned() {
-		if strings.Contains(src, banned) {
-			out = append(out, fmt.Sprintf("names %q", banned))
+	for _, b := range banned {
+		if strings.Contains(src, b) {
+			out = append(out, fmt.Sprintf("names %q", b))
 		}
 	}
 	for _, re := range []*regexp.Regexp{pyOpenPyRE, pyOpenGoRE} {
@@ -70,7 +73,7 @@ func postboxOracleFindings(src string) []string {
 // decoder; 4I6-P2; coordinator ruling for Task 5: it shares only the TSV facts).
 func TestPostboxOracleIsIndependent(t *testing.T) {
 	src := calendarReadFile(t, filepath.Join(repoRoot(t), "tools", "fixtures", "telegram_postbox_oracle.py"))
-	for _, b := range postboxOracleFindings(src) {
+	for _, b := range oracleFindings(src, postboxOracleModules, postboxOracleBanned()) {
 		t.Error("telegram_postbox_oracle.py: " + b)
 	}
 	if len(pyImportRE.FindAllString(src, -1)) == 0 {
@@ -85,7 +88,7 @@ func TestPostboxOracleIsIndependent(t *testing.T) {
 		"the Go decoder":    "src = open('../../internal/decode/postbox/entry.go').read()\n",
 		"after a semicolon": "x = 1; import csv\n",
 	} {
-		if len(postboxOracleFindings(bad)) == 0 {
+		if len(oracleFindings(bad, postboxOracleModules, postboxOracleBanned())) == 0 {
 			t.Errorf("%s: %q passes the scan", name, bad)
 		}
 	}
