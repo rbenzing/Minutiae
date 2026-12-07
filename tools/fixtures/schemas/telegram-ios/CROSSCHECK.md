@@ -999,6 +999,7 @@ Fetched files (path at this pin, SHA-256):
 | fact | poll.kind.0 | verified | poll at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:212 |
 | fact | poll.kind.1 | verified | quiz at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:214 |
 | fact | poll.public | verified | 1 at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:203 |
+| fact | poll.anonymous | verified | 0 at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:202 |
 | fact | image.flag.0 | verified | has-stickers at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:103 |
 | fact | image.flag.1 | verified | is-live-photo at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:104 |
 | fact | webpage.content.0 | MANUAL, read by hand at submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:620-621 | pending |

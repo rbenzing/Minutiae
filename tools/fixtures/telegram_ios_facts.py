@@ -1216,7 +1216,9 @@ def option_bits(src, struct):
     return out
 
 
-def poll_public(src):
+def poll_publicity(src):
+    """{case name: (raw value, file, line)} of TelegramMediaPollPublicity (implicit raw values from 0, in case order)
+    and the case list "0 anonymous, 1 public"; None when the enum is not found."""
     decl = src.find_decl("TelegramMediaPollPublicity")
     if decl is None:
         return None
@@ -1228,10 +1230,9 @@ def poll_public(src):
         m = re.match(r'\s*case `?(\w+)`?\s*$', lines[i - 1])
         if m:
             cases.append((m.group(1), i))
-    for n, (name, i) in enumerate(cases):
-        if name == "public":
-            return str(n), p, i, ", ".join("%d %s" % (k, c) for k, (c, _i) in enumerate(cases))
-    return None
+    if not cases:
+        return None
+    return {name: (str(n), p, i) for n, (name, i) in enumerate(cases)}, ", ".join("%d %s" % (k, c) for k, (c, _i) in enumerate(cases))
 
 
 # PostboxEncoder methods -> the P3 type names (ruling A3's write types).
@@ -1480,10 +1481,13 @@ def stage_b_facts(src):
                                           (n, name))
     for n, name, p, i in switch_labels(src, "TelegramMediaPollKind", r'\s*case (\d+):\s*$', r'self = \.(\w+)\('):
         out[("poll.kind." + n, pin)] = (name.lower(), "%s:%d" % (p, i), "TelegramMediaPollKind _v %s, .%s" % (n, name))
-    r = poll_public(src)
+    r = poll_publicity(src)
     if r:
-        out[("poll.public", pin)] = (r[0], "%s:%d" % (r[1], r[2]), "TelegramMediaPollPublicity (implicit raw values "
-                                     "from 0: %s); TelegramMediaPoll pb is its rawValue" % r[3])
+        for name in ("public", "anonymous"):  # plan 4I6c ruling T6a: pb is mapped against both cases
+            if name in r[0]:
+                v, p, i = r[0][name]
+                out[("poll." + name, pin)] = (v, "%s:%d" % (p, i), "TelegramMediaPollPublicity (implicit raw values "
+                                              "from 0: %s); TelegramMediaPoll pb is its rawValue" % r[1])
     for bit, label, p, i in option_bits(src, "TelegramMediaImageFlags"):
         out[("image.flag." + bit, pin)] = (label, "%s:%d" % (p, i), "TelegramMediaImageFlags, TelegramMediaImage fl")
     for cls, writers in sorted(dup_scan_classes().items()):

@@ -2772,10 +2772,10 @@ def poll_detail(o, item, keys, env):
             item["poll_id_namespace"], item["poll_id"] = m
     pb = keys.want(o, "pb", T_I32, "public")
     if pb is not None:
-        # facts.tsv poll.public: TelegramMediaPollPublicity, whose two cases take the raw values 0 (anonymous) and 1
+        # facts.tsv poll.public and poll.anonymous: the raw values of TelegramMediaPollPublicity's two cases (T6a)
         if pb == int(fact("poll.public")):
             item["public"] = True
-        elif pb == 0:
+        elif pb == int(fact("poll.anonymous")):
             item["public"] = False
         else:
             item["public_state"], item["public_value"] = "unknown-value", pb

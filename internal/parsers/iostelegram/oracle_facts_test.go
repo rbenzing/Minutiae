@@ -297,11 +297,13 @@ func stageBOracleFacts(t *testing.T) {
 var stageCFeatures = []string{"embedding-packed", "index-traces", "field-sites", "poll", "about"}
 
 // stageCLiterals pins the literal facts the Stage C oracle reads from facts.tsv and sites.tsv (design 7.4): the trace's
-// supersession basis, the poll kind and publicity values, and the two closure-decoded field sites of a poll.
+// supersession basis, the poll kind and the two publicity values (ruling T6a), and the two closure-decoded field
+// sites of a poll.
 func stageCLiterals(t *testing.T) {
 	const pin = "24638bc"
 	for key, want := range map[string]string{
-		"t4.supersession": "id-change-unjoinable", "poll.kind.0": "poll", "poll.kind.1": "quiz", "poll.public": "1",
+		"t4.supersession": "id-change-unjoinable", "poll.kind.0": "poll", "poll.kind.1": "quiz",
+		"poll.public": "1", "poll.anonymous": "0",
 	} {
 		if got := factRows(t, key)[pin]; got != want {
 			t.Errorf("facts.tsv %s at %s is %q, want %q", key, pin, got, want)

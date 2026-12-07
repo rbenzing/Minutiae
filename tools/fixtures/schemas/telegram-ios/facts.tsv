@@ -293,6 +293,7 @@ entity.type.2147483647	custom	24638bc	submodules/TelegramCore/Sources/SyncCore/S
 poll.kind.0	poll	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:212	TelegramMediaPollKind _v 0, .poll
 poll.kind.1	quiz	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:214	TelegramMediaPollKind _v 1, .quiz
 poll.public	1	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:203	TelegramMediaPollPublicity (implicit raw values from 0: 0 anonymous, 1 public); TelegramMediaPoll pb is its rawValue
+poll.anonymous	0	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:202	TelegramMediaPollPublicity (implicit raw values from 0: 0 anonymous, 1 public); TelegramMediaPoll pb is its rawValue
 image.flag.0	has-stickers	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:103	TelegramMediaImageFlags, TelegramMediaImage fl
 image.flag.1	is-live-photo	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaImage.swift:104	TelegramMediaImageFlags, TelegramMediaImage fl
 webpage.content.0	pending	24638bc	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:620-621	ct 0 is a pending webpage (pendingDate, pendingUrl)
