@@ -110,6 +110,7 @@ func itemList(raw map[string]any, key string, items []item) []map[string]any {
 const (
 	fieldConflict     = "conflict"
 	fieldUndecided    = "undecided"
+	fieldAbsent       = "absent" // siteField: no copy of the field is stored (another type alone included)
 	fieldTypeMismatch = "type-mismatch"
 )
 

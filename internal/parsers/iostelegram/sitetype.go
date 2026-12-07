@@ -244,3 +244,32 @@ func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, w
 	}
 	return v, "", ok
 }
+
+// siteField is the object at key of o, read at the field site (container, key) (design 6.5): the app decodes it through
+// a closure that builds the site's class whatever hash the field stores, so it is typed by its site and its stored hash
+// is compared with the site's class, never trusted alone. The key is read through k.get (conflict and undecided state
+// <name>_state, the flags gather in k); absent, or a copy of another type, is <name>_state absent. The stored hash
+// against s.element: match and unverified-rendering state <name>_hash_state and give the object;
+// element-hash-mismatch and no-site (no field row at the site: never mapped) state <name>_state and give nothing.
+func siteField(o postbox.Object, container, key string, s siteTable, k *keyReader, name string) (postbox.Object, bool) {
+	f, ok := k.get(o, key, postbox.TObject, name)
+	if !ok {
+		if _, stated := k.out[name+"_state"]; !stated {
+			k.out[name+"_state"] = fieldAbsent
+		}
+		return postbox.Object{}, false
+	}
+	row, found := s[siteKey{Container: container, Key: key}]
+	if !found || row.Form != siteFormField {
+		k.out[name+"_state"] = elemNoSite
+		return postbox.Object{}, false
+	}
+	_, st := s.element(container, key, f.Obj.Hash)
+	switch st {
+	case elemMatch, elemUnverified:
+		k.out[name+"_hash_state"] = st
+		return f.Obj, true
+	}
+	k.out[name+"_state"] = st
+	return postbox.Object{}, false
+}

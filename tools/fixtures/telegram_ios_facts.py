@@ -40,8 +40,8 @@ SELF_TEST_ENCODES and exits 1 on any case that does not give its rows. --assembl
 --go (plan 4I6 Task 6, P4, ruling F4) writes the parser's two generated files from the TSVs alone (no source is read):
 <typehashes.go> (one typeRow literal per typehashes.tsv registry row, status other than site; the fixed set of the
 sealed classes' hashes that the parser hands the decoder as Opts.Sealed; and, plan 4I6b Task 7, newSiteTable: one
-literal per sites.tsv row at the pin with its element's typehashes.tsv hash and rendering; plan 4I6c P5: a `field` row
-is skipped until the parser reads field sites) and facts.go beside it (one
+literal per sites.tsv row at the pin, of either form, with its element's typehashes.tsv hash and rendering and its
+form) and facts.go beside it (one
 constant per facts.tsv fact the parser follows: the Postbox version, the four tables' compaction, the units of ruling
 Q15, the namespaces, the phone-call action, its discard reasons, the user flags and, plan 4I6b Task 7, the entity
 types, the entity offset unit and the entity date and reaction time units; a fact whose value differs between two pins
@@ -2184,19 +2184,18 @@ def go_sites(rows, sites):
             raise SystemExit("typehashes.tsv names %s twice" % cls)
         by_class[cls] = (h, rend)
     out = ["// newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling",
-           "// T2c): one literal per `array` row present at the pin (a `field` row is skipped until the parser reads field",
-           "// sites, plan 4I6c P5), in its order, keyed by its container and key, with the element's hash and rendering from",
-           "// its typehashes.tsv row. A function, not a package variable: each caller builds its own.",
+           "// T2c, plan 4I6c Task 9): one literal per row of either form present at the pin, in its order, keyed by its",
+           "// container and key, with the element's hash and rendering from its typehashes.tsv row and the site's form. A function, not a package variable: each caller builds its own.",
            "func newSiteTable() siteTable {", "\treturn buildSiteTable([]siteEntry{"]
     for row in sites:
         cont, key, elem, source, form = row[0], row[1], row[2], row[3], row[-1]
-        if not source.endswith("@" + PIN) or form == "field":
-            continue  # plan 4I6c P5: a field row stays out of the table until the parser reads field sites
+        if not source.endswith("@" + PIN):
+            continue
         if elem not in by_class:
             raise SystemExit("site %s %s: element %s has no typehashes.tsv row" % (cont, key, elem))
         h, rend = by_class[elem]
-        out.append("\t\t{Site: siteKey{Container: %s, Key: %s}, Row: siteRow{Element: %s, Hash: %s, Rendering: %s, Source: %s}}," % (
-            go_string(cont), go_string(key), go_string(elem), h, go_string(rend), go_string(source)))
+        out.append("\t\t{Site: siteKey{Container: %s, Key: %s}, Row: siteRow{Element: %s, Hash: %s, Rendering: %s, Source: %s, Form: %s}}," % (
+            go_string(cont), go_string(key), go_string(elem), h, go_string(rend), go_string(source), go_string(form)))
     out += ["\t})", "}", ""]
     return out
 

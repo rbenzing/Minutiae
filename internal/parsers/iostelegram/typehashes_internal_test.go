@@ -97,12 +97,11 @@ func TestTelegramIOSTypeTableMatchesFacts(t *testing.T) {
 	siteTableMatchesFacts(t)
 }
 
-// siteTableMatchesFacts (plan 4I6b Task 7, design 6.3, rulings Q4, T2c; plan 4I6c Task 1, P5): newSiteTable equals the
-// array rows of sites.tsv both ways: every array row present at the pin is one entry, keyed by its container and key,
-// with its element, its source and the hash and rendering of the element's typehashes.tsv row (a site row, or the
-// declared row of a registered element), and the table holds no other entry; a site row's class is never named by the
-// registry table. A field row (the form column) is in no entry until the parser reads field sites (plan 4I6c Task 9
-// flips this).
+// siteTableMatchesFacts (plan 4I6b Task 7, design 6.3, rulings Q4, T2c; plan 4I6c Tasks 1, 9): newSiteTable equals the
+// rows of sites.tsv both ways: every row present at the pin, of either form, is one entry, keyed by its container and
+// key, with its element, its source, its form and the hash and rendering of the element's typehashes.tsv row (a site
+// row, or the declared row of a registered element), and the table holds no other entry; a site row's class is never
+// named by the registry table.
 func siteTableMatchesFacts(t *testing.T) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(schemasDir, "sites.tsv"))
@@ -129,14 +128,11 @@ func siteTableMatchesFacts(t *testing.T) {
 		if !strings.HasSuffix(f[3], "@24638bc") {
 			continue
 		}
-		switch form := f[len(f)-1]; form {
+		form := f[len(f)-1]
+		switch form {
 		case "array":
 		case "field":
 			fields++
-			if got, ok := s[siteKey{Container: f[0], Key: f[1]}]; ok {
-				t.Errorf("sites.tsv %s.%s: a field row is in newSiteTable (%+v) before the parser reads field sites (P5)", f[0], f[1], got)
-			}
-			continue
 		default:
 			t.Errorf("sites.tsv %s.%s: form %q, want array or field", f[0], f[1], form)
 			continue
@@ -147,7 +143,7 @@ func siteTableMatchesFacts(t *testing.T) {
 			t.Errorf("sites.tsv %s.%s: element %s has no typehashes.tsv row", f[0], f[1], f[2])
 			continue
 		}
-		want := siteRow{Element: f[2], Hash: hashOf(t, row[1]), Rendering: row[2], Source: f[3]}
+		want := siteRow{Element: f[2], Hash: hashOf(t, row[1]), Rendering: row[2], Source: f[3], Form: form}
 		if got, ok := s[siteKey{Container: f[0], Key: f[1]}]; !ok || got != want {
 			t.Errorf("sites.tsv %s.%s: newSiteTable %+v (present %v), want %+v", f[0], f[1], got, ok, want)
 		}
@@ -158,7 +154,7 @@ func siteTableMatchesFacts(t *testing.T) {
 		}
 	}
 	if n == 0 || len(s) != n {
-		t.Errorf("newSiteTable has %d entries, sites.tsv %d array rows at the pin", len(s), n)
+		t.Errorf("newSiteTable has %d entries, sites.tsv %d rows at the pin", len(s), n)
 	}
 	if fields == 0 {
 		t.Error("sites.tsv has no field row at the pin (plan 4I6c P5)")

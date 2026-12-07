@@ -90,13 +90,21 @@ func postboxOpts(b postbox.Budget) postbox.Opts { return postbox.Opts{Budget: b,
 type siteKey struct{ Container, Key string }
 
 // siteRow is the element class of a site, its hash and rendering (its typehashes.tsv row: a site row, or the declared
-// row of a registered element, ruling T2c) and the site's source line.
+// row of a registered element, ruling T2c), the site's source line and its form (array: an object array read through
+// decodeObjectArrayWithDecoderForKey; field: one object read through decodeObjectForKey with a closure, design 6.5).
 type siteRow struct {
 	Element   string
 	Hash      uint32
 	Rendering string
 	Source    string
+	Form      string // siteFormArray or siteFormField
 }
+
+// The forms of a site (sites.tsv, its last column).
+const (
+	siteFormArray = "array"
+	siteFormField = "field"
+)
 
 // siteTable maps a site to its element row.
 type siteTable map[siteKey]siteRow

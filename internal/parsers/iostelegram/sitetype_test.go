@@ -167,3 +167,49 @@ func TestTelegramIOSSiteListCopies(t *testing.T) {
 		t.Errorf("reactions rp Nil and array: %v, want reactions_state conflict with reactions_recent_value_flags nil-and-value", raw)
 	}
 }
+
+// TestTelegramIOSFieldSites (plan 4I6c Task 9, design 6.5): a field read at a field site is typed by its site, never by
+// its stored hash alone: the hash of the site's class is <name>_hash_state match with the object; another hash is
+// <name>_state element-hash-mismatch with nothing; an absent key, or a copy of another type (flagged mixed-type-key)
+// is <name>_state absent; copies that differ are conflict; a (container, key) with no field row is no-site (a Go-only
+// state: the oracle reaches it only in its self-test).
+func TestTelegramIOSFieldSites(t *testing.T) {
+	kn := func(hashClass string, fields ...[]byte) []byte {
+		obj := pbObj(hashClass, pbI32("k", 1))
+		return pbRoot(pbObj("TelegramMediaPoll", append(fields, pbField("kn", postbox.TObject, obj))...))
+	}
+	read := func(root []byte, container, key string, noSites bool) (map[string]any, bool, uint32) {
+		return iostelegram.FieldSiteOf(root, container, key, "kind", noSites)
+	}
+	out, ok, h := read(kn("TelegramMediaPollKind"), "TelegramMediaPoll", "kn", false)
+	if !ok || out["kind_hash_state"] != "match" || out["kind_state"] != nil || h != postbox.TypeHash("TelegramMediaPollKind") {
+		t.Errorf("the site class: %v ok %v hash %#x, want kind_hash_state match and the object", out, ok, h)
+	}
+	if out, ok, _ := read(kn("NotAPollKind"), "TelegramMediaPoll", "kn", false); ok || out["kind_state"] != "element-hash-mismatch" || out["kind_hash_state"] != nil {
+		t.Errorf("another hash: %v ok %v, want kind_state element-hash-mismatch and no object", out, ok)
+	}
+	absent := pbRoot(pbObj("TelegramMediaPoll", pbI32("x", 1)))
+	if out, ok, _ := read(absent, "TelegramMediaPoll", "kn", false); ok || out["kind_state"] != "absent" {
+		t.Errorf("an absent key: %v ok %v, want kind_state absent", out, ok)
+	}
+	mixed := pbRoot(pbObj("TelegramMediaPoll", pbI32("kn", 1)))
+	if out, ok, _ := read(mixed, "TelegramMediaPoll", "kn", false); ok || out["kind_state"] != "absent" || out["value_flags"] != "mixed-type-key" {
+		t.Errorf("an Int32 at kn: %v ok %v, want kind_state absent with value_flags mixed-type-key", out, ok)
+	}
+	two := pbRoot(pbObj("TelegramMediaPoll",
+		pbField("kn", postbox.TObject, pbObj("TelegramMediaPollKind", pbI32("k", 1))),
+		pbField("kn", postbox.TObject, pbObj("TelegramMediaPollKind", pbI32("k", 2)))))
+	if out, ok, _ := read(two, "TelegramMediaPoll", "kn", false); ok || out["kind_state"] != "conflict" {
+		t.Errorf("two differing copies: %v ok %v, want kind_state conflict", out, ok)
+	}
+	if out, ok, _ := read(kn("TelegramMediaPollKind"), "TelegramMediaPoll", "zz", false); ok || out["kind_state"] != "absent" {
+		t.Errorf("a key with no value: %v ok %v, want absent", out, ok)
+	}
+	zz := pbRoot(pbObj("TelegramMediaPoll", pbField("zz", postbox.TObject, pbObj("TelegramMediaPollKind", pbI32("k", 1)))))
+	if out, ok, _ := read(zz, "TelegramMediaPoll", "zz", false); ok || out["kind_state"] != "no-site" {
+		t.Errorf("a field with no field row: %v ok %v, want kind_state no-site", out, ok)
+	}
+	if out, ok, _ := read(kn("TelegramMediaPollKind"), "TelegramMediaPoll", "kn", true); ok || out["kind_state"] != "no-site" {
+		t.Errorf("an empty site table: %v ok %v, want kind_state no-site", out, ok)
+	}
+}

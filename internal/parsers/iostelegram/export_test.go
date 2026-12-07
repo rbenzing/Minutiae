@@ -306,3 +306,22 @@ func MapIndexRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record
 	}
 	return recs, errs
 }
+
+// FieldSiteOf reads the field key of the root object stored in root at the site (container, key) through siteField
+// (the generated site table, or an empty one when noSites), naming it name: the entry's keys (<name>_state,
+// <name>_hash_state, value_flags), whether the object was given and the hash of the object given.
+func FieldSiteOf(root []byte, container, key, name string, noSites bool) (out map[string]any, ok bool, hash uint32) {
+	val, o, err := postbox.ReadRoot(root, postboxOpts(openBudget{}))
+	if err != nil {
+		return map[string]any{"root_error": err.Error()}, false, 0
+	}
+	defer val.Release()
+	s := newSiteTable()
+	if noSites {
+		s = siteTable{}
+	}
+	k := &keyReader{out: map[string]any{}}
+	got, ok := siteField(o, container, key, s, k, name)
+	k.done()
+	return k.out, ok, got.Hash
+}
