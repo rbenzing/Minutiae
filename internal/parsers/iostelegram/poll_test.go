@@ -461,6 +461,77 @@ func TestTelegramIOSPollPeersJoined(t *testing.T) {
 	})
 }
 
+// TestTelegramIOSPollPeerClassStates (plan 4I6c final review M2, ruling T8d): the poll keys carry every class word the
+// t2 join states for a namespace-2 peer, for an option's added_by (added_by_class_state) and for a recent voter
+// (peer_class_state), each beside its channel: address: no-peer-row (no t2 row), undecided (a Get that failed with no
+// budget refusal), unknown-class (a root of a hash no row names) and class-mismatch (a TelegramUser root for a
+// namespace-2 peer); a TelegramChannel row states none. The typed pass joins nothing: a recovered t7 row's poll states
+// not-joined-recovered under both keys. No fixture holds a poll with a namespace-2 option author or recent voter.
+func TestTelegramIOSPollPeerClassStates(t *testing.T) {
+	noRow, failed, unknown, mismatch, joined := packed(2, 3000081), packed(2, 3000082), packed(2, 3000083), packed(2, 3000084), packed(2, 3000085)
+	words := []struct {
+		peer int64
+		addr string
+		word any // nil: no class state
+	}{
+		{noRow, "channel:3000081", "no-peer-row"},
+		{failed, "channel:3000082", "undecided"},
+		{unknown, "channel:3000083", "unknown-class"},
+		{mismatch, "channel:3000084", "class-mismatch"},
+		{joined, "channel:3000085", nil},
+	}
+	var options [][]byte
+	var voters []int64
+	for i, w := range words {
+		options = append(options, pollOption(fmt.Sprint("O", i), []byte{byte('a' + i)}, pbI64("ab", w.peer)))
+		voters = append(voters, w.peer)
+	}
+	poll := pollRoot(961, pbI32("pb", 1), pollKind(0, 0), pbStr("t", "Q?"), pbArray("os", options...),
+		pollResults(pbI32("t", 5), pbI64s("rv", voters...)))
+	t2 := func(cls string) (parse.Row, bool, error) {
+		return fakeRow{table: "t2", cells: [][]byte{{1}, pbRoot(pbObj(cls, pbStr("t", "T")))}}, true, nil
+	}
+	m := &aboutCtx{fakeCtx: &fakeCtx{version: []byte{0x19, 0, 0, 0}, match: func(string, string, parse.JoinKey) ([]parse.Row, error) {
+		return nil, nil // no row
+	}, peers: func(n int64) (parse.Row, bool, error) {
+		switch n {
+		case failed:
+			return nil, false, errors.New("t2 Get failed")
+		case unknown:
+			return t2("NotAPeerClass")
+		case mismatch:
+			return t2("TelegramUser")
+		case joined:
+			return t2("TelegramChannel")
+		}
+		return nil, false, nil
+	}}} // aboutCtx: t2's value column is 1
+	row := fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 9), pbEntry(4, nil, "Poll", nil, [][]byte{poll}, nil)}}
+	check := func(pass string, recs [][]records.Record, errs []error, word func(any) any) {
+		t.Helper()
+		if errs[0] != nil || len(recs[0]) != 1 {
+			t.Fatalf("%s: %v, %d records", pass, errs[0], len(recs[0]))
+		}
+		opts := pollRows(t, recs[0][0], "poll_options", "media")
+		vs := pollRows(t, recs[0][0], "poll_recent_voters", "media")
+		if len(opts) != len(words) || len(vs) != len(words) {
+			t.Fatalf("%s: options %v, recent voters %v", pass, opts, vs)
+		}
+		for i, w := range words {
+			wantDetail(t, fmt.Sprint(pass, " option ", i), opts[i], map[string]any{
+				"added_by": w.addr, "added_by_class_state": word(w.word), "added_by_packed": nil,
+			})
+			wantDetail(t, fmt.Sprint(pass, " recent voter ", i), vs[i], map[string]any{
+				"peer": w.addr, "peer_class_state": word(w.word), "peer_packed": nil,
+			})
+		}
+	}
+	recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row}, false)
+	check("live", recs, errs, func(w any) any { return w })
+	recs, errs = iostelegram.MapRecoveredRows(m, []parse.Row{row})
+	check("typed", recs, errs, func(any) any { return "not-joined-recovered" })
+}
+
 // TestTelegramIOSPollFatalThroughT6 (ruling T6c, fix round 1 M1, M2): a refused charge of the voter join of a poll
 // reached through t6 is fatal on both routes, a Direct t6 entry and a Reference to an embedding message: the mapping
 // returns the budget error with no record, and the failed lookup is not cached, so a second message naming the same

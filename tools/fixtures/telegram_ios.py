@@ -5,8 +5,9 @@
     py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
     py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
     py -3 -I tools/fixtures/telegram_ios.py --self-test # the generator's guards (secure_flags), prints self-test ok
-    py -3 -I tools/fixtures/telegram_ios.py --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
-        --out <scratch>                                 # oracle self-test over the committed fixtures (plan 4I6b P5;
+    py -3 -I tools/fixtures/telegram_ios.py \
+        --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
+        --out <scratch>                                # oracle self-test over the committed fixtures (plan 4I6b P5;
                                                         # plan 4I6c adds embedding-packed, index-traces, field-sites,
                                                         # poll, about)
 
@@ -62,7 +63,8 @@ import telegram_postbox_oracle as P  # noqa: E402
 import telephony_common as C  # noqa: E402
 
 FAMILY = "telegram-ios"
-CLAIMED = ("t7",)  # ruling B5: Stage A claims t7 only; a recovered t2 row stays a generic db_row (the t2 mapping is not total)
+# ruling B5: Stage A claims t7 only; a recovered t2 row stays a generic db_row (the t2 mapping is not total)
+CLAIMED = ("t7",)
 D = 1700000000
 SEED = 4006
 PAGE = 4096
@@ -80,7 +82,8 @@ def uid(n):
     return E.peer(0, n)
 
 
-GROUP, CHANNEL, COMMUNITY, SECRET, NOPEER = E.peer(1, 2000001), E.peer(2, 3000001), E.peer(2, 3000002), E.peer(3, 4000001), E.peer(2, 3000099)
+GROUP, CHANNEL, COMMUNITY, SECRET, NOPEER = (
+    E.peer(1, 2000001), E.peer(2, 3000001), E.peer(2, 3000002), E.peer(3, 4000001), E.peer(2, 3000099))
 
 A5 = "a5" * 32  # a 32-byte key, hex
 

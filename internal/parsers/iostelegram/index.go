@@ -30,13 +30,6 @@ const (
 	liveIndexUndecided      = "undecided"
 )
 
-// The flag bits of a t4 entry (facts.tsv layout.t4.flags, PB/MessageHistoryIndexTable.swift:16-18@24638bc): bit 0
-// the entry type (0 a message), bit 1 incoming.
-const (
-	indexTypeMask = 1
-	indexIncoming = 2
-)
-
 // The reasons a recovered t4 row maps nothing with (fixed prefixes, plan 4I6c "State vocabularies").
 const (
 	reasonIndexKey        = "message-index row: the key is not a 16-byte BLOB; it names no message"
@@ -130,7 +123,8 @@ func mapIndexTrace(m parse.MapContext, row parse.Row, sc *storeCheck) ([]records
 	if vst != "" || err != nil {
 		return nil, rowrun.Unmappable("%s", reasonIndexValue)
 	}
-	if t := en.Flags & indexTypeMask; t != 0 {
+	// the t4 flag bits (facts.tsv layout.t4.flags): EntryType bit 0 (0 a message), Incoming bit 1
+	if t := en.EntryType(); t != 0 {
 		return nil, rowrun.Unmappable("%s", reasonIndexType(int(t)))
 	}
 	switch indexLiveState(relationOf(row)) {
@@ -169,7 +163,7 @@ func mapIndexTrace(m parse.MapContext, row parse.Row, sc *storeCheck) ([]records
 		raw["tail_len"] = int64(en.TailLen)
 	}
 	dir := message.DirOut
-	if en.Flags&indexIncoming != 0 {
+	if en.Incoming() {
 		dir = message.DirIn
 	}
 	msg := message.Message{

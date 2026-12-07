@@ -39,8 +39,9 @@ const noteLiveKeyUndecided = "live_key_undecided." + tableMessages + ".key"
 // liveKeyState is raw.live_key_state of a recovered t7 row (design 13, plan P10; 4I4 T2/T8/T9: identity from the row's
 // own key, never a join): present when live t7 holds a row whose key equals the row's own key bytes, absent when the
 // lookup decides that none does, else undecided. A lookup error is undecided, never returned: an undecidable key
-// (sqlitedb.ErrKeyUndecidable), a t7.key index that could not be built (its cap, damage) or any other failure; a failure of the context itself is still caught by the host after the row (recrun checks the context's
-// error before it emits). The first failure of a run is stated in the note live_key_undecided.t7.key with its cause
+// (sqlitedb.ErrKeyUndecidable), a t7.key index that could not be built (its cap, damage) or any other failure; a
+// failure of the context itself is still caught by the host after the row (recrun checks the context's error before
+// it emits). The first failure of a run is stated in the note live_key_undecided.t7.key with its cause
 // (ruling T10e, the androidtelegram precedent), once per storeCheck (one per Mappings() call); the note names the
 // error only, never the key's bytes. A refused budget (of the index build or the lookup) is the exception: it is
 // returned, fatal to the run, with no state and no note (plan 4I6c ruling T11b).
