@@ -3005,6 +3005,18 @@ are never rewritten and their SHA-256 must equal the one in `<variant>.expect.js
 the freshly generated files. Sizes: `av-freelist-512` 194 KiB, `hot-journal` 160 KiB (every interrupted version is a want, checked by digest; every 14th keeps a full record
 ), `mmssms-pdu-deleted` 67 KiB, `wal-uncheckpointed` 5 KiB, `calllog-deleted` 51 KiB, `calllog-wal-edit` 4 KiB, `contacts-deleted` 26 KiB, `contacts-wal-edit` 5 KiB, each at most 200 KiB. A scenario with a WAL or a journal is a separate variant from one with freelist pages: the page walker reads the freelist only of a lone database (with a companion the free pages are not known to be free), so `calllog-deleted` (100 calls, 21 to 80 deleted, 1024-byte pages) and `calllog-wal-edit` (call 3 edited, call 7 deleted, call 13 added in an uncheckpointed WAL) are two fixtures, and so are `contacts-deleted` and `contacts-wal-edit`. `contacts-deleted` (30 raw contacts on 512-byte pages with their `data` rows, contacts 7 to 30 deleted; contact 12 has no name, no source id and no data) lists the nameless contact under `unmapped` (`identifies nobody`); it also frees 100 tombstones, which are deliberately not wanted: a freed `[rowid, integer]` record fits several live tables, so the library cannot name its table and they stay generic `db_row` records. The typed tombstone case is `contacts-wal-edit` (raw contact 2 renamed, tombstone 1001 re-timed and tombstone 1002 deleted in an uncheckpointed WAL: basis `schema`, 75). Each new fixture is at most 64 KiB gzipped.
 
+`WITHOUT ROWID` tables (plan 4I6c Task 3, the first one claimed being Telegram iOS `t4`): `Scenario(claimed, ...,
+without_rowid={table: (primary-key column, ...)})` makes `snap` return `[(None, row)]` for such a table and stamps its
+wants with `without_rowid` and `pk` (the record indexes of the primary-key columns, which must lead the columns:
+the record of such a table holds its key first). `build_history` then also reads index-leaf (`0x0A`) images and matches
+only those wants there (and only the other wants on table leaves, `0x0D`); such a version has `rowid` `null`, and
+its relation is decided by the primary-key values against the live rows, keyed by that value tuple (BINARY collation
+only: another collation is refused). `written` keys such versions by `(table, key values)` and finds them on index
+leaves; `engine_view` returns such a table's rows without a `rowid`. A history version on an interior page of such
+a table is not looked for. `py -3 -I tools/fixtures/telephony_common.py --self-test` (exit 0, or 1 with the failed
+checks) builds a store with a rowid table and a `WITHOUT ROWID` one, deletes and rewrites rows in a WAL and checks
+the history, `written` and the refusal of a NOCASE key; `TestRecoverOracleModelsWithoutRowid` runs it.
+
 `telephony_calllog.py` holds the call log scenario rows and oracle. Its first three variants are lone databases (no WAL, no
 journal), so the oracle states the db path as `source_path` of every row (rulings T48, T51): `in-contacts2` states the
 `contacts2.db` path, the other two the `calllog.db` path. `calllog-deleted` is a lone database too; `calllog-wal-edit` has a WAL, so the oracle states no path and the comparer derives it from the file role.

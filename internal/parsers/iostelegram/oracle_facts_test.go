@@ -289,3 +289,20 @@ func stageBOracleFacts(t *testing.T) {
 		t.Errorf("M22: read %v, read_state %v, want no read and no-namespace-state (Review Focus 2)", p["read"], r["read_state"])
 	}
 }
+
+// TestRecoverOracleModelsWithoutRowid (plan 4I6c Task 3, design 7.3, ruling Q6): the shared recover oracle reads the
+// leaves of a WITHOUT ROWID table, the first such table a parser claims (t4). Its self-test builds a WAL store with a
+// rowid table and a WITHOUT ROWID table, and checks that a deleted row and a replaced value come back with no rowid,
+// absent-from-live and superseded-version, that written holds exactly the old versions, that the rowid table's history
+// is unchanged, and that a primary key under another collation is refused. Skipped only without a Python 3 interpreter.
+func TestRecoverOracleModelsWithoutRowid(t *testing.T) {
+	py, ok := iostelegram.PythonCommand()
+	if !ok {
+		t.Skip("no usable Python 3 (python3, python or py -3)")
+	}
+	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telephony_common.py")
+	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--self-test")
+	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
+		t.Fatalf("the recover oracle self-test: %v: %s", err, out)
+	}
+}

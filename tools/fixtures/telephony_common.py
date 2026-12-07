@@ -20,7 +20,10 @@ import struct
 import sys
 import tempfile
 
-import sqlite_gen
+if __name__ == "__main__":  # --self-test: python -I does not put the script's directory on the path
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+import sqlite_gen  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMAS = os.path.join(HERE, "schemas", "android-telephony")
@@ -216,7 +219,8 @@ def read(path):
 def engine_view(files, tables):
     """The engine's view of finished files: copies them to a temporary directory (a WAL
     or hot journal is then applied to the COPY, never to the shipped bytes) and returns
-    {table: [dict with 'rowid' and every column; TEXT as bytes]} in rowid order."""
+    {table: [dict with 'rowid' and every column; TEXT as bytes]} in rowid order. A WITHOUT ROWID table's rows
+    have no 'rowid' and come in key order (plan 4I6c Task 3)."""
     work = tempfile.mkdtemp(prefix="telephony-view-")
     try:
         path = os.path.join(work, "v.db")
@@ -230,14 +234,20 @@ def engine_view(files, tables):
         for t in tables:
             try:
                 cur = con.execute("select rowid, * from %s order by rowid" % t)
+                names = ["rowid"] + [d[0] for d in cur.description][1:]
+                cols, order = names[1:], "order by rowid"
             except sqlite3.OperationalError:
-                continue
-            names = ["rowid"] + [d[0] for d in cur.description][1:]
+                sql = con.execute("select sql from sqlite_master where type = 'table' and name = ? collate nocase", (t,)).fetchone()
+                if sql is None or b"without rowid" not in (sql[0] or b"").lower():
+                    continue
+                cur = con.execute("select * from %s not indexed" % t)
+                names = [d[0] for d in cur.description]
+                cols, order = names, "not indexed"
             rows = [dict(zip(names, r)) for r in cur.fetchall()]
-            kinds = con.execute("select %s from %s order by rowid" % (
-                ",".join('typeof("%s")' % n for n in names[1:]), t)).fetchall()
+            kinds = con.execute("select %s from %s %s" % (
+                ",".join('typeof("%s")' % n for n in cols), t, order)).fetchall()
             for row, kind in zip(rows, kinds):
-                for n, k in zip(names[1:], kind):
+                for n, k in zip(cols, kind):
                     if k == b"blob":  # text_factory=bytes also returns typeof() as bytes
                         row[n] = Blob(row[n])
             out[t] = rows
@@ -314,31 +324,57 @@ class Scenario:
     """What a variant's generator wrote and deleted in the claimed tables: every version it stored
     (written) and the versions that should be history (wants), as engine values."""
 
-    def __init__(self, claimed, alias="_id", full=None):
+    def __init__(self, claimed, alias="_id", full=None, without_rowid=None):
         # alias: the rowid alias column of the claimed tables, or {table: alias} when they differ (a table not listed uses "_id")
         # full(table, rowid) -> bool: which wants get a full expected record in "records" (default all); every want
         # gets a digest of its canonical expected record in "digests" (the kit checks every emitted record with it)
+        # without_rowid: {table: (primary-key column, ...)} for the WITHOUT ROWID tables (plan 4I6c Task 3): their rows
+        # have no rowid (None everywhere) and are told apart by their primary-key values
         self.claimed, self.alias, self.full = tuple(claimed), alias, full
+        self.without_rowid = {t: tuple(pk) for t, pk in (without_rowid or {}).items()}
         self.columns, self.written, self.wants = {}, [], []
 
     def alias_of(self, table):
         return self.alias.get(table, "_id") if isinstance(self.alias, dict) else self.alias
 
+    def pk_of(self, table):
+        """The record indexes of a WITHOUT ROWID table's primary-key columns, or None for a rowid table. The record
+        of such a table holds its primary-key columns first, so the oracle models only a table whose primary-key
+        columns lead its column list in key order (record order is then column order); any other raises."""
+        pk = self.without_rowid.get(table)
+        if pk is None:
+            return None
+        cols = [c.lower() for c in self.columns[table]]
+        if cols[:len(pk)] != [c.lower() for c in pk]:
+            raise ValueError("%s: primary key %s does not lead the columns %s: a reordered record is not modelled" % (
+                table, pk, self.columns[table]))
+        return list(range(len(pk)))
+
     def snap(self, con, table, where="1"):
-        """The engine's rows of table as [(rowid, {column: value})]; also remembers the column order."""
+        """The engine's rows of table as [(rowid, {column: value})] (rowid None for a WITHOUT ROWID table, in key
+        order); also remembers the column order."""
         cols = columns(con, table)
         self.columns.setdefault(table, cols)
+        if table in self.without_rowid:
+            return [(None, dict(zip(cols, r))) for r in con.execute("select * from %s where %s order by %s" % (
+                table, where, ",".join(self.without_rowid[table])))]
         return [(r[0], dict(zip(cols, r[1:]))) for r in con.execute("select rowid, * from %s where %s order by rowid" % (table, where))]
 
     def write(self, table, rows):
-        """rows: [(rowid, dict)]: versions the scenario stored."""
+        """rows: [(rowid, dict)]: versions the scenario stored (rowid None for a WITHOUT ROWID table)."""
         self.written += [(table, rowid, dict(d)) for rowid, d in rows]
 
     def want(self, table, rows, label=None):
         """rows should be found in the page images. label: they lie on freelist pages of a table the live schema
-        may no longer own, so the oracle expects basis fit, attributed to label (the claimed table)."""
+        may no longer own, so the oracle expects basis fit, attributed to label (the claimed table). A want of a
+        WITHOUT ROWID table carries without_rowid and pk (the record indexes of its primary-key columns)."""
+        pk = self.pk_of(table)
         for rowid, d in rows:
             w = dict(table=table, rowid=rowid, vals=self.vals(table, rowid, d))
+            if pk is not None:
+                if rowid is not None:
+                    raise ValueError("%s: a WITHOUT ROWID row has no rowid, got %r" % (table, rowid))
+                w.update(without_rowid=True, pk=pk)
             if label is not None:
                 w.update(basis="fit", label=label)
             self.wants.append(w)
@@ -391,13 +427,17 @@ def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies
     {table: string} when the tables give different reasons)."""
     st = O.State(files["db"], files.get("wal"), files.get("journal"), True, True)
     roots = {s["name"].lower(): s["root"] for s in O.schema_rows(st) if s["type"] == "table" and s["root"] > 0}
+    pks = {t: scen.pk_of(t) for t in scen.without_rowid}  # WITHOUT ROWID: rows keyed by their primary-key values
+    pk_lower = {t.lower(): pk for t, pk in pks.items()}
     live_raw = {}
     for name, root in roots.items():
         raw = live_raw[name] = {}
 
-        def visit(c, raw=raw):
+        def visit(c, raw=raw, pk=pk_lower.get(name)):
             if c["has_rowid"]:
                 raw[c["rowid"]] = c["vals"]
+            elif pk is not None:
+                raw[tuple(c["vals"][i] for i in pk)] = c["vals"]
         O.walk(st, root, visit)
     hist = O.build_history(variant, files, st, live_raw, scen.wants, 0)
     env = make_env(files)
@@ -432,15 +472,17 @@ def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies
     # A history row of basis schema that equals a live row is dropped as a duplicate of live (relation absent from
     # the output), so live versions can only come back as records when the scenario has freelist rows, whose basis
     # is fit: a page freed by a rebalance holds a stale copy of a row that is still live.
+    # A version is keyed by (table, rowid), or (table, primary-key values) for a WITHOUT ROWID table.
     versions = {}
     for table, rowid, d in scen.written:
-        versions.setdefault((table, rowid), []).append(scen.vals(table, rowid, d))
+        vals = scen.vals(table, rowid, d)
+        versions.setdefault((table, rowid if table not in pks else tuple(vals[i] for i in pks[table])), []).append(vals)
     live = engine_view(files, list(scen.claimed))
     livevals = {}
     for table, rows in live.items():
         for r in rows:
             vals = [None if c == scen.alias_of(table) else (r[c].decode("utf-8") if type(r.get(c)) is bytes else r.get(c)) for c in scen.columns[table]]
-            livevals[(table, r["rowid"])] = vals
+            livevals[(table, r["rowid"] if table not in pks else tuple(vals[i] for i in pks[table]))] = vals
     if any(w.get("basis") == "fit" for w in scen.wants):
         for key, vals in livevals.items():
             versions.setdefault(key, []).append(vals)
@@ -451,19 +493,25 @@ def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies
     seen = set()
     for im in imgs:
         b = O.hbase(im["pgno"])
-        if len(im["data"]) <= b + 8 or im["data"][b] != 0x0D:
+        if len(im["data"]) <= b + 8:
+            continue
+        typ = im["data"][b]
+        if typ != 0x0D and not (typ == 0x0A and pks):
             continue
         try:
             cells = O.leaf_cells(st, im["data"], im["pgno"], im["file"], im["off"])
         except ValueError:
             continue
         for c in cells:
-            for (table, rowid), vl in versions.items():
-                if rowid != c["rowid"]:
+            for (table, key), vl in versions.items():
+                if (table in pks) != (typ == 0x0A):
+                    continue  # a WITHOUT ROWID table's rows lie on index leaves (0x0A), a rowid table's on table leaves
+                if table not in pks and key != c["rowid"]:
                     continue
+                rowid = None if table in pks else key
                 for vals in vl:
-                    if O.same(c["vals"], vals) and (table, rowid, repr(vals)) not in seen:
-                        seen.add((table, rowid, repr(vals)))
+                    if O.same(c["vals"], vals) and (table, key, repr(vals)) not in seen:
+                        seen.add((table, key, repr(vals)))
                         full = [rowid if col == scen.alias_of(table) else v for col, v in zip(scen.columns[table], vals)]
                         out["written"].append({"table": table, "rowid": rowid, "values": [jv(v) for v in full]})
     out["written"].sort(key=lambda w: (w["table"], w["rowid"], json.dumps(w["values"], sort_keys=True)))
@@ -476,3 +524,91 @@ def write_recover_expect(out_dir, variant, obj):
         json.dump(obj, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         f.write("\n")
     return path
+
+
+# ---------------------------------------------------------------- self-test (plan 4I6c Task 3, design 7.3)
+
+def self_test():
+    """The recover oracle over a WITHOUT ROWID table: a store built here holds a rowid table r and
+    w (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID; a killed writer deletes r 2 and w K2 and replaces w K3's value
+    in a WAL. The history must hold the deleted w row absent-from-live and K3's old value superseded-version, both with
+    no rowid; written holds both old versions and nothing else of w; r's history is stated literally. A primary key
+    under another collation raises. Returns the failed checks."""
+    bad = []
+
+    def need(ok, what):
+        if not ok:
+            bad.append(what)
+    work = tempfile.mkdtemp(prefix="telephony-selftest-")
+    try:
+        path = os.path.join(work, "s.db")
+        con = connect(path, page_size=1024)
+        con.execute("pragma journal_mode = wal")
+        con.execute("create table r (_id INTEGER PRIMARY KEY, v TEXT)")
+        con.execute("create table w (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID")
+        con.execute("create table n (key TEXT PRIMARY KEY COLLATE NOCASE, value BLOB) WITHOUT ROWID")
+        with batch(con):
+            for i in (1, 2, 3):
+                insert(con, "r", {"_id": i, "v": "r-%d" % i})
+                insert(con, "w", {"key": b"K%d" % i, "value": b"V%d-old" % i})
+                insert(con, "n", {"key": "n%d" % i, "value": b"N%d" % i})
+        scen = Scenario(("r", "w"), without_rowid={"w": ("key",)})
+        rs, ws = scen.snap(con, "r"), scen.snap(con, "w")
+        need(ws == [(None, {"key": b"K%d" % i, "value": b"V%d-old" % i}) for i in (1, 2, 3)], "snap of w: %r" % (ws,))
+        scen.write("r", rs)
+        scen.write("w", ws)
+        other = Scenario(("n",), without_rowid={"n": ("key",)})
+        other.snap(con, "n")
+        con.close()  # the last close checkpoints: the database file holds every first version
+        kill_child(path, ["pragma wal_autocheckpoint = 0", "begin", "delete from r where _id = 2",
+                          "delete from w where key = x'%s'" % b"K2".hex(),
+                          "update w set value = x'%s' where key = x'%s'" % (b"V3-new".hex(), b"K3".hex()),
+                          "delete from n where key = 'n2'", "commit"])
+        files = {"db": read(path), "wal": read(path + "-wal")}
+        scen.want("r", [(2, {"_id": 2, "v": "r-2"})])
+        scen.want("w", [(None, {"key": b"K%d" % i, "value": b"V%d-old" % i}) for i in (1, 2, 3)])  # K1 is live: no history
+        need(all(w.get("without_rowid") and w["pk"] == [0] for w in scen.wants if w["table"] == "w"), "w wants are not stamped")
+
+        def expect_fn(table, d, env, file):
+            return {"type": "self-test", "time": None, "time_end": None, "times": None, "body": "",
+                    "payload": {k: jv(v) for k, v in sorted(d.items())}}
+        out = recover_oracle("self-test", files, scen, lambda f: None, expect_fn)
+        keep = ("table", "rowid", "method", "relation", "basis", "origin", "confidence", "notes", "file")
+        got = sorted(json.dumps(({k: r[k] for k in keep}, r["record"]["payload"]), sort_keys=True) for r in out["records"])
+        b64 = lambda b: {"blob_b64": base64.b64encode(b).decode()}  # noqa: E731
+        common = {"method": "sqlite-wal-prior", "basis": "schema", "origin": "db-under-wal", "confidence": 75, "notes": [],
+                  "file": "db"}
+        want = [
+            (dict(common, table="r", rowid=2, relation="absent-from-live"), {"_id": 2, "rowid": 2, "v": b64(b"r-2")}),
+            (dict(common, table="w", rowid=None, relation="absent-from-live"), {"key": b64(b"K2"), "rowid": None, "value": b64(b"V2-old")}),
+            (dict(common, table="w", rowid=None, relation="superseded-version"), {"key": b64(b"K3"), "rowid": None, "value": b64(b"V3-old")}),
+        ]
+        need(got == sorted(json.dumps(x, sort_keys=True) for x in want), "history records: %s" % got)
+        need([(d["table"], d["rowid"]) for d in out["digests"]] == [(r["table"], r["rowid"]) for r in out["records"]],
+             "digests do not follow the records")
+        written = [(x["table"], x["rowid"], x["values"]) for x in out["written"]]
+        need(sorted(json.dumps(x, sort_keys=True) for x in written) == sorted(json.dumps(x, sort_keys=True) for x in [
+            ("r", 2, [2, "r-2"]), ("w", None, [b64(b"K2"), b64(b"V2-old")]), ("w", None, [b64(b"K3"), b64(b"V3-old")])]),
+             "written: %s" % json.dumps(written, sort_keys=True))
+        mutated = [b64(b"K3"), b64(b"V3-olc")]  # one byte off the old value
+        need(all(x[2] != mutated for x in written), "a value one byte off matches a written entry")
+        other.want("n", [(None, {"key": "n2", "value": b"N2"})])
+        try:
+            recover_oracle("self-test-nocase", files, other, lambda f: None, expect_fn)
+            need(False, "a NOCASE primary key did not raise")
+        except SystemExit as e:
+            need("collat" in str(e), "a NOCASE primary key raised %r" % (e,))
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    return bad
+
+
+if __name__ == "__main__":
+    if sys.argv[1:] != ["--self-test"]:
+        sys.stderr.write("usage: telephony_common.py --self-test\n")
+        sys.exit(2)
+    failed = self_test()
+    for f in failed:
+        sys.stderr.write("self-test: FAIL %s\n" % f)
+    print("self-test: %s" % ("ok" if not failed else "%d checks failed" % len(failed)))
+    sys.exit(1 if failed else 0)

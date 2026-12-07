@@ -18,6 +18,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import shutil
 import sqlite3
 import struct
@@ -664,15 +665,44 @@ def norm(v):
     return v
 
 
+def check_without_rowid(name, st, wants):
+    """A want flagged without_rowid names a live WITHOUT ROWID table whose primary key compares as BINARY: the oracle
+    decides its relation by equal key values and does not model another collation (plan 4I6c Task 3)."""
+    flagged = [w for w in wants if w.get("without_rowid")]
+    if not flagged:
+        return False
+    for w in flagged:
+        if w.get("rowid") is not None or not w.get("pk"):
+            raise SystemExit("%s: a WITHOUT ROWID want needs pk and no rowid: %r" % (name, w))
+    tables = sorted({w["table"].lower() for w in flagged})
+    sql = {o["name"].lower(): o["sql"].lower() for o in schema_rows(st) if o["type"] == "table"}
+    for t in tables:
+        s = sql.get(t)
+        if s is None or "without rowid" not in s:
+            raise SystemExit("%s: table %s is not a live WITHOUT ROWID table" % (name, t))
+        for m in re.finditer(r"\bcollate\s+\"?(\w+)", s):
+            if m.group(1) != "binary":
+                raise SystemExit("%s: table %s: collation %s is not modelled (BINARY only)" % (name, t, m.group(1)))
+    return True
+
+
 def build_history(name, files, st, live_raw, wants, min_history):
+    """The history versions of the wants in the page images. A want flagged without_rowid (with pk, the record
+    indexes of its primary-key columns) is looked for only in index-leaf (0x0A) images, where a WITHOUT ROWID table
+    keeps its rows; it has no rowid, and live_raw keys its table by the primary-key value tuple. Every other want is
+    looked for only in table-leaf (0x0D) images, keyed by rowid."""
     out = []
     if not wants:
         return out
+    rowless = check_without_rowid(name, st, wants)
     imgs, zeroed = collect_images(files, st)
     found = [0] * len(wants)
     for im in imgs:
         b = hbase(im["pgno"])
-        if len(im["data"]) <= b + 8 or im["data"][b] != 0x0D:
+        if len(im["data"]) <= b + 8:
+            continue
+        typ = im["data"][b]
+        if typ != 0x0D and not (typ == 0x0A and rowless):
             continue
         try:
             cells = leaf_cells(st, im["data"], im["pgno"], im["file"], im["off"])
@@ -680,6 +710,9 @@ def build_history(name, files, st, live_raw, wants, min_history):
             continue
         for c in cells:
             for wi, w in enumerate(wants):
+                wr = bool(w.get("without_rowid"))
+                if wr != (typ == 0x0A):
+                    continue
                 if w.get("rowid") is not None and w["rowid"] != c["rowid"]:
                     continue
                 if not same(c["vals"], w["vals"]):
@@ -698,7 +731,8 @@ def build_history(name, files, st, live_raw, wants, min_history):
                 if unc and basis == "schema":
                     rel = "uncommitted"   # a fit or guess row stays unknown (ruling C47)
                 if basis == "schema":
-                    lr = live_raw.get(w["table"].lower(), {}).get(c["rowid"])
+                    key = tuple(c["vals"][i] for i in w["pk"]) if wr else c["rowid"]
+                    lr = live_raw.get(w["table"].lower(), {}).get(key)
                     if lr is not None and same(lr, c["vals"]):
                         continue
                     if not unc:
@@ -706,7 +740,7 @@ def build_history(name, files, st, live_raw, wants, min_history):
                 notes = []
                 if basis in ("fit", "guess"):
                     notes = extra + ["identity-by-fit-only"]
-                out.append(dict(table=table, rowid=c["rowid"], values=[enc(v) for v in c["vals"]], method=method,
+                out.append(dict(table=table, rowid=None if wr else c["rowid"], values=[enc(v) for v in c["vals"]], method=method,
                                 relation=rel, origin=im["origin"], basis=basis,
                                 confidence=min(METHOD_BASE[method], BASIS_CAP[basis]), notes=notes,
                                 cell=dict(file=c["file"], page=c["page"], offset=c["off"], length=c["length"],
