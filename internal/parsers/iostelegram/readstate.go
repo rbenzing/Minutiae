@@ -131,12 +131,15 @@ func readTablePinned() pinnedTable {
 	return pinnedTable{name: tableReadState, intKey: keyTypeT14 == "int64", compact: compactT14}
 }
 
-// readTableState checks t14 once against its pinned definition before any Get by rowid (ruling F8): "" when it has
-// it; no-read-state-table when the schema, read whole, holds no t14; else undecided with why (a definition that
+// noTable is intTableState's answer for a table the schema, read whole, does not hold; each caller states it in its own
+// word (readNoTable, aboutNoTable).
+const noTable = "no-table"
+
+// intTableState checks the table p once against its pinned definition before any Get by rowid (ruling F8): "" when it
+// has it; noTable when the schema, read whole, holds no such table; else undecided with why (a definition that
 // differs, a table that cannot be read or was not found in a schema read in part, or a pin whose key is not the
 // rowid). Budget, context and I/O errors are returned.
-func readTableState(ctx context.Context, db *sqlitedb.DB, rep census.Report) (state, why string, err error) {
-	p := readTablePinned()
+func intTableState(ctx context.Context, db *sqlitedb.DB, rep census.Report, p pinnedTable) (state, why string, err error) {
 	if !p.intKey {
 		return fieldUndecided, "the pinned " + p.name + " key is not the rowid", nil
 	}
@@ -144,7 +147,7 @@ func readTableState(ctx context.Context, db *sqlitedb.DB, rep census.Report) (st
 	var us *sqlitedb.UnsupportedSchemaError
 	switch {
 	case errors.Is(err, sqlitedb.ErrNoSuchTable) && rep.SchemaSkipped == 0:
-		return readNoTable, "", nil
+		return noTable, "", nil
 	case errors.Is(err, sqlitedb.ErrNoSuchTable):
 		return fieldUndecided, reasonSchemaPart, nil
 	case errors.As(err, &us):
@@ -158,6 +161,15 @@ func readTableState(ctx context.Context, db *sqlitedb.DB, rep census.Report) (st
 		return fieldUndecided, reasonDiffers(p.name, d), nil
 	}
 	return "", "", nil
+}
+
+// readTableState is intTableState of t14: no-read-state-table when the schema, read whole, holds none.
+func readTableState(ctx context.Context, db *sqlitedb.DB, rep census.Report) (state, why string, err error) {
+	state, why, err = intTableState(ctx, db, rep, readTablePinned())
+	if state == noTable {
+		state = readNoTable
+	}
+	return state, why, err
 }
 
 // readOf is the app's predicate for the message at idx (id ID) under the state st (facts.tsv read.predicate.id,

@@ -240,6 +240,11 @@ var stateVocabulary = map[string][]string{
 	"added_by_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"},
 	"voters_state":         {"results-absent", "no-results-entry", "ambiguous", "undecided"},
 	"voters_count_state":   {"absent", "conflict", "undecided"},
+	// plan 4I6c Task 11 (design 6.7, P9): a contact's about text from t18
+	"about_state": {
+		"no-cached-data-table", "no-cached-data-row", "undecided", "class-mismatch", "unknown-class", "sealed", "absent",
+		"conflict", "null", "type-mismatch",
+	},
 }
 
 // pollAbsentKeys are the poll keys (of the media entry and of an option row) whose state may also be absent (design

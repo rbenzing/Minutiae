@@ -20,7 +20,7 @@ import (
 // of t6 keys the live messages name and the counts of the t6 step (B2), whether the schema was read in part (an
 // absent t6 is then undecided, never absent) and whether a failed media lookup was noted; Task 10 adds the read-state
 // cache, the state every read-state lookup takes when t14 cannot be read by rowid (ruling F8) and whether a failed
-// read-state lookup was noted. A nil *env is the typed recovery pass: a recovered row joins nothing and carries no
+// read-state lookup was noted; plan 4I6c Task 11 adds the same pair for t18 (the about text). A nil *env is the typed recovery pass: a recovered row joins nothing and carries no
 // account.
 type env struct {
 	Account       string
@@ -41,6 +41,9 @@ type env struct {
 	reads      *readCache
 	readsState string // "" when t14 is read by rowid, else the read_state of every lookup (ruling F8)
 	readNoted  bool
+
+	aboutState string // "" when t18 is read by rowid, else the about_state of every contact (plan 4I6c Task 11)
+	aboutNoted bool   // an about lookup that failed, or a t18 that differs, was noted
 }
 
 // newEnv is the env of one live run: its peer, media, embedding and read-state caches charge b (the media and

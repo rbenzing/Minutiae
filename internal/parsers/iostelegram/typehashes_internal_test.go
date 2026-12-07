@@ -341,17 +341,17 @@ func TestTelegramIOSSealedIsAGeneratedConstantSet(t *testing.T) {
 }
 
 // TestTelegramIOSTablesAllowlisted (design 6, 6.10, rulings B9, F3, F12; extended in plan Task 8 and plan 4I6b Tasks 6
-// and 10, rulings B2, A1, F17): the tables whose rows are read (t0, t2, t6, t7, t14, t16), the one only counted (t4) and the one only
+// and 10, rulings B2, A1, F17): the tables whose rows are read (t0, t2, t6, t7, t14, t16, t18), the one only counted (t4) and the one only
 // looked for (ft41) are the only table names in the package's source; the two tables that hold key material and the
 // key file are never named in a non-test file, not even in a comment, and no string literal of a non-test file is
 // either of those two names (go/ast walk); every MapContext Get of the package reads tableMeta (key 1, the store
-// check), tablePeers (the peer join) or tableReadState (a peer's read states), every Match tableMessages (the live key, an embedding message) or tableMedia
+// check), tablePeers (the peer join), tableReadState (a peer's read states) or tableCachedPeer (a user's about, plan 4I6c Task 11), every Match tableMessages (the live key, an embedding message) or tableMedia
 // (a media ref), nothing else; and t4 never reaches a Get, a Match or a Step: tableIndex is named only by its
 // declaration, the two count lists (countedTables, rowNoteTables) and, plan 4I6c Task 8, the claim (ClaimableTables),
 // the store check's pinned definition (indexTable) and index.go, whose mapping reads t4 only as the recovered rows the
 // typed pass hands it.
 func TestTelegramIOSTablesAllowlisted(t *testing.T) {
-	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t6", "t7", "t14", "t16"}) {
+	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t6", "t7", "t14", "t16", "t18"}) {
 		t.Errorf("rows read from %v", got)
 	}
 	if got := countedTables(); !slices.Equal(got, []string{"t4"}) {
@@ -419,8 +419,8 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 				// a MapContext Get is Get(table, rowid); a sqlitedb table's Get(ctx, key) is not one
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Get" && len(call.Args) == 2 && types.ExprString(call.Args[0]) != "ctx" {
 					gets++
-					if id, ok := call.Args[0].(*ast.Ident); !ok || (id.Name != "tableMeta" && id.Name != "tablePeers" && id.Name != "tableReadState") {
-						t.Errorf("%s: a Get reads %s, none of tableMeta, tablePeers and tableReadState", name, types.ExprString(call.Args[0]))
+					if id, ok := call.Args[0].(*ast.Ident); !ok || (id.Name != "tableMeta" && id.Name != "tablePeers" && id.Name != "tableReadState" && id.Name != "tableCachedPeer") {
+						t.Errorf("%s: a Get reads %s, none of tableMeta, tablePeers, tableReadState and tableCachedPeer", name, types.ExprString(call.Args[0]))
 					}
 				}
 				// a MapContext Match is Match(table, col, key)

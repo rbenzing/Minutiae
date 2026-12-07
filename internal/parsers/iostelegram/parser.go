@@ -25,18 +25,20 @@ const (
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
 // tablePeers, tableMedia (plan 4I6b Task 6: by key for a media ref, and stepped over for t6_unreferenced),
-// tableMessages, tableReadState (plan 4I6b Task 10: by the packed peer, a message's read state) and tableContacts;
+// tableMessages, tableReadState (plan 4I6b Task 10: by the packed peer, a message's read state), tableCachedPeer (plan 4I6c Task 11: by the packed
+// user, its about text) and tableContacts;
 // tableIndex is counted by Parse and read only as the recovered rows the typed pass hands its mapping (plan 4I6c);
 // tableText is only looked for. The two tables that hold key material are never named here.
 const (
-	tableMeta      = "t0"
-	tablePeers     = "t2"
-	tableMessages  = "t7"
-	tableContacts  = "t16"
-	tableMedia     = "t6"
-	tableIndex     = "t4"
-	tableReadState = "t14"
-	tableText      = "ft41"
+	tableMeta       = "t0"
+	tablePeers      = "t2"
+	tableMessages   = "t7"
+	tableContacts   = "t16"
+	tableMedia      = "t6"
+	tableIndex      = "t4"
+	tableReadState  = "t14"
+	tableCachedPeer = "t18"
+	tableText       = "ft41"
 )
 
 // The errors of Parse at the app path, wrapped with %w (plan "Parse errors").
@@ -307,12 +309,16 @@ func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opt
 	}
 	// the t16 keys, scanned once before the mappings run (ruling B2)
 	keys, cstate, err := scanContacts(ctx, db, bud)
-	var media, reads, readsWhy string
+	var media, reads, readsWhy, about, aboutWhy string
 	if err == nil {
 		// whether t6 can be stepped over (B2): present, absent, or neither decided; and whether t14 has the pinned
 		// definition, so that a Get by rowid reads it (ruling F8)
 		if media, err = mediaTableState(ctx, db, rep); err == nil {
 			reads, readsWhy, err = readTableState(ctx, db, rep)
+		}
+		if err == nil {
+			// and whether t18 has it, for the about text of each contact (design 6.7)
+			about, aboutWhy, err = intTableState(ctx, db, rep, aboutTablePinned())
 		}
 		if err != nil {
 			keys.release()
@@ -338,6 +344,14 @@ func parseStoreWith(ctx context.Context, in *parse.Input, out parse.Emitter, opt
 	if readsWhy != "" {
 		e.readNoted = true
 		out.Note(noteReadLookupUndecided, readsWhy)
+	}
+	if about == noTable {
+		about = aboutNoTable
+	}
+	e.aboutState = about
+	if aboutWhy != "" {
+		e.aboutNoted = true
+		out.Note(noteAboutLookupUndecided, aboutWhy)
 	}
 	if opts.refBudget != nil {
 		e.refKeys = newRefSet(opts.refBudget)

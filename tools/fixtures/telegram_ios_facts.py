@@ -2127,6 +2127,8 @@ GO_FACTS = (
     # plan 4I6c Task 8 (design 4.1, 6.3.2): t4's compaction (its store check) and a trace's supersession basis
     ("table.compact.t4", "compactT4", "compact"),
     ("t4.supersession", "t4Supersession", "string"),
+    # plan 4I6c Task 11 (design 4.6, 6.7): t18 is a rowid table (the about lookup's pinned definition)
+    ("table.compact.t18", "compactT18", "compact"),
     # plan 4I6c Task 10 (design 6.6, ruling T6a): the poll kind labels, the two publicity values and the poll units
     ("poll.kind.0", "pollKind0", "string"),
     ("poll.kind.1", "pollKind1", "string"),

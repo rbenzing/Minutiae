@@ -523,7 +523,7 @@ CACHED_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t18"]
 # name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
 STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
 # The plan 4I6c oracle features whose expectations are written (P5), passed beside STAGE_B; Tasks 8-11 each add theirs.
-STAGE_C = ("embedding-packed", "index-traces", "field-sites", "poll")
+STAGE_C = ("embedding-packed", "index-traces", "field-sites", "poll", "about")
 
 
 def claimed_of(features):

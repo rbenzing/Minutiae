@@ -287,7 +287,8 @@ func rawKeys(v any, out map[string]bool) {
 // (design 6.6): K12 in the quiz's ca, the poll's ph (an int64) and the opaque option and voter ids, and K15 in the
 // images under am, an option's md and the quiz's solmd, are held and never emitted; the raw-key check reaches the poll
 // keys and rows; and no non-test file holds the string literal of a key the poll detail never reads (ca, ph, sub,
-// cnt, rd, sa, hr).
+// cnt, rd, sa, hr). Plan 4I6c Task 11 (design 4.6, 6.7): K15 in CU1's t18 root (the photo of its CachedUserData) is held
+// and never emitted, and the raw-key check reaches the about keys.
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	thNeverRead(t)
 	ps, ints := keyMaterial()
@@ -336,6 +337,18 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 			}
 		}
 	}
+	// plan 4I6c Task 11 (design 4.6, 6.7): CU1's t18 root holds K15 (its photo) beside a; the contact states a and the
+	// output, checked above, holds no pattern: only a is materialised
+	var cu1 []byte
+	if err := openVariant(t, "tgios-main").QueryRow("select value from t18 where key = 1000002").Scan(&cu1); err != nil {
+		t.Fatal(err)
+	}
+	if !f.labels(string(cu1))["key:15"] {
+		t.Error("CU1's t18 root holds no key:15: the check proves nothing for the cached user data")
+	}
+	if got := rawOf(contactsOf(t, res)[1000002])["about"]; got != "Fixture about text" {
+		t.Errorf("CU1's contact about = %v, want its text beside the unread photo key", got)
+	}
 	keys := map[string]bool{}
 	for _, r := range res.Records {
 		rawKeys(r.Payload, keys)
@@ -347,6 +360,7 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		"image_id", "resource_present", "latitude", "vcard_sha256", "emoji", "story_id",
 		"webpage_id", "content_state", "description", "has_image",
 		"poll_id", "poll_options", "poll_recent_voters", "voters", "added_by", "attached_media_present", "media_present",
+		"about", "about_state", "about_class", "about_hash", "about_value_flags",
 	}
 	for _, k := range rawWant {
 		if !keys[k] {

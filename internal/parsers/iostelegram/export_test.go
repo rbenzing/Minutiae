@@ -45,6 +45,7 @@ const (
 	WebpageContent0         = webpageContent0
 	WebpageContent1         = webpageContent1
 	CompactT14              = compactT14
+	CompactT18              = compactT18
 	KeyTypeT14              = keyTypeT14
 	CompactT4               = compactT4
 	T4Supersession          = t4Supersession
@@ -288,14 +289,28 @@ func IsSecondViewError(err error) bool {
 	return errors.As(err, &sv)
 }
 
-// ParseCounters is Parse returning the run's entry decodes, t2 peer Gets and t14 read-state Gets
-// (TestTelegramIOSWorkCounters; plan 4I6b ruling F19).
-func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes, peerGets, readStateGets int64, err error) {
+// ParseCounters is Parse returning the run's entry decodes, t2 peer Gets, t14 read-state Gets and t18 about Gets
+// (TestTelegramIOSWorkCounters; plan 4I6b ruling F19; TestTelegramIOSAboutWorkCounters, plan 4I6c Task 11).
+func ParseCounters(ctx context.Context, in *parse.Input, out parse.Emitter) (entryDecodes, peerGets, readStateGets, aboutGets int64, err error) {
 	e, err := parseStore(ctx, in, out)
 	if e != nil {
-		entryDecodes, peerGets, readStateGets = e.stats.entryDecodes, e.stats.peerGets, e.stats.readStateGets
+		entryDecodes, peerGets, readStateGets, aboutGets = e.stats.entryDecodes, e.stats.peerGets, e.stats.readStateGets, e.stats.aboutGets
 	}
-	return entryDecodes, peerGets, readStateGets, err
+	return entryDecodes, peerGets, readStateGets, aboutGets, err
+}
+
+// MapPeerRows maps t2 rows through the peer mapping of a live env (budget of m, schemaPartial as given), one result
+// per row: the about lookups of the contacts among them (plan 4I6c Task 11, Go-only states).
+func MapPeerRows(m parse.MapContext, rows []parse.Row, schemaPartial bool) (recs [][]records.Record, errs []error) {
+	e := newEnv("1", budgetOf(m), defaultMediaCap)
+	e.schemaPartial = schemaPartial
+	defer e.release()
+	mp := peerMapping(e, newTypeTable(), newStoreCheck(m.Input()))
+	for _, r := range rows {
+		got, err := mp.Map(m, r)
+		recs, errs = append(recs, got), append(errs, err)
+	}
+	return recs, errs
 }
 
 // MapRecoveredRows maps rows as the typed pass does once its store check passed (no env: a recovered row joins
@@ -378,4 +393,9 @@ func FieldSiteOf(root []byte, container, key, name string, noSites bool) (out ma
 	got, ok := siteField(o, container, key, s, k, name)
 	k.done()
 	return k.out, ok, got.Hash
+}
+
+// AboutRawNilEnv is aboutRaw of the typed pass (a nil env): it looks nothing up and states nothing (plan 4I6c Task 11).
+func AboutRawNilEnv(m parse.MapContext, raw map[string]any, packed int64) error {
+	return aboutRaw(m, raw, packed, nil, newTypeTable())
 }

@@ -26,6 +26,7 @@ type counters struct {
 	mediaGets     int64            // t6 lookups of the media refs: one per distinct MediaKey while the cache holds it
 	embedGets     int64            // t7 lookups of an embedding message: one per distinct embedding index while cached
 	readStateGets int64            // t14 Gets of the read states: one per distinct peer of the messages
+	aboutGets     int64            // t18 Gets of the about text: one per canonical user contact (none when t18 is absent or differs)
 	items         map[string]int64 // item state -> items
 	classes       map[string]int64 // class name, or unknown:0x<hash>, -> items
 	classOverflow int64            // items not counted by class: maxClassesKept was reached

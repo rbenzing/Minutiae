@@ -237,6 +237,9 @@ const compactT4 = true
 // t4Supersession is facts.tsv t4.supersession = id-change-unjoinable at 24638bc (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-5.11 (submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:136-161), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-11.5 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-12.6 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161).
 const t4Supersession = "id-change-unjoinable"
 
+// compactT18 is facts.tsv table.compact.t18 = rowid at 24638bc (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-5.11 (submodules/Postbox/Postbox/CachedPeerDataTable.swift:5), release-7.3.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-9.4.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-11.5 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-12.6 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5).
+const compactT18 = false
+
 // pollKind0 is facts.tsv poll.kind.0 = poll at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:212).
 const pollKind0 = "poll"
 

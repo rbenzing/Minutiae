@@ -69,6 +69,7 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		"webpage.content.1":          {iostelegram.WebpageContent1, 1},
 		"table.compact.t14":          {compact(iostelegram.CompactT14), 6},
 		"table.keytype.t14":          {iostelegram.KeyTypeT14, 6},
+		"table.compact.t18":          {compact(iostelegram.CompactT18), 6},
 		"table.compact.t4":           {compact(iostelegram.CompactT4), 6},
 		"t4.supersession":            {iostelegram.T4Supersession, 6},
 		"poll.kind.0":                {iostelegram.PollKind0, 1},

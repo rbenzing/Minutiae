@@ -169,7 +169,7 @@ func mapPeer(m parse.MapContext, row parse.Row, e *env, tab typeTable) ([]record
 	if name, st := tab.classOf(h); st != "" || name != classUser {
 		return nil, nil
 	}
-	return userContact(m, row, e, root, state)
+	return userContact(m, row, e, tab, root, state)
 }
 
 // countPeer counts a t2 row's read state (a nil env counts nothing).
@@ -184,10 +184,10 @@ func (e *env) countPeer(state string) {
 // username un as stored (identifiers, never cut), ims user:<id> and the username, source_id the id (both only for a
 // canonical user-namespace key, else raw.key_state, userKeyState), raw.flags and flag_labels, raw.bot (bi present and
 // not Nil), raw.access_hash_present (ah present and not Nil; its value is never read out), raw.value_flags,
-// raw.contact_row from the t16 key set (or raw.contact_row_state). A key the view cannot give states
+// raw.contact_row from the t16 key set (or raw.contact_row_state), and for a canonical user key the about text of t18 (aboutRaw). A key the view cannot give states
 // raw.<field>_state (conflict, type-mismatch, undecided: a value that did not read whole, raw.value_state, has every
 // key undecided, ruling T5s) and no value. Record.Time is unset.
-func userContact(m parse.MapContext, row parse.Row, e *env, root postbox.Object, state string) ([]records.Record, error) {
+func userContact(m parse.MapContext, row parse.Row, e *env, tab typeTable, root postbox.Object, state string) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
 		return nil, err
@@ -263,8 +263,11 @@ func userContact(m parse.MapContext, row parse.Row, e *env, root postbox.Object,
 
 	var cn contact.Contact
 	if ks := userKeyState(key); ks != "" {
-		raw["key_state"] = ks // the names are kept; the key gives no identity (ruling T9b)
+		raw["key_state"] = ks // the names are kept; the key gives no identity (ruling T9b); no about is looked up
 	} else {
+		if err := aboutRaw(m, raw, key, e, tab); err != nil {
+			return nil, err
+		}
 		id := strconv.FormatInt(postbox.SplitPeerID(key).ID, 10)
 		cn.SourceID, cn.IMs = id, []contact.Value{{Value: "user:" + id, Kind: kindTelegram}}
 	}

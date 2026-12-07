@@ -135,6 +135,7 @@ func (fuzzRow) Locator() (string, bool) { return "sqlite:table=t7;rowid=1", true
 
 // fuzzCtx is a MapContext over one input: every t2 Get answers a row holding peer (or none when peer is nil), every
 // t14 Get answers by rmode (plan 4I6b Task 10: a row holding reads, a clean miss, a missing table or a damaged table),
+// every t18 Get by amode the same way (plan 4I6c Task 11: a row holding about),
 // and Match answers by mode, a t7 lookup by its low nibble and a t6 lookup by its high one (plan 4I6b Task 6): a hit
 // (t7: the mapped row itself; t6: a row holding media), a clean miss, a missing table, a damaged table, two rows, or
 // sqlitedb.ErrKeyUndecidable.
@@ -146,6 +147,8 @@ type fuzzCtx struct {
 	media      []byte // the value of a t6 hit
 	reads      []byte // the value of a t14 hit
 	rmode      byte
+	about      []byte // the value of a t18 hit (plan 4I6c Task 11)
+	amode      byte
 }
 
 func (c *fuzzCtx) Input() *parse.Input { return c.in }
@@ -165,6 +168,17 @@ func (c *fuzzCtx) Get(table string, _ int64) (parse.Row, bool, error) {
 		switch c.rmode % 4 {
 		case 0:
 			return fuzzRow{key: []byte{1}, value: c.reads}, true, nil
+		case 1:
+			return nil, false, nil
+		case 2:
+			return nil, false, sqlitedb.ErrNoSuchTable
+		}
+		return nil, false, sqlitedb.ErrCorrupt
+	}
+	if table == tableCachedPeer {
+		switch c.amode % 4 {
+		case 0:
+			return fuzzRow{key: []byte{1}, value: c.about}, true, nil
 		case 1:
 			return nil, false, nil
 		case 2:
@@ -234,20 +248,20 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 	// t4 cells (plan 4I6c Task 8): a 16-byte key and a 5-byte entry, incoming
 	k4 := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint64(nil, 1000002), 0), 1)
 	v4 := binary.LittleEndian.AppendUint32([]byte{2}, 1700000001)
-	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0), []byte(nil), byte(1), k4, v4)
-	f.Add(key, entry, []byte{1, '_', 19}, []byte(nil), true, byte(1), []byte(nil), byte(1), k4[:15], append(v4[:5:5], 0xa5))
-	f.Add(key[:19], []byte{0}, []byte(nil), []byte(nil), false, byte(2), []byte(nil), byte(1), k4, v4)
-	f.Add([]byte(nil), []byte(nil), []byte(nil), []byte(nil), true, byte(0), []byte(nil), byte(1), k4[:15], append(v4[:5:5], 0xa5))
+	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0), []byte(nil), byte(1), k4, v4, []byte(nil), byte(0))
+	f.Add(key, entry, []byte{1, '_', 19}, []byte(nil), true, byte(1), []byte(nil), byte(1), k4[:15], append(v4[:5:5], 0xa5), []byte(nil), byte(0))
+	f.Add(key[:19], []byte{0}, []byte(nil), []byte(nil), false, byte(2), []byte(nil), byte(1), k4, v4, []byte(nil), byte(0))
+	f.Add([]byte(nil), []byte(nil), []byte(nil), []byte(nil), true, byte(0), []byte(nil), byte(1), k4[:15], append(v4[:5:5], 0xa5), []byte(nil), byte(0))
 	for _, mode := range []byte{0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x01, 0x02, 0x03, 0x04, 0x05} {
-		f.Add(key, refs, []byte(nil), direct, true, mode, st0, byte(0), k4, v4)
-		f.Add(key, refs, []byte(nil), self, true, mode, st0, byte(1), k4[:15], append(v4[:5:5], 0xa5))
+		f.Add(key, refs, []byte(nil), direct, true, mode, st0, byte(0), k4, v4, []byte(nil), byte(0))
+		f.Add(key, refs, []byte(nil), self, true, mode, st0, byte(1), k4[:15], append(v4[:5:5], 0xa5), []byte(nil), byte(0))
 	}
-	f.Add(key, refs, []byte(nil), direct, false, byte(0), st0, byte(0), k4, v4)
+	f.Add(key, refs, []byte(nil), direct, false, byte(0), st0, byte(0), k4, v4, []byte(nil), byte(0))
 	for rmode, reads := range [][]byte{st0, st1, st0[:20], bad, nil, st0, st0} {
-		f.Add(key, entry, []byte(nil), []byte(nil), true, byte(1), reads, byte(rmode%4), k4[:15], append(v4[:5:5], 0xa5))
+		f.Add(key, entry, []byte(nil), []byte(nil), true, byte(1), reads, byte(rmode%4), k4[:15], append(v4[:5:5], 0xa5), []byte(nil), byte(0))
 	}
-	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, []byte{1, 0, 0, 0, 0})
-	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), []byte("TGIOS-IT16-KEY16"), v4[:4])
+	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, []byte{1, 0, 0, 0, 0}, []byte(nil), byte(0))
+	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), []byte("TGIOS-IT16-KEY16"), v4[:4], []byte(nil), byte(0))
 	// plan 4I6c Task 10: entries holding a poll (M48's shape: kn, options matched to results entries by opaque id, recent
 	// voters), live and typed, and the poll as a t6 Direct medium of the ref (0, 555)
 	for i, poll := range fuzzPolls() {
@@ -260,15 +274,27 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 			f.Fatalf("poll seed %d: detail %v, %d options, error %v", i, d, len(rows.Options), fatal)
 		}
 		pe := fuzzEntry("Poll", poll)
-		f.Add(key, pe, []byte(nil), []byte(nil), true, byte(1), st0, byte(0), k4, v4)
-		f.Add(key, pe, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, v4)
+		f.Add(key, pe, []byte(nil), []byte(nil), true, byte(1), st0, byte(0), k4, v4, []byte(nil), byte(0))
+		f.Add(key, pe, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, v4, []byte(nil), byte(0))
 		pd := binary.LittleEndian.AppendUint32([]byte{0}, uint32(len(poll))) //nolint:gosec // G115: a short seed
-		f.Add(key, refs, []byte(nil), binary.LittleEndian.AppendUint32(append(pd, poll...), 1), true, byte(0x00), st0, byte(0), k4, v4)
+		f.Add(key, refs, []byte(nil), binary.LittleEndian.AppendUint32(append(pd, poll...), 1), true, byte(0x00), st0, byte(0), k4, v4, []byte(nil), byte(0))
 	}
-	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte, reads []byte, rmode byte, k4, v4 []byte) {
+	// plan 4I6c Task 11: a TelegramUser t2 row and the t18 roots its about is read from (a string a, a Nil a, a root of
+	// another class, a root cut short)
+	user := slices.Concat([]byte{1, '_', byte(postbox.TObject)}, fuzzObj(classUser, fuzzField("fn", postbox.TString, slices.Concat(fuzzLen(1), []byte("A")))))
+	cached := func(class string, fields ...[]byte) []byte {
+		return slices.Concat([]byte{1, '_', byte(postbox.TObject)}, fuzzObj(class, fields...))
+	}
+	aboutText := cached(classCachedUser, fuzzField("a", postbox.TString, slices.Concat(fuzzLen(5), []byte("hello"))))
+	nilAbout := cached(classCachedUser, fuzzField("a", postbox.TNil, nil))
+	for amode, ab := range [][]byte{aboutText, nilAbout, cached(classGroup), aboutText[:len(aboutText)-3]} {
+		f.Add(key, entry, user, []byte(nil), true, byte(1), []byte(nil), byte(1), k4, v4, ab, byte(0))
+		f.Add(key, entry, user, []byte(nil), false, byte(1), []byte(nil), byte(1), k4, v4, ab, byte(amode))
+	}
+	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte, reads []byte, rmode byte, k4, v4, about []byte, amode byte) {
 		b := parse.NewBudget(1 << 24).View()
 		in := &parse.Input{Budget: b, Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
-		c := &fuzzCtx{in: in, peer: peer, mode: mode, key: k, value: v, media: media, reads: reads, rmode: rmode}
+		c := &fuzzCtx{in: in, peer: peer, mode: mode, key: k, value: v, media: media, reads: reads, rmode: rmode, about: about, amode: amode}
 		// the t4 mapping over the cells k4, v4 (plan 4I6c Task 8), after a store check that passed for in: a fake row
 		// is no sqlitedb.Row, so its relation cannot be read and it reaches at most the undecided step (ruling C7: the
 		// other relation branches are reached by concrete rows of Go-built stores, TestTelegramIOSIndexLiveState and
@@ -281,6 +307,27 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 		}
 		if used := b.Used(); used != 0 {
 			t.Fatalf("the budget holds %d bytes after the t4 mapping", used)
+		}
+		// the t2 row as a contact with its about text (plan 4I6c Task 11): a TelegramUser root of the peer cell, whose
+		// about is looked up in t18 by amode (a row holding about, a clean miss, a missing table, a damaged table); every
+		// outcome is a row error or one contact that states about or an about_state, never both, never neither, and no
+		// charge is left on the budget
+		ae := newEnv("1", b, defaultMediaCap)
+		recsA, errA := mapPeer(c, fuzzRow{key: []byte{1}, value: peer}, ae, newTypeTable())
+		ae.release()
+		if used := b.Used(); used != 0 {
+			t.Fatalf("the budget holds %d bytes after the about mapping", used)
+		}
+		var reA *rowrun.RowError
+		if errA != nil && !errors.As(errA, &reA) {
+			t.Fatalf("about: error %v", errA)
+		}
+		for _, r := range recsA {
+			rawA, _ := r.Payload["raw"].(map[string]any)
+			_, hasText := rawA["about"]
+			if hasText == (rawA["about_state"] != nil) {
+				t.Fatalf("about %v beside about_state %v: want exactly one", rawA["about"], rawA["about_state"])
+			}
 		}
 		var e *env
 		if live {

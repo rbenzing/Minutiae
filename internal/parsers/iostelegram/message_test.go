@@ -129,7 +129,7 @@ func TestTelegramIOSWorkCounters(t *testing.T) {
 	p := iostelegram.Parser{}
 	in := bundleOf(h, variantFiles(t, "tgios-main", true), appRemote, appLogical).Input(h, p, false)
 	out := &noteEmitter{notes: map[string]string{}}
-	n, gets, readGets, err := iostelegram.ParseCounters(context.Background(), in, out)
+	n, gets, readGets, _, err := iostelegram.ParseCounters(context.Background(), in, out)
 	if err != nil {
 		t.Fatal(err)
 	}

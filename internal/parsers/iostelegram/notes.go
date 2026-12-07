@@ -19,11 +19,11 @@ const (
 )
 
 // readTables are the tables whose rows the parser reads (design 6, ruling F12; t6 since plan 4I6b Task 6, B2; t14
-// since Task 10);
+// since Task 10; t18 since plan 4I6c Task 11);
 // countedTables those only counted; presenceTables those only looked for. No other table is requested, counted or looked for by name: every other
 // table of the schema is only named in unmapped_tables (ruling B9).
 func readTables() []string {
-	return []string{tableMeta, tablePeers, tableMedia, tableMessages, tableReadState, tableContacts}
+	return []string{tableMeta, tablePeers, tableMedia, tableMessages, tableReadState, tableContacts, tableCachedPeer}
 }
 func countedTables() []string  { return []string{tableIndex} }
 func presenceTables() []string { return []string{tableText} }
@@ -31,7 +31,7 @@ func presenceTables() []string { return []string{tableText} }
 // rowNoteTables are the tables of the notes rows.<table>, in the plan's order (t0 is read at key 1 only and never
 // counted).
 func rowNoteTables() []string {
-	return []string{tablePeers, tableMessages, tableContacts, tableMedia, tableIndex, tableReadState}
+	return []string{tablePeers, tableMessages, tableContacts, tableMedia, tableIndex, tableReadState, tableCachedPeer}
 }
 
 // shadowPrefix starts the names of the full-text table's own shadow tables (ft41_data, ft41_idx, ...): they belong to
