@@ -4,8 +4,8 @@ import "github.com/rbenzing/minutiae/internal/decode/postbox"
 
 // Media detail II (design 4.9, 6.5, G2; plan 4I6b Task 9, rulings T2a, Q16, T5a, T8a, T8c): the flat keys of a webpage
 // on the medium's own raw entry, each key read by the app's typed lookup (keyReader). Poll detail is plan 4I6c's
-// (ruling T2a): a poll keeps its item part and gets no poll key. Never asked for: the loaded page's image, file and
-// story objects (their presence alone is stated: im, fi and stry are never walked), ipd and ip.
+// (ruling T2a; poll.go). Never asked for: the loaded page's image, file and story objects (their presence alone is
+// stated: im, fi and stry are never walked), ipd and ip.
 
 const classWebpage = "TelegramMediaWebpage"
 

@@ -11,8 +11,21 @@ import (
 // cap is counted. X6 (65 attributes) lists 64 with raw.attributes_total 65 and raw.attributes_truncated; 65 distinct
 // classes give a classes_seen note of at most 64 named classes then other:<n>, whose counts add up to every item, within
 // the note's 1,000 bytes and never cut without its count; 1,001 undecoded entries give one counted warning, never 1,001.
+// Plan 4I6c Task 10 (design 6.6): a poll's rows are capped at 64 each and counted, X50's 65 options as options_total 65
+// with options_truncated and X112's 65 recent voters as recent_voters_total 65 with recent_voters_truncated.
 func TestTelegramIOSCapsAreCountedNeverSilent(t *testing.T) {
 	res := runVariant(t, "tgios-hostile")
+	for _, c := range []struct {
+		id         int64
+		list, keys string
+	}{{50, "poll_options", "options"}, {92, "poll_recent_voters", "recent_voters"}} {
+		r := rawOf(byID(t, res, c.id))
+		item := itemsOf(t, r, "media")[0]
+		if n, _ := asInt(item[c.keys+"_total"]); n != 65 || item[c.keys+"_truncated"] != true || len(itemsOf(t, r, c.list)) != 64 {
+			t.Errorf("X%d: %s_total %v, %s_truncated %v, %d rows; want 65, true and 64", c.id, c.keys, item[c.keys+"_total"], c.keys,
+				item[c.keys+"_truncated"], len(itemsOf(t, r, c.list)))
+		}
+	}
 	raw := rawOf(byRowid(t, res, 6))
 	if n, _ := asInt(raw["attributes_total"]); n != 65 || raw["attributes_truncated"] != true || len(itemsOf(t, raw, "attributes")) != 64 {
 		t.Errorf("X6: attributes_total %v, attributes_truncated %v, %d listed", raw["attributes_total"], raw["attributes_truncated"], len(itemsOf(t, raw, "attributes")))

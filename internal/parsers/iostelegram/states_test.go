@@ -228,12 +228,38 @@ var stateVocabulary = map[string][]string{
 		"no-read-state-table", "no-read-state-row", "no-namespace-state", "unknown-kind", "conflict", "undecided",
 		"not-joined-recovered",
 	}, // plan 4I6b Task 10 (design 6.8, rulings Q6, F8, F12)
+	// plan 4I6c Task 10 (design 6.6, rulings T6a, T6b, P7, P8): a poll's media entry and its raw.poll_options rows;
+	// every absent key is <key>_state absent (pollAbsentKeys, below)
+	"poll_id_state":        {"absent", "malformed", "conflict", "undecided"},
+	"kind_state":           {"absent", "element-hash-mismatch", "conflict", "undecided", "no-site", "unknown-value"},
+	"results_state":        {"absent", "element-hash-mismatch", "conflict", "undecided", "no-site"},
+	"kind_hash_state":      {"match", "unverified-rendering"},
+	"results_hash_state":   {"match", "unverified-rendering"},
+	"public_state":         {"absent", "unknown-value", "conflict", "undecided"},
+	"added_by_state":       {"absent", "conflict", "undecided", "max", "non-canonical", "unknown-namespace"}, // absent, or a peer with no address
+	"added_by_class_state": {"no-peer-row", "unknown-class", "class-mismatch", "undecided", "not-joined-recovered"},
+	"voters_state":         {"results-absent", "no-results-entry", "ambiguous", "undecided"},
+	"voters_count_state":   {"absent", "conflict", "undecided"},
+}
+
+// pollAbsentKeys are the poll keys (of the media entry and of an option row) whose state may also be absent (design
+// 6.6: an absent key is stated, never the app's default).
+var pollAbsentKeys = []string{
+	"question", "question_entities_total", "closed", "is_creator", "open_answers", "deadline", "deadline_timeout",
+	"options_total", "multiple_answers", "total_voters", "recent_voters_total", "solution", "solution_entities_total",
+	"has_unseen_votes", "can_view_stats", "text", "entities_total", "date", "selected", "correct",
+}
+
+func init() {
+	for _, k := range pollAbsentKeys {
+		stateVocabulary[k+"_state"] = []string{"absent", "conflict", "undecided"}
+	}
 }
 
 // siteLists are the raw lists of site-typed elements (plan 4I6b Task 7, design 6.3, 6.6, 6.7); siteItemVocabulary is
 // every value a key of their entries may take where it differs from stateVocabulary.
 var (
-	siteLists          = []string{"entities", "reactions_results", "reactions_recent", "reactions_top", "pending_reactions"}
+	siteLists          = []string{"entities", "reactions_results", "reactions_recent", "reactions_top", "pending_reactions", "poll_options"}
 	siteItemVocabulary = map[string][]string{
 		"state":              {"element-hash-mismatch", "no-site"},
 		"element_hash_state": {"match", "unverified-rendering"},
@@ -327,7 +353,9 @@ func checkRefPeerKeys(t *testing.T, at string, ref map[string]any) {
 	}
 }
 
-// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-9):
+// TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-9;
+// plan 4I6c Task 10: the poll keys, and raw.poll_options rows in the site-array row form, element_hash_state or state
+// and hash, ruling T6e):
 // every raw.*_state value (and every item state, and every media ref state) of every record of every tgios variant
 // Parse maps, and of every typed record of tgios-deleted, tgios-securedelete and (plan 4I6c Task 8) tgios-indextrace,
 // lies in the vocabulary; a media ref's embedding peer keys are an address or embedding_peer_packed with its state

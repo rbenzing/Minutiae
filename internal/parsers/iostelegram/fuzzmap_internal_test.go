@@ -248,6 +248,24 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 	}
 	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, []byte{1, 0, 0, 0, 0})
 	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), []byte("TGIOS-IT16-KEY16"), v4[:4])
+	// plan 4I6c Task 10: entries holding a poll (M48's shape: kn, options matched to results entries by opaque id, recent
+	// voters), live and typed, and the poll as a t6 Direct medium of the ref (0, 555)
+	for i, poll := range fuzzPolls() {
+		items, vals := readItems([][]byte{poll}, newTypeTable(), postboxOpts(parse.NewBudget(1<<24).View()))
+		var fatal error
+		d, rows := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, b: parse.NewBudget(1 << 24).View(), err: &fatal})
+		for _, v := range vals {
+			v.Release()
+		}
+		if d["poll_id"] != int64(900) || len(rows.Options) != 2 || fatal != nil {
+			f.Fatalf("poll seed %d: detail %v, %d options, error %v", i, d, len(rows.Options), fatal)
+		}
+		pe := fuzzEntry("Poll", poll)
+		f.Add(key, pe, []byte(nil), []byte(nil), true, byte(1), st0, byte(0), k4, v4)
+		f.Add(key, pe, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, v4)
+		pd := binary.LittleEndian.AppendUint32([]byte{0}, uint32(len(poll))) //nolint:gosec // G115: a short seed
+		f.Add(key, refs, []byte(nil), binary.LittleEndian.AppendUint32(append(pd, poll...), 1), true, byte(0x00), st0, byte(0), k4, v4)
+	}
 	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte, reads []byte, rmode byte, k4, v4 []byte) {
 		b := parse.NewBudget(1 << 24).View()
 		in := &parse.Input{Budget: b, Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
@@ -328,4 +346,62 @@ func fuzzIndexReason(reason string) bool {
 		return true
 	}
 	return false
+}
+
+// fuzzField is one PostboxEncoder field: key length, key, type byte, value.
+func fuzzField(key string, t postbox.Type, v []byte) []byte {
+	return slices.Concat([]byte{byte(len(key))}, []byte(key), []byte{byte(t)}, v)
+}
+
+// fuzzObj is an object of class (hash, body length, body) whose body is fields.
+func fuzzObj(class string, fields ...[]byte) []byte {
+	body := slices.Concat(fields...)
+	return slices.Concat(binary.LittleEndian.AppendUint32(nil, postbox.TypeHash(class)), binary.LittleEndian.AppendUint32(nil, uint32(len(body))), body) //nolint:gosec // G115: a short seed
+}
+
+// fuzzLen is a little-endian 32-bit length or count.
+func fuzzLen(n int) []byte { return binary.LittleEndian.AppendUint32(nil, uint32(n)) } //nolint:gosec // G115: a short seed
+
+// fuzzI32 and fuzzBytes are an Int32 and a Bytes field; fuzzObjs an ObjectArray field.
+func fuzzI32(key string, n int) []byte { return fuzzField(key, postbox.TInt32, fuzzLen(n)) }
+
+func fuzzBytes(key string, b []byte) []byte {
+	return fuzzField(key, postbox.TBytes, slices.Concat(fuzzLen(len(b)), b))
+}
+
+func fuzzObjs(key string, objs ...[]byte) []byte {
+	return fuzzField(key, postbox.TObjectArray, slices.Concat(fuzzLen(len(objs)), slices.Concat(objs...)))
+}
+
+// fuzzPolls are stored TelegramMediaPoll roots (plan 4I6c Task 10 seeds): M48's shape, and one whose two options share
+// an id and whose results entry's i is an Int32.
+func fuzzPolls() [][]byte {
+	id := slices.Concat(fuzzLen(0), binary.LittleEndian.AppendUint64(nil, 900))
+	kn := fuzzField("kn", postbox.TObject, fuzzObj("TelegramMediaPollKind", fuzzI32("_v", 0), fuzzI32("m", 1)))
+	rv := fuzzField("rv", postbox.TInt64Array, slices.Concat(fuzzLen(2), binary.LittleEndian.AppendUint64(nil, 1000002),
+		binary.LittleEndian.AppendUint64(nil, 7<<32)))
+	opt := func(t string, oid string) []byte {
+		return fuzzObj("TelegramMediaPollOption", fuzzField("t", postbox.TString, slices.Concat(fuzzLen(len(t)), []byte(t))),
+			fuzzBytes("i", []byte(oid)), fuzzField("ab", postbox.TInt64, binary.LittleEndian.AppendUint64(nil, 1000003)))
+	}
+	voters := func(i []byte) []byte {
+		return fuzzObj("TelegramMediaPollOptionVoters", i, fuzzI32("c", 3), fuzzI32("s", 1))
+	}
+	root := func(fields ...[]byte) []byte {
+		return slices.Concat([]byte{1, '_', byte(postbox.TObject)}, fuzzObj("TelegramMediaPoll", slices.Concat(fuzzBytes("i", id), slices.Concat(fields...))))
+	}
+	return [][]byte{
+		root(fuzzI32("pb", 1), kn, fuzzObjs("os", opt("Yes", "TGIOS-OPT-1"), opt("No", "TGIOS-OPT-2")),
+			fuzzField("rs", postbox.TObject, fuzzObj("TelegramMediaPollResults", fuzzObjs("v", voters(fuzzBytes("i", []byte("TGIOS-OPT-1")))),
+				fuzzI32("t", 4), rv))),
+		root(fuzzI32("pb", 5), kn, kn, fuzzObjs("os", opt("A", "TGIOS-OPT-1"), opt("B", "TGIOS-OPT-1")),
+			fuzzField("rs", postbox.TObject, fuzzObj("TelegramMediaPollResults", fuzzObjs("v", voters(fuzzI32("i", 1)))))),
+	}
+}
+
+// fuzzEntry is a t7 entry (design 4.7) of text holding the one medium value: stable id and version 1, no data flags,
+// flags 0, tags 0, no forward, no author, no attribute, no media ref, no custom-tag tail.
+func fuzzEntry(text string, medium []byte) []byte {
+	return slices.Concat([]byte{0}, fuzzLen(1), fuzzLen(1), []byte{0}, fuzzLen(0), fuzzLen(0), []byte{0}, []byte{0},
+		fuzzLen(len(text)), []byte(text), fuzzLen(0), fuzzLen(1), fuzzLen(len(medium)), medium, fuzzLen(0))
 }

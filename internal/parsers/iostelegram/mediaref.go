@@ -72,22 +72,40 @@ const (
 
 // detailCtx is what the detail of a medium may use (ruling F3): the type table, the site table (plan 4I6b Task 7:
 // the site-typed arrays of a medium), the peer joins, the raw map of the record (text flags) and the label its text
-// flags are named under.
+// flags are named under; plan 4I6c Task 10: the job budget the poll voter join charges, and where the first fatal
+// error of a detail is kept (a refused charge of that join, ruling T6c) for the mapping to return.
 type detailCtx struct {
 	tab   typeTable
 	s     siteTable
 	j     joins
 	raw   map[string]any
 	label string
+	b     postbox.Budget
+	err   *error
+}
+
+// fail keeps err as the detail's fatal error when none is kept yet.
+func (dc detailCtx) fail(err error) {
+	if dc.err != nil && *dc.err == nil {
+		*dc.err = err
+	}
+}
+
+// failed is the detail's fatal error kept so far (nil when none).
+func (dc detailCtx) failed() error {
+	if dc.err == nil {
+		return nil
+	}
+	return *dc.err
 }
 
 // mediumDetail is the flat detail of one decoded medium on its raw entry (design 6.5), embedded or resolved: a file's
 // summary (fileDetail: mime, size, name and their states, its cleaned name named <label>.name in the record's
-// text_flags), the detail of an image, a map, a contact, a dice or a story (detailOf, plan 4I6b Task 8) or a webpage
-// (Task 9); nil for any other class.
-func mediumDetail(it item, dc detailCtx) map[string]any {
+// text_flags), the detail of an image, a map, a contact, a dice or a story (detailOf, plan 4I6b Task 8), a webpage
+// (Task 9) or a poll with its rows (plan 4I6c Task 10); nil for any other class.
+func mediumDetail(it item, dc detailCtx) (map[string]any, pollRows) {
 	if it.Class == classFile {
-		return fileDetail(dc.raw, dc.label+".name", it.Obj, dc.tab)
+		return fileDetail(dc.raw, dc.label+".name", it.Obj, dc.tab), pollRows{}
 	}
 	return detailOf(it, dc)
 }
@@ -106,11 +124,11 @@ func describe(d map[string]any, it item) {
 }
 
 // medium maps a resolved medium as an embedded one onto d: its item part, then, decoded, an action's raw value or
-// the detail of its class; a file with a mime, size or name is an attachment.
-func medium(d map[string]any, it item, dc detailCtx) *message.Attachment {
+// the detail of its class (with a poll's rows); a file with a mime, size or name is an attachment.
+func medium(d map[string]any, it item, dc detailCtx) (*message.Attachment, pollRows) {
 	describe(d, it)
 	if it.State != stateDecoded {
-		return nil
+		return nil, pollRows{}
 	}
 	if it.Class == classAction {
 		rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
@@ -120,9 +138,9 @@ func medium(d map[string]any, it item, dc detailCtx) *message.Attachment {
 		case st != "":
 			d["action_state"] = st
 		}
-		return nil
+		return nil, pollRows{}
 	}
-	x := mediumDetail(it, dc)
+	x, rows := mediumDetail(it, dc)
 	if had, _ := d["value_flags"].(string); had != "" {
 		if got, _ := x["value_flags"].(string); got != "" {
 			x["value_flags"] = mergeFlagNames(had, got) // the entry's trailing bytes beside the copies its keys saw
@@ -130,12 +148,12 @@ func medium(d map[string]any, it item, dc detailCtx) *message.Attachment {
 	}
 	maps.Copy(d, x)
 	if it.Class != classFile {
-		return nil
+		return nil, rows
 	}
 	if a := fileAttachment(x); a.Mime != "" || a.Size != nil || a.Name != "" {
-		return &a
+		return &a, rows
 	}
-	return nil
+	return nil, rows
 }
 
 // marksOf are the text flag names a scratch raw map collected.
@@ -146,13 +164,14 @@ func marksOf(scratch map[string]any) string {
 
 // resolved is what one t6 lookup gives (ruling B1: decoded values only, never a row or an object): the ref's state,
 // the keys its entry adds (source, ref_count, the medium's item part and detail, the embedding_* keys of a
-// Reference), the attachment of a resolved file, the text flags its detail named, the embedding index of a Reference
-// (resolved per message: a self-reference depends on the message), whether the lookup failed (undecided, noted once
-// per run) and what it charges.
+// Reference), the attachment of a resolved file, a resolved poll's rows (plan 4I6c P6), the text flags its detail
+// named, the embedding index of a Reference (resolved per message: a self-reference depends on the message), whether
+// the lookup failed (undecided, noted once per run) and what it charges.
 type resolved struct {
 	State      string
 	Detail     map[string]any
 	Attachment *message.Attachment
+	Poll       pollRows
 	marks      string
 	ref        postbox.MessageIndex
 	isRef      bool
@@ -162,7 +181,7 @@ type resolved struct {
 
 // embedded is one embedded medium of an embedding message (ruling F5): its MediaId and its state (IDState "" when i
 // read as a 12-byte MediaId, absent, or undecided), its class, state and hash, and, for a decodable id, the decoded
-// detail and attachment a ref to it maps. No item or object is kept: the views are released with their row.
+// detail, attachment and poll rows a ref to it maps. No item or object is kept: the views are released with their row.
 type embedded struct {
 	ID           postbox.MediaRef
 	IDState      string
@@ -171,6 +190,7 @@ type embedded struct {
 	HasHash      bool
 	Detail       map[string]any
 	Attachment   *message.Attachment
+	Poll         pollRows
 	marks        string
 }
 
@@ -351,11 +371,11 @@ func lookupMedia(m parse.MapContext, e *env, key []byte, dc detailCtx) resolved 
 	scratch := map[string]any{}
 	sdc := dc
 	sdc.raw = scratch
-	a := medium(d, items[0], sdc)
+	a, polls := medium(d, items[0], sdc)
 	for _, v := range vals {
 		v.Release()
 	}
-	return resolved{State: refResolvedDirect, Detail: d, Attachment: a, marks: marksOf(scratch)}
+	return resolved{State: refResolvedDirect, Detail: d, Attachment: a, Poll: polls, marks: marksOf(scratch)}
 }
 
 // embeddingInto states the index of a Reference (design 6.4, ruling T5a): embedding_peer as an address (with
@@ -416,7 +436,7 @@ func lookupEmbedding(m parse.MapContext, key []byte, dc detailCtx) embedding {
 		out.media = append(out.media, embeddedOf(v, o, dc))
 	}
 	for _, x := range out.media {
-		out.cost += cacheEntryCost + detailCost(x.Detail) + attachmentCost(x.Attachment)
+		out.cost += cacheEntryCost + detailCost(x.Detail) + attachmentCost(x.Attachment) + x.Poll.cost()
 	}
 	return out
 }
@@ -457,7 +477,7 @@ func embeddedOf(v []byte, o postbox.Opts, dc detailCtx) embedded {
 		sdc := dc
 		sdc.raw = scratch
 		x.Detail = map[string]any{}
-		x.Attachment = medium(x.Detail, it, sdc)
+		x.Attachment, x.Poll = medium(x.Detail, it, sdc)
 		x.marks = marksOf(scratch)
 	}
 	return x
@@ -468,6 +488,7 @@ type refOut struct {
 	state  string
 	detail map[string]any
 	att    *message.Attachment
+	poll   pollRows
 	marks  string
 	failed error
 }
@@ -475,18 +496,21 @@ type refOut struct {
 // resolveRef resolves one ref of the message keyed k (design 6.4): its t6 summary from the cache, else one lookup
 // (counted); a Reference whose index is the message's own key is a self-reference (decided before any t7 lookup);
 // else its embedding message from the cache, else one lookup (counted), and the one decoded medium whose MediaId is
-// the ref.
+// the ref. A lookup whose detail failed fatally (dc.err, ruling T6c) is not cached: the mapping returns that error.
 func resolveRef(m parse.MapContext, e *env, ref postbox.MediaRef, k postbox.MessageKey, keyOK bool, dc detailCtx) refOut {
 	key := postbox.MediaKey(ref)
 	r, ok := e.media.get(string(key))
 	if !ok {
 		e.stats.mediaGets++
 		r = lookupMedia(m, e, key, dc)
-		r.cost = cacheEntryCost + detailCost(r.Detail) + attachmentCost(r.Attachment) + int64(len(r.marks))
+		if dc.failed() != nil {
+			return refOut{}
+		}
+		r.cost = cacheEntryCost + detailCost(r.Detail) + attachmentCost(r.Attachment) + r.Poll.cost() + int64(len(r.marks))
 		e.media.put(string(key), r, r.cost)
 	}
 	if !r.isRef {
-		return refOut{state: r.State, detail: r.Detail, att: r.Attachment, marks: r.marks, failed: r.failed}
+		return refOut{state: r.State, detail: r.Detail, att: r.Attachment, poll: r.Poll, marks: r.marks, failed: r.failed}
 	}
 	out := refOut{detail: maps.Clone(r.Detail)}
 	if keyOK && keyOf(r.ref) == k {
@@ -499,6 +523,9 @@ func resolveRef(m parse.MapContext, e *env, ref postbox.MediaRef, k postbox.Mess
 	if !ok {
 		e.stats.embedGets++
 		emb = lookupEmbedding(m, ek, dc)
+		if dc.failed() != nil {
+			return refOut{}
+		}
 		e.embeds.put(string(ek), emb, cacheEntryCost+emb.cost)
 	}
 	if emb.State != "" {
@@ -521,7 +548,7 @@ func resolveRef(m parse.MapContext, e *env, ref postbox.MediaRef, k postbox.Mess
 		out.state = refResolvedEmbedded
 		out.detail["source"] = sourceT6Embedded
 		maps.Copy(out.detail, x.Detail)
-		out.att, out.marks = x.Attachment, x.marks
+		out.att, out.poll, out.marks = x.Attachment, x.Poll, x.marks
 	case undecided || len(found) > 0:
 		out.state = fieldUndecided
 	default:
@@ -534,9 +561,11 @@ func resolveRef(m parse.MapContext, e *env, ref postbox.MediaRef, k postbox.Mess
 // and, for a failed lookup, raw.media_refs_lookup_state undecided with one note per run; it returns the attachments of
 // the resolved files in ref order. A ref equal to an earlier one is duplicate-ref and looks nothing up; the typed
 // pass (a nil env) states every ref not-joined-recovered and looks nothing up. The list holds the first maxItems refs
-// (media_refs_total and media_refs_truncated when cut); every ref is resolved and counted. Every key the message names
-// joins the env's set of named t6 keys (B2). The duplicate check of a live message is charged to the budget; a
-// refusal is returned, fatal to the run (ruling T6c, the 4I6 T13 rule of the contact key set), never a ref state.
+// (media_refs_total and media_refs_truncated when cut); every ref is resolved and counted, and a listed ref's resolved
+// poll places its rows (raw.poll_options, raw.poll_recent_voters with media_list media_refs, plan 4I6c P6). Every key
+// the message names joins the env's set of named t6 keys (B2). The duplicate check of a live message is charged to the
+// budget; a refusal is returned, fatal to the run (ruling T6c, the 4I6 T13 rule of the contact key set), never a ref
+// state, and so is a refused charge of a resolved poll's voter join (dc.err).
 func resolveRefs(m parse.MapContext, raw map[string]any, k postbox.MessageKey, keyOK bool, refs []postbox.MediaRef, e *env, dc detailCtx) ([]message.Attachment, error) {
 	if len(refs) == 0 {
 		return nil, nil
@@ -572,7 +601,13 @@ func resolveRefs(m parse.MapContext, raw map[string]any, k postbox.MessageKey, k
 			key := postbox.MediaKey(ref)
 			e.refKeys.add(string(key))
 			o := resolveRef(m, e, ref, k, keyOK, dc)
+			if err := dc.failed(); err != nil {
+				return nil, err
+			}
 			maps.Copy(ent, o.detail)
+			if i < maxItems {
+				o.poll.put(raw, "media_refs", i) // a resolved poll's rows (P6)
+			}
 			ent["state"] = o.state
 			if o.marks != "" {
 				for _, n := range splitMarks(o.marks) {

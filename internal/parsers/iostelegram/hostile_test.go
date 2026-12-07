@@ -83,7 +83,13 @@ func TestTelegramIOSHostileInputsAreStated(t *testing.T) {
 // X67's TextMentions also name a .max peer, a peer of an unnamed namespace and X76-X78's peers (mention_peer_state max,
 // unknown-namespace; mention_peer_class_state class-mismatch, unknown-class, undecided). X84m names t6 Direct media
 // that do not read: item_state sealed, malformed, cap and truncated. X88m names a Direct entry of negative length:
-// the ref's state malformed.
+// the ref's state malformed. Plan 4I6c Task 10 (design 6.6, P7): X50's 65 options are options_total 65 with
+// options_truncated and 64 rows; X110's kn of another class's hash is kind_state element-hash-mismatch with no kind;
+// X111's _v 7 is kind_state unknown-value with kind_value 7; X112's 65 recent voters are recent_voters_total 65 with
+// recent_voters_truncated and 64 rows; X114's kn an Int32 is kind_state absent with value_flags mixed-type-key; X115's
+// pb 5 is public_state unknown-value with public_value 5; X116's rs of another class's hash is results_state
+// element-hash-mismatch with no results key and no option voters_state (P7: results_state covers them); X118's 4-byte
+// i is poll_id_state malformed with no id; X119's kn written twice, differing, is kind_state conflict.
 func TestTelegramIOSHostileReachesEveryEmittedState(t *testing.T) {
 	res := runVariant(t, "tgios-hostile")
 	x58 := rawOf(byID(t, res, 58))
@@ -198,4 +204,25 @@ func TestTelegramIOSHostileReachesEveryEmittedState(t *testing.T) {
 	if got := refStates(t, byID(t, res, 88)); len(got) != 1 || got[0] != "malformed" {
 		t.Errorf("X88m: refs %v, want one malformed (a Direct entry of negative length)", got)
 	}
+	poll := func(id int64) map[string]any { return mediaItem(t, itemsOf(t, rawOf(byID(t, res, id)), "media"), "X") }
+	wantDetail(t, "X50", poll(50), map[string]any{"options_total": int64(65), "options_truncated": true})
+	if n := len(itemsOf(t, rawOf(byID(t, res, 50)), "poll_options")); n != 64 {
+		t.Errorf("X50: %d option rows, want 64", n)
+	}
+	wantDetail(t, "X110", poll(90), map[string]any{"kind_state": "element-hash-mismatch", "kind": nil, "kind_hash_state": nil, "multiple_answers": nil})
+	wantDetail(t, "X111", poll(91), map[string]any{"kind_state": "unknown-value", "kind_value": int64(7), "kind": nil})
+	wantDetail(t, "X112", poll(92), map[string]any{"recent_voters_total": int64(65), "recent_voters_truncated": true})
+	if n := len(itemsOf(t, rawOf(byID(t, res, 92)), "poll_recent_voters")); n != 64 {
+		t.Errorf("X112: %d recent voter rows, want 64", n)
+	}
+	wantDetail(t, "X114", poll(94), map[string]any{"kind_state": "absent", "value_flags": "mixed-type-key", "kind": nil})
+	wantDetail(t, "X115", poll(95), map[string]any{"public_state": "unknown-value", "public_value": int64(5), "public": nil})
+	wantDetail(t, "X116", poll(96), map[string]any{"results_state": "element-hash-mismatch", "total_voters": nil, "results_hash_state": nil})
+	for i, o := range itemsOf(t, rawOf(byID(t, res, 96)), "poll_options") {
+		if o["voters_state"] != nil || o["voters"] != nil {
+			t.Errorf("X116 option %d: %v, want no voter key (results_state covers it, P7)", i, o)
+		}
+	}
+	wantDetail(t, "X118", poll(98), map[string]any{"poll_id_state": "malformed", "poll_id": nil, "poll_id_namespace": nil})
+	wantDetail(t, "X119", poll(99), map[string]any{"kind_state": "conflict", "kind": nil})
 }

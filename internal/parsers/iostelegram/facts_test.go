@@ -32,7 +32,8 @@ func factRows(t *testing.T, key string) map[string]string {
 // TestTelegramIOSFactsMatchTheCode (plan P12, ruling F4; plan 4I6b Task 7: the entity date and reaction time units and
 // the entity offset unit; Task 8: the map live period unit; Task 9: the webpage units and content forms; Task 10: t14's
 // compaction and key type, ruling F8; ruling F2; plan 4I6c Task 8: t4's compaction and its supersession basis, design
-// 4.1, 6.3.2): each facts.go constant equals its facts.tsv value at every pin that states it; the six compactions, the
+// 4.1, 6.3.2; Task 10: the poll kind labels, the publicity values poll.public and poll.anonymous and the three poll
+// units, design 6.6, ruling T6a): each facts.go constant equals its facts.tsv value at every pin that states it; the six compactions, the
 // t14 key type, the t4 supersession basis and the version are stated at all six pins.
 func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 	compact := func(b bool) string {
@@ -45,31 +46,38 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		got  string
 		pins int
 	}{
-		"postbox.version":           {strconv.Itoa(iostelegram.PostboxVersionRead), 6},
-		"table.compact.t0":          {compact(iostelegram.CompactT0), 6},
-		"table.compact.t2":          {compact(iostelegram.CompactT2), 6},
-		"table.compact.t7":          {compact(iostelegram.CompactT7), 6},
-		"table.compact.t16":         {compact(iostelegram.CompactT16), 6},
-		"unit.key_timestamp":        {iostelegram.UnitKeyTimestamp, 1},
-		"unit.edit_date":            {iostelegram.UnitEditDate, 1},
-		"unit.call_duration":        {iostelegram.UnitCallDuration, 1},
-		"unit.autoremove_timeout":   {iostelegram.UnitAutoremoveTimeout, 1},
-		"unit.autoremove_countdown": {iostelegram.UnitAutoremoveCountdown, 1},
-		"unit.forward_date":         {iostelegram.UnitForwardDate, 1},
-		"fileattr.kind.filename":    {strconv.Itoa(iostelegram.FileAttrKindFileName), 1},
-		"action.raw.phone_call":     {strconv.Itoa(iostelegram.ActionRawPhoneCall), 1},
-		"unit.entity_date":          {iostelegram.UnitEntityDate, 1},
-		"unit.reaction_time":        {iostelegram.UnitReactionTime, 1},
-		"entity.offset_unit":        {iostelegram.EntityOffsetUnit, 1},
-		"unit.map_live_period":      {iostelegram.UnitMapLivePeriod, 1},
-		"unit.webpage_duration":     {iostelegram.UnitWebpageDuration, 1},
-		"unit.webpage_pending_date": {iostelegram.UnitWebpagePendingDate, 1},
-		"webpage.content.0":         {iostelegram.WebpageContent0, 1},
-		"webpage.content.1":         {iostelegram.WebpageContent1, 1},
-		"table.compact.t14":         {compact(iostelegram.CompactT14), 6},
-		"table.keytype.t14":         {iostelegram.KeyTypeT14, 6},
-		"table.compact.t4":          {compact(iostelegram.CompactT4), 6},
-		"t4.supersession":           {iostelegram.T4Supersession, 6},
+		"postbox.version":            {strconv.Itoa(iostelegram.PostboxVersionRead), 6},
+		"table.compact.t0":           {compact(iostelegram.CompactT0), 6},
+		"table.compact.t2":           {compact(iostelegram.CompactT2), 6},
+		"table.compact.t7":           {compact(iostelegram.CompactT7), 6},
+		"table.compact.t16":          {compact(iostelegram.CompactT16), 6},
+		"unit.key_timestamp":         {iostelegram.UnitKeyTimestamp, 1},
+		"unit.edit_date":             {iostelegram.UnitEditDate, 1},
+		"unit.call_duration":         {iostelegram.UnitCallDuration, 1},
+		"unit.autoremove_timeout":    {iostelegram.UnitAutoremoveTimeout, 1},
+		"unit.autoremove_countdown":  {iostelegram.UnitAutoremoveCountdown, 1},
+		"unit.forward_date":          {iostelegram.UnitForwardDate, 1},
+		"fileattr.kind.filename":     {strconv.Itoa(iostelegram.FileAttrKindFileName), 1},
+		"action.raw.phone_call":      {strconv.Itoa(iostelegram.ActionRawPhoneCall), 1},
+		"unit.entity_date":           {iostelegram.UnitEntityDate, 1},
+		"unit.reaction_time":         {iostelegram.UnitReactionTime, 1},
+		"entity.offset_unit":         {iostelegram.EntityOffsetUnit, 1},
+		"unit.map_live_period":       {iostelegram.UnitMapLivePeriod, 1},
+		"unit.webpage_duration":      {iostelegram.UnitWebpageDuration, 1},
+		"unit.webpage_pending_date":  {iostelegram.UnitWebpagePendingDate, 1},
+		"webpage.content.0":          {iostelegram.WebpageContent0, 1},
+		"webpage.content.1":          {iostelegram.WebpageContent1, 1},
+		"table.compact.t14":          {compact(iostelegram.CompactT14), 6},
+		"table.keytype.t14":          {iostelegram.KeyTypeT14, 6},
+		"table.compact.t4":           {compact(iostelegram.CompactT4), 6},
+		"t4.supersession":            {iostelegram.T4Supersession, 6},
+		"poll.kind.0":                {iostelegram.PollKind0, 1},
+		"poll.kind.1":                {iostelegram.PollKind1, 1},
+		"poll.public":                {strconv.Itoa(iostelegram.PollPublic), 1},
+		"poll.anonymous":             {strconv.Itoa(iostelegram.PollAnonymous), 1},
+		"unit.poll_deadline":         {iostelegram.UnitPollDeadline, 1},
+		"unit.poll_deadline_timeout": {iostelegram.UnitPollDeadlineTimeout, 1},
+		"unit.poll_option_date":      {iostelegram.UnitPollOptionDate, 1},
 	} {
 		rows := factRows(t, key)
 		if len(rows) != c.pins {

@@ -56,11 +56,21 @@ func imageFlagLabels(fl int32) string {
 	return strings.Join(out, ",")
 }
 
-// detailOf is the flat detail of a decoded medium of a class of media detail I or II (webpage.go; nil for any other
-// class, a poll included: ruling T2a).
-func detailOf(it item, dc detailCtx) map[string]any {
+// detailOf is the flat detail of a decoded medium of a class of media detail I or II (webpage.go) or a poll (poll.go,
+// plan 4I6c Task 10) and the poll's rows; nil for any other class. A poll's fatal error (a refused charge of its voter
+// join, ruling T6c) is kept in dc.err for the mapping to return, and the poll then states nothing.
+func detailOf(it item, dc detailCtx) (map[string]any, pollRows) {
 	var build func(o postbox.Object, dc detailCtx, k *keyReader)
 	switch it.Class {
+	case classPoll:
+		k := &keyReader{out: map[string]any{}}
+		rows, err := pollDetail(it.Obj, dc, k)
+		if err != nil {
+			dc.fail(err)
+			return nil, pollRows{}
+		}
+		k.done()
+		return k.out, rows
 	case classImage:
 		build = imageDetail
 	case classMap:
@@ -74,12 +84,12 @@ func detailOf(it item, dc detailCtx) map[string]any {
 	case classWebpage:
 		build = webpageDetail
 	default:
-		return nil
+		return nil, pollRows{}
 	}
 	k := &keyReader{out: map[string]any{}}
 	build(it.Obj, dc, k)
 	k.done()
-	return k.out
+	return k.out, pollRows{}
 }
 
 // textKey states a free text cut at limit under name (a cleaned or cut text named name in the entry's text_flags).
@@ -116,11 +126,17 @@ func presentKey(k *keyReader, o postbox.Object, key, name string) {
 // another length.
 func mediaIDKey(k *keyReader, o postbox.Object, name string) {
 	if f, ok := k.get(o, "i", postbox.TBytes, name); ok {
-		if id, err := postbox.ParseMediaID(f.Bytes); err != nil {
-			k.out[name+"_state"] = stateMalformed
-		} else {
-			k.out[name+"_namespace"], k.out[name] = int64(id.Namespace), id.ID
-		}
+		mediaIDOf(k, f, name)
+	}
+}
+
+// mediaIDOf states the 12-byte MediaId of the Bytes field f as <name>_namespace and <name>, <name>_state malformed for
+// another length.
+func mediaIDOf(k *keyReader, f postbox.Field, name string) {
+	if id, err := postbox.ParseMediaID(f.Bytes); err != nil {
+		k.out[name+"_state"] = stateMalformed
+	} else {
+		k.out[name+"_namespace"], k.out[name] = int64(id.Namespace), id.ID
 	}
 }
 

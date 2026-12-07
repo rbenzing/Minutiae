@@ -2127,6 +2127,14 @@ GO_FACTS = (
     # plan 4I6c Task 8 (design 4.1, 6.3.2): t4's compaction (its store check) and a trace's supersession basis
     ("table.compact.t4", "compactT4", "compact"),
     ("t4.supersession", "t4Supersession", "string"),
+    # plan 4I6c Task 10 (design 6.6, ruling T6a): the poll kind labels, the two publicity values and the poll units
+    ("poll.kind.0", "pollKind0", "string"),
+    ("poll.kind.1", "pollKind1", "string"),
+    ("poll.public", "pollPublic", "int"),
+    ("poll.anonymous", "pollAnonymous", "int"),
+    ("unit.poll_deadline", "unitPollDeadline", "string"),
+    ("unit.poll_deadline_timeout", "unitPollDeadlineTimeout", "string"),
+    ("unit.poll_option_date", "unitPollOptionDate", "string"),
 )
 
 
@@ -2173,9 +2181,10 @@ def go_typehashes(rows, sites):
 
 
 def go_sites(rows, sites):
-    """The lines of newSiteTable (plan 4I6b P3, design 6.3, rulings Q4, F3, T2c): one literal per sites.tsv row of form array
-    present at the pin, in its order, with the element's hash and rendering from its typehashes.tsv row (a site row, or the declared
-    row of a registered element such as TelegramMediaWebpageAttribute) and the site's own source."""
+    """The lines of newSiteTable (plan 4I6b P3, design 6.3, rulings Q4, F3, T2c; plan 4I6c Task 9): one literal per
+    sites.tsv row of either form present at the pin, in its order, with the element's hash and rendering from its
+    typehashes.tsv row (a site row, or the declared row of a registered element such as TelegramMediaWebpageAttribute),
+    the site's own source and its form."""
     by_class = {}
     for cls, h, rend, _status, _tags, _source in rows:
         if not re.match(r"^0x[0-9a-f]{8}$", h):
@@ -2185,7 +2194,8 @@ def go_sites(rows, sites):
         by_class[cls] = (h, rend)
     out = ["// newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling",
            "// T2c, plan 4I6c Task 9): one literal per row of either form present at the pin, in its order, keyed by its",
-           "// container and key, with the element's hash and rendering from its typehashes.tsv row and the site's form. A function, not a package variable: each caller builds its own.",
+           "// container and key, with the element's hash and rendering from its typehashes.tsv row and the site's form. A",
+           "// function, not a package variable: each caller builds its own.",
            "func newSiteTable() siteTable {", "\treturn buildSiteTable([]siteEntry{"]
     for row in sites:
         cont, key, elem, source, form = row[0], row[1], row[2], row[3], row[-1]

@@ -135,14 +135,16 @@ const (
 // renderNestedUnverified is the typehashes.tsv rendering of a nested class whose Swift name rendering is from memory.
 const renderNestedUnverified = "nested-unverified"
 
-// element is the class and state of one element of the array container.key whose stored hash is stored: the site's
-// class with match when stored is its hash, or with unverified-rendering when its rendering is nested-unverified (its
-// hash cannot be checked; the app ignores it, design 4.7); no class and element-hash-mismatch for another hash; no
-// class and no-site when the table has no row for the site (an element is never named from its own hash).
-func (s siteTable) element(container, key string, stored uint32) (class, state string) {
+// element is the class and state of one object read at container.key in form (siteFormArray: an element of an object
+// array; siteFormField: a field object, plan 4I6c design 6.5) whose stored hash is stored: the site's class with match
+// when stored is its hash, or with unverified-rendering when its rendering is nested-unverified (its hash cannot be
+// checked; the app ignores it, design 4.7); no class and element-hash-mismatch for another hash; no class and no-site
+// when the table has no row for the site or its row is of the other form (ruling T9a: one form check for both paths;
+// an object is never named from its own hash).
+func (s siteTable) element(container, key, form string, stored uint32) (class, state string) {
 	r, ok := s[siteKey{Container: container, Key: key}]
 	switch {
-	case !ok:
+	case !ok || r.Form != form:
 		return "", elemNoSite
 	case r.Rendering == renderNestedUnverified:
 		return r.Element, elemUnverified

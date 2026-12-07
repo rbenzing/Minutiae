@@ -98,7 +98,7 @@ func TestTelegramIOSSiteTypedElements(t *testing.T) {
 		{"MessageTextEntity", "entities", entity, "", "no-site"},                                   // a container no site names
 		{"TelegramMediaFile", "at", postbox.TypeHash("TelegramMediaFileAttribute"), "", "no-site"}, // a registry-typed array
 	} {
-		class, state := iostelegram.SiteElement(c.container, c.key, c.stored)
+		class, state := iostelegram.SiteElement(c.container, c.key, "array", c.stored)
 		if class != c.class || state != c.state {
 			t.Errorf("%s.%s storing %#08x: %q %q, want %q %q", c.container, c.key, c.stored, class, state, c.class, c.state)
 		}
@@ -172,7 +172,8 @@ func TestTelegramIOSSiteListCopies(t *testing.T) {
 // its stored hash alone: the hash of the site's class is <name>_hash_state match with the object; another hash is
 // <name>_state element-hash-mismatch with nothing; an absent key, or a copy of another type (flagged mixed-type-key)
 // is <name>_state absent; copies that differ are conflict; a (container, key) with no field row is no-site (a Go-only
-// state: the oracle reaches it only in its self-test).
+// state: the oracle reaches it only in its self-test), and so is an object read in the form its site is not (ruling
+// T9a: a field at an array site, an array element at a field site).
 func TestTelegramIOSFieldSites(t *testing.T) {
 	kn := func(hashClass string, fields ...[]byte) []byte {
 		obj := pbObj(hashClass, pbI32("k", 1))
@@ -211,5 +212,19 @@ func TestTelegramIOSFieldSites(t *testing.T) {
 	}
 	if out, ok, _ := read(kn("TelegramMediaPollKind"), "TelegramMediaPoll", "kn", true); ok || out["kind_state"] != "no-site" {
 		t.Errorf("an empty site table: %v ok %v, want kind_state no-site", out, ok)
+	}
+	// ruling T9a: one form check for both paths (siteTable.element, as the oracle's element_state): an object read at
+	// an array site as a field, or an element read at a field site as an array, is no-site
+	os := pbRoot(pbObj("TelegramMediaPoll", pbField("os", postbox.TObject, pbObj("TelegramMediaPollOption", pbI32("k", 1)))))
+	if out, ok, _ := read(os, "TelegramMediaPoll", "os", false); ok || out["kind_state"] != "no-site" {
+		t.Errorf("a field read at the array site os: %v ok %v, want kind_state no-site", out, ok)
+	}
+	for _, c := range []struct{ key, class string }{{"kn", "TelegramMediaPollKind"}, {"rs", "TelegramMediaPollResults"}} {
+		if class, state := iostelegram.SiteElement("TelegramMediaPoll", c.key, "array", postbox.TypeHash(c.class)); class != "" || state != "no-site" {
+			t.Errorf("an array element at the field site %s: %q %q, want no-site", c.key, class, state)
+		}
+		if class, state := iostelegram.SiteElement("TelegramMediaPoll", c.key, "field", postbox.TypeHash(c.class)); class != c.class || state != "match" {
+			t.Errorf("the field at its site %s: %q %q, want %s match", c.key, class, state, c.class)
+		}
 	}
 }

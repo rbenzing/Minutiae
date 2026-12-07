@@ -236,3 +236,24 @@ const compactT4 = true
 
 // t4Supersession is facts.tsv t4.supersession = id-change-unjoinable at 24638bc (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-5.11 (submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:136-161), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-11.5 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-12.6 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161).
 const t4Supersession = "id-change-unjoinable"
+
+// pollKind0 is facts.tsv poll.kind.0 = poll at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:212).
+const pollKind0 = "poll"
+
+// pollKind1 is facts.tsv poll.kind.1 = quiz at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:214).
+const pollKind1 = "quiz"
+
+// pollPublic is facts.tsv poll.public = 1 at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:203).
+const pollPublic = 1
+
+// pollAnonymous is facts.tsv poll.anonymous = 0 at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:202).
+const pollAnonymous = 0
+
+// unitPollDeadline is facts.tsv unit.poll_deadline = unestablished at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:321).
+const unitPollDeadline = "unestablished"
+
+// unitPollDeadlineTimeout is facts.tsv unit.poll_deadline_timeout = seconds at 24638bc (submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode.swift:3298).
+const unitPollDeadlineTimeout = "seconds"
+
+// unitPollOptionDate is facts.tsv unit.poll_option_date = unestablished at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:26).
+const unitPollOptionDate = "unestablished"

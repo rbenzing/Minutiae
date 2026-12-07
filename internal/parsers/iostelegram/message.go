@@ -346,7 +346,8 @@ func setBodyFields(msg *message.Message, raw []byte) string {
 // read through their pinned sites (s, plan 4I6b Task 7); direction, kind, status, guid and the text as
 // Body; the participants, the thread title and the join states of the t2 peer join (participantsOf; the typed pass, a
 // nil e, joins nothing, and states raw.live_key_state, noting a failed lookup once on sc). Every decode charges the job
-// budget and is freed before the mapping returns.
+// budget and is freed before the mapping returns; a refused charge of a poll's voter join is returned, fatal to the
+// run (plan 4I6c Task 10, ruling T6c).
 func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s siteTable, sc *storeCheck) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
@@ -421,8 +422,12 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			}
 		}
 		times = mapAttributes(raw, attrs, j)
-		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media"}
+		var fatal error // a refused charge of a poll's voter join (ruling T6c)
+		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media", b: bud, err: &fatal}
 		md = mapMedia(raw, media, entries, dc)
+		if fatal != nil {
+			return nil, fatal
+		}
 		if e != nil && !r.read(postbox.FMediaRefs) {
 			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)
 		}

@@ -11,7 +11,8 @@ import (
 )
 
 // siteElems visits the first n elements of f, an object array read at the site (container, f.Key), in order: each
-// element object with its state (siteTable.element, from its stored hash); it returns the array's count. Nothing is
+// element object with its state (siteTable.element in the array form, from its stored hash); it returns the array's
+// count. Nothing is
 // kept between two visits. An element the view cannot give (a refused charge, a seek past the step budget) stops the
 // read with its error.
 func siteElems(f postbox.Field, container string, s siteTable, n int, visit func(i int, el postbox.Object, state string)) (total int, err error) {
@@ -21,7 +22,7 @@ func siteElems(f postbox.Field, container string, s siteTable, n int, visit func
 		if err != nil {
 			return total, err
 		}
-		_, st := s.element(container, f.Key, el.Obj.Hash)
+		_, st := s.element(container, f.Key, siteFormArray, el.Obj.Hash)
 		visit(i, el.Obj, st)
 	}
 	return total, nil
@@ -97,6 +98,20 @@ func (k *keyReader) get(o postbox.Object, key string, t postbox.Type, name strin
 	f, st, fl, ok := findTyped(o, key, t)
 	k.flags |= fl
 	if st != "" {
+		k.out[name+"_state"] = st
+	}
+	return f, ok
+}
+
+// want is get, and <name>_state absent for a key with no copy of t (no copy, a Nil copy alone or copies of another
+// type only; plan 4I6c design 6.6: an absent key is stated, never the app's default).
+func (k *keyReader) want(o postbox.Object, key string, t postbox.Type, name string) (postbox.Field, bool) {
+	f, st, fl, ok := findTyped(o, key, t)
+	k.flags |= fl
+	if !ok {
+		if st == "" {
+			st = fieldAbsent
+		}
 		k.out[name+"_state"] = st
 	}
 	return f, ok
@@ -247,24 +262,16 @@ func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, w
 
 // siteField is the object at key of o, read at the field site (container, key) (design 6.5): the app decodes it through
 // a closure that builds the site's class whatever hash the field stores, so it is typed by its site and its stored hash
-// is compared with the site's class, never trusted alone. The key is read through k.get (conflict and undecided state
-// <name>_state, the flags gather in k); absent, or a copy of another type, is <name>_state absent. The stored hash
-// against s.element: match and unverified-rendering state <name>_hash_state and give the object;
+// is compared with the site's class, never trusted alone. The key is read through k.want (conflict and undecided state
+// <name>_state, the flags gather in k; absent, or a copy of another type, is <name>_state absent). The stored hash
+// against s.element in the field form: match and unverified-rendering state <name>_hash_state and give the object;
 // element-hash-mismatch and no-site (no field row at the site: never mapped) state <name>_state and give nothing.
 func siteField(o postbox.Object, container, key string, s siteTable, k *keyReader, name string) (postbox.Object, bool) {
-	f, ok := k.get(o, key, postbox.TObject, name)
+	f, ok := k.want(o, key, postbox.TObject, name)
 	if !ok {
-		if _, stated := k.out[name+"_state"]; !stated {
-			k.out[name+"_state"] = fieldAbsent
-		}
 		return postbox.Object{}, false
 	}
-	row, found := s[siteKey{Container: container, Key: key}]
-	if !found || row.Form != siteFormField {
-		k.out[name+"_state"] = elemNoSite
-		return postbox.Object{}, false
-	}
-	_, st := s.element(container, key, f.Obj.Hash)
+	_, st := s.element(container, key, siteFormField, f.Obj.Hash)
 	switch st {
 	case elemMatch, elemUnverified:
 		k.out[name+"_hash_state"] = st

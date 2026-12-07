@@ -304,7 +304,8 @@ func sealedHash(h uint32) bool {
 
 // newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling
 // T2c, plan 4I6c Task 9): one literal per row of either form present at the pin, in its order, keyed by its
-// container and key, with the element's hash and rendering from its typehashes.tsv row and the site's form. A function, not a package variable: each caller builds its own.
+// container and key, with the element's hash and rendering from its typehashes.tsv row and the site's form. A
+// function, not a package variable: each caller builds its own.
 func newSiteTable() siteTable {
 	return buildSiteTable([]siteEntry{
 		{Site: siteKey{Container: "TextEntitiesMessageAttribute", Key: "entities"}, Row: siteRow{Element: "MessageTextEntity", Hash: 0x7d520d1e, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TextEntitiesMessageAttribute.swift:410@24638bc", Form: "array"}},

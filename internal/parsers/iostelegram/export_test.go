@@ -48,6 +48,13 @@ const (
 	KeyTypeT14              = keyTypeT14
 	CompactT4               = compactT4
 	T4Supersession          = t4Supersession
+	PollKind0               = pollKind0
+	PollKind1               = pollKind1
+	PollPublic              = pollPublic
+	PollAnonymous           = pollAnonymous
+	UnitPollDeadline        = unitPollDeadline
+	UnitPollDeadlineTimeout = unitPollDeadlineTimeout
+	UnitPollOptionDate      = unitPollOptionDate
 )
 
 // ImageFlagLabel and ImageFlagLabels are the facts' labels of a TelegramMediaImage flag bit and of a flags value
@@ -58,9 +65,10 @@ func ImageFlagLabels(fl int32) string { return imageFlagLabels(fl) }
 // EntityTypeLabel is the facts' label of a MessageTextEntity type (TestTelegramIOSEntityLabelsMatchTheFacts).
 func EntityTypeLabel(n int32) string { return entityTypeLabel(n) }
 
-// SiteElement is the generated site table's class and state of an element of container.key storing hash stored.
-func SiteElement(container, key string, stored uint32) (class, state string) {
-	return newSiteTable().element(container, key, stored)
+// SiteElement is the generated site table's class and state of an object read at container.key in form (array or
+// field) storing hash stored.
+func SiteElement(container, key, form string, stored uint32) (class, state string) {
+	return newSiteTable().element(container, key, form, stored)
 }
 
 // openBudget refuses nothing.
@@ -133,7 +141,52 @@ func mediaDetailWith(root []byte, b postbox.Budget) map[string]any {
 	if items[0].State != stateDecoded {
 		return map[string]any{"item_state": items[0].State}
 	}
-	return mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, label: "media"})
+	var fatal error
+	d, _ := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, label: "media", b: b, err: &fatal})
+	return d
+}
+
+// PollDetailOf is the detail and the poll rows of one stored medium root (mediumDetail) through the generated tables
+// (an empty site table when noSites), joining nothing (the typed pass's joins), under a budget that grants its first
+// grant charges and refuses every later one (grant < 0: refuses none); err is the fatal error of the detail (a refused
+// charge of the poll voter join, ruling T6c).
+func PollDetailOf(root []byte, noSites bool, grant int) (detail map[string]any, options, voters []map[string]any, err error) {
+	var b postbox.Budget = openBudget{}
+	if grant >= 0 {
+		b = &countBudget{n: grant}
+	}
+	items, vals := readItems([][]byte{root}, newTypeTable(), postboxOpts(b))
+	defer func() {
+		for _, v := range vals {
+			v.Release()
+		}
+	}()
+	if items[0].State != stateDecoded {
+		return map[string]any{"item_state": items[0].State}, nil, nil, nil
+	}
+	s := newSiteTable()
+	if noSites {
+		s = siteTable{}
+	}
+	var fatal error
+	d, rows := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: s, raw: map[string]any{}, label: "media", b: b, err: &fatal})
+	return d, rows.Options, rows.Voters, fatal
+}
+
+// JoinVoters is joinVoters over the option ids opts (optOK: read) and the results entries of ids entryIDs (entryOK:
+// decidable), under an open budget or, when refuse, one that refuses every charge: each option's state, the index of
+// its one entry (-1 when none is decided), the map operations the join made and its error.
+func JoinVoters(opts [][]byte, optOK []bool, entryIDs [][]byte, entryOK []bool, refuse bool) (states []string, match []int, ops int, err error) {
+	entries := make([]voterEntry, len(entryIDs))
+	for i := range entryIDs {
+		entries[i] = voterEntry{id: entryIDs[i], ok: entryOK[i]}
+	}
+	var b postbox.Budget = openBudget{}
+	if refuse {
+		b = refusing{}
+	}
+	j, err := joinVoters(opts, optOK, entries, b)
+	return j.states, j.match, j.ops, err
 }
 
 // CallReasonLabel and UserFlagLabel are the facts' labels of a discard reason and of a TelegramUser flag bit

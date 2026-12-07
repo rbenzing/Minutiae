@@ -47,7 +47,8 @@ func num(v any) (float64, bool) {
 // Plan 4I6b Task 9 (ruling T2a): M46's pending webpage (its MediaId, content_state from facts.tsv webpage.content.0,
 // the pending URL and date with the facts' unit, Q16); M47's loaded one (content_state webpage.content.1, the URLs and
 // type as stored, the description cut at 4 KiB and named in the entry's text_flags, the duration with the facts' unit,
-// the presence of im, fi and stry, the im never walked); M48's poll and M49's quiz hold no poll key (4I6c's).
+// the presence of im, fi and stry, the im never walked). Plan 4I6c Task 10 lifts T2a: M48's poll and M49's quiz hold
+// their poll detail (TestTelegramIOSPollDetail pins it) and their Body stays the message text.
 // The Body is the message text and the payload version stays 1: the detail lives in raw only.
 func TestTelegramIOSMediaDetail(t *testing.T) {
 	res := runVariant(t, "tgios-main")
@@ -167,11 +168,13 @@ func TestTelegramIOSMediaDetail(t *testing.T) {
 			t.Errorf("M47 holds %s: the webpage's im is never walked", k)
 		}
 	}
-	for _, body := range []string{"Poll", "Quiz"} {
-		for k := range item(body) {
-			if strings.HasPrefix(k, "poll_") || k == "question" || k == "options_total" || k == "total_voters" {
-				t.Errorf("%s holds %s: poll detail is 4I6c's (ruling T2a)", body, k)
-			}
+	for _, c := range []struct {
+		body string
+		id   int64
+	}{{"Poll", 900}, {"Quiz", 901}} {
+		if id, _ := asInt(item(c.body)["poll_id"]); id != c.id || byBody(t, res.Records, c.body).Body != c.body {
+			t.Errorf("%s: poll_id %v, Body %q; want %d beside the message text (plan 4I6c Task 10)", c.body, item(c.body)["poll_id"],
+				byBody(t, res.Records, c.body).Body, c.id)
 		}
 	}
 }

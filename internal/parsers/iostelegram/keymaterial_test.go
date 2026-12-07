@@ -12,6 +12,7 @@ import (
 	"go/token"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -30,7 +31,7 @@ func keyMaterial() (patterns map[string][]byte, ints map[string]int64) {
 	patterns, ints = map[string][]byte{}, map[string]int64{}
 	a5 := func(n int) []byte { return bytes.Repeat([]byte{0xa5}, n) }
 	patterns["key-run"] = a5(32)
-	for n := 1; n <= 14; n++ { // K9-K14: plan 4I6b media key material (K14: the t6 Direct image of MR8)
+	for n := 1; n <= 15; n++ { // K9-K14: plan 4I6b media key material (K14: the t6 Direct image of MR8); K15: plan 4I6c's poll images
 		p := []byte("TGIOS-KEYMATERIAL-" + strconv.Itoa(n))
 		patterns["key:"+strconv.Itoa(n)] = append(append([]byte{}, p...), a5(32)...)
 		patterns["iv:"+strconv.Itoa(n)] = append(append(append([]byte{}, p...), "-IV"...), a5(16)...)
@@ -39,6 +40,11 @@ func keyMaterial() (patterns map[string][]byte, ints map[string]int64) {
 	for _, s := range []string{"TGIOS-K4", "TGIOS-K5", "TGIOS-AH"} {
 		ints["i64:"+s] = int64(binary.LittleEndian.Uint64([]byte(s))) //nolint:gosec // G115: the bits
 	}
+	// K12 of plan 4I6c (design 6.6): an opaque poll option or voter id is the pattern then one byte, and the poll's ph
+	// the int64 of the pattern's last 8 bytes
+	k12 := []byte("TGIOS-KEYMATERIAL-12")
+	patterns["opaque:12"] = k12
+	ints["i64:K12-ph"] = int64(binary.LittleEndian.Uint64(k12[len(k12)-8:])) //nolint:gosec // G115: the bits
 	return patterns, ints
 }
 
@@ -277,7 +283,11 @@ func rawKeys(v any, out map[string]bool) {
 // emitted, and the raw-key check reaches the webpage detail keys. Plan 4I6c Task 8: the typed pass over
 // tgios-indextrace (its t4 rows now mapped) emits no pattern either, and K16, IT9's three t4 tail bytes (A5 16 A5),
 // lies in its files inside IT9's 8-byte t4 value and in no typed output: neither the value in any encoded form nor
-// the tail in hex; the trace states only raw.tail_len 3 (design 2: a tail's bytes are never read).
+// the tail in hex; the trace states only raw.tail_len 3 (design 2: a tail's bytes are never read). Plan 4I6c Task 10
+// (design 6.6): K12 in the quiz's ca, the poll's ph (an int64) and the opaque option and voter ids, and K15 in the
+// images under am, an option's md and the quiz's solmd, are held and never emitted; the raw-key check reaches the poll
+// keys and rows; and no non-test file holds the string literal of a key the poll detail never reads (ca, ph, sub,
+// cnt, rd, sa, hr).
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	thNeverRead(t)
 	ps, ints := keyMaterial()
@@ -297,7 +307,7 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	files := variantFiles(t, "tgios-main", true)
 	all := string(files["db"]) + string(files["wal"])
 	held := f.labels(all)
-	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:9", "key:10", "key:11", "key:12", "key:13", "key:14", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH"} {
+	for _, want := range []string{"key:1", "key:2", "key:3", "fileref:5", "key:6", "key:7", "key:8", "key:9", "key:10", "key:11", "key:12", "key:13", "key:14", "key:15", "opaque:12", "iv:6", "iv:7", "i64:TGIOS-K4", "i64:TGIOS-K5", "i64:TGIOS-AH", "i64:K12-ph"} {
 		if !held[want] {
 			t.Errorf("tgios-main's files hold no %s: the check proves nothing for it", want)
 		}
@@ -336,6 +346,7 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		"entities", "reactions_recent", "pending_reactions", "element_hash_state", "mention", "custom_emoji_id",
 		"image_id", "resource_present", "latitude", "vcard_sha256", "emoji", "story_id",
 		"webpage_id", "content_state", "description", "has_image",
+		"poll_id", "poll_options", "poll_recent_voters", "voters", "added_by", "attached_media_present", "media_present",
 	}
 	for _, k := range rawWant {
 		if !keys[k] {
@@ -450,9 +461,11 @@ func k16Never(t *testing.T, files map[string][]byte, e *typedEmitter, texts []st
 }
 
 // thNeverRead fails when a non-test file of the package holds the string literal "th" (ruling A3: the thumbnail
-// hint of TelegramMediaImageRepresentation, written twice with two types, is never asked for).
+// hint of TelegramMediaImageRepresentation, written twice with two types, is never asked for) or of a TelegramMediaPoll
+// key the poll detail never reads (plan 4I6c Task 10, design 6.6: ca, ph, sub, cnt, rd, sa, hr).
 func thNeverRead(t *testing.T) {
 	t.Helper()
+	neverRead := []string{"th", "ca", "ph", "sub", "cnt", "rd", "sa", "hr"}
 	names, err := filepath.Glob("*.go")
 	if err != nil {
 		t.Fatal(err)
@@ -469,8 +482,8 @@ func thNeverRead(t *testing.T) {
 		n++
 		ast.Inspect(f, func(nd ast.Node) bool {
 			if lit, ok := nd.(*ast.BasicLit); ok && lit.Kind == token.STRING {
-				if s, err := strconv.Unquote(lit.Value); err == nil && s == "th" {
-					t.Errorf("%s holds the string literal %q (ruling A3: th is never read)", name, s)
+				if s, err := strconv.Unquote(lit.Value); err == nil && slices.Contains(neverRead, s) {
+					t.Errorf("%s holds the string literal %q (ruling A3, design 6.6: %v are never read)", name, s, neverRead)
 				}
 			}
 			return true
