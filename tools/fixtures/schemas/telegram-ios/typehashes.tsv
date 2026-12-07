@@ -231,8 +231,10 @@ TelegramMediaLiveStream	0xc65e07e0	top-level	declared	24638bc,release-12.6	submo
 TelegramMediaMap	0xbc27cb8f	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:98@24638bc
 TelegramMediaPaidContent	0x356bba0b	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:242@24638bc
 TelegramMediaPoll	0xf61ea3d6	top-level	declared	24638bc,release-5.11,release-7.3.1,release-9.4.1,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:187@24638bc
+TelegramMediaPollKind	0xea08a254	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:313@24638bc
 TelegramMediaPollOption	0x5d8130f7	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:316@24638bc
 TelegramMediaPollOptionVoters	0x3fe29b70	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc
+TelegramMediaPollResults	0x37f0f990	top-level	site	-	submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:318@24638bc
 TelegramMediaStory	0x21a5dbb7	top-level	declared	24638bc,release-11.5,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:228@24638bc
 TelegramMediaTodo	0x9debeb41	top-level	declared	24638bc,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:245@24638bc
 TelegramMediaTodo.Completion	0x08e711f2	nested-unverified	declared	24638bc,release-12.6	submodules/TelegramCore/Sources/Account/AccountManager.swift:247@24638bc

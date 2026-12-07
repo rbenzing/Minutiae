@@ -19,6 +19,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
 const notJoined = "not-joined-recovered" // pinned literally (plan P10)
@@ -493,4 +494,189 @@ func decodeB64(v any) ([]byte, error) {
 func recrunRun(t *testing.T, h *parsertest.Harness, b parsertest.Bundle, e *typedEmitter, ms []parse.TableMapping, claims []parse.TableClaim) (recrun.Report, error) {
 	t.Helper()
 	return recrun.Run(t.Context(), b.Input(h, iostelegram.Parser{}, false), e, ms, claims)
+}
+
+// indexKey is a t4 key (facts.tsv layout.t4.key): peer int64, namespace int32, id int32, big-endian, 16 bytes.
+func indexKey(peer int64, namespace, id int32) []byte {
+	k := make([]byte, 16)
+	binary.BigEndian.PutUint64(k, uint64(peer))
+	binary.BigEndian.PutUint32(k[8:], uint32(namespace))
+	binary.BigEndian.PutUint32(k[12:], uint32(id))
+	return k
+}
+
+// indexValue is a t4 value (facts.tsv layout.t4.value): flags int8, timestamp int32 little-endian.
+func indexValue(flags byte, ts int32) []byte {
+	v := []byte{flags, 0, 0, 0, 0}
+	binary.LittleEndian.PutUint32(v[1:], uint32(ts))
+	return v
+}
+
+// indexStore is a Go-built store (the engine writes it) holding the pinned t7 definition and t4 as
+// `(key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID` (facts.tsv ddl.binary.compact, table.compact.t4), in WAL mode with
+// secure_delete off; steps run in order on one connection, and the files are read while it is open (the -wal still
+// exists).
+func indexStore(t *testing.T, steps func(exec func(q string, args ...any))) map[string][]byte {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "store.db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec("PRAGMA page_size = 4096")
+	exec("PRAGMA journal_mode = WAL")
+	exec("PRAGMA wal_autocheckpoint = 0")
+	exec("PRAGMA secure_delete = OFF")
+	exec("CREATE TABLE t7 (key BLOB PRIMARY KEY, value BLOB)")
+	exec("CREATE TABLE t4 (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID")
+	steps(exec)
+	files := map[string][]byte{}
+	for role, name := range map[string]string{"db": p, "wal": p + "-wal"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b) > 0 {
+			files[role] = b
+		}
+	}
+	return files
+}
+
+// indexDelivery is what a stub t4 mapping was handed by the typed recovery pass.
+type indexDelivery struct {
+	key, value []byte
+	relation   sqlitefile.Relation
+	origin     sqlitefile.Origin
+	basis      sqlitefile.TableBasis
+}
+
+// indexRowsDelivered runs the typed recovery pass over files with one stub mapping on t4 and the given claims; the stub
+// records each row as the concrete sqlitedb.Row (a row that is not one fails the test) with its key, value, relation
+// and page origin, and maps it to no record.
+func indexRowsDelivered(t *testing.T, files map[string][]byte, claims []parse.TableClaim) []indexDelivery {
+	t.Helper()
+	var got []indexDelivery
+	ms := []parse.TableMapping{{Table: "t4", Map: func(_ parse.MapContext, row parse.Row) ([]records.Record, error) {
+		r, ok := row.(sqlitedb.Row)
+		if !ok {
+			t.Errorf("a delivered t4 row is a %T, not a sqlitedb.Row", row)
+			return nil, nil
+		}
+		rec := r.Recovered()
+		if rec == nil {
+			t.Error("a delivered t4 row carries no Recovered() label")
+			return nil, nil
+		}
+		k, _ := r.Blob(0)
+		v, _ := r.Blob(1)
+		got = append(got, indexDelivery{key: bytes.Clone(k), value: bytes.Clone(v), relation: rec.Relation, origin: rec.Origin, basis: rec.Basis})
+		return nil, nil
+	}}}
+	h := parsertest.NewHarness(t)
+	e := &typedEmitter{notes: map[string]string{}}
+	if _, err := recrunRun(t, h, bundleOf(h, files, appRemote, appLogical), e, ms, claims); err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// TestTelegramIOSIndexRowsReachAClaimingMapping (PASSES ON ARRIVAL; plan 4I6c Task 1, the recovery-path probe; design
+// §4.2, rulings Q3, Q7, C7): the typed recovery pass hands a claimed WITHOUT ROWID t4 table's recovered rows to its
+// mapping as concrete sqlitedb.Row values carrying the host's relation to the live table. A store whose t4 holds K1, K2
+// and K3 (checkpointed) and whose WAL deletes K1 and replaces K2's value delivers K1 absent-from-live and K2's old
+// value superseded-version; K3, byte-identical to live, is not delivered. A second store whose 300 t4 rows were
+// committed, checkpointed, all deleted and checkpointed again (their leaves on the freelist) states what a t4 freelist
+// page gives a claiming mapping, asserted at its observed value: design §4.2 expected no row (Postbox holds many tables
+// of t4's shape); in this store, whose only WITHOUT ROWID table is t4, the freelist leaf's 151 cells are delivered with
+// basis fit and relation unknown (so ruling C2 makes them counted Unmapped rows, never traces). Mutation (shown in the
+// Task 1 report): with t4 dropped from the claims no row is delivered and the K1 assertion fails.
+func TestTelegramIOSIndexRowsReachAClaimingMapping(t *testing.T) {
+	claims := []parse.TableClaim{{Role: "db", Table: "t4"}}
+	const peer = 1000002
+	k1, k2, k3 := indexKey(peer, 0, 1), indexKey(peer, 0, 2), indexKey(peer, 0, 3)
+	k2old, k2new := indexValue(2, 1700000002), indexValue(2, 1700000099)
+
+	t.Run("wal", func(t *testing.T) {
+		files := indexStore(t, func(exec func(string, ...any)) {
+			exec("INSERT INTO t4 VALUES (?, ?), (?, ?), (?, ?)", k1, indexValue(0, 1700000001), k2, k2old, k3, indexValue(2, 1700000003))
+			exec("PRAGMA wal_checkpoint(TRUNCATE)")
+			exec("BEGIN")
+			exec("DELETE FROM t4 WHERE key = ?", k1)
+			exec("UPDATE t4 SET value = ? WHERE key = ?", k2new, k2)
+			exec("COMMIT")
+		})
+		if files["wal"] == nil {
+			t.Fatal("the engine left no WAL: the store proves nothing")
+		}
+		got := indexRowsDelivered(t, files, claims)
+		var sawK1, sawK2 bool
+		for _, d := range got {
+			switch {
+			case bytes.Equal(d.key, k1):
+				sawK1 = true
+				if d.relation != sqlitefile.RelAbsentFromLive {
+					t.Errorf("K1: relation %q, want %q", d.relation, sqlitefile.RelAbsentFromLive)
+				}
+			case bytes.Equal(d.key, k2) && bytes.Equal(d.value, k2old):
+				sawK2 = true
+				if d.relation != sqlitefile.RelSupersededVersion {
+					t.Errorf("K2's old value: relation %q, want %q", d.relation, sqlitefile.RelSupersededVersion)
+				}
+			case bytes.Equal(d.key, k2):
+				t.Errorf("K2's live value was delivered (relation %q)", d.relation)
+			case bytes.Equal(d.key, k3):
+				t.Errorf("K3, byte-identical to live, was delivered (relation %q)", d.relation)
+			}
+		}
+		if !sawK1 {
+			t.Errorf("K1 was not delivered (%d t4 rows delivered)", len(got))
+		}
+		if !sawK2 {
+			t.Errorf("K2's old value was not delivered (%d t4 rows delivered)", len(got))
+		}
+	})
+
+	t.Run("freelist", func(t *testing.T) {
+		files := indexStore(t, func(exec func(string, ...any)) {
+			exec("BEGIN")
+			for i := range int32(300) {
+				exec("INSERT INTO t4 VALUES (?, ?)", indexKey(peer, 0, 100+i), indexValue(2, 1700000100+i))
+			}
+			exec("COMMIT")
+			exec("PRAGMA wal_checkpoint(TRUNCATE)")
+			exec("DELETE FROM t4")
+			exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		})
+		if fl := binary.BigEndian.Uint32(files["db"][36:]); fl == 0 {
+			t.Fatal("the store has no freelist page: the probe proves nothing")
+		}
+		got := indexRowsDelivered(t, files, claims)
+		fromFreelist := 0
+		for _, d := range got {
+			if d.origin != sqlitefile.OriginFreelistLeaf {
+				continue
+			}
+			fromFreelist++
+			// one table of this shape here, so a fit names t4; the host then cannot decide the relation (design §4.2)
+			if d.basis != sqlitefile.BasisFit || d.relation != sqlitefile.RelUnknown {
+				t.Errorf("a freelist t4 row: basis %q, relation %q, want %q %q", d.basis, d.relation, sqlitefile.BasisFit, sqlitefile.RelUnknown)
+			}
+		}
+		// The observed value (plan 4I6c Task 1, ruling Q7; design §4.2 expected 0): every cell of the one freelist leaf
+		// page (the other freed page is the trunk), named t4 by an unambiguous fit in a store whose only WITHOUT ROWID
+		// table is t4. Task 8's limitation wording follows.
+		const observed = 151
+		if fromFreelist != observed {
+			t.Errorf("%d t4 rows delivered from freelist pages (of %d delivered), observed %d", fromFreelist, len(got), observed)
+		}
+	})
 }

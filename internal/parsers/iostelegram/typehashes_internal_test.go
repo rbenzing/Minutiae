@@ -97,10 +97,12 @@ func TestTelegramIOSTypeTableMatchesFacts(t *testing.T) {
 	siteTableMatchesFacts(t)
 }
 
-// siteTableMatchesFacts (plan 4I6b Task 7, design 6.3, rulings Q4, T2c): newSiteTable equals sites.tsv both ways: every
-// row present at the pin is one entry, keyed by its container and key, with its element, its source and the hash and
-// rendering of the element's typehashes.tsv row (a site row, or the declared row of a registered element), and the
-// table holds no other entry; a site row's class is never named by the registry table.
+// siteTableMatchesFacts (plan 4I6b Task 7, design 6.3, rulings Q4, T2c; plan 4I6c Task 1, P5): newSiteTable equals the
+// array rows of sites.tsv both ways: every array row present at the pin is one entry, keyed by its container and key,
+// with its element, its source and the hash and rendering of the element's typehashes.tsv row (a site row, or the
+// declared row of a registered element), and the table holds no other entry; a site row's class is never named by the
+// registry table. A field row (the form column) is in no entry until the parser reads field sites (plan 4I6c Task 9
+// flips this).
 func siteTableMatchesFacts(t *testing.T) {
 	t.Helper()
 	raw, err := os.ReadFile(filepath.Join(schemasDir, "sites.tsv"))
@@ -117,14 +119,26 @@ func siteTableMatchesFacts(t *testing.T) {
 		elem[f[0]] = f
 	}
 	lines := strings.Split(strings.TrimRight(string(raw), "\n"), "\n")
-	if !strings.HasPrefix(lines[0], "container\tkey\telement\tsource\t") {
-		t.Fatalf("sites.tsv header %q", lines[0])
+	if !strings.HasPrefix(lines[0], "container\tkey\telement\tsource\t") || !strings.HasSuffix(lines[0], "\tform") {
+		t.Fatalf("sites.tsv header %q, want the form column last", lines[0])
 	}
 	s, tab := newSiteTable(), newTypeTable()
-	n := 0
+	n, fields := 0, 0
 	for _, l := range lines[1:] {
 		f := strings.Split(l, "\t")
 		if !strings.HasSuffix(f[3], "@24638bc") {
+			continue
+		}
+		switch form := f[len(f)-1]; form {
+		case "array":
+		case "field":
+			fields++
+			if got, ok := s[siteKey{Container: f[0], Key: f[1]}]; ok {
+				t.Errorf("sites.tsv %s.%s: a field row is in newSiteTable (%+v) before the parser reads field sites (P5)", f[0], f[1], got)
+			}
+			continue
+		default:
+			t.Errorf("sites.tsv %s.%s: form %q, want array or field", f[0], f[1], form)
 			continue
 		}
 		n++
@@ -144,7 +158,10 @@ func siteTableMatchesFacts(t *testing.T) {
 		}
 	}
 	if n == 0 || len(s) != n {
-		t.Errorf("newSiteTable has %d entries, sites.tsv %d rows at the pin", len(s), n)
+		t.Errorf("newSiteTable has %d entries, sites.tsv %d array rows at the pin", len(s), n)
+	}
+	if fields == 0 {
+		t.Error("sites.tsv has no field row at the pin (plan 4I6c P5)")
 	}
 	if got := s[siteKey{Container: "TelegramMediaWebpage", Key: "attr"}]; got.Hash != postbox.TypeHash("TelegramMediaWebpageAttribute") || got.Rendering != renderTopLevel {
 		t.Errorf("TelegramMediaWebpage.attr: %+v, want the declared row's hash (ruling T2c)", got)

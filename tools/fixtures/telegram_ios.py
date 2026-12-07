@@ -558,7 +558,10 @@ def secure_flags():
         if r[0] == "secure.pragma":
             pragma = r[1]
             continue
-        tab, on = r[0].split(".")[1], {"true": True, "false": False}[r[1]]
+        parts = r[0].split(".")
+        if len(parts) != 3 or not parts[2].isdigit():
+            continue  # not a remove site's row (plan 4I6c: secure.fts.remove is the value box's text-index delete)
+        tab, on = parts[1], {"true": True, "false": False}[r[1]]
         if out.setdefault(tab, on) != on:
             raise SystemExit("facts.tsv: the remove sites of %s disagree on secure" % tab)
     if pragma != "set-when-differs" or set(out) != {"t4", "t6", "t7", "t14", "ft41"}:

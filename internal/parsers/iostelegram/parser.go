@@ -20,7 +20,7 @@ import (
 // Identity of the parser (plan P1).
 const (
 	Name    = "ios.telegram"
-	Version = "1.1.0"
+	Version = "1.2.0"
 )
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),

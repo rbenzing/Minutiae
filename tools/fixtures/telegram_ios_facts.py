@@ -26,8 +26,10 @@ is executed, imported, or used as a path or a command, and it never starts a pro
               Task 2 adds the Stage B table ids, compaction and key types and the secure flag of every remove site at
               every pin, and at the pin the t4 key and MediaId layouts, the MessageIndex order, the entity, poll and
               image labels, the keys a writer writes twice (dupkey, ruling A3) and its first hand read.
-  sites       (plan 4I6b P3) sites.tsv: each SITES container key read through decodeObjectArrayWithDecoderForKey, the
-              element type its site builds, the site line at the pin and at each tag.
+  sites       (plan 4I6b P3) sites.tsv: each SITES container key read through decodeObjectArrayWithDecoderForKey (form
+              `array`) or, plan 4I6c Task 1, through decodeObjectForKey(<key>, decoder: { <T>(decoder: $0) }) (form
+              `field`, design §4.5), the element type its site builds, the site line at the pin and at each tag, and the
+              form in the last column.
 --check recomputes every row of the four TSVs that names the pin (or its column) from that pin's sources and writes
 a markdown report: the commit, every file of <srcdir> with its SHA-256, then one row per check, `verified`,
 `MISMATCH: <why>`, `MANUAL, read by hand at <file>:<line>` (a HAND_FACTS row whose cited line exists) or
@@ -36,7 +38,8 @@ Exit status 1 on any MISMATCH. --assemble writes <schemasdir>/CROSSCHECK.md from
 --go (plan 4I6 Task 6, P4, ruling F4) writes the parser's two generated files from the TSVs alone (no source is read):
 <typehashes.go> (one typeRow literal per typehashes.tsv registry row, status other than site; the fixed set of the
 sealed classes' hashes that the parser hands the decoder as Opts.Sealed; and, plan 4I6b Task 7, newSiteTable: one
-literal per sites.tsv row at the pin with its element's typehashes.tsv hash and rendering) and facts.go beside it (one
+literal per sites.tsv row at the pin with its element's typehashes.tsv hash and rendering; plan 4I6c P5: a `field` row
+is skipped until the parser reads field sites) and facts.go beside it (one
 constant per facts.tsv fact the parser follows: the Postbox version, the four tables' compaction, the units of ruling
 Q15, the namespaces, the phone-call action, its discard reasons, the user flags and, plan 4I6b Task 7, the entity
 types, the entity offset unit and the entity date and reaction time units; a fact whose value differs between two pins
@@ -157,15 +160,36 @@ STAGE_B_KEYS = tuple(
     + [("TelegramMediaPollOption", k, None, None) for k in ("t", "et")]
     + [("TelegramMediaPollResults", k, None, None) for k in ("v", "t")]
     + [("TelegramMediaPollOptionVoters", "c", None, None)])
-ALL_KEYS = SPEC_KEYS + STAGE_B_KEYS
+# Plan 4I6c design §4.4, §4.6, §6.6, §6.7 (Task 1): every further key Stage C reads, at six commits, never `ca`, `ph`, `sub`,
+# `cnt`, `rd`, `sa`, `hr` (design §2) and of CachedUserData only `a`. design type: the value type design §4.4 and §4.6
+# state; --emit stops on another type at the pin.
+STAGE_C_KEYS = tuple(
+    [("TelegramMediaPoll", k, None, t) for k, t in (
+        ("i", "bytes"), ("dt", "int32"), ("oa", "int32"), ("cr", "int32"), ("am", "object"))]
+    + [("TelegramMediaPollOption", k, None, t) for k, t in (
+        ("i", "bytes"), ("md", "object"), ("d", "int32"), ("ab", "int64"))]
+    + [("TelegramMediaPollResults", k, None, t) for k, t in (
+        ("rv", "int64array"), ("sol", "string"), ("solent", "objectarray"), ("solmd", "object"), ("uns", "bool"),
+        ("cvs", "bool"))]
+    + [("TelegramMediaPollOptionVoters", k, None, t) for k, t in (
+        ("s", "int32"), ("i", "bytes"), ("cr", "int32"), ("orv", "int64array"))]
+    + [("CachedUserData", "a", None, "string")])
+ALL_KEYS = SPEC_KEYS + STAGE_B_KEYS + STAGE_C_KEYS
 
-# Plan 4I6b P3, design §4.7: the (container, key) of every decodeObjectArrayWithDecoderForKey site Stage B maps. The
-# element is computed from the sources (the call's `as [T]`, a typed binding or the assigned property's array type).
-SITES = (("TextEntitiesMessageAttribute", "entities"), ("ReactionsMessageAttribute", "r"),
-         ("ReactionsMessageAttribute", "rp"), ("ReactionsMessageAttribute", "tp"),
-         ("PendingReactionsMessageAttribute", "reac"), ("TelegramMediaPoll", "te"), ("TelegramMediaPoll", "os"),
-         ("TelegramMediaPollOption", "et"), ("TelegramMediaPollResults", "v"), ("TelegramMediaWebpage", "attr"))
-SITES_HEADER = "container\tkey\telement\tsource\t" + "\t".join(TAGS)
+# Plan 4I6b P3, design §4.7: the (container, key, form) of every decodeObjectArrayWithDecoderForKey site Stage B maps
+# (form `array`; the element is computed from the sources: the call's `as [T]`, a typed binding or the assigned
+# property's array type). Plan 4I6c Task 1 (design §4.5, §6.5, P5) adds the results' solution entities and the two
+# field sites of the poll, read through decodeObjectForKey(<key>, decoder: { <T>(decoder: $0) }) (form `field`: the
+# element is the closure's T).
+SITES = (("TextEntitiesMessageAttribute", "entities", "array"), ("ReactionsMessageAttribute", "r", "array"),
+         ("ReactionsMessageAttribute", "rp", "array"), ("ReactionsMessageAttribute", "tp", "array"),
+         ("PendingReactionsMessageAttribute", "reac", "array"), ("TelegramMediaPoll", "te", "array"),
+         ("TelegramMediaPoll", "os", "array"), ("TelegramMediaPollOption", "et", "array"),
+         ("TelegramMediaPollResults", "v", "array"), ("TelegramMediaWebpage", "attr", "array"),
+         ("TelegramMediaPollResults", "solent", "array"), ("TelegramMediaPoll", "kn", "field"),
+         ("TelegramMediaPoll", "rs", "field"))
+SITE_FORMS = ("array", "field")
+SITES_HEADER = "container\tkey\telement\tsource\t" + "\t".join(TAGS) + "\tform"
 
 # The decode call -> the value type (P3 names) the call reads (PB/Coding.swift's PostboxDecoder).
 DECODE_TYPES = (
@@ -283,8 +307,9 @@ HAND_FACTS = (
      "takes every kind other than 0 as index-based (:56, :72), the writer writes only 0 and 1 (:529, :542); flags bit "
      "0 is marked-unread (:99)"),
     ("layout.t4.value", "flags:int8,timestamp:int32le,tail:bytes", PB + "MessageHistoryIndexTable.swift:20-27",
-     "for the generator only (ruling A1: no t4 reader); written :176-184 (flags then timestamp, 5 bytes); flags bit 0 "
-     "is the entry type mask, 0 message (:16-17), bit 1 incoming (:18); a timestamp update keeps the bytes past byte 5 "
+     "a reader fact from plan 4I6c (design 4.1; plan 4I6b pinned it for the generator only): readHistoryIndexEntry "
+     "takes the flags byte (:21-22), then a native Int32 timestamp (:23-24), and the id from the key (:25); written "
+     ":176-184 (flags then timestamp, 5 bytes); flags in layout.t4.flags; a timestamp update keeps the bytes past byte 5 "
      "(:29-35)"),
     ("lookup.typed", "key-and-type", PB + "Coding.swift:945-1050",
      "positionOnKey with a value type matches the key and the type (:976-979); a same-key field of another type is "
@@ -337,6 +362,76 @@ HAND_FACTS = (
      "a FormattedDate entity's date reaches stringForEntityFormattedDate(timestamp:) "
      "(submodules/TextFormat/Sources/StringWithAppliedEntities.swift:239), which subtracts it from the seconds clock "
      "CFAbsoluteTimeGetCurrent() + NSTimeIntervalSince1970 (:9)"),
+) + (
+    # Plan 4I6c Task 1 (design §4.1-§4.7, §7.1; rulings Q7, Q18): the first hand read of Stage C and the facts for 4I6d.
+    ("layout.t4.flags", "bit0:entry-type(0=message),bit1:incoming", PB + "MessageHistoryIndexTable.swift:16-18",
+     "HistoryEntryTypeMask 1 with HistoryEntryTypeMessage 0 (:16-17), HistoryEntryMessageFlagIncoming 1 << 1 (:18); the "
+     "writer sets bit 1 for an incoming message (:177-180); the reader reads the byte (:21-22) and keeps no flag"),
+    ("lookup.closure", "site-typed", PB + "Coding.swift:1282-1298",
+     "decodeObjectForKey(_:decoder:) positions on the key with type Object, reads the stored type hash and the length, "
+     "and builds the value with the caller's closure: the hash is read and never compared (:1284-1294), so a field "
+     "object read this way is typed by its call site"),
+    ("cached_user.photo_key", "phv", SC + "SyncCore_CachedUserData.swift:1458",
+     "for the generator only (design 6.7, 6.11: the parser reads only a): CachedUserData.photo, a "
+     "CachedPeerProfilePhoto field object, read here and written at :1565, so a fixture can hold key material beside "
+     "the about text"),
+    ("unit.poll_deadline_timeout", "seconds",
+     "submodules/TelegramUI/Components/Chat/ChatMessagePollBubbleContentNode/Sources/ChatMessagePollBubbleContentNode."
+     "swift:3298",
+     "TelegramMediaPoll.deadlineTimeout (dt, " + SC + "SyncCore_TelegramMediaPoll.swift:320) is added to the message "
+     "timestamp (or the forward date) as the end date (:3289-3298), which the timer node compares with the seconds "
+     "clock CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970 (:3392, :3968-3972)"),
+    ("unit.poll_option_date", "unestablished", SC + "SyncCore_TelegramMediaPoll.swift:26",
+     "TelegramMediaPollOption.date (d) is read here; no consumer was found in the files read (the poll bubble node and "
+     "every TelegramCore source at the pin)"),
+    ("ddl.fts5.data", "CREATE TABLE ft<id>_data(id INTEGER PRIMARY KEY, block BLOB)",
+     "submodules/sqlcipher/Sources/sqlite3.c:263813-263815",
+     "the FTS5 shadow table of the text index (ddl.fts), created by sqlite3Fts5CreateTable (:270710-270735: CREATE "
+     "TABLE '<name>_<post>'(<defn>), WITHOUT ROWID when bWithout) with bWithout 0; SQLITE_VERSION 3.53.4 (:499)"),
+    ("ddl.fts5.idx", "CREATE TABLE ft<id>_idx(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID",
+     "submodules/sqlcipher/Sources/sqlite3.c:263817-263820", "sqlite3Fts5CreateTable with bWithout 1"),
+    ("ddl.fts5.content", "CREATE TABLE ft<id>_content(id INTEGER PRIMARY KEY, c0, c1, c2, c3)",
+     "submodules/sqlcipher/Sources/sqlite3.c:270774-270790",
+     "id then one c<i> per column of a normal-content table (ddl.fts: four columns), no l<i> columns (no locale)"),
+    ("ddl.fts5.docsize", "CREATE TABLE ft<id>_docsize(id INTEGER PRIMARY KEY, sz BLOB)",
+     "submodules/sqlcipher/Sources/sqlite3.c:270798-270802",
+     "with columnsize on (the default); a contentless_delete table adds origin INTEGER (ddl.fts is not one)"),
+    ("ddl.fts5.config", "CREATE TABLE ft<id>_config(k PRIMARY KEY, v) WITHOUT ROWID",
+     "submodules/sqlcipher/Sources/sqlite3.c:270805-270809",
+     "sqlite3Fts5CreateTable with bWithout 1, then the version row (fts5.version)"),
+    ("fts5.version", "4", "submodules/sqlcipher/Sources/sqlite3.c:248463",
+     "FTS5_CURRENT_VERSION, written as the config row version at creation (:270809); a table whose secure-delete "
+     "option was ever set writes FTS5_CURRENT_VERSION_SECUREDELETE 5 (:248464)"),
+    ("fts.collectionid", "p<peer:uint64>", PB + "MessageHistoryTextIndexTable.swift:3-5",
+     "collectionId(_:): p then the packed peer id as an unsigned 64-bit decimal"),
+    ("fts.itemid", "p<peer:uint64>a<namespace:uint32>b<id:uint32>", PB + "MessageHistoryTextIndexTable.swift:7-9",
+     "itemId(_:): p, the packed peer id, a, the message namespace, b, the message id, each an unsigned decimal"),
+    ("fts.tags", "t<tag>,space-joined", PB + "MessageHistoryTextIndexTable.swift:11-20",
+     "messageTags(_:): t then each tag's raw value, joined by single spaces"),
+    ("secure.fts.remove", "true", PB + "SqliteValueBox.swift:2236-2252",
+     "fullTextRemove sets PRAGMA secure_delete to its secure argument when it differs from the connection's last "
+     "setting (:2238-2242), then runs DELETE FROM ft<id> WHERE itemId=? (:1602); the text index removes with secure "
+     "true (secure.ft41.1)"),
+    ("fts.namespaces", "secret-chat", SC + "SyncCore_StandaloneAccountTransaction.swift:51",
+     "telegramPostboxSeedConfiguration (:5) sets peerNamespacesRequiringMessageTextIndex to [Namespaces.Peer.SecretChat] "
+     "(namespace.peer.3); the seed configuration is passed to the account's Postbox (submodules/TelegramCore/Sources/"
+     "Account/Account.swift:308, :1814); a message is text-indexed only when its peer namespace is in the set "
+     "(" + PB + "MessageHistoryTable.swift:1155, :1452, :1836; field " + PB + "SeedConfiguration.swift:67)"),
+    ("am.atomic_state.keys", "records,currentRecordId,currentAuthRecord,accessChallengeData",
+     "submodules/TelegramCore/Sources/AccountManager/AccountManagerAtomicState.swift:4-9",
+     "the JSON keys of <root>/accounts-metadata/atomic-state (AccountManagerImpl.swift:99-103, :116), written at "
+     ":48-56: records an array of AccountRecord, currentRecordId a decimal string"),
+    ("am.record.keys", "id,attributes,temporarySessionId",
+     "submodules/TelegramCore/Sources/AccountManager/AccountRecord.swift:35-39",
+     "AccountRecord's JSON keys, written at :75-81: id and temporarySessionId as decimal strings"),
+    ("am.db.encryption", "none", "submodules/TelegramCore/Sources/AccountManager/AccountManagerImpl.swift:122-132",
+     "guard_db (:122) and db (:132) are SqliteValueBoxes opened with encryptionParameters: nil"),
+    ("am.tables", "t0,t1,t2,t3", "submodules/TelegramCore/Sources/AccountManager/AccountManagerImpl.swift:149-152",
+     "the account manager's db: legacy metadata t0, legacy records t1, shared data t2, notices t3"),
+    ("am.backup.keys", "masterDatacenterId,peerId,masterDatacenterKey,masterDatacenterKeyId,notificationEncryptionKeyId,"
+     "notificationEncryptionKey,additionalDatacenterKeys", SC + "SyncCore_AccountBackupDataAttribute.swift:5-13",
+     "AccountBackupData's JSON keys; AccountBackupDataAttribute.data holds that JSON (:82-107): the account's own peer "
+     "id sits in one object with its datacenter auth key (key material, never read)"),
 )
 # Plan 4I6b Task 2: the text a hand-read row's cited line range must hold (--check refuses a row whose range lacks it).
 HAND_WANT = {
@@ -351,6 +446,19 @@ HAND_WANT = {
     "unit.map_live_period": "item.message.timestamp + liveBroadcastingTimeout", "unit.poll_deadline": "\"dd\"",
     "unit.webpage_duration": "\"du\"", "unit.webpage_pending_date": "\"pendingDate\"",
     "unit.reaction_time": "humanReadableStringForTimestamp", "unit.entity_date": "currentTimestamp - timestamp",
+    # plan 4I6c Task 1
+    "layout.t4.flags": "HistoryEntryMessageFlagIncoming: Int8 = 1 << 1", "lookup.closure": "return decoder(innerDecoder)",
+    "cached_user.photo_key": "decodeObjectForKey(\"phv\"", "unit.poll_deadline_timeout": "startDate + deadlineTimeout",
+    "unit.poll_option_date": "decodeOptionalInt32ForKey(\"d\")", "ddl.fts5.data": "\"id INTEGER PRIMARY KEY, block BLOB\"",
+    "ddl.fts5.idx": "\"segid, term, pgno, PRIMARY KEY(segid, term)\"", "ddl.fts5.content": "\"content\", zDefn",
+    "ddl.fts5.docsize": "\"id INTEGER PRIMARY KEY, sz BLOB\"", "ddl.fts5.config": "\"k PRIMARY KEY, v\", 1",
+    "fts5.version": "#define FTS5_CURRENT_VERSION               4", "fts.collectionid": "return \"p\\(UInt64",
+    "fts.itemid": ")a\\(UInt32(bitPattern: messageId.namespace))b\\(", "fts.tags": "result += \"t\\(tag.rawValue)\"",
+    "secure.fts.remove": "PRAGMA secure_delete=",
+    "fts.namespaces": "peerNamespacesRequiringMessageTextIndex: [Namespaces.Peer.SecretChat]",
+    "am.atomic_state.keys": "case accessChallengeData", "am.record.keys": "case temporarySessionId",
+    "am.db.encryption": "encryptionParameters: nil", "am.tables": "NoticeTable.tableSpec(3)",
+    "am.backup.keys": "case additionalDatacenterKeys",
 }
 # The encoder call a sealed site's line must hold, by form (encode-codable: the root call inside encode(to:)).
 SITE_CALLS = {"root": "encodeRootObject(", "field-object": "encodeObject(", "array-element": "encodeObjectArray(",
@@ -428,13 +536,14 @@ class Source:
         self.root = srcdir
         self.pin = os.path.basename(os.path.normpath(srcdir))
         self.files = {}
+        self.cfiles = {}  # plan 4I6c Task 1: C sources (sqlite3.c), read only for the lines a hand-read row cites
         for base, _dirs, names in os.walk(srcdir):
             for n in names:
                 p = os.path.join(base, n)
                 rel = os.path.relpath(p, srcdir).replace(os.sep, "/")
-                if n.endswith(".swift"):
+                if n.endswith(".swift") or n.endswith(".c"):
                     with open(p, encoding="utf-8", errors="replace") as f:
-                        self.files[rel] = f.read().split("\n")
+                        (self.files if n.endswith(".swift") else self.cfiles)[rel] = f.read().split("\n")
 
     def all_files(self):
         out = []
@@ -445,7 +554,7 @@ class Source:
         return sorted(out)
 
     def line(self, path, n):
-        lines = self.files.get(path)
+        lines = self.files.get(path, self.cfiles.get(path))
         if lines is None or n < 1 or n > len(lines):
             return None
         return lines[n - 1]
@@ -600,16 +709,21 @@ def read_method(src, cls, key, scope):
 
 SITE_RE = re.compile(r'decoder\.decode(?:Optional)?ObjectArrayWithDecoderForKey\(\s*"([^"]+)"\s*\)'
                      r'(?:\s*as\s*\[([A-Za-z_][A-Za-z0-9_.]*)\]\??)?')
+# Plan 4I6c (design §4.5): a field site, decodeObjectForKey(<key>, decoder: { <T>(decoder: $0) }); the element is T.
+FIELD_RE = re.compile(r'decoder\.decodeObjectForKey\(\s*"([^"]+)"\s*,\s*decoder:\s*\{\s*([A-Za-z_][A-Za-z0-9_.]*)'
+                      r'\(decoder:\s*\$0\)\s*\}\s*\)')
 
 
 def scope_of(cls, key):
     return next((s for c, k, s, _d in ALL_KEYS if c == cls and k == key), None)
 
 
-def site(src, container, key):
-    """(element, path, line) of the decodeObjectArrayWithDecoderForKey(key) site in container's reader, or None. The
-    element is the call's `as [T]`, else a binding `let x: [T] =` on the line, else the array type of the property the
-    line assigns (`self.p = ...`, declared in the reader's body); a name declared inside the reader is qualified."""
+def site(src, container, key, form="array"):
+    """(element, path, line) of the decodeObjectArrayWithDecoderForKey(key) site (form array) or the
+    decodeObjectForKey(key, decoder: { T(decoder: $0) }) site (form field) in container's reader, or None. An array
+    site's element is the call's `as [T]`, else a binding `let x: [T] =` on the line, else the array type of the property
+    the line assigns (`self.p = ...`, declared in the reader's body); a field site's element is the closure's T; a name
+    declared inside the reader is qualified."""
     scope = scope_of(container, key)
     reader = container if scope is None else scope[0]
     span = reader_span(src, container, scope)
@@ -617,6 +731,16 @@ def site(src, container, key):
         return None
     path, first, last = span
     lines = src.files[path]
+    if form == "field":
+        for i in range(first, last + 1):
+            for m in FIELD_RE.finditer(lines[i - 1]):
+                if m.group(1) != key:
+                    continue
+                elem = m.group(2)
+                if "." not in elem and src.find_decl(reader + "." + elem) is not None:
+                    elem = reader + "." + elem
+                return elem, path, i
+        return None
     for i in range(first, last + 1):
         text = lines[i - 1]
         for m in SITE_RE.finditer(text):
@@ -647,8 +771,8 @@ def site(src, container, key):
     return None
 
 
-def site_cell(src, container, key):
-    r = site(src, container, key)
+def site_cell(src, container, key, form="array"):
+    r = site(src, container, key, form)
     if r is None:
         return None, "absent"
     return r[0], "%s:%d" % (r[1], r[2])
@@ -671,7 +795,7 @@ def key_rows_spec(pin_src):
     rows = [(c, k, s, t) for c, k, s, t in SPEC_KEYS]
     for k, _typ, _p, _i in community_keys(pin_src):
         rows.append((COMMUNITY, k, None, None))
-    return rows + list(STAGE_B_KEYS)
+    return rows + list(STAGE_B_KEYS) + list(STAGE_C_KEYS)
 
 
 # ---- facts -------------------------------------------------------------------------------------------------------
@@ -876,10 +1000,12 @@ def ddl_rows(src):
 
 # Design §4.1: the Stage B tables (ft41 is the text index, a full-text table with no key type).
 TABLES_B = (("t4", "MessageHistoryIndexTable", 4), ("t6", "MessageMediaTable", 6),
-            ("t14", "MessageHistoryReadStateTable", 14), ("ft41", "MessageHistoryTextIndexTable", 41))
+            ("t14", "MessageHistoryReadStateTable", 14), ("ft41", "MessageHistoryTextIndexTable", 41),
+            ("t18", "CachedPeerDataTable", 18))  # t18: plan 4I6c Task 1 (design §4.6)
 # Design §4.4: the remove call sites whose secure flag is pinned, by table.
 SECURE_FILES = (("t4", "MessageHistoryIndexTable"), ("t6", "MessageMediaTable"), ("t7", "MessageHistoryTable"),
-                ("t14", "MessageHistoryReadStateTable"), ("ft41", "MessageHistoryTextIndexTable"))
+                ("t14", "MessageHistoryReadStateTable"), ("ft41", "MessageHistoryTextIndexTable"),
+                ("t18", "CachedPeerDataTable"))  # t18 (plan 4I6c): no remove site at any of the six commits
 
 
 def file_named(src, base):
@@ -967,6 +1093,52 @@ def t4_key(src):
         if m:
             fields.append("%s:int%sbe" % (names.get(m.group(3), m.group(3)), m.group(1)))
     return ",".join(fields), p, span[0]
+
+
+def t4_paths(src):
+    """{key: (value, path, span, note)} of the three t4 write paths of design §4.1 (plan 4I6c Task 1), each decided from
+    MessageHistoryIndexTable's own lines: whether the key removed and the key written are the same MessageId."""
+    p = file_named(src, "MessageHistoryIndexTable")
+    if p is None:
+        return {}
+    lines = src.files[p]
+    out = {}
+
+    def body(pattern):
+        span = func_body(src, p, pattern)
+        return (span, "\n".join(lines[span[0] - 1:span[1]])) if span else (None, "")
+
+    ins, ins_text = body(r'private func justInsertMessage\(')
+    rem, rem_text = body(r'private func justRemove\(')
+    keyed = ("let index = MessageIndex(id: message.id" in ins_text and
+             "self.valueBox.set(self.table, key: self.key(index.id)" in ins_text and
+             "self.valueBox.remove(self.table, key: self.key(index.id)" in rem_text)
+    span, text = body(r'\bfunc addMessages\(')
+    if span:
+        first = next((i for i in range(span[0], span[1] + 1) if "self.getIndex(index.id)" in lines[i - 1]), None)
+        last = next((i for i in range(span[0], span[1] + 1)
+                     if "self.justInsertMessage(message" in lines[i - 1] and
+                     "self.justRemove(currentIndex" in lines[i - 2]), None)
+        same = keyed and "let index = MessageIndex(id: message.id" in text and first and last
+        out["t4.rekey.reinsert"] = ("same-key" if same else "?", p, "%d-%d" % (first or span[0], last or span[1]),
+                                    "addMessages: a message whose index exists with another timestamp is removed "
+                                    "(justRemove of getIndex(message.id)) and inserted again (justInsertMessage) under "
+                                    "the same key self.key(message.id)")
+    span, text = body(r'\bfunc updateTimestamp\(')
+    if span:
+        same = ("self.valueBox.remove(self.table, key: self.key(id)" in text and
+                "self.valueBox.set(self.table, key: self.key(id)" in text)
+        out["t4.rekey.timestamp"] = ("same-key" if same else "?", p, "%d-%d" % span,
+                                     "updateTimestamp: removes self.key(id) and sets self.key(id) again with the new "
+                                     "timestamp (modifyHistoryIndexEntryTimestamp keeps the bytes past byte 5)")
+    span, text = body(r'\bfunc updateMessage\(')
+    if span:
+        moved = "self.removeMessage(id, operations:" in text and "self.addMessages([message], operations:" in text
+        out["t4.supersession"] = ("id-change-unjoinable" if moved else "?", p, "%d-%d" % span,
+                                  "updateMessage: when the message's index differs it removes the key of id and adds "
+                                  "the message under self.key(message.id), and message.id may differ from id; the old "
+                                  "key carries nothing that names the new one")
+    return out
 
 
 def media_id_layout(src):
@@ -1097,11 +1269,12 @@ def encode_writes(src, cls):
 
 
 def alternatives(lines, depths, a, b):
-    """Whether the writes at lines a < b sit in two branches of one if/else or switch: some line between opens an
-    else or a case at a depth t no deeper than either write, and no line between is shallower than t."""
-    for j in range(a + 1, b):
+    """Whether the writes at lines a < b sit in two branches of one if/else or switch: some line after a, up to b's own
+    line, opens an else or a case at a depth t no deeper than either write, and no line between is shallower than t
+    (plan 4I6c Task 1: b's own line counts, for a one-line `else { <write> }` branch)."""
+    for j in range(a + 1, b + 1):
         s = lines[j - 1].strip()
-        if not (s.startswith("} else") or s.startswith("case ") or s.startswith("default:")):
+        if not (s.startswith("} else") or s.startswith("else") or s.startswith("case ") or s.startswith("default:")):
             continue
         t = depths[j]
         if depths[a] >= t and depths[b] >= t and all(depths[k] >= t for k in range(a + 1, b)):
@@ -1168,6 +1341,8 @@ def stage_b_facts(src):
     for t, base in SECURE_FILES:
         for n, (val, p, i, note) in enumerate(secure_sites(src, base), 1):
             out[("secure.%s.%d" % (t, n), pin)] = (val, "%s:%d" % (p, i), note)
+    for key, (val, p, span, note) in t4_paths(src).items():  # plan 4I6c Task 1: at all six commits
+        out[(key, pin)] = (val, "%s:%s" % (p, span), note)
     if pin != PIN:
         return out
     r = t4_key(src)
@@ -1252,7 +1427,7 @@ def computed_facts(src):
 FACT_ORDER = ("table.compact.", "ddl.", "postbox.version", "entry.layout", "unit.", "sealed.", "user.flag.",
               "call.reason.", "action.raw.", "namespace.peer.", "namespace.message.", "community.keys", "fileattr.",
               "table.id.", "table.keytype.", "layout.", "order.", "secure.", "read.", "lookup.", "dupkey.", "entity.",
-              "poll.", "image.", "webpage.")
+              "poll.", "image.", "webpage.", "t4.", "cached_user.", "fts5.", "fts.", "am.")
 
 
 def fact_sort(row):
@@ -1291,8 +1466,8 @@ def emit_typehashes(srcs):
                      "%s:%d@%s" % (path, line, at)])
     # plan 4I6b P3, ruling F22: an element class of a pinned site that no declare line registers is a site row, cited
     # at its first site at the pin (a registered element keeps its registry row)
-    for cont, key in SITES:
-        r = site(pin_src, cont, key)
+    for cont, key, form in SITES:
+        r = site(pin_src, cont, key, form)
         if r is None:
             raise SystemExit("site %s %s is not read at the pin" % (cont, key))
         elem = r[0]
@@ -1350,8 +1525,8 @@ def emit_sites(srcs):
     pin_src = srcs[0]
     by_pin = {s.pin: s for s in srcs}
     out = [SITES_HEADER]
-    for cont, key in SITES:
-        r = site(pin_src, cont, key)
+    for cont, key, form in SITES:
+        r = site(pin_src, cont, key, form)
         if r is None or r[0] == "undetermined":
             raise SystemExit("site %s %s is not read at the pin (%r)" % (cont, key, r))
         elem = r[0]
@@ -1361,11 +1536,11 @@ def emit_sites(srcs):
             if s is None:
                 cells.append("absent")
                 continue
-            e2, cell = site_cell(s, cont, key)
+            e2, cell = site_cell(s, cont, key, form)
             if e2 is not None and e2 != elem:
                 cell = "differs: %s at %s (pin %s)" % (e2, cell, elem)
             cells.append(cell)
-        out.append("\t".join([cont, key, elem, "%s:%d@%s" % (r[1], r[2], PIN)] + cells))
+        out.append("\t".join([cont, key, elem, "%s:%d@%s" % (r[1], r[2], PIN)] + cells + [form]))
     return out
 
 
@@ -1506,8 +1681,12 @@ def check(schemas, pin, srcdir):
     # decodeObjectArrayWithDecoderForKey is a sites.tsv row
     rows_by_site = {(s[0], s[1]): s for s in sites}
     for s in sites:
-        cont, key, elem = s[0], s[1], s[2]
-        got_e, got_cell = site_cell(src, cont, key)
+        cont, key, elem, form = s[0], s[1], s[2], s[-1]
+        if form not in SITE_FORMS:
+            out.append("| site | %s %s | MISMATCH: form %r is none of %s |  |" % (cont, key, form, ", ".join(SITE_FORMS)))
+            bad += 1
+            continue
+        got_e, got_cell = site_cell(src, cont, key, form)
         if col is None:
             want = s[3]
             ok = got_e == elem and got_cell + "@" + PIN == want
@@ -1582,17 +1761,20 @@ def check(schemas, pin, srcdir):
     return "\n".join(out), bad
 
 
-PREAMBLE = """# Telegram iOS Postbox facts cross-check (plans 4I6 and 4I6b)
+PREAMBLE = """# Telegram iOS Postbox facts cross-check (plans 4I6, 4I6b and 4I6c)
 
 The type-hash table `typehashes.tsv`, the key table `keys.tsv`, the element sites `sites.tsv` and the pinned facts
 `facts.tsv` of this directory, checked by `tools/fixtures/telegram_ios_facts.py` against the app source of the repository
 TelegramMessenger/Telegram-iOS (GPL) at six commits: the pin `24638bc` and the tags `release-5.11`, `release-7.3.1`,
 `release-9.4.1`, `release-11.5` and `release-12.6`, one `--check` run per commit. The sources were fetched on 2026-11-27
 (plan 4I6) with a blobless `git` clone and again on 2026-11-28 (plan 4I6b Task 2) with a shallow blobless fetch of the
-six commits, each with a generic user agent; each file was read with `git show <commit>:<path>` into scratch and is not
-in the repository. Every file the script read is pinned below by its path at that commit and its SHA-256. Sources are
-untrusted text: the script reads them with regular expressions and never runs them. Facts only (class names, hashes,
-key strings, value types, layouts, `file:line`): no code is copied.
+six commits, each with a generic user agent, and on 2026-12-06 (plan 4I6c Task 1) once more the same way, adding the
+Stage C files (`CachedPeerDataTable`, `SeedConfiguration`, the cached user data, the account manager and account backup
+files, `Account.swift`, the file defining the seed configuration and `submodules/sqlcipher/Sources/sqlite3.c`) at every
+commit that holds them; each file was read with `git show <commit>:<path>` into scratch and is not in the repository.
+Every file the script read is pinned below by its path at that commit and its SHA-256. Sources are untrusted text: the
+script reads them with regular expressions and never runs them. Facts only (class names, hashes, key strings, value
+types, layouts, `file:line`): no code is copied.
 
 Type hashes: MurmurHash3 x86-32 of the UTF-8 type name, seed 0xF7CA7FD2, written from the published algorithm. A nested
 class (`Outer.Inner`) is hashed by its unqualified name `Inner`, which is what the interpolation `"\\(type)"` is assumed to
@@ -1604,12 +1786,15 @@ newest tag declaring it. Classes declared only under test directories are not ro
 Verdicts: `verified` = recomputed from the sources and equal; `MANUAL, read by hand at <file>:<line>` = a hand-read
 fact (the units of rulings Q15 and Q16, the sealed encode sites of ruling B11, and the plan 4I6b rows of the first hand
 read below) whose cited lines exist and, for a sealed site, hold the encoder call of its form, and for a plan 4I6b row,
-hold its check text. Any other verdict is a failed check, on which the script exits 1; each report ends with its count
-of failed checks, zero at every commit. Row kinds: `file` (a fetched file), `member` (a class declared at that commit is
-a typehashes row naming it), `hash` (a row cited at that commit: hash, rendering, status, line; a `site` row: hash,
+hold its check text (a plan 4I6c row may cite `sqlite3.c`, whose lines the script reads only for that). Any other
+verdict is a failed check, on which the script exits 1; each report ends with its count of failed checks, zero at every
+commit. Row kinds: `file` (a fetched file), `member` (a class declared at that commit is a typehashes row naming it),
+`hash` (a row cited at that commit: hash, rendering, status, line; a `site` row: hash,
 rendering and the sites.tsv row citing it, and never a class declared at that commit), `key` (a keys.tsv row's cell for
-that commit), `site` (a sites.tsv row's cell for that commit), `site-member` (a keys.tsv key read at that commit
-through decodeObjectArrayWithDecoderForKey is a sites.tsv row), `fact` (a facts.tsv row of that commit).
+that commit; plan 4I6c: its form, `array` for a decodeObjectArrayWithDecoderForKey site or `field` for a
+decodeObjectForKey(<key>, decoder: { <T>(decoder: $0) }) site, decides which call is recomputed), `site-member` (a
+keys.tsv key read at that commit through decodeObjectArrayWithDecoderForKey is a sites.tsv row), `fact` (a facts.tsv
+row of that commit).
 
 ## First hand read (plan 4I6b Task 2)
 
@@ -1694,6 +1879,53 @@ each one's SHA-256 equals its `file` row in the pin section below (`MessageMedia
   of the requested type ends the scan found (:977-979); one of type Nil ends it absent (:980-981, `lookup.nil`); one of
   another type is skipped and the scan goes on (:983-985); a scan that started past offset 0 and found nothing restarts
   at 0 up to where it began (:1001-1004). positionOnStringKey (:1009-1052) follows the same rule. Verdict `agrees`.
+
+## First hand read (plan 4I6c Task 1)
+
+Reader 1 of 2 for Stage C (design §4, §7.1; the oracle task reads the hand-laid rows again): read at the pin `24638bc`
+on 2026-12-06. Each hand-read row's verdict below is `MANUAL, read by hand at <file>:<lines>`; `--check` confirms its
+lines exist and hold the row's check text.
+
+- `layout.t4.value` (`MessageHistoryIndexTable.swift:20-27`): now a reader fact (plan 4I6b pinned it for the generator
+  only). readHistoryIndexEntry reads the flags byte (:21-22), then a native Int32 timestamp (:23-24), and takes the id
+  from the key (:25); the writer (:176-184) writes the flags then the timestamp, 5 bytes; a timestamp update keeps every
+  byte past the fifth (:29-35). Agrees with design §4.1.
+- `layout.t4.flags` (`MessageHistoryIndexTable.swift:16-18`): bit 0 is the entry type mask with 0 a message, bit 1
+  incoming; the writer sets bit 1 for an incoming message (:177-180); the reader keeps no flag. Agrees with design §4.1.
+- `lookup.closure` (`Coding.swift:1282-1298`): decodeObjectForKey(_:decoder:) positions on the key with type Object,
+  reads the stored type hash and the length, and returns the caller's closure applied to the inner decoder; the hash is
+  never compared, so `TelegramMediaPoll.kn` and `.rs` are typed by their sites. Agrees with design §4.5.
+- The `t4` write paths, recomputed at all six commits by the script from `MessageHistoryIndexTable.swift` (the same
+  lines at every commit): a re-insert with another timestamp removes and inserts the same key (`t4.rekey.reinsert`
+  `same-key`, :99-104), a timestamp update removes and sets the same key (`t4.rekey.timestamp` `same-key`, :163-171),
+  and an index change removes the old key and adds the message under its own, possibly new, id
+  (`t4.supersession` `id-change-unjoinable`, :136-161). Agrees with design §4.1.
+- `t18` (`CachedPeerDataTable.swift`, created as `tableSpec(18)` in `Postbox.swift`): an int64-keyed rowid table at all
+  six commits; the file has no remove call at any of them, so there is no `secure.t18` row (the script scans the file for
+  remove calls at every commit, so a remove site that appears fails `--check`). Agrees with design §4.6.
+- Poll units: `unit.poll_deadline_timeout` is `seconds` (the poll bubble adds `dt` to the message timestamp and its
+  timer subtracts the seconds clock from the sum); `unit.poll_option_date` is `unestablished` (no consumer of an option's
+  `d` in the files read). `cached_user.photo_key` is `phv` (generator only).
+- Q18, `fts.namespaces` (`SyncCore_StandaloneAccountTransaction.swift:51`): the seed configuration's
+  peerNamespacesRequiringMessageTextIndex is `[Namespaces.Peer.SecretChat]` at the pin: only secret-chat messages are
+  text-indexed. It agrees with the from-memory statement of design §4.7, now pinned.
+- The facts for 4I6d (`ddl.fts5.*`, `fts5.version`, `fts.collectionid`, `fts.itemid`, `fts.tags`, `secure.fts.remove`,
+  `am.*`) are hand-read at the pin; nothing in plan 4I6c reads them.
+
+Element sites (design §4.5, P5): `sites.tsv` gains the form column. `TelegramMediaPoll.kn` (`TelegramMediaPollKind`)
+and `TelegramMediaPoll.rs` (`TelegramMediaPollResults`) are `field` rows, absent at `release-5.11` for `kn`; both
+elements are `site` rows of `typehashes.tsv`. `TelegramMediaPollResults.solent` (`MessageTextEntity`) is an `array`
+row, absent at `release-5.11`. `TelegramMediaMap.adr` and `PendingReactionsMessageAttribute.PendingReaction.val` are
+the same field form and are not rows (not read).
+
+Keys written twice: the scan now covers `CachedUserData`, and a write whose `else { ... }` branch opens its own line is
+read as one alternative of the write before it; `walletCard` and `shareTheme` are written that way and are not
+`dupkey` rows. At the pin the one such key is still `TelegramMediaImageRepresentation.th`.
+
+Key drift (plan 4I6c): of the 20 Stage C `keys.tsv` rows, 15 are absent at one or more older tags (`TelegramMediaPoll`
+`dt`, `oa`, `cr`, `am`; `TelegramMediaPollOption` `md`, `d`, `ab`; `TelegramMediaPollResults` `rv`, `sol`, `solent`,
+`solmd`, `uns`, `cvs`, which only the pin reads; `TelegramMediaPollOptionVoters` `cr`, `orv`). None differs in type at
+any tag.
 """
 
 
@@ -1790,8 +2022,8 @@ def go_typehashes(rows, sites):
 
 
 def go_sites(rows, sites):
-    """The lines of newSiteTable (plan 4I6b P3, design 6.3, rulings Q4, F3, T2c): one literal per sites.tsv row present at
-    the pin, in its order, with the element's hash and rendering from its typehashes.tsv row (a site row, or the declared
+    """The lines of newSiteTable (plan 4I6b P3, design 6.3, rulings Q4, F3, T2c): one literal per sites.tsv row of form array
+    present at the pin, in its order, with the element's hash and rendering from its typehashes.tsv row (a site row, or the declared
     row of a registered element such as TelegramMediaWebpageAttribute) and the site's own source."""
     by_class = {}
     for cls, h, rend, _status, _tags, _source in rows:
@@ -1804,9 +2036,10 @@ def go_sites(rows, sites):
            "// T2c): one literal per row present at the pin, in its order, keyed by its container and key, with the element's",
            "// hash and rendering from its typehashes.tsv row. A function, not a package variable: each caller builds its own.",
            "func newSiteTable() siteTable {", "\treturn buildSiteTable([]siteEntry{"]
-    for cont, key, elem, source, *_tags in sites:
-        if not source.endswith("@" + PIN):
-            continue
+    for row in sites:
+        cont, key, elem, source, form = row[0], row[1], row[2], row[3], row[-1]
+        if not source.endswith("@" + PIN) or form == "field":
+            continue  # plan 4I6c P5: a field row stays out of the table until the parser reads field sites
         if elem not in by_class:
             raise SystemExit("site %s %s: element %s has no typehashes.tsv row" % (cont, key, elem))
         h, rend = by_class[elem]

@@ -3676,8 +3676,15 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   pin the `t4` key and MediaId layouts, the `MessageIndex` order, the entity, poll, image-flag and webpage-content
   labels, the read-state predicates, the typed lookup and its Nil rule, the Q16 units and the entity offset unit, every
   (class, key) a pinned writer writes twice (`dupkey.*`, recomputed by `--check`, never a `keys.tsv` row) and the rows
-  of the first hand read (`layout.t6.*`, `layout.t14.*`, `layout.t4.value`, `lookup.typed`). All are checked by
-  `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
+  of the first hand read (`layout.t6.*`, `layout.t14.*`, `layout.t4.value`, `lookup.typed`). Plan 4I6c Task 1 (design
+  §4, §7.1; P5; rulings Q7, Q9, Q18) adds: the last `sites.tsv` column `form` (`array` for a
+  `decodeObjectArrayWithDecoderForKey` site, `field` for a `decodeObjectForKey(<key>, decoder: { <T>(decoder: $0) })`
+  site; `--go` leaves `field` rows out of `newSiteTable` until the parser reads them) with the poll's `kn` and `rs` field
+  rows and the results' `solent` array row; the poll keys of design §4.4 and `CachedUserData a` in `keys.tsv`; and in
+  `facts.tsv` the three `t4` write paths (`t4.*`) and the id, compaction and key type of `t18` at all six commits, and at
+  the pin `layout.t4.flags`, `lookup.closure`, the poll units, `cached_user.photo_key`, and the facts for 4I6d
+  (`ddl.fts5.*` and `fts5.version` from `submodules/sqlcipher/Sources/sqlite3.c`, `fts.*`, `secure.fts.remove`,
+  `am.*`). All are checked by `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
   TelegramMessenger/Telegram-iOS at the pin `24638bc69bd083981b178dd1e7f921eebbf7fc46` and the tags `release-5.11`
   (`97eca304f8cee20fad75185bce2189cdb3e98005`), `release-7.3.1` (`42a48b83602fecc6ba2d2173d14b4f0116404b30`),
   `release-9.4.1` (`5bb8089449f1dbd1558a6cf3501fe05f9d3cf6ae`), `release-11.5` (`8b6389e2a8a5aacba7971fc2fc7cace7fba937f2`)
@@ -3694,7 +3701,11 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   cite and `MurMurHash32.m`; plan 4I6b Task 2 adds the Postbox files `MessageMediaTable`, `MessageHistoryReadStateTable`,
   `PeerReadState`, `MessageHistoryIndexTable`, `MessageHistoryTextIndexTable` and `Media` and the files declaring the
   classes of design §4.8-§4.9 at each commit (a shallow blobless fetch of the six commits is enough:
-  `git fetch --depth=1 --filter=blob:none origin <commit>...`); `CROSSCHECK.md` lists each with its SHA-256. Modes:
+  `git fetch --depth=1 --filter=blob:none origin <commit>...`); plan 4I6c Task 1 adds, at every commit holding them,
+  `CachedPeerDataTable`, `SeedConfiguration`, the cached user data, account manager (`AccountManagerImpl`,
+  `AccountManagerAtomicState`, `AccountRecord`) and account backup files, `Account.swift`, the file defining
+  `telegramPostboxSeedConfiguration` (`SyncCore_StandaloneAccountTransaction.swift` at the pin) and
+  `submodules/sqlcipher/Sources/sqlite3.c`; `CROSSCHECK.md` lists each with its SHA-256. Modes:
 
       py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts|sites] <src>/24638bc <src>/release-5.11 ... <src>/release-12.6
       py -3 -I tools/fixtures/telegram_ios_facts.py --check tools/fixtures/schemas/telegram-ios --pin <pin> <src>/<pin> --write-report <scratch>/<pin>.md

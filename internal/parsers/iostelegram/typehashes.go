@@ -317,5 +317,6 @@ func newSiteTable() siteTable {
 		{Site: siteKey{Container: "TelegramMediaPollOption", Key: "et"}, Row: siteRow{Element: "MessageTextEntity", Hash: 0x7d520d1e, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:23@24638bc"}},
 		{Site: siteKey{Container: "TelegramMediaPollResults", Key: "v"}, Row: siteRow{Element: "TelegramMediaPollOptionVoters", Hash: 0x3fe29b70, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:155@24638bc"}},
 		{Site: siteKey{Container: "TelegramMediaWebpage", Key: "attr"}, Row: siteRow{Element: "TelegramMediaWebpageAttribute", Hash: 0x2b40d132, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaWebpage.swift:386@24638bc"}},
+		{Site: siteKey{Container: "TelegramMediaPollResults", Key: "solent"}, Row: siteRow{Element: "MessageTextEntity", Hash: 0x7d520d1e, Rendering: "top-level", Source: "submodules/TelegramCore/Sources/SyncCore/SyncCore_TelegramMediaPoll.swift:159@24638bc"}},
 	})
 }
