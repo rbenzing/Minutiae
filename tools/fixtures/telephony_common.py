@@ -428,10 +428,20 @@ def engine_bytes(v):
     return v.encode("utf-8") if isinstance(v, str) else v
 
 
-def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies nobody"):
-    """The <variant>.recover.expect.json content. expect_fn returns None for a row the mapping cannot make a record of
-    (it identifies nobody): the oracle then lists it under unmapped with the reason nobody (a string, or a dict
-    {table: string} when the tables give different reasons)."""
+class Unmapped:
+    """What an expect_fn returns for a row the mapping must report unmapped with this reason (plan 4I6c Task 4)."""
+
+    def __init__(self, reason):
+        self.reason = reason
+
+
+def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies nobody", with_relation=False):
+    """The <variant>.recover.expect.json content. expect_fn(table, d, env, file) returns the expected record, or None
+    for a row the mapping cannot make a record of (it identifies nobody): the oracle then lists it under unmapped with
+    the reason nobody (a string, or a dict {table: string} when the tables give different reasons), or Unmapped(reason)
+    to list it with that reason. with_relation: expect_fn is called with the history row's relation as a fifth
+    argument (absent-from-live, superseded-version, ...). An unmapped row with no rowid (a WITHOUT ROWID table) also
+    names its cell (file, page, offset, length), which is how the kit tells it apart."""
     st = O.State(files["db"], files.get("wal"), files.get("journal"), True, True)
     roots = {s["name"].lower(): s["root"] for s in O.schema_rows(st) if s["type"] == "table" and s["root"] > 0}
     pks = {t: scen.pk_of(t) for t in scen.without_rowid}  # WITHOUT ROWID: rows keyed by their primary-key values
@@ -462,10 +472,16 @@ def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies
         d = {k: engine_bytes(v) for k, v in d.items()}
         d["rowid"] = h["rowid"]
         cell = h["cell"]
-        rec = expect_fn(table, d, env, cell["file"])
-        if rec is None:
-            why = nobody.get(table, nobody.get("")) if isinstance(nobody, dict) else nobody
-            out["unmapped"].append({"table": table, "rowid": h["rowid"], "contains": why})
+        rec = expect_fn(table, d, env, cell["file"], h["relation"]) if with_relation else expect_fn(table, d, env, cell["file"])
+        if rec is None or isinstance(rec, Unmapped):
+            if rec is not None:
+                why = rec.reason
+            else:
+                why = nobody.get(table, nobody.get("")) if isinstance(nobody, dict) else nobody
+            u = {"table": table, "rowid": h["rowid"], "contains": why}
+            if h["rowid"] is None:
+                u.update((k, cell[k]) for k in ("file", "page", "offset", "length"))
+            out["unmapped"].append(u)
             continue
         out["digests"].append({"table": table, "rowid": h["rowid"], "file": cell["file"], "page": cell["page"],
                                "offset": cell["offset"], "length": cell["length"], "digest": record_digest(rec)})
@@ -543,7 +559,9 @@ def self_test():
     absent-from-live and every replaced value superseded-version, with no rowid; written holds exactly the old
     versions; r's history is stated literally; an unflagged want is never taken from an index leaf. Refused: a NOCASE
     key (the engine's collation), a declared key in another order than the engine's, an _id alias column and a key
-    that does not lead the columns. Returns the failed checks."""
+    that does not lead the columns. Plan 4I6c Task 4: with_relation passes each history row's relation to expect_fn, and
+    a row it answers Unmapped(reason) (or None) is listed unmapped, a rowless one with its cell. Returns the failed
+    checks."""
     bad = []
 
     def need(ok, what):
@@ -644,6 +662,40 @@ def self_test():
             ("r", 2, [2, "r-2"]), ("w", None, [b64(b"K2"), b64(b"V2-old")]), ("w", None, [b64(b"K3"), b64(b"V3-old")]),
             ("w", None, [b64(b"K4"), b64(big)]), ("w2", None, ["x", 2, b64(b"x2-old")]), ("wc", None, [b64(b"c2"), "note-2"])]),
              "written: %s" % json.dumps(written, sort_keys=True))
+        # plan 4I6c Task 4: with_relation passes each history row's relation; Unmapped(reason) lists the row unmapped,
+        # a rowless one by its cell; None keeps the nobody path, which also names a rowless row's cell
+        rels = []
+
+        def expect_rel(table, d, env, file, relation):
+            rels.append((table, d["rowid"], jv(d.get("key")), relation))
+            if table == "w":
+                return Unmapped("why")
+            if table == "r":
+                return Unmapped("why-r")
+            return None if table == "w2" else expect_fn(table, d, env, file)
+        try:
+            rel = recover_oracle("self-test", files, scen, lambda f: None, expect_rel, with_relation=True)
+        except Exception as e:  # noqa: BLE001 - a missing parameter is a failed check, not a traceback
+            need(False, "recover_oracle(with_relation=True) raised %r" % e)
+            rel = None
+        if rel is not None:
+            need(sorted(json.dumps(x, sort_keys=True) for x in rels) == sorted(json.dumps(x, sort_keys=True) for x in [
+                ("r", 2, None, "absent-from-live"), ("w", None, b64(b"K2"), "absent-from-live"),
+                ("w", None, b64(b"K3"), "superseded-version"), ("w", None, b64(b"K4"), "absent-from-live"),
+                ("w2", None, None, "superseded-version"), ("wc", None, b64(b"c2"), "absent-from-live")]),
+                 "relations passed: %s" % json.dumps(rels, sort_keys=True))
+            cell = lambda r: {k: r[k] for k in ("file", "page", "offset", "length")}  # noqa: E731
+            cells = {t: sorted(json.dumps(cell(r), sort_keys=True) for r in out["records"] if r["table"] == t) for t in ("w", "w2")}
+            un = {t: sorted(json.dumps(u, sort_keys=True) for u in rel["unmapped"] if u["table"] == t) for t in ("r", "w", "w2")}
+            need(un["w"] == sorted(json.dumps(dict(json.loads(c), table="w", rowid=None, contains="why"), sort_keys=True)
+                                   for c in cells["w"]) and len(un["w"]) == 3, "Unmapped of rowless rows: %s" % un["w"])
+            need(un["r"] == [json.dumps({"table": "r", "rowid": 2, "contains": "why-r"}, sort_keys=True)],
+                 "Unmapped of a rowid row: %s" % un["r"])
+            need(un["w2"] == sorted(json.dumps(dict(json.loads(c), table="w2", rowid=None, contains="identifies nobody"),
+                                               sort_keys=True) for c in cells["w2"]) and len(un["w2"]) == 1,
+                 "nobody of a rowless row: %s" % un["w2"])
+            need([d["table"] for d in rel["digests"]] == ["wc"] and [r["table"] for r in rel["records"]] == ["wc"],
+                 "an unmapped row has a digest or a record: %s" % [d["table"] for d in rel["digests"]])
         mutated = [b64(b"K3"), b64(b"V3-olc")]  # one byte off the old value
         need(all(x[2] != mutated for x in written), "a value one byte off matches a written entry")
         # an unflagged want of the same values is never taken from an index leaf (0x0A)

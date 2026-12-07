@@ -67,7 +67,7 @@ type RecoverExpectRecord struct {
 // for every recovered version, not only for the listed ones.
 type RecoverDigest struct {
 	Table  string `json:"table"`
-	Rowid  int64  `json:"rowid"`
+	Rowid  *int64 `json:"rowid"` // nil: a row with no rowid (a WITHOUT ROWID table), told apart by its cell
 	File   string `json:"file"`
 	Page   uint32 `json:"page"`
 	Offset int64  `json:"offset"`
@@ -102,18 +102,24 @@ func recordDigest(r records.Record) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// RecoverExpectUnmapped is a row that must be reported unmapped with a reason containing Contains.
+// RecoverExpectUnmapped is a row that must be reported unmapped with a reason containing Contains. A row with no
+// rowid (a WITHOUT ROWID table) names its cell instead (File, Page, Offset, Length), and each such entry wants its own
+// report at that cell.
 type RecoverExpectUnmapped struct {
 	Table    string `json:"table"`
 	Rowid    *int64 `json:"rowid"`
 	Contains string `json:"contains"`
+	File     string `json:"file,omitempty"`
+	Page     uint32 `json:"page,omitempty"`
+	Offset   int64  `json:"offset,omitempty"`
+	Length   int64  `json:"length,omitempty"`
 }
 
 // RecoverWritten is one version the scenario stored: Values follow RecoverExpect.Columns[Table]; a value
 // is null, a number, a string or {"blob_b64": ...}.
 type RecoverWritten struct {
 	Table  string `json:"table"`
-	Rowid  int64  `json:"rowid"`
+	Rowid  *int64 `json:"rowid"` // nil: a row with no rowid (a WITHOUT ROWID table), told apart by its values
 	Values []any  `json:"values"`
 }
 
@@ -148,6 +154,7 @@ func LoadRecoverExpect(t testing.TB, dir, variant string) RecoverExpect {
 // recoveredCapture is the part of a row the kit reads before the mapping runs: its rowid and the values of
 // the columns the oracle lists, so a typed record can be traced back to a version the scenario wrote.
 type recoveredCapture struct {
+	table    string
 	rowid    int64
 	hasRowid bool
 	vals     map[string]any // column -> nil | int64 | float64 | string | blobValue | unreadable
@@ -158,7 +165,7 @@ type blobValue string
 type unreadable struct{}
 
 func capture(m parse.MapContext, row parse.Row, table string, cols []string) *recoveredCapture {
-	c := &recoveredCapture{vals: map[string]any{}}
+	c := &recoveredCapture{table: table, vals: map[string]any{}}
 	c.rowid, c.hasRowid = row.Rowid()
 	for _, name := range cols {
 		i := m.Column(table, name)
@@ -237,7 +244,11 @@ func (e *recoverRecorder) EmitRecovered(_ context.Context, r records.Record, f p
 }
 
 func (e *recoverRecorder) Unmapped(_ context.Context, f parse.RecoveredFacts, reason string) error {
-	e.unmapped = append(e.unmapped, recoverUnmapped{facts: f, reason: reason, row: e.cur})
+	row := e.cur
+	if row != nil && !strings.EqualFold(row.table, f.Table) {
+		row = nil // reported without mapping (its table is absent): the capture is the last mapped row of another table
+	}
+	e.unmapped = append(e.unmapped, recoverUnmapped{facts: f, reason: reason, row: row})
 	e.cur = nil
 	return nil
 }
@@ -272,8 +283,11 @@ func capturingMappings(ms []parse.TableMapping, cols map[string][]string, e *rec
 //	(a) every want.Records entry has a typed record for the same table and cell (file, page, offset, length), and
 //	    a cell has exactly as many typed records as the oracle lists for it, each with the oracle's method, relation, basis, origin, confidence and notes and the oracle's type, time(s),
 //	    summary, body and payload;
-//	(b) every typed record's values equal one version in want.Written of its table (nothing invented);
-//	(c) every want.Unmapped entry was reported unmapped with a reason containing Contains;
+//	(a2) every typed record's digest is the oracle's at its cell; a rowless row (no rowid: a WITHOUT ROWID table) must have one;
+//	(b) every typed record's values equal one version in want.Written of its table with its rowid, or with none for a
+//	    rowless row (nothing invented);
+//	(c) every want.Unmapped entry was reported unmapped with a reason containing Contains; a rowless entry by its own
+//	    report at its cell, and no rowless report of such a table goes unlisted;
 //	(d) per claimed table Delivered == Mapped + Unmapped, no row was skipped, every record has valid facts;
 //	(e) the writer's rules (records.NewValidator) refuse no record, and no mapping set Recovery or Confidence.
 func AssertClaimedTablesMapRecoveredRows(t testing.TB, h *Harness, p parse.RowMapper, b Bundle, want RecoverExpect) {
@@ -320,7 +334,7 @@ func AssertClaimedTablesMapRecoveredRows(t testing.TB, h *Harness, p parse.RowMa
 		var gs []recoverEmitted
 		for _, g := range e.recs {
 			f := g.facts
-			if cellKey(f.Table, string(f.Role), f.Page, f.Range.Offset, f.Range.Length) == k && ridMatches(ws[0].Rowid, g.row) {
+			if factsCell(f) == k && ridMatches(ws[0].Rowid, g.row) {
 				gs = append(gs, g)
 			}
 		}
@@ -338,31 +352,8 @@ func AssertClaimedTablesMapRecoveredRows(t testing.TB, h *Harness, p parse.RowMa
 		}
 	}
 	// (a2) the digest of every want covers the records the oracle does not list in full
-	dig := map[string][]RecoverDigest{}
-	for _, d := range want.Digests {
-		k := cellKey(d.Table, d.File, d.Page, d.Offset, d.Length)
-		dig[k] = append(dig[k], d)
-	}
-	for _, g := range e.recs {
-		f := g.facts
-		ds := dig[cellKey(f.Table, string(f.Role), f.Page, f.Range.Offset, f.Range.Length)]
-		var cands []RecoverDigest
-		for _, d := range ds {
-			if g.row != nil && g.row.hasRowid && g.row.rowid == d.Rowid {
-				cands = append(cands, d)
-			}
-		}
-		if len(cands) == 0 {
-			continue
-		}
-		got := recordDigest(g.rec)
-		ok := false
-		for _, d := range cands {
-			ok = ok || d.Digest == got
-		}
-		if !ok {
-			t.Errorf("typed record %s: its digest %s is not the oracle's for that cell (type, time, body or payload differ)", f.Locator, got[:16])
-		}
+	for _, p := range digestProblems(want, e.recs) {
+		t.Errorf("%s", p)
 	}
 	// (b)
 	for _, g := range e.recs {
@@ -371,16 +362,88 @@ func AssertClaimedTablesMapRecoveredRows(t testing.TB, h *Harness, p parse.RowMa
 		}
 	}
 	// (c)
-	for _, u := range want.Unmapped {
-		found := false
-		for _, g := range e.unmapped {
-			found = found || (strings.EqualFold(g.facts.Table, u.Table) && strings.Contains(g.reason, u.Contains) &&
-				(u.Rowid == nil || (g.row != nil && g.row.hasRowid && g.row.rowid == *u.Rowid)))
+	for _, p := range unmappedProblems(want, e.unmapped) {
+		t.Errorf("%s", p)
+	}
+}
+
+// digestProblems is check (a2): a typed record of a row with a rowid is compared with the oracle's digests at its
+// cell for that rowid (a cell the oracle has no digest for is not checked here: (a) and (b) cover it); a typed record
+// of a rowless row is compared with the digests at its cell that have no rowid, and must have one.
+func digestProblems(want RecoverExpect, recs []recoverEmitted) []string {
+	dig := map[string][]RecoverDigest{}
+	for _, d := range want.Digests {
+		k := cellKey(d.Table, d.File, d.Page, d.Offset, d.Length)
+		dig[k] = append(dig[k], d)
+	}
+	var out []string
+	for _, g := range recs {
+		f := g.facts
+		var cands []RecoverDigest
+		for _, d := range dig[factsCell(f)] {
+			if sameRowid(d.Rowid, g.row) {
+				cands = append(cands, d)
+			}
 		}
-		if !found {
-			t.Errorf("unmapped %s rowid %s: no row was reported unmapped with a reason containing %q", u.Table, ridString(u.Rowid), u.Contains)
+		if len(cands) == 0 {
+			if !hasRowid(g.row) {
+				out = append(out, fmt.Sprintf("typed record %s: no oracle digest for that rowless cell", f.Locator))
+			}
+			continue
+		}
+		got := recordDigest(g.rec)
+		ok := false
+		for _, d := range cands {
+			ok = ok || d.Digest == got
+		}
+		if !ok {
+			out = append(out, fmt.Sprintf("typed record %s: its digest %s is not the oracle's for that cell (type, time, body or payload differ)", f.Locator, got[:16]))
 		}
 	}
+	return out
+}
+
+// unmappedProblems is check (c): a want with a rowid (or one whose rowid was lost, naming no cell) needs some report of
+// its table, with that rowid, whose reason contains Contains. A rowless want (no rowid, its cell named) takes its own
+// report at that cell, one each; a rowless report at a cell of a table with rowless wants that no want takes is a
+// problem too.
+func unmappedProblems(want RecoverExpect, got []recoverUnmapped) []string {
+	var out []string
+	taken := make([]bool, len(got))
+	cellTables := map[string]bool{}
+	for _, u := range want.Unmapped {
+		if u.Rowid != nil || u.File == "" {
+			found := false
+			for _, g := range got {
+				found = found || (strings.EqualFold(g.facts.Table, u.Table) && strings.Contains(g.reason, u.Contains) &&
+					ridMatches(u.Rowid, g.row))
+			}
+			if !found {
+				out = append(out, fmt.Sprintf("unmapped %s rowid %s: no row was reported unmapped with a reason containing %q", u.Table, ridString(u.Rowid), u.Contains))
+			}
+			continue
+		}
+		cellTables[strings.ToLower(u.Table)] = true
+		k := cellKey(u.Table, u.File, u.Page, u.Offset, u.Length)
+		found := false
+		for i, g := range got {
+			if taken[i] || hasRowid(g.row) || !strings.Contains(g.reason, u.Contains) || factsCell(g.facts) != k {
+				continue
+			}
+			taken[i], found = true, true
+			break
+		}
+		if !found {
+			out = append(out, fmt.Sprintf("unmapped %s rowless row (%s page %d offset %d length %d): no row was reported unmapped there with a reason containing %q",
+				u.Table, u.File, u.Page, u.Offset, u.Length, u.Contains))
+		}
+	}
+	for i, g := range got {
+		if !taken[i] && !hasRowid(g.row) && cellTables[strings.ToLower(g.facts.Table)] {
+			out = append(out, fmt.Sprintf("unmapped %s: a rowless row was reported unmapped that the oracle does not list (reason %q)", g.facts.Locator, g.reason))
+		}
+	}
+	return out
 }
 
 func ridString(r *int64) string {
@@ -394,8 +457,22 @@ func cellKey(table, file string, page uint32, offset, length int64) string {
 	return strings.ToLower(table) + "|" + file + "|" + strconv.FormatUint(uint64(page), 10) + "|" + strconv.FormatInt(offset, 10) + "|" + strconv.FormatInt(length, 10)
 }
 
-func ridMatches(want *int64, row *recoveredCapture) bool {
-	return want == nil || (row != nil && row.hasRowid && row.rowid == *want)
+func factsCell(f parse.RecoveredFacts) string {
+	return cellKey(f.Table, string(f.Role), f.Page, f.Range.Offset, f.Range.Length)
+}
+
+// ridMatches: an oracle entry with no rowid states none, so it matches any row.
+func ridMatches(want *int64, row *recoveredCapture) bool { return want == nil || sameRowid(want, row) }
+
+func hasRowid(row *recoveredCapture) bool { return row != nil && row.hasRowid }
+
+// sameRowid reports whether an oracle entry's rowid is the row's: both absent (a rowless row), or both the same
+// number. A rowless row never matches an entry with a rowid, nor the reverse.
+func sameRowid(want *int64, row *recoveredCapture) bool {
+	if want == nil {
+		return !hasRowid(row)
+	}
+	return hasRowid(row) && row.rowid == *want
 }
 
 func compareRecovered(t testing.TB, b Bundle, g recoverEmitted, w RecoverExpectRecord) {
@@ -461,9 +538,10 @@ func compareRecovered(t testing.TB, b Bundle, g recoverEmitted, w RecoverExpectR
 }
 
 // isWritten reports whether the captured values of g equal a version the scenario wrote to the table the
-// row is attributed to (or, for a dropped table of the same shape, listed under that table).
+// row is attributed to (or, for a dropped table of the same shape, listed under that table), with the same rowid,
+// or, for a rowless row, a version written with none.
 func isWritten(want RecoverExpect, g recoverEmitted) bool {
-	if g.row == nil || !g.row.hasRowid {
+	if g.row == nil {
 		return false
 	}
 	if len(g.row.vals) == 0 {
@@ -471,7 +549,7 @@ func isWritten(want RecoverExpect, g recoverEmitted) bool {
 	}
 	cols := want.Columns[g.facts.Table]
 	for _, w := range want.Written {
-		if !strings.EqualFold(w.Table, g.facts.Table) || w.Rowid != g.row.rowid || len(w.Values) != len(cols) {
+		if !strings.EqualFold(w.Table, g.facts.Table) || !sameRowid(w.Rowid, g.row) || len(w.Values) != len(cols) {
 			continue
 		}
 		match := true
