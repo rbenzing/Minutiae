@@ -3007,15 +3007,21 @@ the freshly generated files. Sizes: `av-freelist-512` 194 KiB, `hot-journal` 160
 
 `WITHOUT ROWID` tables (plan 4I6c Task 3, the first one claimed being Telegram iOS `t4`): `Scenario(claimed, ...,
 without_rowid={table: (primary-key column, ...)})` makes `snap` return `[(None, row)]` for such a table and stamps its
-wants with `without_rowid` and `pk` (the record indexes of the primary-key columns, which must lead the columns:
-the record of such a table holds its key first). `build_history` then also reads index-leaf (`0x0A`) images and matches
-only those wants there (and only the other wants on table leaves, `0x0D`); such a version has `rowid` `null`, and
-its relation is decided by the primary-key values against the live rows, keyed by that value tuple (BINARY collation
-only: another collation is refused). `written` keys such versions by `(table, key values)` and finds them on index
-leaves; `engine_view` returns such a table's rows without a `rowid`. A history version on an interior page of such
-a table is not looked for. `py -3 -I tools/fixtures/telephony_common.py --self-test` (exit 0, or 1 with the failed
-checks) builds a store with a rowid table and a `WITHOUT ROWID` one, deletes and rewrites rows in a WAL and checks
-the history, `written` and the refusal of a NOCASE key; `TestRecoverOracleModelsWithoutRowid` runs it.
+wants with `without_rowid` and `pk` (the record indexes of the primary-key columns). The record of such a table holds
+its key first, in the engine's key order, so `pk_of` refuses a declared key that is not the engine's primary-key
+index in its order (`pragma index_list`/`index_xinfo`, read by `snap`), a key that does not lead the columns, and a
+table with the rowid alias column. `build_history` then also reads index-leaf (`0x0A`) images and matches only those
+wants there (and only the other wants on table leaves, `0x0D`); such a version has `rowid` `null`, and its relation
+is decided by the primary-key values against the live rows, keyed by that value tuple. Only BINARY key columns are
+modelled: `build_history` reads each key column's collation from the engine (the same pragmas, on a copy of the
+files) and refuses any other. `written` keys such versions by `(table, key values)` and finds them on index leaves;
+`engine_view` returns such a table's rows without a `rowid`. A history version on an interior page (`0x02`) of such a
+table is not looked for, as the Go reader skips index-interior images and counts their cells
+(`internal/sqlitefile/rows.go:220-221`, `InteriorSkipped`). `py -3 -I tools/fixtures/telephony_common.py --self-test`
+(exit 0, or 1 with the failed checks) builds on 1024-byte pages a store with a rowid table and `WITHOUT ROWID` tables
+(an overflowing index-leaf value, a two-column key, a NOCASE column outside the key), deletes and rewrites rows in a
+WAL and checks the history, `written`, that an unflagged want is never taken from an index leaf, and the refusals (a
+NOCASE key, a reordered key, an alias column, a key that does not lead); `TestRecoverOracleModelsWithoutRowid` runs it.
 
 `telephony_calllog.py` holds the call log scenario rows and oracle. Its first three variants are lone databases (no WAL, no
 journal), so the oracle states the db path as `source_path` of every row (rulings T48, T51): `in-contacts2` states the

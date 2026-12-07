@@ -18,7 +18,6 @@ import base64
 import hashlib
 import json
 import os
-import re
 import shutil
 import sqlite3
 import struct
@@ -525,14 +524,30 @@ def header(db):
 
 # ---- the engine -----------------------------------------------------------
 
+def copy_files(path, files):
+    """Writes the database at path and its WAL and journal beside it (a COPY the engine may change)."""
+    for suffix, data in (("", files["db"]), ("-wal", files.get("wal")), ("-journal", files.get("journal"))):
+        if data is not None:
+            with open(path + suffix, "wb") as f:
+                f.write(data)
+
+
+def pk_key_columns(con, table):
+    """The engine's primary-key columns of a WITHOUT ROWID table in key order, as [(column, collation)], read from
+    its primary-key index (pragma index_list origin 'pk', pragma index_xinfo key columns); [] when it has none."""
+    q = '"%s"' % table.replace('"', '""')
+    for r in con.execute("pragma index_list(%s)" % q):
+        if r[3] == "pk":
+            x = con.execute('pragma index_xinfo("%s")' % r[1].replace('"', '""')).fetchall()
+            return [(c[2], c[4]) for c in sorted(x) if c[5] == 1]
+    return []
+
+
 def engine_answers(files, tool_dir=None):
     d = tempfile.mkdtemp(prefix="sqlite-oracle-")
     try:
         path = os.path.join(d, "o.db")
-        for suffix, data in (("", files["db"]), ("-wal", files.get("wal")), ("-journal", files.get("journal"))):
-            if data is not None:
-                with open(path + suffix, "wb") as f:
-                    f.write(data)
+        copy_files(path, files)
         con = sqlite3.connect(path, isolation_level=None)
         a = {}
         a["version"] = con.execute("select sqlite_version()").fetchone()[0]
@@ -561,10 +576,7 @@ def engine_answers(files, tool_dir=None):
         # the shell's own reports, on a fresh copy (the engine above may have changed the first)
         shutil.rmtree(d)
         os.mkdir(d)
-        for suffix, data in (("", files["db"]), ("-wal", files.get("wal")), ("-journal", files.get("journal"))):
-            if data is not None:
-                with open(path + suffix, "wb") as f:
-                    f.write(data)
+        copy_files(path, files)
         a["dbinfo"] = subprocess.run(["sqlite3", path, ".dbinfo"], capture_output=True, text=True).stdout
         a["dbstat"] = subprocess.run(["sqlite3", path, "select name, path, pageno, pagetype, ncell, payload, unused, mx_payload from dbstat order by path"],
                                      capture_output=True, text=True).stdout
@@ -665,24 +677,35 @@ def norm(v):
     return v
 
 
-def check_without_rowid(name, st, wants):
-    """A want flagged without_rowid names a live WITHOUT ROWID table whose primary key compares as BINARY: the oracle
-    decides its relation by equal key values and does not model another collation (plan 4I6c Task 3)."""
+def check_without_rowid(name, files, wants):
+    """A want flagged without_rowid names a live WITHOUT ROWID table whose every primary-key column compares as
+    BINARY, as the engine reports it on a copy of the files: the oracle decides the relation by equal key values and
+    does not model another collation (plan 4I6c Task 3)."""
     flagged = [w for w in wants if w.get("without_rowid")]
     if not flagged:
         return False
     for w in flagged:
         if w.get("rowid") is not None or not w.get("pk"):
             raise SystemExit("%s: a WITHOUT ROWID want needs pk and no rowid: %r" % (name, w))
-    tables = sorted({w["table"].lower() for w in flagged})
-    sql = {o["name"].lower(): o["sql"].lower() for o in schema_rows(st) if o["type"] == "table"}
-    for t in tables:
-        s = sql.get(t)
-        if s is None or "without rowid" not in s:
-            raise SystemExit("%s: table %s is not a live WITHOUT ROWID table" % (name, t))
-        for m in re.finditer(r"\bcollate\s+\"?(\w+)", s):
-            if m.group(1) != "binary":
-                raise SystemExit("%s: table %s: collation %s is not modelled (BINARY only)" % (name, t, m.group(1)))
+    d = tempfile.mkdtemp(prefix="sqlite-oracle-wr-")
+    try:
+        path = os.path.join(d, "o.db")
+        copy_files(path, files)
+        con = sqlite3.connect(path, isolation_level=None)
+        try:
+            for t in sorted({w["table"].lower() for w in flagged}):
+                sql = con.execute("select sql from sqlite_schema where type = 'table' and name = ? collate nocase", (t,)).fetchone()
+                keys = pk_key_columns(con, t)
+                if sql is None or "without rowid" not in (sql[0] or "").lower() or not keys:
+                    raise SystemExit("%s: table %s is not a live WITHOUT ROWID table" % (name, t))
+                for col, coll in keys:
+                    if coll.upper() != "BINARY":
+                        raise SystemExit("%s: table %s: key column %s has collation %s, not modelled (BINARY only)" % (
+                            name, t, col, coll))
+        finally:
+            con.close()
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
     return True
 
 
@@ -694,7 +717,7 @@ def build_history(name, files, st, live_raw, wants, min_history):
     out = []
     if not wants:
         return out
-    rowless = check_without_rowid(name, st, wants)
+    rowless = check_without_rowid(name, files, wants)
     imgs, zeroed = collect_images(files, st)
     found = [0] * len(wants)
     for im in imgs:

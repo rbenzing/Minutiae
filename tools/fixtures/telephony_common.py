@@ -232,24 +232,23 @@ def engine_view(files, tables):
         con.text_factory = bytes
         out = {}
         for t in tables:
-            try:
-                cur = con.execute("select rowid, * from %s order by rowid" % t)
+            try:  # the column names only (limit 0); the values and their types come from one statement below
+                cur = con.execute("select rowid, * from %s limit 0" % t)
                 names = ["rowid"] + [d[0] for d in cur.description][1:]
-                cols, order = names[1:], "order by rowid"
+                cols, head, order = names[1:], "rowid, *", "order by rowid"
             except sqlite3.OperationalError:
                 sql = con.execute("select sql from sqlite_master where type = 'table' and name = ? collate nocase", (t,)).fetchone()
                 if sql is None or b"without rowid" not in (sql[0] or b"").lower():
                     continue
-                cur = con.execute("select * from %s not indexed" % t)
-                names = [d[0] for d in cur.description]
-                cols, order = names, "not indexed"
-            rows = [dict(zip(names, r)) for r in cur.fetchall()]
-            kinds = con.execute("select %s from %s %s" % (
-                ",".join('typeof("%s")' % n for n in cols), t, order)).fetchall()
-            for row, kind in zip(rows, kinds):
-                for n, k in zip(cols, kind):
+                names = [d[0] for d in con.execute("select * from %s limit 0" % t).description]
+                cols, head, order = names, "*", "not indexed"
+            rows = []
+            for r in con.execute("select %s, %s from %s %s" % (head, ",".join('typeof("%s")' % n for n in cols), t, order)):
+                row = dict(zip(names, r[:len(names)]))
+                for n, k in zip(cols, r[len(names):]):
                     if k == b"blob":  # text_factory=bytes also returns typeof() as bytes
                         row[n] = Blob(row[n])
+                rows.append(row)
             out[t] = rows
         con.close()
         return out
@@ -332,20 +331,27 @@ class Scenario:
         # have no rowid (None everywhere) and are told apart by their primary-key values
         self.claimed, self.alias, self.full = tuple(claimed), alias, full
         self.without_rowid = {t: tuple(pk) for t, pk in (without_rowid or {}).items()}
-        self.columns, self.written, self.wants = {}, [], []
+        self.columns, self.keys, self.written, self.wants = {}, {}, [], []
 
     def alias_of(self, table):
         return self.alias.get(table, "_id") if isinstance(self.alias, dict) else self.alias
 
     def pk_of(self, table):
         """The record indexes of a WITHOUT ROWID table's primary-key columns, or None for a rowid table. The record
-        of such a table holds its primary-key columns first, so the oracle models only a table whose primary-key
-        columns lead its column list in key order (record order is then column order); any other raises."""
+        of such a table holds its primary-key columns first, in the engine's key order, so the oracle models only a
+        table whose declared key is the engine's (snap reads it), in that order, leading its column list (record order
+        is then column order), and that has no rowid alias column (vals would blank it); any other raises."""
         pk = self.without_rowid.get(table)
         if pk is None:
             return None
+        lower = [c.lower() for c in pk]
+        if [c.lower() for c in self.keys[table]] != lower:
+            raise ValueError("%s: declared key %s is not the engine's key %s in its order" % (table, pk, self.keys[table]))
         cols = [c.lower() for c in self.columns[table]]
-        if cols[:len(pk)] != [c.lower() for c in pk]:
+        if self.alias_of(table).lower() in cols:
+            raise ValueError("%s: a WITHOUT ROWID table with the rowid alias column %s is not modelled" % (
+                table, self.alias_of(table)))
+        if cols[:len(pk)] != lower:
             raise ValueError("%s: primary key %s does not lead the columns %s: a reordered record is not modelled" % (
                 table, pk, self.columns[table]))
         return list(range(len(pk)))
@@ -356,6 +362,7 @@ class Scenario:
         cols = columns(con, table)
         self.columns.setdefault(table, cols)
         if table in self.without_rowid:
+            self.keys.setdefault(table, [c for c, _ in O.pk_key_columns(con, table)])
             return [(None, dict(zip(cols, r))) for r in con.execute("select * from %s where %s order by %s" % (
                 table, where, ",".join(self.without_rowid[table])))]
         return [(r[0], dict(zip(cols, r[1:]))) for r in con.execute("select rowid, * from %s where %s order by rowid" % (table, where))]
@@ -529,16 +536,28 @@ def write_recover_expect(out_dir, variant, obj):
 # ---------------------------------------------------------------- self-test (plan 4I6c Task 3, design 7.3)
 
 def self_test():
-    """The recover oracle over a WITHOUT ROWID table: a store built here holds a rowid table r and
-    w (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID; a killed writer deletes r 2 and w K2 and replaces w K3's value
-    in a WAL. The history must hold the deleted w row absent-from-live and K3's old value superseded-version, both with
-    no rowid; written holds both old versions and nothing else of w; r's history is stated literally. A primary key
-    under another collation raises. Returns the failed checks."""
+    """The recover oracle over WITHOUT ROWID tables (plan 4I6c Task 3 and its fix round 1). A store built here on
+    1024-byte pages holds a rowid table r and the WITHOUT ROWID tables w (key BLOB PRIMARY KEY, value BLOB; K4's value
+    overflows the index leaf), w2 (a two-column key), wc (a NOCASE column that is not in the key) and n (a NOCASE key);
+    a killed writer deletes and rewrites rows of each in a WAL. The history must hold every deleted row
+    absent-from-live and every replaced value superseded-version, with no rowid; written holds exactly the old
+    versions; r's history is stated literally; an unflagged want is never taken from an index leaf. Refused: a NOCASE
+    key (the engine's collation), a declared key in another order than the engine's, an _id alias column and a key
+    that does not lead the columns. Returns the failed checks."""
     bad = []
 
     def need(ok, what):
         if not ok:
             bad.append(what)
+
+    def refused(fn, what, exc=ValueError, word=""):
+        try:
+            fn()
+        except exc as e:
+            need(word in str(e), "%s raised %r" % (what, e))
+            return
+        need(False, "%s was not refused" % what)
+    big = bytes(range(230))  # 230 B: the record overflows an index leaf of 1024-byte pages (local at most 231 B)
     work = tempfile.mkdtemp(prefix="telephony-selftest-")
     try:
         path = os.path.join(work, "s.db")
@@ -546,58 +565,96 @@ def self_test():
         con.execute("pragma journal_mode = wal")
         con.execute("create table r (_id INTEGER PRIMARY KEY, v TEXT)")
         con.execute("create table w (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID")
+        con.execute("create table w2 (a TEXT, b INTEGER, value BLOB, PRIMARY KEY (a, b)) WITHOUT ROWID")
+        con.execute("create table wc (key BLOB PRIMARY KEY, note TEXT COLLATE NOCASE) WITHOUT ROWID")
         con.execute("create table n (key TEXT PRIMARY KEY COLLATE NOCASE, value BLOB) WITHOUT ROWID")
+        con.execute("create table w3 (a TEXT, b INTEGER, value BLOB, PRIMARY KEY (b, a)) WITHOUT ROWID")
+        con.execute("create table wa (_id INTEGER, v BLOB, PRIMARY KEY (_id)) WITHOUT ROWID")
+        con.execute("create table wl (value BLOB, key BLOB PRIMARY KEY) WITHOUT ROWID")
+        con.execute("create table junk (x)")
+        olds = {i: b"V%d-old" % i for i in (1, 2, 3)}
+        olds[4] = big
         with batch(con):
+            for i in (1, 2, 3, 4):
+                insert(con, "w", {"key": b"K%d" % i, "value": olds[i]})
             for i in (1, 2, 3):
                 insert(con, "r", {"_id": i, "v": "r-%d" % i})
-                insert(con, "w", {"key": b"K%d" % i, "value": b"V%d-old" % i})
                 insert(con, "n", {"key": "n%d" % i, "value": b"N%d" % i})
-        scen = Scenario(("r", "w"), without_rowid={"w": ("key",)})
-        rs, ws = scen.snap(con, "r"), scen.snap(con, "w")
-        need(ws == [(None, {"key": b"K%d" % i, "value": b"V%d-old" % i}) for i in (1, 2, 3)], "snap of w: %r" % (ws,))
-        scen.write("r", rs)
-        scen.write("w", ws)
+            for a, b in (("x", 1), ("x", 2), ("y", 1)):
+                insert(con, "w2", {"a": a, "b": b, "value": b"%s%d-old" % (a.encode(), b)})
+            for i in (1, 2):
+                insert(con, "wc", {"key": b"c%d" % i, "note": "note-%d" % i})
+            for i in range(20):
+                insert(con, "junk", {"x": i})
+        con.execute("drop table junk")  # its page becomes the freelist trunk: a freed overflow page is then only listed
+        claimed = ("r", "w", "w2", "wc")
+        scen = Scenario(claimed, without_rowid={"w": ("key",), "w2": ("a", "b"), "wc": ("key",)})
+        snaps = {t: scen.snap(con, t) for t in claimed}
+        need(snaps["w"] == [(None, {"key": b"K%d" % i, "value": olds[i]}) for i in (1, 2, 3, 4)], "snap of w: %r" % (snaps["w"],))
+        for t in claimed:
+            scen.write(t, snaps[t])
         other = Scenario(("n",), without_rowid={"n": ("key",)})
         other.snap(con, "n")
+        for t, pk, word in (("w3", ("a", "b"), "engine"), ("wa", ("_id",), "alias"), ("wl", ("key",), "lead")):
+            s = Scenario((t,), without_rowid={t: pk})
+            s.snap(con, t)
+            refused(lambda s=s, t=t: s.want(t, []), "pk_of of %s %s" % (t, pk), word=word)
         con.close()  # the last close checkpoints: the database file holds every first version
-        kill_child(path, ["pragma wal_autocheckpoint = 0", "begin", "delete from r where _id = 2",
-                          "delete from w where key = x'%s'" % b"K2".hex(),
+        kill_child(path, ["pragma wal_autocheckpoint = 0", "pragma secure_delete = OFF", "begin",
+                          "delete from r where _id = 2",
+                          "delete from w where key in (x'%s', x'%s')" % (b"K2".hex(), b"K4".hex()),
                           "update w set value = x'%s' where key = x'%s'" % (b"V3-new".hex(), b"K3".hex()),
+                          "update w2 set value = x'%s' where a = 'x' and b = 2" % b"x2-new".hex(),
+                          "delete from wc where key = x'%s'" % b"c2".hex(),
                           "delete from n where key = 'n2'", "commit"])
         files = {"db": read(path), "wal": read(path + "-wal")}
         scen.want("r", [(2, {"_id": 2, "v": "r-2"})])
-        scen.want("w", [(None, {"key": b"K%d" % i, "value": b"V%d-old" % i}) for i in (1, 2, 3)])  # K1 is live: no history
-        need(all(w.get("without_rowid") and w["pk"] == [0] for w in scen.wants if w["table"] == "w"), "w wants are not stamped")
+        for t in ("w", "w2", "wc"):  # every first version; the unchanged live ones have no history
+            scen.want(t, snaps[t])
+        need(all(w.get("without_rowid") and w["pk"] == ([0, 1] if w["table"] == "w2" else [0])
+                 for w in scen.wants if w["table"] != "r"), "the WITHOUT ROWID wants are not stamped")
 
         def expect_fn(table, d, env, file):
             return {"type": "self-test", "time": None, "time_end": None, "times": None, "body": "",
                     "payload": {k: jv(v) for k, v in sorted(d.items())}}
-        out = recover_oracle("self-test", files, scen, lambda f: None, expect_fn)
+        try:
+            out = recover_oracle("self-test", files, scen, lambda f: None, expect_fn)
+        except SystemExit as e:
+            need(False, "the scenario was refused: %s" % e)
+            return bad
         keep = ("table", "rowid", "method", "relation", "basis", "origin", "confidence", "notes", "file")
         got = sorted(json.dumps(({k: r[k] for k in keep}, r["record"]["payload"]), sort_keys=True) for r in out["records"])
         b64 = lambda b: {"blob_b64": base64.b64encode(b).decode()}  # noqa: E731
         common = {"method": "sqlite-wal-prior", "basis": "schema", "origin": "db-under-wal", "confidence": 75, "notes": [],
                   "file": "db"}
+        gone, old = dict(common, relation="absent-from-live"), dict(common, relation="superseded-version")
         want = [
-            (dict(common, table="r", rowid=2, relation="absent-from-live"), {"_id": 2, "rowid": 2, "v": b64(b"r-2")}),
-            (dict(common, table="w", rowid=None, relation="absent-from-live"), {"key": b64(b"K2"), "rowid": None, "value": b64(b"V2-old")}),
-            (dict(common, table="w", rowid=None, relation="superseded-version"), {"key": b64(b"K3"), "rowid": None, "value": b64(b"V3-old")}),
+            (dict(gone, table="r", rowid=2), {"_id": 2, "rowid": 2, "v": b64(b"r-2")}),
+            (dict(gone, table="w", rowid=None), {"key": b64(b"K2"), "rowid": None, "value": b64(b"V2-old")}),
+            (dict(old, table="w", rowid=None), {"key": b64(b"K3"), "rowid": None, "value": b64(b"V3-old")}),
+            (dict(gone, table="w", rowid=None), {"key": b64(b"K4"), "rowid": None, "value": b64(big)}),
+            (dict(old, table="w2", rowid=None), {"a": b64(b"x"), "b": 2, "rowid": None, "value": b64(b"x2-old")}),
+            (dict(gone, table="wc", rowid=None), {"key": b64(b"c2"), "note": b64(b"note-2"), "rowid": None}),
         ]
         need(got == sorted(json.dumps(x, sort_keys=True) for x in want), "history records: %s" % got)
         need([(d["table"], d["rowid"]) for d in out["digests"]] == [(r["table"], r["rowid"]) for r in out["records"]],
              "digests do not follow the records")
         written = [(x["table"], x["rowid"], x["values"]) for x in out["written"]]
         need(sorted(json.dumps(x, sort_keys=True) for x in written) == sorted(json.dumps(x, sort_keys=True) for x in [
-            ("r", 2, [2, "r-2"]), ("w", None, [b64(b"K2"), b64(b"V2-old")]), ("w", None, [b64(b"K3"), b64(b"V3-old")])]),
+            ("r", 2, [2, "r-2"]), ("w", None, [b64(b"K2"), b64(b"V2-old")]), ("w", None, [b64(b"K3"), b64(b"V3-old")]),
+            ("w", None, [b64(b"K4"), b64(big)]), ("w2", None, ["x", 2, b64(b"x2-old")]), ("wc", None, [b64(b"c2"), "note-2"])]),
              "written: %s" % json.dumps(written, sort_keys=True))
         mutated = [b64(b"K3"), b64(b"V3-olc")]  # one byte off the old value
         need(all(x[2] != mutated for x in written), "a value one byte off matches a written entry")
+        # an unflagged want of the same values is never taken from an index leaf (0x0A)
+        st = O.State(files["db"], files["wal"], None, True, True)
+        flagged = [w for w in scen.wants if w["table"] == "w" and w["vals"][0] == b"K2"]
+        plain = [{k: v for k, v in w.items() if k not in ("without_rowid", "pk")} for w in flagged]
+        hist = O.build_history("self-test-unflagged", files, st, {}, flagged + plain, 0)
+        need(len(flagged) == 1 and len(hist) == 1, "an unflagged want was taken from an index leaf: %d entries" % len(hist))
         other.want("n", [(None, {"key": "n2", "value": b"N2"})])
-        try:
-            recover_oracle("self-test-nocase", files, other, lambda f: None, expect_fn)
-            need(False, "a NOCASE primary key did not raise")
-        except SystemExit as e:
-            need("collat" in str(e), "a NOCASE primary key raised %r" % (e,))
+        refused(lambda: recover_oracle("self-test-nocase", files, other, lambda f: None, expect_fn), "a NOCASE key",
+                exc=SystemExit, word="NOCASE")
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return bad
