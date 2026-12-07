@@ -542,11 +542,83 @@ def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies
 
 
 def write_recover_expect(out_dir, variant, obj):
-    path = os.path.join(out_dir, variant + ".recover.expect.json")
+    return write_oracle(os.path.join(out_dir, variant + ".recover.expect.json"), obj)
+
+
+def write_oracle(path, obj):
+    """Writes an oracle file as canonical JSON: sorted keys, no spaces, UTF-8, one trailing newline."""
     with open(path, "w", encoding="utf-8", newline="\n") as f:
         json.dump(obj, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         f.write("\n")
     return path
+
+
+# ---------------------------------------------------------------- residue oracle (plan 4I6d Task 7, ruling BC2)
+
+# The base confidence of each residue method: the host runner's method table (resrun.BaseConfidence), restated.
+RESIDUE_BASE = {"fts5-segment-residue": 50}
+
+
+def live_cells(files, table):
+    """The live cells of a rowid table through the independent page walker: {rowid: {"file", "page", "offset",
+    "length", "frame"}}, the cell (header, local payload and overflow pointer) at its file offset in the file of the
+    live view (db, wal or journal) that holds its page; frame is the 1-based WAL slot of that page, 0 outside the WAL.
+    A table that is not in the live schema, or whose rows have no rowid, is refused (ValueError)."""
+    st = O.State(files["db"], files.get("wal"), files.get("journal"), True, True)
+    roots = [s["root"] for s in O.schema_rows(st)
+             if s["type"] == "table" and s["name"].lower() == table.lower() and s["root"] > 0]
+    if len(roots) != 1:
+        raise ValueError("live_cells: table %r is not in the live schema" % table)
+    out = {}
+
+    def visit(c):
+        if not c["has_rowid"]:
+            raise ValueError("live_cells: table %r has rows without a rowid" % table)
+        out[c["rowid"]] = {"file": c["file"], "page": c["page"], "offset": c["off"], "length": c["length"],
+                           "frame": st.latest[c["page"]] if c["file"] == "wal" else 0}
+    O.walk(st, roots[0], visit)
+    return out
+
+
+def residue_expect(variant, files, mappings, findings, notes, warnings):
+    """The <variant>.residue.expect.json content. mappings: the residue mapping names in run order; findings: what the
+    scenario oracle expects each residue version to become, a dict {"table", "rowid", "blob_offset", "relation",
+    "method", "notes", "record"} whose record is the expected record or Unmapped(reason); notes: {key: value} the run
+    must note; warnings: [{"locator", "contains"}] it must raise. A record entry gets the live cell of its row
+    (live_cells), the method's base confidence (RESIDUE_BASE), origin live-structure, basis schema and the digest of
+    its record. A finding whose row is not live or whose method is not in the table is refused (ValueError): the host
+    would skip it, so no oracle may expect it."""
+    out = {"generator": {"tool": "tools/fixtures/telephony_gen.py --recover-oracle", "files": {}}, "variant": variant,
+           "mappings": list(mappings), "records": [], "unmapped": [],
+           "warnings": [{"locator": w["locator"], "contains": w["contains"]} for w in warnings], "notes": dict(notes)}
+    for role, data in files.items():
+        out["generator"]["files"][role] = hashlib.sha256(data).hexdigest()
+    cells = {}
+    for f in findings:
+        if f["method"] not in RESIDUE_BASE:
+            raise ValueError("residue_expect: method %r is not in RESIDUE_BASE" % f["method"])
+        table = f["table"]
+        if table.lower() not in cells:
+            cells[table.lower()] = live_cells(files, table)
+        cell = cells[table.lower()].get(f["rowid"])
+        if cell is None:
+            raise ValueError("residue_expect: %s has no live row of rowid %r" % (table, f["rowid"]))
+        key = {"table": table, "rowid": f["rowid"], "blob_offset": f["blob_offset"]}
+        rec = f["record"]
+        if isinstance(rec, Unmapped):
+            out["unmapped"].append(dict(key, contains=rec.reason))
+            continue
+        out["records"].append(dict(key, **cell, method=f["method"], relation=f["relation"], origin="live-structure",
+                                   basis="schema", confidence=RESIDUE_BASE[f["method"]], notes=list(f["notes"]),
+                                   digest=record_digest(rec), record=rec))
+    order = lambda e: (e["table"], e["rowid"], e["blob_offset"])  # noqa: E731
+    out["records"].sort(key=order)
+    out["unmapped"].sort(key=lambda e: order(e) + (e["contains"],))
+    return out
+
+
+def write_residue_expect(out_dir, variant, obj):
+    return write_oracle(os.path.join(out_dir, variant + ".residue.expect.json"), obj)
 
 
 # ---------------------------------------------------------------- self-test (plan 4I6c Task 3, design 7.3)
@@ -707,6 +779,95 @@ def self_test():
         other.want("n", [(None, {"key": "n2", "value": b"N2"})])
         refused(lambda: recover_oracle("self-test-nocase", files, other, lambda f: None, expect_fn), "a NOCASE key",
                 exc=SystemExit, word="NOCASE")
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+    bad += residue_self_test()
+    return bad
+
+
+def residue_self_test():
+    """The residue oracle writer (plan 4I6d Task 7, ruling BC2). A WAL-mode store built here on 1024-byte pages holds
+    d(id INTEGER PRIMARY KEY, block BLOB): rows 1 to 12 checkpointed into the database file over several leaves, then
+    row 13 appended by a killed writer, so it lies only in the WAL. live_cells must place row 1 in the database file
+    (frame 0) and row 13 in the WAL frame that holds its page (frame >= 1, the cell inside that frame); a finding with a
+    record becomes a record entry with that live cell, confidence RESIDUE_BASE, origin live-structure, basis schema
+    and digest record_digest; an Unmapped finding an unmapped entry with its blob_offset. Refused: a rowid with no live
+    row, a method outside RESIDUE_BASE. Returns the failed checks."""
+    bad = []
+
+    def need(ok, what):
+        if not ok:
+            bad.append("residue: " + what)
+    work = tempfile.mkdtemp(prefix="telephony-residue-")
+    try:
+        path = os.path.join(work, "r.db")
+        con = connect(path, page_size=1024)
+        con.execute("pragma journal_mode = wal")
+        con.execute("create table d (id INTEGER PRIMARY KEY, block BLOB)")
+        with batch(con):
+            for i in range(1, 13):
+                insert(con, "d", {"id": i, "block": bytes([i]) * 400})
+        con.close()  # the last close checkpoints: rows 1 to 12 lie in the database file
+        kill_child(path, ["pragma wal_autocheckpoint = 0", "insert into d values (13, x'%s')" % (b"\x0d" * 40).hex()])
+        files = {"db": read(path), "wal": read(path + "-wal")}
+        try:
+            cells = live_cells(files, "d")
+        except Exception as e:  # noqa: BLE001 - a failure is a failed check, not a traceback
+            need(False, "live_cells raised %r" % e)
+            return bad
+        need(sorted(cells) == list(range(1, 14)), "live rowids %s" % sorted(cells))
+        one, last = cells.get(1, {}), cells.get(13, {})
+        need(one.get("file") == "db" and one.get("frame") == 0 and one.get("page", 0) >= 2,
+             "row 1 (checkpointed): %r" % one)
+        need(last.get("file") == "wal" and last.get("frame", 0) >= 1, "row 13 (only in the WAL): %r" % last)
+        if last.get("file") == "wal" and last.get("frame", 0) >= 1:
+            slot = 24 + 1024
+            start = 32 + (last["frame"] - 1) * slot + 24  # the page image of that frame
+            need(start <= last["offset"] and last["offset"] + last["length"] <= start + 1024,
+                 "row 13's cell %r is not inside WAL frame %d" % (last, last["frame"]))
+            need(O.be32(files["wal"], start - 24) == last["page"], "WAL frame %d holds another page" % last["frame"])
+        rec = {"type": "message", "time": None, "time_end": None, "times": None, "body": "residue words",
+               "payload": {"raw": {"trace": "self-test"}}}
+        findings = [
+            {"table": "d", "rowid": 13, "blob_offset": 4, "relation": "absent-from-live",
+             "method": "fts5-segment-residue", "notes": ["n1"], "record": rec},
+            {"table": "d", "rowid": 1, "blob_offset": 7, "relation": "superseded-version",
+             "method": "fts5-segment-residue", "notes": [], "record": Unmapped("why")},
+        ]
+        warnings = [{"locator": "sqlite:table=d", "contains": "differs"}]
+        try:
+            out = residue_expect("self-test", files, ["fake"], findings, {"residue_versions.fake": "2"}, warnings)
+        except Exception as e:  # noqa: BLE001
+            need(False, "residue_expect raised %r" % e)
+            return bad
+        cell = {k: last.get(k) for k in ("file", "page", "offset", "length", "frame")}
+        need(out.get("records") == [dict(cell, table="d", rowid=13, blob_offset=4, method="fts5-segment-residue",
+                                         relation="absent-from-live", origin="live-structure", basis="schema",
+                                         confidence=50, notes=["n1"], digest=record_digest(rec), record=rec)],
+             "records %s" % json.dumps(out.get("records"), sort_keys=True))
+        need(out.get("unmapped") == [{"table": "d", "rowid": 1, "blob_offset": 7, "contains": "why"}],
+             "unmapped %s" % json.dumps(out.get("unmapped"), sort_keys=True))
+        need(out.get("variant") == "self-test" and out.get("mappings") == ["fake"] and out.get("warnings") == warnings
+             and out.get("notes") == {"residue_versions.fake": "2"}, "header %r" % {k: out.get(k) for k in
+                                                                                   ("variant", "mappings", "warnings", "notes")})
+        need(out.get("generator", {}).get("files") == {r: hashlib.sha256(b).hexdigest() for r, b in files.items()},
+             "generator files %r" % out.get("generator"))
+        for what, f in (("a rowid with no live row", dict(findings[0], rowid=99)),
+                        ("an unknown method", dict(findings[0], method="made-up"))):
+            try:
+                residue_expect("self-test", files, ["fake"], [f], {}, [])
+            except ValueError:
+                continue
+            except Exception as e:  # noqa: BLE001
+                need(False, "%s raised %r, want ValueError" % (what, e))
+                continue
+            need(False, "%s was not refused" % what)
+        p = write_residue_expect(work, "self-test", out)
+        try:
+            with open(p, encoding="utf-8") as f:
+                need(json.load(f) == out, "the written oracle does not read back equal")
+        except (OSError, TypeError, ValueError) as e:
+            need(False, "write_residue_expect: %r" % e)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return bad
