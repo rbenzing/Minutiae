@@ -542,6 +542,7 @@ func TestTelegramIOSFactsCiteTheirSource(t *testing.T) {
 	}
 	tgiosCheckStageB(t, sb)
 	tgiosCheckStageC(t, sb)
+	tgiosCheckStageD(t, sb)
 }
 
 // tgiosStageB holds the parsed facts files for the plan 4I6b Task 2 checks.
@@ -1083,6 +1084,123 @@ func tgiosCheckStageC(t *testing.T, s tgiosStageB) {
 	for _, key := range tgiosStageCHandRead {
 		if !tgiosManualRow(s.sections[pin], key, s.factSource[key]) {
 			t.Errorf("CROSSCHECK.md %s: no row \"MANUAL, read by hand at %s\" for %s", pin, s.factSource[key], key)
+		}
+	}
+}
+
+// tgiosStageDValues are the Stage D facts of plan 4I6d Task 1 (design §4.1-§4.3, §7.1; rulings Q8, Q14, BC4): the
+// FTS5 format at the pin's sqlite3.c and the app's use of ft41, each with the value the plan fixes; an empty value is
+// a hand-read layout or rule whose value is checked for presence only.
+var tgiosStageDValues = map[string]string{
+	"fts5.rowid.averages":        "1",
+	"fts5.rowid.structure":       "10",
+	"fts5.rowid.leaf":            "segid<<37|dlidx<<36|height<<31|pgno",
+	"fts5.rowid.tombstone":       "segid+65536",
+	"fts5.structure.max_segment": "2000",
+	"fts5.structure.v2":          "FF000001",
+	"fts5.term.prefix":           "0",
+	"fts5.term.max":              "32768",
+	"fts5.dlidx.min":             "4",
+	"fts5.default.pgsz":          "4050",
+	"fts5.default.automerge":     "4",
+	"fts5.default.usermerge":     "4",
+	"fts5.default.crisismerge":   "16",
+	"fts5.default.hashsize":      "1048576",
+	"fts5.default.deletemerge":   "10",
+	"fts5.version":               "4",
+	"fts5.version.securedelete":  "5",
+	"fts.tokenizer":              "unicode61",
+	"fts.config_commands":        "none",
+	"ddl.fts.stored":             "CREATE VIRTUAL TABLE ft<id> USING fts5(collectionId, itemId, contents, tags)",
+	"ddl.fts5.content.stored":    "CREATE TABLE 'ft<id>_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3)",
+	"ddl.fts5.config.stored":     "CREATE TABLE 'ft<id>_config'(k PRIMARY KEY, v) WITHOUT ROWID",
+	"ddl.fts5.data.stored":       "CREATE TABLE 'ft<id>_data'(id INTEGER PRIMARY KEY, block BLOB)",
+	"fts.write.insert":           "INSERT INTO ft<id> (collectionId, itemId, contents, tags) VALUES(?, ?, ?, ?)",
+	"fts.write.remove":           "DELETE FROM ft<id> WHERE itemId=?",
+	"fts5.structure.layout":      "",
+	"fts5.leaf.header":           "",
+	"fts5.leaf.footer":           "",
+	"fts5.term.layout":           "",
+	"fts5.doclist.layout":        "",
+	"fts5.doclist.continuation":  "",
+	"fts5.poslist.layout":        "",
+	"fts5.poslist.delete_flag":   "",
+	"fts5.poslist.split":         "",
+	"fts5.idx.interior":          "",
+	"fts5.varint":                "",
+	"fts5.newest_wins":           "",
+	"fts5.annihilation":          "",
+	"fts5.segment.empty":         "",
+	"fts5.segment.age":           "",
+	"fts5.source_id":             "",
+	"fts.remove.paths":           "",
+}
+
+var tgiosFTS5SourceIDRE = regexp.MustCompile(`^fts5: \d{4}-\d{2}-\d{2} `)
+
+// tgiosCheckStageD pins the Stage D facts of plan 4I6d Task 1 (design §4.1-§4.3, §7.1, §14 D1; rulings Q8, Q14, BC4;
+// preflight F20): every row at the pin only, citing one line range of the pin's sqlite3.c or of a Postbox source, read
+// by hand there; the fts5.version note corrected (version 5 is written by a removal under secure-delete, not by setting
+// the option); the stored forms of ft41 and its shadow tables as the engine writes them (no IF NOT EXISTS, the shadow
+// name quoted); the pin's fts5_source_id; and the first hand read of the format comment and the merge loop.
+func tgiosCheckStageD(t *testing.T, s tgiosStageB) {
+	t.Helper()
+	const pin = "24638bc"
+	note := map[string]string{}
+	for _, r := range s.facts {
+		if r[2] == pin {
+			note[r[0]] = r[4]
+		}
+	}
+	for key, want := range tgiosStageDValues {
+		v, ok := s.fact[key][pin]
+		switch {
+		case !ok:
+			t.Errorf("facts.tsv: no %s at the pin (plan 4I6d Task 1)", key)
+			continue
+		case len(s.fact[key]) != 1:
+			t.Errorf("facts.tsv: %s at %d commits, want the pin only", key, len(s.fact[key]))
+		case want != "" && v != want:
+			t.Errorf("facts.tsv: %s is %q, want %q", key, v, want)
+		case v == "":
+			t.Errorf("facts.tsv: %s is empty", key)
+		}
+		src := s.factSource[key]
+		if !strings.HasPrefix(src, "submodules/sqlcipher/Sources/sqlite3.c:") && !strings.HasPrefix(src, "submodules/Postbox/Sources/") {
+			t.Errorf("facts.tsv: %s cites %q, not the pin's sqlite3.c or a Postbox source (preflight F20)", key, src)
+		}
+		if !tgiosManualRow(s.sections[pin], key, src) {
+			t.Errorf("CROSSCHECK.md %s: no row \"MANUAL, read by hand at %s\" for %s", pin, src, key)
+		}
+	}
+	// Design §14 D1, ruling Q14: version 5 follows a removal with secure-delete set; setting the option leaves 4.
+	if n := note["fts5.version"]; !strings.Contains(n, "a removal") || strings.Contains(n, "ever set") {
+		t.Errorf("facts.tsv: the fts5.version note %q does not state that a removal writes 5 (design D1)", n)
+	}
+	// Ruling BC4: the stored forms, as the engine writes them into sqlite_master.
+	if v := s.fact["ddl.fts.stored"][pin]; strings.Contains(v, "IF NOT EXISTS") {
+		t.Errorf("facts.tsv: ddl.fts.stored %q keeps IF NOT EXISTS", v)
+	}
+	for _, shadow := range []string{"content", "config", "data"} {
+		v := s.fact["ddl.fts5."+shadow+".stored"][pin]
+		if !strings.HasPrefix(v, "CREATE TABLE 'ft<id>_"+shadow+"'(") {
+			t.Errorf("facts.tsv: ddl.fts5.%s.stored %q does not quote the shadow name", shadow, v)
+		}
+	}
+	if v := s.fact["fts5.source_id"][pin]; !tgiosFTS5SourceIDRE.MatchString(v) {
+		t.Errorf("facts.tsv: fts5.source_id %q is not an fts5_source_id string", v)
+	}
+
+	// CROSSCHECK.md: the first hand read of plan 4I6d (design §7.1; the oracle task reads it a second time).
+	const handHead = "## First hand read (plan 4I6d Task 1)"
+	_, hand, ok := strings.Cut(s.preamble, handHead)
+	if !ok {
+		t.Fatalf("CROSSCHECK.md: no section %q", handHead)
+	}
+	hand, _, _ = strings.Cut(hand, "\n## ")
+	for _, want := range []string{"257000-257234", "261698-261810", "fts5MultiIterNew"} {
+		if !strings.Contains(hand, want) {
+			t.Errorf("CROSSCHECK.md: the plan 4I6d first hand read does not name %s", want)
 		}
 	}
 }

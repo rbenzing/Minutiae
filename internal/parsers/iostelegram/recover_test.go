@@ -10,10 +10,12 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/recrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
@@ -721,6 +723,239 @@ func TestTelegramIOSIndexRowsReachAClaimingMapping(t *testing.T) {
 		const observed = 151
 		if fromFreelist != observed {
 			t.Errorf("%d t4 rows delivered from freelist pages (of %d delivered), observed %d", fromFreelist, len(got), observed)
+		}
+	})
+}
+
+// ft41Probe is a Go-built store for the plan 4I6d Task 1 probe: the engine (modernc.org/sqlite) writes it with the app's
+// statements (facts.tsv ddl.binary.compact for t4, ddl.fts as written, fts.write.insert one row per transaction,
+// fts.write.remove after PRAGMA secure_delete=1 as fullTextRemove sets it, secure.fts.remove), in WAL mode with no
+// automatic checkpoint. The removed item's content row lies in the main file only: its removal sits in WAL frames.
+// The page size is 2048 so that every full ft41_data leaf (fts5.default.pgsz 4050 bytes) is a cell with overflow
+// pages. blocks are the engine's ft41_data rows, read on the open connection.
+type ft41Probe struct {
+	files     map[string][]byte
+	blocks    map[int64][]byte
+	sourceID  string
+	liveKey   []byte
+	absentKey []byte
+	removed   string // the removed item's itemId
+	long      string // the itemId of the 3,000-token item, still live
+}
+
+func buildFT41Probe(t *testing.T) ft41Probe {
+	t.Helper()
+	const pin = "24638bc"
+	sub := func(key, id string) string { // the facts.tsv statement at the pin for table id
+		v, ok := factRows(t, key)[pin]
+		if !ok {
+			t.Fatalf("facts.tsv: no %s at the pin", key)
+		}
+		return strings.ReplaceAll(v, "<id>", id)
+	}
+	pr := ft41Probe{
+		blocks: map[int64][]byte{}, liveKey: indexKey(4000002, 0, 1), absentKey: indexKey(4000002, 0, 9),
+		removed: "p4000002a0b1", long: "p4000002a0b2",
+	}
+	words := make([]string, 3000)
+	for i := range words {
+		words[i] = "w" + strconv.Itoa(i)
+	}
+	p := filepath.Join(t.TempDir(), "store.db")
+	db, err := sql.Open("sqlite", p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	defer func() { _ = db.Close() }()
+	exec := func(q string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(q, args...); err != nil {
+			t.Fatalf("%s: %v", q, err)
+		}
+	}
+	exec("PRAGMA page_size = 2048")
+	exec("PRAGMA journal_mode = WAL")
+	exec("PRAGMA wal_autocheckpoint = 0")
+	exec("PRAGMA secure_delete = OFF") // the connection's setting at open (facts.tsv secure.pragma)
+	exec(sub("ddl.binary.compact", "4"))
+	exec(sub("ddl.fts", "41"))
+	exec("INSERT INTO t4 VALUES (?, ?)", pr.liveKey, indexValue(2, 1700000001))
+	insert := sub("fts.write.insert", "41")
+	exec(insert, "p4000002", pr.removed, "alpha secret words", "t1")
+	exec(insert, "p4000002", pr.long, strings.Join(words, " "), "t1")
+	exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	exec("PRAGMA secure_delete = 1")
+	exec(sub("fts.write.remove", "41"), pr.removed)
+	if err := db.QueryRow("SELECT fts5_source_id()").Scan(&pr.sourceID); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := db.Query("SELECT id, block FROM ft41_data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for rows.Next() {
+		var id int64
+		var b []byte
+		if err := rows.Scan(&id, &b); err != nil {
+			_ = rows.Close()
+			t.Fatal(err)
+		}
+		pr.blocks[id] = b
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	pr.files = map[string][]byte{}
+	for role, name := range map[string]string{"db": p, "wal": p + "-wal"} {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pr.files[role] = b
+	}
+	if len(pr.files["wal"]) == 0 {
+		t.Fatal("the engine left an empty WAL: the probe proves nothing")
+	}
+	return pr
+}
+
+// TestFTS5StoreReachesTheTypedPass (PASSES ON ARRIVAL; plan 4I6d Task 1, the typed-path probe; design §4.5, §7.1;
+// rulings Q7, Q8, BC3, BC4, plan call P1): on an engine-built ft41 store, (a) the typed recovery pass hands a stub
+// mapping claiming ft41_content the content row removed in the WAL, a concrete sqlitedb.Row labelled
+// absent-from-live; (b) a sqlitedb.Context reads ft41_data rows byte-equal to the engine's blocks, an overflowing
+// leaf included; (c) Context.Match on t4.key fails with ErrWithoutRowid (P1's premise); (d) Table.GetByKey on t4 finds
+// a live key and misses an absent one; (e) a scan of ft41_config yields ('version', 4); (f) the census lists ft41 with
+// the SQL of facts.tsv ddl.fts.stored at id 41. The engine's fts5_source_id equals facts.tsv fts5.source_id. Mutation
+// (shown in the Task 1 report): with ft41_content dropped from the stub's claims, (a) fails.
+func TestFTS5StoreReachesTheTypedPass(t *testing.T) {
+	pr := buildFT41Probe(t)
+	if want := factRows(t, "fts5.source_id")["24638bc"]; pr.sourceID != want {
+		t.Fatalf("the engine's fts5_source_id is %q, facts.tsv fts5.source_id %q", pr.sourceID, want)
+	}
+
+	t.Run("a typed pass", func(t *testing.T) {
+		claims := []parse.TableClaim{{Role: "db", Table: "ft41_content"}}
+		var removed []sqlitedb.Row
+		ms := []parse.TableMapping{{Table: "ft41_content", Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
+			r, ok := row.(sqlitedb.Row)
+			if !ok {
+				t.Errorf("a delivered ft41_content row is a %T, not a sqlitedb.Row", row)
+				return nil, nil
+			}
+			if item, _ := r.Text(m.Column("ft41_content", "c1")); string(item) == pr.removed {
+				removed = append(removed, r)
+			}
+			return nil, nil
+		}}}
+		h := parsertest.NewHarness(t)
+		e := &typedEmitter{notes: map[string]string{}}
+		if _, err := recrunRun(t, h, bundleOf(h, pr.files, appRemote, appLogical), e, ms, claims); err != nil {
+			t.Fatal(err)
+		}
+		if len(removed) == 0 {
+			t.Fatal("the removed item's content row was not delivered")
+		}
+		for _, r := range removed {
+			if rec := r.Recovered(); rec == nil || rec.Relation != sqlitefile.RelAbsentFromLive {
+				t.Errorf("the removed item's content row carries %+v, want relation %q", rec, sqlitefile.RelAbsentFromLive)
+			}
+		}
+	})
+
+	h := parsertest.NewHarness(t)
+	in := bundleOf(h, pr.files, appRemote, appLogical).Input(h, iostelegram.Parser{}, false)
+	wal := in.Artifacts["wal"]
+	files := sqlitedb.Files{DB: in.Primary.R, DBSize: in.Primary.Size, WAL: wal.R, WALSize: wal.Size}
+	db, err := sqlitedb.Open(t.Context(), files, in.Budget)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Release()
+
+	t.Run("b leaves through the context", func(t *testing.T) {
+		mc := sqlitedb.NewContext(t.Context(), db, in, nil)
+		defer mc.Close()
+		col := mc.Column("ft41_data", "block")
+		if _, ok := pr.blocks[1<<37|1]; !ok || col < 0 {
+			t.Fatalf("the engine wrote no ft41_data row %d (block column %d)", int64(1<<37|1), col)
+		}
+		overflow := 0
+		for id, want := range pr.blocks {
+			row, found, err := mc.Get("ft41_data", id)
+			if err != nil || !found {
+				t.Errorf("Get(ft41_data, %d): found %v, %v", id, found, err)
+				continue
+			}
+			got, _ := row.Blob(col)
+			if !bytes.Equal(got, want) {
+				t.Errorf("ft41_data %d: %d bytes read, the engine's block is %d bytes", id, len(got), len(want))
+			}
+			if len(want) > 2048 { // larger than a page: the cell has overflow pages
+				overflow++
+			}
+		}
+		if overflow == 0 {
+			t.Error("no ft41_data leaf overflows its page: the probe proves nothing about overflow pages")
+		}
+	})
+
+	t.Run("c Match on t4", func(t *testing.T) {
+		mc := sqlitedb.NewContext(t.Context(), db, in, nil)
+		defer mc.Close()
+		if _, err := mc.Match("t4", "key", sqlitedb.LiteralBlobKey(pr.liveKey)); !errors.Is(err, sqlitedb.ErrWithoutRowid) {
+			t.Errorf("Match(t4, key): %v, want an error wrapping ErrWithoutRowid (plan call P1)", err)
+		}
+	})
+
+	t.Run("d GetByKey on t4", func(t *testing.T) {
+		tb, err := db.Table(t.Context(), "t4", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range []struct {
+			key  []byte
+			want bool
+		}{{pr.liveKey, true}, {pr.absentKey, false}} {
+			if _, found, err := tb.GetByKey(t.Context(), sqlitedb.LiteralBlobKey(c.key)); err != nil || found != c.want {
+				t.Errorf("GetByKey(%x): found %v, %v; want found %v", c.key, found, err, c.want)
+			}
+		}
+	})
+
+	t.Run("e config scan", func(t *testing.T) {
+		tb, err := db.Table(t.Context(), "ft41_config", nil, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		if err := tb.Scan(t.Context(), func(r sqlitedb.Row) error {
+			k, _ := r.Text(tb.Col("k"))
+			v, _ := r.Int(tb.Col("v"))
+			got = append(got, string(k)+"="+strconv.FormatInt(v, 10))
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got, []string{"version=4"}) {
+			t.Errorf("ft41_config holds %v, want [version=4] (facts.tsv fts5.version)", got)
+		}
+	})
+
+	t.Run("f census", func(t *testing.T) {
+		rep, err := census.Take(t.Context(), files, in.Budget, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := strings.ReplaceAll(factRows(t, "ddl.fts.stored")["24638bc"], "<id>", "41")
+		var got []string
+		for _, o := range rep.Objects {
+			if o.Name == "ft41" {
+				got = append(got, o.SQL)
+			}
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("the census lists ft41 with %q, want one object with %q (facts.tsv ddl.fts.stored)", got, want)
 		}
 	})
 }

@@ -3702,7 +3702,14 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   `facts.tsv` the three `t4` write paths (`t4.*`) and the id, compaction and key type of `t18` at all six commits, and at
   the pin `layout.t4.flags`, `lookup.closure`, the poll units, `cached_user.photo_key`, and the facts for 4I6d
   (`ddl.fts5.*` and `fts5.version` from `submodules/sqlcipher/Sources/sqlite3.c`, `fts.*`, `secure.fts.remove`,
-  `am.*`). All are checked by `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
+  `am.*`). Plan 4I6d Task 1 (design §4.1-§4.3, §7.1, §14 D1; rulings Q8, Q14, BC4) adds in `facts.tsv`, at the pin only
+  and each read by hand at one line range: the `fts5.*` family from `sqlite3.c` (the `%_data` rowids, the structure,
+  leaf, term, doclist and poslist layouts, the delete flag, the split poslist, the `%_idx` interior nodes, the doclist
+  index threshold, the varint, the defaults, `fts5.version.securedelete`, newest-wins, annihilation, the empty and the
+  age order of segments, `fts5.source_id`), `fts.tokenizer`, `fts.write.insert`, `fts.write.remove`,
+  `fts.remove.paths`, `fts.config_commands` and the stored forms `ddl.fts.stored` and
+  `ddl.fts5.{content,config,data}.stored`; it corrects the `fts5.version` note (version 5 follows a removal under the
+  `secure-delete` option) and adds no fetched file. All are checked by `TestTelegramIOSFactsCiteTheirSource` (`internal/archtest`). Their source is the app repository
   TelegramMessenger/Telegram-iOS at the pin `24638bc69bd083981b178dd1e7f921eebbf7fc46` and the tags `release-5.11`
   (`97eca304f8cee20fad75185bce2189cdb3e98005`), `release-7.3.1` (`42a48b83602fecc6ba2d2173d14b4f0116404b30`),
   `release-9.4.1` (`5bb8089449f1dbd1558a6cf3501fe05f9d3cf6ae`), `release-11.5` (`8b6389e2a8a5aacba7971fc2fc7cace7fba937f2`)

@@ -214,6 +214,7 @@ SKIP_DIRS = ("/Tests/", "/PostboxTests/")
 # encoder call of its form.
 SC = "submodules/TelegramCore/Sources/SyncCore/"
 PB = "submodules/Postbox/Sources/"
+SQ = "submodules/sqlcipher/Sources/sqlite3.c:"  # plan 4I6d Task 1: the pin's vendored SQLite amalgamation
 HAND_FACTS = (
     ("unit.key_timestamp", "seconds",
      "submodules/TelegramUI/Components/Chat/ChatMessageItemView/Sources/ChatMessageItemView.swift:453",
@@ -402,8 +403,10 @@ HAND_FACTS = (
      "submodules/sqlcipher/Sources/sqlite3.c:270805-270809",
      "sqlite3Fts5CreateTable with bWithout 1, then the version row (fts5.version)"),
     ("fts5.version", "4", "submodules/sqlcipher/Sources/sqlite3.c:248463",
-     "FTS5_CURRENT_VERSION, written as the config row version at creation (:270809); a table whose secure-delete "
-     "option was ever set writes FTS5_CURRENT_VERSION_SECUREDELETE 5 (:248464)"),
+     "FTS5_CURRENT_VERSION, written as the config row version at creation (:270809); a removal that runs while the "
+     "table's secure-delete option is set rewrites it to FTS5_CURRENT_VERSION_SECUREDELETE 5 (fts5FlushSecureDelete "
+     ":262490-262503; fts5.version.securedelete), and setting the option alone leaves 4 (plan 4I6d probe P3; the "
+     "comment at :248460-248462 words it as the option having been set; plan 4I6d design D1 corrected this note)"),
     ("fts.collectionid", "p<peer:uint64>", PB + "MessageHistoryTextIndexTable.swift:3-5",
      "collectionId(_:): p then the packed peer id as an unsigned 64-bit decimal"),
     ("fts.itemid", "p<peer:uint64>a<namespace:uint32>b<id:uint32>", PB + "MessageHistoryTextIndexTable.swift:7-9",
@@ -434,6 +437,135 @@ HAND_FACTS = (
      "notificationEncryptionKey,additionalDatacenterKeys", SC + "SyncCore_AccountBackupDataAttribute.swift:5-13",
      "AccountBackupData's JSON keys; AccountBackupDataAttribute.data holds that JSON (:82-107): the account's own peer "
      "id sits in one object with its datacenter auth key (key material, never read)"),
+) + (
+    # Plan 4I6d Task 1 (design §4.1-§4.3, §7.1, §14 D1; rulings Q8, Q14, BC4; preflight F20): the FTS5 format at the
+    # pin's sqlite3.c and the app's use of the text index ft41, each read by hand at the pin and citing one line range.
+    ("fts5.rowid.averages", "1", SQ + "257193",
+     "FTS5_AVERAGES_ROWID: the averages record, a varint row count then one varint token total per column "
+     "(:257041-257046)"),
+    ("fts5.rowid.structure", "10", SQ + "257194", "FTS5_STRUCTURE_ROWID: the structure record (fts5.structure.layout)"),
+    ("fts5.rowid.leaf", "segid<<37|dlidx<<36|height<<31|pgno", SQ + "257207-257221",
+     "fts5_dri: segid 16 bits (1..65535), the doclist-index flag 1 bit, the dlidx height 5 bits, pgno 31 bits; a "
+     "segment leaf is fts5_dri(segid, 0, 0, pgno), leaves numbered from 1 (:257201-257205); a doclist-index page "
+     "fts5_dri(segid, 1, height, pgno) (:257220)"),
+    ("fts5.rowid.tombstone", "segid+65536", SQ + "257221",
+     "FTS5_TOMBSTONE_ROWID: a tombstone hash page takes the leaf form with segid+(1<<16); such pages exist only in "
+     "contentless_delete=1 tables (:257156-257158), which ddl.fts is not"),
+    ("fts5.structure.layout",
+     "cookie:u32be,[v2:FF000001],nLevel,nSegment,nWriteCounter,level*(nMerge,nSeg,segment*(segid,pgnoFirst,pgnoLast"
+     "[,origin1,origin2,nPgTombstone]))", SQ + "257010-257039",
+     "the structure record: a 4-byte configuration cookie, the V2 marker only in a V2 record, then varints; each level "
+     "lists its segments oldest to newest (:257030); the origin and tombstone fields only in V2; decoded by "
+     "fts5StructureDecode (:258042-258140)"),
+    ("fts5.structure.max_segment", "2000", SQ + "248293",
+     "FTS5_MAX_SEGMENT: fts5StructureDecode refuses nLevel or nSegment above it as corrupt (:258072-258075), and a "
+     "level whose nMerge exceeds its nSeg (:258096)"),
+    ("fts5.structure.v2", "FF000001", SQ + "256997",
+     "FTS5_STRUCTURE_V2: the 4 bytes after the cookie of a V2 structure record, used by contentless_delete=1 tables "
+     "(:256982-256993); a legacy record has the nLevel varint there"),
+    ("fts5.leaf.header", "firstRowidOffset:u16be,footerOffset:u16be", SQ + "257093-257103",
+     "each leaf starts with two big-endian u16: the offset of the first rowid when it precedes the first term (else "
+     "0), then the offset of the page footer (the leaf size when the footer is empty)"),
+    ("fts5.leaf.footer", "termOffset:varint,termOffsetDelta:varint*", SQ + "257105-257110",
+     "the page footer: one varint per term starting on the page, the first the byte offset of the first term, each "
+     "next one the delta from the previous"),
+    ("fts5.term.layout", "firstTermSize:varint,firstTerm,doclist,(prefix:varint,nNew:varint,newBytes,doclist)*",
+     SQ + "257050-257064",
+     "each later term is stored as the number of bytes shared with the previous term, then its new bytes; the first "
+     "term on each leaf is stored whole (:257121-257125)"),
+    ("fts5.term.prefix", "0", SQ + "256973",
+     "FTS5_MAIN_PREFIX: every term of the main index starts with the byte '0'; a prefix index i writes '0'+i+1 "
+     "(sqlite3Fts5IndexWrite :263926-263938); ddl.fts has no prefix option"),
+    ("fts5.term.max", "32768", SQ + "248281",
+     "FTS5_MAX_TOKEN_SIZE: a longer token is cut to this many bytes before it is written (:270860, :271562)"),
+    ("fts5.doclist.layout", "firstRowid:varint,poslist,(rowidDelta:varint,poslist)*", SQ + "257066-257073",
+     "a doclist: the first rowid, its poslist, then per entry the rowid delta, always above 0, and its poslist"),
+    ("fts5.doclist.continuation", "literal-rowid,first-term-whole", SQ + "257112-257125",
+     "a doclist that does not fit one leaf continues on the next: a page whose first rowid precedes its first term "
+     "stores that rowid as a literal varint (the header's first field points at it), and the first term on each page "
+     "is stored whole"),
+    ("fts5.poslist.layout", "size:varint(2n+del),collist0,(0x01,column:varint,collist)*;collist:offset+2,(delta+2)*",
+     SQ + "257075-257091",
+     "the size field is the poslist byte count times 2, plus 1 for the delete flag; decoded by fts5GetPoslistSize "
+     "(:258786-258794)"),
+    ("fts5.poslist.delete_flag", "size&1", SQ + "257077-257078",
+     "a delete marker: the low bit of the size field; a delete writes each token with column -1, which sets the flag "
+     "and adds no position (:256713-256716), so a marker's size field is 1"),
+    ("fts5.poslist.split", "continues-on-next-leaf", SQ + "262687",
+     "fts5FlushOneHash (:262535): a poslist that does not fit the current leaf is cut at a varint boundary "
+     "(fts5PoslistPrefix :262019-262031) and continues on the next leaf (:262676-262697); a merge copies a poslist in "
+     "the same way (fts5WriteAppendPoslistData :261511-261539)"),
+    ("fts5.idx.interior", "%_idx", SQ + "259608",
+     "segment interior nodes are rows (segid, term, pgno) of %_idx (ddl.fts5.idx), read here and written by "
+     "fts5WriteFlushBtree (:261214); %_data holds leaves and doclist-index pages only (plan 4I6d design D5)"),
+    ("fts5.dlidx.min", "4", SQ + "256971",
+     "FTS5_MIN_DLIDX_SIZE: a doclist index is written for a doclist spanning at least this many termless pages; its "
+     "pages hold page numbers and rowids only (:257127-257154)"),
+    ("fts5.varint", "sqlite-varint,9-bytes-max", SQ + "274228-274232",
+     "the core's big-endian 7-bit varint (sqlite3Fts5GetVarint32 a copy of the core routine); a varint is 1 to 9 "
+     "bytes, the ninth carrying 8 bits (:274494-274502)"),
+    ("fts5.default.pgsz", "4050", SQ + "251937", "FTS5_DEFAULT_PAGE_SIZE; at most FTS5_MAX_PAGE_SIZE 64 KiB (:251946)"),
+    ("fts5.default.automerge", "4", SQ + "251938", "FTS5_DEFAULT_AUTOMERGE"),
+    ("fts5.default.usermerge", "4", SQ + "251939", "FTS5_DEFAULT_USERMERGE"),
+    ("fts5.default.crisismerge", "16", SQ + "251940", "FTS5_DEFAULT_CRISISMERGE"),
+    ("fts5.default.hashsize", "1048576", SQ + "251941", "FTS5_DEFAULT_HASHSIZE (1024*1024)"),
+    ("fts5.default.deletemerge", "10", SQ + "251943", "FTS5_DEFAULT_DELETE_AUTOMERGE, a percentage"),
+    ("fts5.version.securedelete", "5", SQ + "248464",
+     "FTS5_CURRENT_VERSION_SECUREDELETE: written by the first removal that runs while the secure-delete option is "
+     "set (fts5FlushSecureDelete :262490-262503); a config version other than 4 or 5 is refused by the engine "
+     "(:253006-253012)"),
+    ("fts5.newest_wins", "newest-entry", SQ + "260912-260937",
+     "fts5MultiIterNew orders the segment iterators newest first: the pending hash, then level 0 to the last level, "
+     "each from its last-listed segment; for an equal term and rowid fts5MultiIterDoCompare returns the later, older "
+     "iterator as the duplicate to skip (:259981-260021)"),
+    ("fts5.annihilation", "oldest-level-only", SQ + "261785-261786",
+     "fts5IndexMergeLevel drops an entry with no positions when the output is the only segment of the oldest level "
+     "(bOldest, :261764), or when it carries no delete flag; otherwise a delete marker is copied (:261807-261809)"),
+    ("fts5.segment.empty", "first=last=0", SQ + "261628-261633",
+     "fts5TrimSegments (:261620): an input segment whose keys were all moved to an incremental merge's output stays "
+     "listed with pgnoFirst and pgnoLast 0 and reads nothing; a partly merged one keeps its unread leaves from a new "
+     "pgnoFirst (:261675)"),
+    ("fts5.segment.age", "level0-newest,last-listed-newest", SQ + "260921-260922",
+     "fts5MultiIterNew walks level 0 first and each level from its last-listed segment: level 0 is the newest, and "
+     "within a level the last-listed segment is the newest (the structure lists oldest to newest, :257030); a merge's "
+     "output joins the next level (:261744-261753)"),
+    ("fts5.source_id", "fts5: 2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc",
+     SQ + "270128",
+     "fts5SourceIdFunc's string at the pin; the host's py -3 sqlite3 3.53.4 and modernc.org/sqlite v1.60.1 return "
+     "the same string (plan 4I6d Task 1 probes)"),
+    ("fts.tokenizer", "unicode61", SQ + "273395",
+     "the first built-in tokenizer and the default (ddl.fts names none); its token characters are the categories "
+     "L* N* Co and it removes diacritics (simple) by default (:272302-272306)"),
+    ("fts.write.insert", "INSERT INTO ft<id> (collectionId, itemId, contents, tags) VALUES(?, ?, ?, ?)",
+     PB + "SqliteValueBox.swift:1561",
+     "fullTextSet (:2223-2234) runs it with no rowid, so the engine assigns the next one (plan 4I6d probe P6: a "
+     "removed largest rowid is reused)"),
+    ("fts.write.remove", "DELETE FROM ft<id> WHERE itemId=?", PB + "SqliteValueBox.swift:1602",
+     "fullTextRemove (:2236-2252) runs it after setting PRAGMA secure_delete to the caller's flag (secure.fts.remove)"),
+    ("fts.remove.paths", "justRemove,justUpdate", PB + "MessageHistoryTable.swift:1452-1453",
+     "justRemove removes the text index row of a message whose peer namespace is indexed (:1452-1453) before the "
+     "secure t7 delete (:1459); justUpdate removes the previous itemId and adds the new one whenever the id, the "
+     "text or the tags change (:1836-1848)"),
+    ("fts.config_commands", "none", PB + "SqliteValueBox.swift:1561",
+     "the one ft<id> insert names the four columns only; no FTS5 configuration command (an insert naming the table's "
+     "own column: secure-delete, automerge, crisismerge, usermerge, deletemerge, pgsz, merge, optimize, rebuild) is "
+     "issued in submodules/Postbox/Sources (224 .swift files at the pin, searched whole on 2026-12-07); the "
+     "TelegramCore tree was not searched (it reaches the index only through the ValueBox protocol, " + PB +
+     "ValueBox.swift:90-93)"),
+    ("ddl.fts.stored", "CREATE VIRTUAL TABLE ft<id> USING fts5(collectionId, itemId, contents, tags)", SQ + "168402",
+     "sqlite3VtabFinishParse stores CREATE VIRTUAL TABLE then the statement text from the table name on, so the "
+     "written IF NOT EXISTS (ddl.fts) is not stored; probe: sqlite_master of an engine-built ft41 (py -3 sqlite3 "
+     "3.53.4, modernc.org/sqlite v1.60.1)"),
+    ("ddl.fts5.config.stored", "CREATE TABLE 'ft<id>_config'(k PRIMARY KEY, v) WITHOUT ROWID", SQ + "270720",
+     "sqlite3Fts5CreateTable writes CREATE TABLE <schema>.'<name>_<post>'(<defn>); the engine stores it from the "
+     "quoted table name on (ddl.fts5.config); probe: sqlite_master"),
+    ("ddl.fts5.content.stored", "CREATE TABLE 'ft<id>_content'(id INTEGER PRIMARY KEY, c0, c1, c2, c3)",
+     SQ + "270720",
+     "sqlite3Fts5CreateTable writes CREATE TABLE <schema>.'<name>_<post>'(<defn>); the engine stores it from the "
+     "quoted table name on (ddl.fts5.content); probe: sqlite_master"),
+    ("ddl.fts5.data.stored", "CREATE TABLE 'ft<id>_data'(id INTEGER PRIMARY KEY, block BLOB)", SQ + "270720",
+     "sqlite3Fts5CreateTable writes CREATE TABLE <schema>.'<name>_<post>'(<defn>); the engine stores it from the "
+     "quoted table name on (ddl.fts5.data); probe: sqlite_master"),
 )
 # Plan 4I6b Task 2: the text a hand-read row's cited line range must hold (--check refuses a row whose range lacks it).
 HAND_WANT = {
@@ -461,6 +593,38 @@ HAND_WANT = {
     "am.atomic_state.keys": "case accessChallengeData", "am.record.keys": "case temporarySessionId",
     "am.db.encryption": "encryptionParameters: nil", "am.tables": "NoticeTable.tableSpec(3)",
     "am.backup.keys": "case additionalDatacenterKeys",
+    # plan 4I6d Task 1
+    "fts5.rowid.averages": "#define FTS5_AVERAGES_ROWID     1", "fts5.rowid.structure": "#define FTS5_STRUCTURE_ROWID   10",
+    "fts5.rowid.leaf": "fts5_dri(segid, 0, 0, pgno)", "fts5.rowid.tombstone": "fts5_dri(segid+(1<<16), 0, 0, ipg)",
+    "fts5.structure.layout": "+ value of write counter.", "fts5.structure.max_segment": "#define FTS5_MAX_SEGMENT 2000",
+    "fts5.structure.v2": "#define FTS5_STRUCTURE_V2 \"\\xFF\\x00\\x00\\x01\"",
+    "fts5.leaf.header": "Each leaf page begins with a 4-byte header",
+    "fts5.leaf.footer": "The page footer consists of a single varint",
+    "fts5.term.layout": "number of bytes in common with previous term", "fts5.term.prefix": "#define FTS5_MAIN_PREFIX '0'",
+    "fts5.term.max": "#define FTS5_MAX_TOKEN_SIZE 32768", "fts5.doclist.layout": "rowid delta (always > 0)",
+    "fts5.doclist.continuation": "is stored as a literal value", "fts5.poslist.layout": "collist for column 0",
+    "fts5.poslist.delete_flag": "Plus 1 if this entry carries the \"delete\" flag",
+    "fts5.poslist.split": "fts5PoslistPrefix(&pPoslist[iPos], nSpace)", "fts5.idx.interior": "_idx' WHERE ",
+    "fts5.dlidx.min": "#define FTS5_MIN_DLIDX_SIZE 4",
+    "fts5.varint": "This is a copy of the sqlite3GetVarint32() routine",
+    "fts5.default.pgsz": "#define FTS5_DEFAULT_PAGE_SIZE   4050", "fts5.default.automerge": "#define FTS5_DEFAULT_AUTOMERGE      4",
+    "fts5.default.usermerge": "#define FTS5_DEFAULT_USERMERGE      4",
+    "fts5.default.crisismerge": "#define FTS5_DEFAULT_CRISISMERGE   16",
+    "fts5.default.hashsize": "#define FTS5_DEFAULT_HASHSIZE    (1024*1024)",
+    "fts5.default.deletemerge": "#define FTS5_DEFAULT_DELETE_AUTOMERGE 10",
+    "fts5.version.securedelete": "#define FTS5_CURRENT_VERSION_SECUREDELETE  5",
+    "fts5.newest_wins": "for(iSeg=pLvl->nSeg-1; iSeg>=0; iSeg--)",
+    "fts5.annihilation": "(bOldest || pSegIter->bDel==0) ) continue;", "fts5.segment.empty": "pSeg->pSeg->pgnoFirst = 0;",
+    "fts5.segment.age": "for(pLvl=&pStruct->aLevel[0]; pLvl<pEnd; pLvl++)",
+    "fts5.source_id": "\"fts5: 2026-07-24 19:02:57 bf7c7f30031888f4e796e429ab3978879485813aaca6f641c7b33e4e09459bcc\"",
+    "fts.tokenizer": "{ \"unicode61\", {fts5UnicodeCreate",
+    "fts.write.insert": "\"INSERT INTO ft\\(table.id) (collectionId, itemId, contents, tags) VALUES(?, ?, ?, ?)\"",
+    "fts.write.remove": "\"DELETE FROM ft\\(table.id) WHERE itemId=?\"",
+    "fts.remove.paths": "self.textIndexTable.remove(messageId: message.id)",
+    "fts.config_commands": "\"INSERT INTO ft\\(table.id) (collectionId, itemId, contents, tags) VALUES(?, ?, ?, ?)\"",
+    "ddl.fts.stored": "sqlite3MPrintf(db, \"CREATE VIRTUAL TABLE %T\", &pParse->sNameToken)",
+    "ddl.fts5.config.stored": "\"CREATE TABLE %Q.'%q_%q'(%s)%s\"", "ddl.fts5.content.stored": "\"CREATE TABLE %Q.'%q_%q'(%s)%s\"",
+    "ddl.fts5.data.stored": "\"CREATE TABLE %Q.'%q_%q'(%s)%s\"",
 }
 # The encoder call a sealed site's line must hold, by form (encode-codable: the root call inside encode(to:)).
 SITE_CALLS = {"root": "encodeRootObject(", "field-object": "encodeObject(", "array-element": "encodeObjectArray(",
@@ -1882,7 +2046,7 @@ def check(schemas, pin, srcdir):
     return "\n".join(out), bad
 
 
-PREAMBLE = """# Telegram iOS Postbox facts cross-check (plans 4I6, 4I6b and 4I6c)
+PREAMBLE = """# Telegram iOS Postbox facts cross-check (plans 4I6, 4I6b, 4I6c and 4I6d)
 
 The type-hash table `typehashes.tsv`, the key table `keys.tsv`, the element sites `sites.tsv` and the pinned facts
 `facts.tsv` of this directory, checked by `tools/fixtures/telegram_ios_facts.py` against the app source of the repository
@@ -1892,7 +2056,9 @@ TelegramMessenger/Telegram-iOS (GPL) at six commits: the pin `24638bc` and the t
 six commits, each with a generic user agent, and on 2026-12-06 (plan 4I6c Task 1) once more the same way, adding the
 Stage C files (`CachedPeerDataTable`, `SeedConfiguration`, the cached user data, the account manager and account backup
 files, `Account.swift`, the file defining the seed configuration and `submodules/sqlcipher/Sources/sqlite3.c`) at every
-commit that holds them; each file was read with `git show <commit>:<path>` into scratch and is not in the repository.
+commit that holds them, and on 2026-12-07 (plan 4I6d Task 1) the pin alone the same way, with no file added (the
+Stage D rows cite files already listed); each file was read with `git show <commit>:<path>` into scratch and is not
+in the repository.
 Every file the script read is pinned below by its path at that commit and its SHA-256. Sources are untrusted text: the
 script reads them with regular expressions and never runs them. Facts only (class names, hashes, key strings, value
 types, layouts, `file:line`): no code is copied.
@@ -1907,7 +2073,7 @@ newest tag declaring it. Classes declared only under test directories are not ro
 Verdicts: `verified` = recomputed from the sources and equal; `MANUAL, read by hand at <file>:<line>` = a hand-read
 fact (the units of rulings Q15 and Q16, the sealed encode sites of ruling B11, and the plan 4I6b rows of the first hand
 read below) whose cited lines exist and, for a sealed site, hold the encoder call of its form, and for a plan 4I6b row,
-hold its check text (a plan 4I6c row may cite `sqlite3.c`, whose lines the script reads only for that). Any other
+hold its check text (a plan 4I6c or 4I6d row may cite `sqlite3.c`, whose lines the script reads only for that). Any other
 verdict is a failed check, on which the script exits 1; each report ends with its count of failed checks, zero at every
 commit. Row kinds: `file` (a fetched file), `member` (a class declared at that commit is a typehashes row naming it),
 `hash` (a row cited at that commit: hash, rendering, status, line; a `site` row: hash,
@@ -2074,6 +2240,86 @@ compared with its `facts.tsv` value and with what the oracle's independent `t4` 
   gives nil (:1295-1297). decodeOptionalObjectArrayWithDecoderForKey (:1452) types its elements by the caller in the
   same way (the `array` site form). So `TelegramMediaPoll.kn` and `.rs` are typed by their `field` sites, as the oracle
   reads them. Verdict `agrees`.
+
+## First hand read (plan 4I6d Task 1)
+
+Reader 1 of 2 for Stage D (design §4.1-§4.3, §7.1, §14; rulings Q8, Q14, BC4; the oracle task reads the format a
+second time): read at the pin `24638bc` on 2026-12-07 from `submodules/sqlcipher/Sources/sqlite3.c` (SQLite 3.53.4, the
+public-domain amalgamation the app vendors) and the Postbox sources `SqliteValueBox.swift`, `MessageHistoryTable.swift`,
+`MessageHistoryTextIndexTable.swift` and `ValueBox.swift`, each fetched with a shallow blobless fetch of the pin with a
+generic user agent; each file's SHA-256 equals its `file` row in the pin section below (`sqlite3.c`
+`8640c653acadf665cce6331646f60b5b74a4690746f2c4a2d8f688a0570a0c0c`). Facts only (layouts, constants, `file:line`); no
+code is copied. Every Stage D row (`fts5.*`, `fts.tokenizer`, `fts.write.*`, `fts.remove.paths`, `fts.config_commands`,
+`ddl.fts.stored`, `ddl.fts5.*.stored`) is `MANUAL, read by hand at <file>:<lines>` below, one line range per row; a
+second line or a search scope is in the row's note. `--check` confirms each range exists and holds the row's check
+text.
+
+- The format comment (`sqlite3.c:257000-257234`): it announces six record kinds of `%_data` in sections numbered 1,
+  2, 3, 5 and 6 (it skips a 4; doclist-index leaves and nodes share section 5): the structure record
+  (:257010-257039), the averages record (:257041-257046), segment leaves with the term/doclist, poslist, collist and
+  page formats (:257048-257125), doclist indexes (:257127-257154) and tombstone hash pages, only in
+  `contentless_delete=1` tables (:257156-257187). Rowids: averages 1 and structure 10 (:257193-257194);
+  a leaf `fts5_dri(segid, dlidx, height, pgno)` with 16, 1, 5 and 31 bits (:257207-257221); a tombstone page at
+  segid+65536 (:257221). Blobs are read padded with 8 zero bytes (:257228-257234). Agrees with design §4.1; the
+  V2 marker `FF 00 00 01` (:256997) is written only for `contentless_delete=1` (:256982-256993), which `ft41` is not.
+- The merge loop (`fts5IndexMergeLevel`, `sqlite3.c:261698-261810`): with a merge in progress it appends to the last
+  segment of the next level (:261723-261731), else it allocates a new segment there (:261733-261753); `bOldest` is set
+  when that output is the only segment of the last level (:261764). It iterates one level through `fts5MultiIterNew`
+  (:261767); per term and rowid only the first, newest iterator's entry is written; an entry with no positions is
+  dropped when `bOldest` or when it has no delete flag (:261785-261786), else its size field and poslist are copied
+  (:261807-261809). Agrees with design §4.2 (`fts5.annihilation`).
+- Segment order (`fts5MultiIterNew`, `sqlite3.c:260872`): the iterators are set up newest first, the pending hash, then
+  level 0 to the last level, each level from its last-listed segment down to its first (:260912-260937); for an equal
+  term and rowid `fts5MultiIterDoCompare` returns the later, older iterator as the duplicate (:259981-260021). So level 0
+  is the newest and within a level the last listed is the newest (`fts5.newest_wins`, `fts5.segment.age`).
+- An input segment whose keys an incremental merge has all moved is left listed with `pgnoFirst` and `pgnoLast` 0
+  (`fts5TrimSegments`, :261628-261633), so a structure may hold an empty segment mid-merge (`fts5.segment.empty`).
+- A poslist that does not fit the current leaf is cut at a varint boundary (`fts5PoslistPrefix`, :262019-262031,
+  called at :262687 in `fts5FlushOneHash`) and continues on the next leaf; a merge does the same
+  (`fts5WriteAppendPoslistData`, :261511-261539) (`fts5.poslist.split`).
+- Design §14 D1 (ruling Q14): the comment at :248460-248462 words version 5 as the option having been set, but the
+  code writes `('version', 5)` only in `fts5FlushSecureDelete` (:262490-262503), at the first removal flushed while the
+  `secure-delete` option is set. The `fts5.version` note is corrected; its value 4 is unchanged.
+- Stored forms (ruling BC4): `sqlite3VtabFinishParse` stores `CREATE VIRTUAL TABLE` then the statement text from the
+  table name on (:168402), so the written `IF NOT EXISTS` of `ddl.fts` is not stored; `sqlite3Fts5CreateTable` writes
+  `CREATE TABLE <schema>.'<name>_<post>'(<defn>)` (:270720), stored from the quoted name on. The probe below confirms
+  each (`ddl.fts.stored`, `ddl.fts5.content.stored`, `ddl.fts5.config.stored`, `ddl.fts5.data.stored`).
+- The app's use (Postbox): the insert `SqliteValueBox.swift:1561` and the remove `:1602` (`fts.write.*`); `justRemove`
+  removes the index row (`MessageHistoryTable.swift:1452-1453`) and `justUpdate` removes and re-adds it
+  (:1836-1848) (`fts.remove.paths`). `fts.config_commands` `none`: `git grep` over the whole of
+  `submodules/Postbox/Sources` at the pin (224 `.swift` files) finds no `secure-delete`, `automerge`, `crisismerge`,
+  `usermerge`, `deletemerge`, `optimize` FTS5 command, and the only statements naming `ft<id>` are the create
+  (:918), the insert (:1561), the remove (:1602) and the three searches (:1626, :1653, :1682); the TelegramCore tree
+  was not searched (it reaches the index through the `ValueBox` protocol, `ValueBox.swift:90-93`).
+
+Probes (design §4.4, re-run on 2026-12-07 with `py -3 -I`, Python 3.15.2, `sqlite3` 3.53.4, `fts5_source_id()` equal to
+the pin's `fts5.source_id`; stores in scratch only, WAL mode, the app's `ft41` statements):
+- P1: a new `ft41` has `ft41_config` = `('version', 4)`.
+- P2: two rows inserted (one per transaction), one removed with `PRAGMA secure_delete=1`: segment 1 (`ft41_data` rowid
+  `1<<37|1`) still holds the removed row's terms with positions; the `ft41_content` row is gone; `ft41_data` holds
+  rowids 1, 10 and three segment leaves (the third the delete markers).
+- P3: `INSERT INTO ft41(ft41, rank) VALUES('secure-delete', 1)` adds the row and `version` stays 4; after one insert and
+  one removal `version` is 5 (D1).
+- P4: five inserts, one removal, then N inserts, one row per transaction: the removed row's unique word is in some
+  `ft41_data` blob for N = 0, 5, 9 and in none for N = 10, 11, 20, 60, 200.
+- P5: the same with `PRAGMA secure_delete=1` throughout: still present at N = 0.
+- P6: removing the row of the largest rowid and inserting another reuses that rowid in `ft41_content`.
+- Stored SQL: `sqlite_master` holds `CREATE VIRTUAL TABLE ft41 USING fts5(collectionId, itemId, contents, tags)` and
+  `CREATE TABLE 'ft41_<post>'(...)` for `config`, `content`, `data`, `docsize` and `idx`, as the `.stored` rows give.
+- Go (`TestFTS5StoreReachesTheTypedPass`, `internal/parsers/iostelegram`, `modernc.org/sqlite` v1.60.1, the same
+  `fts5_source_id`): the typed recovery pass hands a mapping claiming `ft41_content` the content row removed in WAL
+  frames as a `sqlitedb.Row` labelled `absent-from-live`; `sqlitedb.Context.Get` reads every `ft41_data` row byte-equal
+  to the engine's block, overflowing leaves included (page size 2048); `Context.Match` on `t4.key` fails with
+  `ErrWithoutRowid`; `Table.GetByKey` on `t4` finds a live key and misses an absent one; a scan of `ft41_config` gives
+  `('version', 4)`; the census gives `ft41` the SQL of `ddl.fts.stored` at id 41.
+- Probe (g) (preflight F2), by reading the host code: a mapping cannot hold a per-job `sqlitedb` view released at the
+  end of the job without a host change. `Mappings()` is called once per typed job (`internal/artparse/recover.go:173`),
+  so a closure could open a view on its first row, but nothing tells it the job ended: `parse.TableMapping` has only
+  `Map` (`internal/parse/rowmapper.go:96-100`), `recrun.Run` releases only its own context and view
+  (`internal/decode/sqlitedb/recrun/run.go:137`, `:194`), and `runTyped` returns after the run
+  (`internal/artparse/recover.go:168-176`). The runner's `sqlitedb.Context` exposes no table or view
+  (`internal/decode/sqlitedb/context.go`: `Input`, `Note`, `Column`, `Err`, `Get`, `Match`, `Joins`, `Close`,
+  `UndecidedHits`). Answer: no.
 """
 
 
