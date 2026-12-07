@@ -85,13 +85,22 @@ type detailCtx struct {
 // mediumDetail is the flat detail of one decoded medium on its raw entry (design 6.5), embedded or resolved: a file's
 // summary (fileDetail: mime, size, name and their states, its cleaned name named <label>.name in the record's
 // text_flags), the detail of an image, a map, a contact, a dice or a story (detailOf, plan 4I6b Task 8), a webpage
-// (Task 9) or a poll with its rows (plan 4I6c Task 10); nil for any other class. The error is a poll's refused charge
-// of its voter join, fatal to the run (ruling T6c).
+// (Task 9) or a poll with its rows (plan 4I6c Task 10); nil for any other class. The error, naming the medium's class,
+// is a refused budget of a read (ruling T11b) or a poll's refused charge of its voter join (ruling T6c), fatal to the
+// run.
 func mediumDetail(it item, dc detailCtx) (map[string]any, pollRows, error) {
+	var d map[string]any
+	var rows pollRows
+	var err error
 	if it.Class == classFile {
-		return fileDetail(dc.raw, dc.label+".name", it.Obj, dc.tab), pollRows{}, nil
+		d, err = fileDetail(dc.raw, dc.label+".name", it.Obj, dc.tab)
+	} else {
+		d, rows, err = detailOf(it, dc)
 	}
-	return detailOf(it, dc)
+	if err != nil {
+		return nil, pollRows{}, fmt.Errorf("the %s detail: %w", it.Class, err)
+	}
+	return d, rows, nil
 }
 
 // describe is the item part of a resolved medium on its ref (the fields of an embedded item, with item_state for its
@@ -116,8 +125,10 @@ func medium(d map[string]any, it item, dc detailCtx) (*message.Attachment, pollR
 		return nil, pollRows{}, nil
 	}
 	if it.Class == classAction {
-		rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
+		rv, st, ok, err := lookup(it.Obj, "_rawValue", postbox.TInt32)
 		switch {
+		case err != nil:
+			return nil, pollRows{}, fmt.Errorf("the %s: %w", classAction, err)
 		case ok:
 			d["action"] = rv.Int
 		case st != "":
@@ -315,11 +326,13 @@ func mediaStopState(err error) string {
 // lookupMedia is the t6 lookup of one ref (design 6.4): absent table, no row, two rows, a value that is no BLOB or
 // whose entry the reader stops in each give their state; a failed lookup is undecided; a Direct entry whose object
 // reads (its count may be missing, P9) is resolved-direct and mapped as an embedded medium; a Reference states the
-// embedding_* keys of its index, resolved by the caller. The error is a resolved poll's refused charge of its voter
-// join, fatal to the run (ruling T6c).
+// embedding_* keys of its index, resolved by the caller. The error is a refused budget of the lookup or of a read
+// (ruling T11b) or a resolved poll's refused charge of its voter join (ruling T6c), fatal to the run.
 func lookupMedia(m parse.MapContext, e *env, key []byte, dc detailCtx) (resolved, error) {
 	rows, err := m.Match(tableMedia, "key", blobKey(key))
 	switch {
+	case budgetRefused(err):
+		return resolved{}, fmt.Errorf("%s: the %s lookup of a media ref: %w", Name, tableMedia, err)
 	case errors.Is(err, sqlitedb.ErrNoSuchTable) && !e.schemaPartial:
 		return resolved{State: refTableAbsent}, nil
 	case err != nil:
@@ -346,7 +359,9 @@ func lookupMedia(m parse.MapContext, e *env, key []byte, dc detailCtx) (resolved
 	}
 	if !direct {
 		r := resolved{Detail: d, ref: en.Ref, isRef: true}
-		embeddingInto(d, en.Ref, dc.j)
+		if err := embeddingInto(d, en.Ref, dc.j); err != nil {
+			return resolved{}, err
+		}
 		return r, nil
 	}
 	d["source"] = sourceT6
@@ -373,20 +388,26 @@ func lookupMedia(m parse.MapContext, e *env, key []byte, dc detailCtx) (resolved
 // embeddingInto states the index of a Reference (design 6.4, ruling T5a): embedding_peer as an address (with
 // embedding_peer_class_state beside a namespace-2 address whose class the t2 join cannot give), else
 // embedding_peer_packed, the packed id, with its peer state (plan 4I6c ruling Q13: embedding_peer is an address only,
-// the peerInto <role>_packed convention); then the namespace, id and timestamp.
-func embeddingInto(d map[string]any, idx postbox.MessageIndex, j joins) {
-	if a, st := j.addr(idx.PeerID); a != "" {
+// the peerInto <role>_packed convention); then the namespace, id and timestamp. The error is a refused budget of the
+// t2 join (ruling T11b).
+func embeddingInto(d map[string]any, idx postbox.MessageIndex, j joins) error {
+	a, st, err := j.addr(idx.PeerID)
+	switch {
+	case err != nil:
+		return err
+	case a != "":
 		d["embedding_peer"] = a
 		if st != "" {
 			d["embedding_peer_class_state"] = st
 		}
-	} else {
+	default:
 		d["embedding_peer_packed"] = idx.PeerID
 		peerStateInto(d, "embedding_peer", idx.PeerID)
 	}
 	d["embedding_namespace"] = int64(idx.Namespace)
 	d["embedding_id"] = int64(idx.ID)
 	d["embedding_timestamp"] = int64(idx.Timestamp)
+	return nil
 }
 
 // keyOf is the t7 key of a message index.
@@ -397,11 +418,14 @@ func keyOf(idx postbox.MessageIndex) postbox.MessageKey {
 // lookupEmbedding is the live t7 lookup of an embedding message by its 20-byte key and the read of its embedded
 // media (design 6.4): each medium's MediaId (i, a 12-byte MediaId; a copy the typed lookup cannot give, a root that
 // does not read or is sealed: undecided), its class and state and, for a decodable id, its decoded detail. The entry
-// and every view are released before it returns (ruling F5). The error is an embedded poll's refused charge of its
-// voter join, fatal to the run (ruling T6c).
+// and every view are released before it returns (ruling F5). The error is a refused budget of the lookup, of the
+// entry's media or of a read (ruling T11b) or an embedded poll's refused charge of its voter join (ruling T6c), fatal
+// to the run.
 func lookupEmbedding(m parse.MapContext, key []byte, dc detailCtx) (embedding, error) {
 	rows, err := m.Match(tableMessages, "key", blobKey(key))
 	switch {
+	case budgetRefused(err):
+		return embedding{}, fmt.Errorf("%s: the %s embedding lookup of a media ref: %w", Name, tableMessages, err)
 	case err != nil:
 		return embedding{State: fieldUndecided, failed: err}, nil
 	case len(rows) == 0:
@@ -422,7 +446,10 @@ func lookupEmbedding(m parse.MapContext, key []byte, dc detailCtx) (embedding, e
 		}
 	}()
 	out := embedding{undecided: !(entryRead{en: en, err: err}).read(postbox.FMedia)}
-	if out.undecided {
+	switch {
+	case out.undecided && budgetRefused(err):
+		return embedding{}, fmt.Errorf("%s: the %s embedding entry of a media ref: %w", Name, tableMessages, err)
+	case out.undecided:
 		return out, nil
 	}
 	for _, v := range en.Media {
@@ -438,11 +465,18 @@ func lookupEmbedding(m parse.MapContext, key []byte, dc detailCtx) (embedding, e
 	return out, nil
 }
 
-// embeddedOf reads one embedded medium of an embedding message; the error is medium's, fatal to the run.
+// embeddedOf reads one embedded medium of an embedding message; the error is a refused budget of its root or of its
+// MediaId (ruling T11b) or medium's, fatal to the run.
 func embeddedOf(v []byte, o postbox.Opts, dc detailCtx) (embedded, error) {
+	refused := func(err error) (embedded, error) {
+		return embedded{}, fmt.Errorf("the embedded medium of a %s embedding message: %w", tableMessages, err)
+	}
 	val, root, err := postbox.ReadRoot(v, o)
 	defer val.Release()
-	if err != nil || root.Sealed {
+	switch {
+	case budgetRefused(err):
+		return refused(err)
+	case err != nil || root.Sealed:
 		return embedded{IDState: fieldUndecided}, nil
 	}
 	x := embedded{Hash: root.Hash, HasHash: true}
@@ -451,13 +485,13 @@ func embeddedOf(v []byte, o postbox.Opts, dc detailCtx) (embedded, error) {
 	if st != "" {
 		x.State = st
 	}
-	f, found, err := root.FindTyped("i", postbox.TBytes)
+	f, st, _, ok, err := findTyped(root, "i", postbox.TBytes)
 	switch {
 	case err != nil:
-		x.IDState = fieldUndecided
-	case found == postbox.Absent || found == postbox.NilFirst:
+		return refused(err)
+	case !ok && st == "": // no copy, a Nil copy alone
 		x.IDState = "absent"
-	case found != postbox.Unique && found != postbox.Agree:
+	case !ok: // conflict, undecided
 		x.IDState = fieldUndecided
 	default:
 		id, err := postbox.ParseMediaID(f.Bytes)
@@ -475,7 +509,7 @@ func embeddedOf(v []byte, o postbox.Opts, dc detailCtx) (embedded, error) {
 		sdc.raw = scratch
 		x.Detail = map[string]any{}
 		if x.Attachment, x.Poll, err = medium(x.Detail, it, sdc); err != nil {
-			return embedded{}, err
+			return refused(err)
 		}
 		x.marks = marksOf(scratch)
 	}

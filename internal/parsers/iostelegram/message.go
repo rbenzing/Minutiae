@@ -349,8 +349,9 @@ func setBodyFields(msg *message.Message, raw []byte) string {
 // read through their pinned sites (s, plan 4I6b Task 7); direction, kind, status, guid and the text as
 // Body; the participants, the thread title and the join states of the t2 peer join (participantsOf; the typed pass, a
 // nil e, joins nothing, and states raw.live_key_state, noting a failed lookup once on sc). Every decode charges the job
-// budget and is freed before the mapping returns; a refused charge of a poll's voter join is returned, fatal to the
-// run (plan 4I6c Task 10, ruling T6c).
+// budget and is freed before the mapping returns; a refused charge of a poll's voter join (plan 4I6c Task 10, ruling
+// T6c) or a refused budget at any read past the entry (plan 4I6c ruling T11b) is returned, fatal to the run, and the
+// row gives no record. The entry's own decode keeps its stated word (entry_state budget).
 func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s siteTable, sc *storeCheck) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
@@ -370,7 +371,11 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 		// no BLOB cannot be looked up
 		raw["live_key_state"] = liveKeyUndecided
 		if kst == "" {
-			raw["live_key_state"] = liveKeyState(m, sc, kb)
+			live, err := liveKeyState(m, sc, kb)
+			if err != nil {
+				return nil, err
+			}
+			raw["live_key_state"] = live
 		}
 	}
 	var tm *records.Time
@@ -407,7 +412,9 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 		}()
 		entryRaw(raw, r)
 		if r.read(postbox.FForward) && r.en.Forward != nil {
-			forwardRaw(raw, r.en.Forward, j)
+			if err := forwardRaw(raw, r.en.Forward, j); err != nil {
+				return nil, err
+			}
 		}
 		attrs, avals := readItems(r.en.Attributes, tab, o)
 		media, mvals := readItems(r.en.Media, tab, o)
@@ -424,10 +431,12 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 				e.stats.countItem(it)
 			}
 		}
-		times = mapAttributes(raw, attrs, j)
+		if times, err = mapAttributes(raw, attrs, j); err != nil {
+			return nil, err // a refused budget (ruling T11b)
+		}
 		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media", b: bud}
 		if md, err = mapMedia(raw, media, entries, dc); err != nil {
-			return nil, err // a refused charge of a poll's voter join (ruling T6c)
+			return nil, err // a refused budget, or a refused charge of a poll's voter join (rulings T6c, T11b)
 		}
 		if e != nil && !r.read(postbox.FMediaRefs) {
 			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)
@@ -444,8 +453,12 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			// a resolved file is an attachment as an embedded one, after the embedded ones (design 6.4)
 			md.addAttachments(raw, ratts)
 			// the site-typed attributes (design 6.3, 6.6, 6.7): a message's, never a call's (plan 4I6b P5)
-			entitiesRaw(raw, attrs, s, j)
-			reactionsRaw(raw, attrs, s, j)
+			if err := entitiesRaw(raw, attrs, s, j); err != nil {
+				return nil, err
+			}
+			if err := reactionsRaw(raw, attrs, s, j); err != nil {
+				return nil, err
+			}
 		}
 		entryState(raw, r, items)
 	}
@@ -453,7 +466,10 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 	dir := directionOf(r)
 	if act, ok := md.phoneCall(); ok {
 		// a phone-call action is one call and no message (design 10.3, 4I4 Q6): no participant or thread join
-		c, end := callOf(k, keyOK, dir, tm, act, raw)
+		c, end, err := callOf(k, keyOK, dir, tm, act, raw)
+		if err != nil {
+			return nil, err
+		}
 		c.Raw = raw
 		return []records.Record{{
 			Type: call.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator,
@@ -475,7 +491,10 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 		msg.GUID = strconv.FormatInt(int64(k.Namespace), 10) + ":" + strconv.FormatInt(int64(k.ID), 10)
 		msg.Thread = threadOf(k)
 	}
-	parts, unknown := participantsOf(raw, k, keyOK, msg.Thread, r, dir, j)
+	parts, unknown, err := participantsOf(raw, k, keyOK, msg.Thread, r, dir, j)
+	if err != nil {
+		return nil, err
+	}
 	msg.Participants, msg.ParticipantsUnknown = parts, unknown
 	if msg.Participants == nil {
 		msg.Participants = []message.Participant{}

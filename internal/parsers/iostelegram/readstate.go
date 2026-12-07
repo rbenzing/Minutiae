@@ -93,10 +93,13 @@ func (c *readCache) get(m parse.MapContext, e *env, packed int64) (readEntry, er
 // lookup reads the t14 row of packed (design 6.8): a missing table (decided only when the schema was read whole), no
 // row, a value cell that holds no BLOB (undecided), a value the reader stops in (its word: unknown-kind for a kind no
 // pinned writer writes, else undecided; the states read before the stop are freed, ruling F12) each give the peer's
-// state; a failed Get is undecided and noted once per run. A refused budget is returned.
+// state; a failed Get is undecided and noted once per run. A refused budget, of the Get or the read, is returned
+// (rulings T6c, T11b).
 func (c *readCache) lookup(m parse.MapContext, e *env, packed int64) (readEntry, error) {
 	row, found, err := m.Get(tableReadState, packed)
 	switch {
+	case budgetRefused(err):
+		return readEntry{}, fmt.Errorf("%s: the %s lookup: %w", Name, tableReadState, err)
 	case errors.Is(err, sqlitedb.ErrNoSuchTable) && !e.schemaPartial:
 		return readEntry{State: readNoTable}, nil
 	case err != nil:
@@ -118,7 +121,7 @@ func (c *readCache) lookup(m parse.MapContext, e *env, packed int64) (readEntry,
 	}
 	c.b.Free(rs.Charged())
 	switch {
-	case errors.Is(err, postbox.ErrNoBudget):
+	case budgetRefused(err):
 		return readEntry{}, fmt.Errorf("%s: the read states: %w", Name, err)
 	case errors.Is(err, postbox.ErrKind):
 		return readEntry{State: readUnknownKind}, nil

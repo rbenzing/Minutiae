@@ -127,7 +127,7 @@ type pollOption struct {
 // is_creator, open_answers; deadline and deadline_timeout with their units; attached_media_present; the options
 // (pollOptions); from rs: total_voters, the recent voters, solution (4 KiB), solution_entities_total,
 // solution_media_present, has_unseen_votes, can_view_stats and the voters of each option (pollVoters). The error is a
-// refused charge of the voter join, fatal to the run (ruling T6c).
+// refused charge of the voter join, fatal to the run (ruling T6c); a refused key read is kept on k (ruling T11b).
 func pollDetail(o postbox.Object, dc detailCtx, k *keyReader) (pollRows, error) {
 	if f, ok := k.want(o, "i", postbox.TBytes, "poll_id"); ok {
 		mediaIDOf(k, f, "poll_id")
@@ -203,35 +203,47 @@ func setVoters(opts []pollOption, w string) {
 // pollOptions reads every element of the site array os (options_total, options_truncated past 64): each typed by its
 // site (an element of another class is a row {index, state, hash} with nothing of it mapped, ruling T6e); the first
 // 64 get their rows (optionKeys), and every one its opaque i, for the voter join. An element the view cannot give
-// makes the list undecided (options_total_state undecided, no row): none of it is stated.
+// makes the list undecided (options_total_state undecided, no row): none of it is stated. A refused budget of an
+// element or of an option's key (ruling T11b) is kept on k and stops the read.
 func pollOptions(o postbox.Object, dc detailCtx, k *keyReader) []pollOption {
 	f, ok := k.want(o, "os", postbox.TObjectArray, "options_total")
 	if !ok {
 		return nil
 	}
 	var opts []pollOption
-	_, err := siteElems(f, classPoll, dc.s, f.Count, func(i int, el postbox.Object, st string) {
+	_, stopped, err := siteElems(f, classPoll, dc.s, f.Count, func(i int, el postbox.Object, st string) error {
 		var op pollOption
 		if st != elemMatch && st != elemUnverified {
 			if i < maxPollRows {
 				op.k = &keyReader{out: map[string]any{"index": int64(i), "state": st, "hash": fmt.Sprintf("0x%08x", el.Hash)}}
 			}
 			opts = append(opts, op)
-			return
+			return nil
 		}
 		op.mapped = true
 		if i < maxPollRows {
 			op.k = &keyReader{out: map[string]any{"index": int64(i), "element_hash_state": st}}
 			optionKeys(el, dc, op.k)
+			if op.k.err != nil {
+				return op.k.err
+			}
 		}
-		id, _, fl, ok := findTyped(el, "i", postbox.TBytes)
+		id, _, fl, ok, err := findTyped(el, "i", postbox.TBytes)
+		if err != nil {
+			return err
+		}
 		if op.k != nil {
 			op.k.flags |= fl
 		}
 		op.id, op.idOK = id.Bytes, ok
 		opts = append(opts, op)
+		return nil
 	})
-	if err != nil {
+	switch {
+	case err != nil:
+		k.keep(err)
+		return nil
+	case stopped:
 		k.out["options_total_state"] = fieldUndecided
 		return nil
 	}
@@ -251,13 +263,14 @@ func optionKeys(el postbox.Object, dc detailCtx, k *keyReader) {
 	countKey(k, el, "et", postbox.TObjectArray, "entities_total")
 	presentKey(k, el, "md", "media_present")
 	if f, ok := k.want(el, "ab", postbox.TInt64, "added_by"); ok {
-		peerInto(k.out, "added_by", "added_by", f.Int, dc.j)
+		k.keep(peerInto(k.out, "added_by", "added_by", f.Int, dc.j))
 	}
 	unitKey(k, el, "d", "date", unitPollOptionDate)
 }
 
 // recentVoters are the rows of rs.rv (recent_voters_total, recent_voters_truncated past 64): each {peer} as peerInto
 // states it. An element the view cannot give makes the list undecided (recent_voters_total_state undecided, no row).
+// A refused budget (ruling T11b) is kept on k and stops the read.
 func recentVoters(rs postbox.Object, dc detailCtx, k *keyReader) []map[string]any {
 	f, ok := k.want(rs, "rv", postbox.TInt64Array, "recent_voters_total")
 	if !ok {
@@ -265,13 +278,20 @@ func recentVoters(rs postbox.Object, dc detailCtx, k *keyReader) []map[string]an
 	}
 	var out []map[string]any
 	for i := range min(f.Count, maxPollRows) {
-		e, err := f.Elem(i)
+		e, failed, err := elemOf(f, i)
 		if err != nil {
+			k.keep(err)
+			return nil
+		}
+		if failed {
 			k.out["recent_voters_total_state"] = fieldUndecided
 			return nil
 		}
 		r := map[string]any{}
-		peerInto(r, "peer", "peer", e.Int, dc.j)
+		if err := peerInto(r, "peer", "peer", e.Int, dc.j); err != nil {
+			k.keep(err)
+			return nil
+		}
 		out = append(out, r)
 	}
 	k.out["recent_voters_total"] = int64(f.Count)
@@ -285,10 +305,13 @@ func recentVoters(rs postbox.Object, dc detailCtx, k *keyReader) []map[string]an
 // its key conflict or undecided undecided; else every element of the site array v is read: one of another class, one
 // whose i cannot be read or one the view cannot give is undecidable; then joinVoters decides each option and an
 // option's one entry gives its voter keys (voterKeys). The flags of v and of each entry's i join the poll's
-// value_flags. The error is a refused charge of the join.
+// value_flags. The error is a refused charge of the join; a refused key or element read (ruling T11b) is kept on k
+// and stops the read.
 func pollVoters(rs postbox.Object, opts []pollOption, dc detailCtx, k *keyReader) error {
-	f, st, fl, ok := findTyped(rs, "v", postbox.TObjectArray)
-	k.flags |= fl
+	f, st, ok := k.typed(rs, "v", postbox.TObjectArray)
+	if k.err != nil {
+		return nil
+	}
 	if !ok {
 		w := fieldUndecided
 		if st == "" {
@@ -298,16 +321,20 @@ func pollVoters(rs postbox.Object, opts []pollOption, dc detailCtx, k *keyReader
 		return nil
 	}
 	var entries []voterEntry
-	_, err := siteElems(f, classPollResults, dc.s, f.Count, func(_ int, el postbox.Object, st string) {
+	_, stopped, err := siteElems(f, classPollResults, dc.s, f.Count, func(_ int, el postbox.Object, st string) error {
 		if st != elemMatch && st != elemUnverified {
 			entries = append(entries, voterEntry{})
-			return
+			return nil
 		}
-		id, _, fl, ok := findTyped(el, "i", postbox.TBytes)
-		k.flags |= fl
+		id, _, ok := k.typed(el, "i", postbox.TBytes)
 		entries = append(entries, voterEntry{id: id.Bytes, ok: ok, obj: el})
+		return k.err
 	})
-	if err != nil {
+	switch {
+	case err != nil:
+		k.keep(err)
+		return nil
+	case stopped:
 		entries = append(entries, voterEntry{}) // an element the view cannot give: nothing past it is read
 	}
 	ids := make([][]byte, len(opts))
@@ -328,6 +355,10 @@ func pollVoters(rs postbox.Object, opts []pollOption, dc detailCtx, k *keyReader
 			continue
 		}
 		voterKeys(entries[j.match[i]].obj, op.k)
+		if op.k.err != nil {
+			k.keep(op.k.err)
+			return nil
+		}
 	}
 	return nil
 }
@@ -335,9 +366,10 @@ func pollVoters(rs postbox.Object, opts []pollOption, dc detailCtx, k *keyReader
 // voterKeys are the keys of an option's one results entry on its row: voters (c, else voters_count_state), selected
 // (s), correct (cr) and recent_voters_total (the orv count); the entry's flags join the row's value_flags.
 func voterKeys(el postbox.Object, k *keyReader) {
-	c, st, fl, ok := findTyped(el, "c", postbox.TInt32)
-	k.flags |= fl
+	c, st, ok := k.typed(el, "c", postbox.TInt32)
 	switch {
+	case k.err != nil:
+		return
 	case ok:
 		k.out["voters"] = c.Int
 	case st != "":

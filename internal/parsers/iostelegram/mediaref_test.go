@@ -509,7 +509,7 @@ func TestTelegramIOSMediaRefEdgeStates(t *testing.T) {
 // budget (postbox.ReadRoot's ErrNoBudget) is item_state budget, never a decoded medium. No run reaches it: a Parse run
 // always holds a budget, a mapping context without one is refused before any ref is looked up (the read-state cache,
 // TestTelegramIOSReadCacheWithoutBudget), and the root read charges nothing (its keys are charged when read,
-// so a refusal there is a key's state). The word is the one a resolved medium's item_state takes through the same
+// so a refusal there is fatal to the run, plan 4I6c ruling T11b). The word is the one a resolved medium's item_state takes through the same
 // readItems. (Mutation: errState mapping postbox.ErrNoBudget to malformed fails it.)
 func TestTelegramIOSItemReadWithoutBudgetIsBudget(t *testing.T) {
 	if d := iostelegram.MediaDetailWithoutBudget(fileWith()); d["item_state"] != "budget" || len(d) != 1 {

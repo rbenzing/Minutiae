@@ -2,14 +2,18 @@ package iostelegram
 
 import (
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"maps"
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/decode/ts"
+	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
+	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
 // maxItems is the cap of raw.attributes and raw.media (plan "State vocabularies"): the list is cut there, with
@@ -114,43 +118,72 @@ const (
 	fieldTypeMismatch = "type-mismatch"
 )
 
-// lookup reads key of type t from o through the find-by-key view: ok with the field when every copy agrees, else
-// absent (state "") or the field state. Nothing else of o is materialised.
-func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool) {
-	f, _, st, ok := find(o, key, t)
-	if !ok {
-		return postbox.Field{}, st, false
+// budgetRefused says err is a refused budget (plan 4I6c ruling T11b): a charge the postbox view, the job budget or the
+// page reader refused, or a database given no budget. A refusal is a limit of the run, not a property of the evidence:
+// wherever it is met the mapping returns it, fatal to the run, and states nothing for it (never undecided, never a
+// note). The one stated refusal is the decoder's word budget of a whole entry, item or t2 value (errState).
+func budgetRefused(err error) bool {
+	return errors.Is(err, postbox.ErrNoBudget) || errors.Is(err, parse.ErrBudget) ||
+		errors.Is(err, sqlitefile.ErrBudget) || errors.Is(err, sqlitedb.ErrNoBudget)
+}
+
+// refusedKey is the fatal error of a read of key the budget refused (ruling T11b), naming the key.
+func refusedKey(key string, err error) error {
+	return fmt.Errorf("%s: a refused budget reading key %q: %w", Name, key, err)
+}
+
+// elemOf is element i of the array field f: failed when the view cannot give it (a seek past the step budget, a
+// recovered panic); a refused budget is the fatal error naming the element (ruling T11b).
+func elemOf(f postbox.Field, i int) (el postbox.Field, failed bool, err error) {
+	el, err = f.Elem(i)
+	switch {
+	case budgetRefused(err):
+		return postbox.Field{}, true, fmt.Errorf("%s: a refused budget reading element %d of key %q: %w", Name, i, f.Key, err)
+	case err != nil:
+		return postbox.Field{}, true, nil
 	}
-	return f, st, ok
+	return el, false, nil
+}
+
+// lookup reads key of type t from o through the find-by-key view: ok with the field when every copy agrees, else
+// absent (state "") or the field state. Nothing else of o is materialised. The error is a refused budget (ruling T11b).
+func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool, error) {
+	f, _, st, ok, err := find(o, key, t)
+	if !ok {
+		return postbox.Field{}, st, false, err
+	}
+	return f, st, ok, nil
 }
 
 // find is lookup that also returns the view's Found state (Undecided for a failed read) and, on type-mismatch, the
-// field as found (its Type says which wire type it holds).
-func find(o postbox.Object, key string, t postbox.Type) (postbox.Field, postbox.Found, string, bool) {
+// field as found (its Type says which wire type it holds). A refused budget is the error, with no state (ruling T11b).
+func find(o postbox.Object, key string, t postbox.Type) (postbox.Field, postbox.Found, string, bool, error) {
 	f, found, err := o.Find(key)
 	switch {
+	case budgetRefused(err):
+		return postbox.Field{}, postbox.Undecided, "", false, refusedKey(key, err)
 	case err != nil:
-		return postbox.Field{}, postbox.Undecided, fieldUndecided, false
+		return postbox.Field{}, postbox.Undecided, fieldUndecided, false, nil
 	case found == postbox.Absent:
-		return postbox.Field{}, found, "", false
+		return postbox.Field{}, found, "", false, nil
 	case found == postbox.Conflict:
-		return postbox.Field{}, found, fieldConflict, false
+		return postbox.Field{}, found, fieldConflict, false, nil
 	case found == postbox.Unique || found == postbox.Agree:
 		if f.Type != t {
-			return f, found, fieldTypeMismatch, false
+			return f, found, fieldTypeMismatch, false, nil
 		}
-		return f, found, "", true
+		return f, found, "", true, nil
 	}
-	return postbox.Field{}, found, fieldUndecided, false // Undecided, UniquenessUndecided
+	return postbox.Field{}, found, fieldUndecided, false, nil // Undecided, UniquenessUndecided
 }
 
 // lookupInto is lookup that states a field state at raw[stateKey] (absent states nothing).
-func lookupInto(raw map[string]any, stateKey string, o postbox.Object, key string, t postbox.Type) (postbox.Field, bool) {
-	f, st, ok := lookup(o, key, t)
+func lookupInto(raw map[string]any, stateKey string, o postbox.Object, key string, t postbox.Type) (postbox.Field, bool, error) {
+	f, st, ok, err := lookup(o, key, t)
 	if st != "" {
 		raw[stateKey] = st
 	}
-	return f, ok
+	return f, ok, err
 }
 
 // attrOut collects what the attributes give: the raw values by key and the edit time.
@@ -179,8 +212,9 @@ func attrKey(class string) string {
 // EditedMessageAttribute to raw.edit_date and edit_hidden (Times.edited while unitEditDate is seconds),
 // AutoremoveTimeoutMessageAttribute to raw.autoremove. No copy is ever picked (rulings Q13, T2c1): when an attribute of
 // a mapped class was not decoded (its value could differ), the key is raw.<key>_state undecided with no value and no
-// time; two decoded attributes of one class that map to different values are raw.<key>_state conflict with none.
-func mapAttributes(raw map[string]any, items []item, j joins) []records.NamedTime {
+// time; two decoded attributes of one class that map to different values are raw.<key>_state conflict with none. The
+// error is a refused budget, naming the attribute's class (ruling T11b).
+func mapAttributes(raw map[string]any, items []item, j joins) ([]records.NamedTime, error) {
 	got := map[string]attrOut{}
 	state := map[string]string{}
 	for _, it := range items {
@@ -193,13 +227,17 @@ func mapAttributes(raw map[string]any, items []item, j joins) []records.NamedTim
 			continue
 		}
 		var o attrOut
+		var err error
 		switch it.Class {
 		case classReply:
-			o = replyOf(it.Obj, j)
+			o, err = replyOf(it.Obj, j)
 		case classEdited:
-			o = editOf(it.Obj)
+			o, err = editOf(it.Obj)
 		default:
-			o = autoremoveOf(it.Obj)
+			o, err = autoremoveOf(it.Obj)
+		}
+		if err != nil {
+			return nil, fmt.Errorf("the %s: %w", it.Class, err)
 		}
 		// fmt prints maps in key order, so two outputs print alike exactly when they state the same values
 		if prev, seen := got[key]; seen && state[key] == "" && fmt.Sprint(prev.raw, prev.times) != fmt.Sprint(o.raw, o.times) {
@@ -220,32 +258,41 @@ func mapAttributes(raw map[string]any, items []item, j joins) []records.NamedTim
 		}
 		times = append(times, o.times...)
 	}
-	return times
+	return times, nil
 }
 
 // replyOf is raw.reply_to of a ReplyMessageAttribute: i holds the namespace in its low 32 bits and the id above them,
 // p the peer (design 4.8).
-func replyOf(o postbox.Object, j joins) attrOut {
+func replyOf(o postbox.Object, j joins) (attrOut, error) {
 	out := attrOut{raw: map[string]any{}}
-	i, ok := lookupInto(out.raw, "reply_to_state", o, "i", postbox.TInt64)
-	p, pok := lookupInto(out.raw, "reply_to_peer_state", o, "p", postbox.TInt64)
-	if !ok {
-		return out
+	i, ok, err := lookupInto(out.raw, "reply_to_state", o, "i", postbox.TInt64)
+	if err != nil {
+		return attrOut{}, err
+	}
+	p, pok, err := lookupInto(out.raw, "reply_to_peer_state", o, "p", postbox.TInt64)
+	if err != nil || !ok {
+		return out, err
 	}
 	rt := map[string]any{"namespace": int64(int32(uint32(i.Int))), "id": i.Int >> 32} //nolint:gosec // G115: the low 32 bits as the app reads them
 	if pok {
-		peerInto(rt, "peer", "peer", p.Int, j)
+		if err := peerInto(rt, "peer", "peer", p.Int, j); err != nil {
+			return attrOut{}, err
+		}
 	}
 	out.raw["reply_to"] = rt
-	return out
+	return out, nil
 }
 
 // editOf is raw.edit_date and edit_hidden of an EditedMessageAttribute, and Times.edited from d while unitEditDate is
 // seconds (P12): a sentinel or out-of-range d states raw.edit_date_status and gives no time (as
 // androidtelegram/message.go editTime).
-func editOf(o postbox.Object) attrOut {
+func editOf(o postbox.Object) (attrOut, error) {
 	out := attrOut{raw: map[string]any{}}
-	if d, ok := lookupInto(out.raw, "edit_date_state", o, "d", postbox.TInt32); ok {
+	d, ok, err := lookupInto(out.raw, "edit_date_state", o, "d", postbox.TInt32)
+	if err != nil {
+		return attrOut{}, err
+	}
+	if ok {
 		out.raw["edit_date"] = d.Int
 		inst := rowrun.Seconds(d.Int)
 		switch {
@@ -257,27 +304,36 @@ func editOf(o postbox.Object) attrOut {
 			out.raw["edit_date_unit"] = "unestablished"
 		}
 	}
-	if h, ok := lookupInto(out.raw, "edit_hidden_state", o, "h", postbox.TInt32); ok {
+	h, ok, err := lookupInto(out.raw, "edit_hidden_state", o, "h", postbox.TInt32)
+	if ok {
 		out.raw["edit_hidden"] = h.Int != 0
 	}
-	return out
+	return out, err
 }
 
 // autoremoveOf is raw.autoremove of an AutoremoveTimeoutMessageAttribute: the timeout and the countdown start, raw
 // only, each with its unit from facts.tsv (design 10.5).
-func autoremoveOf(o postbox.Object) attrOut {
+func autoremoveOf(o postbox.Object) (attrOut, error) {
 	out := attrOut{raw: map[string]any{}}
 	ar := map[string]any{}
-	if t, ok := lookupInto(out.raw, "autoremove_timeout_state", o, "t", postbox.TInt32); ok {
+	t, ok, err := lookupInto(out.raw, "autoremove_timeout_state", o, "t", postbox.TInt32)
+	if err != nil {
+		return attrOut{}, err
+	}
+	if ok {
 		ar["timeout"], ar["timeout_unit"] = t.Int, unitAutoremoveTimeout
 	}
-	if c, ok := lookupInto(out.raw, "autoremove_countdown_state", o, "c", postbox.TInt32); ok {
+	c, ok, err := lookupInto(out.raw, "autoremove_countdown_state", o, "c", postbox.TInt32)
+	if err != nil {
+		return attrOut{}, err
+	}
+	if ok {
 		ar["countdown"], ar["countdown_unit"] = c.Int, unitAutoremoveCountdown
 	}
 	if len(ar) > 0 {
 		out.raw["autoremove"] = ar
 	}
-	return out
+	return out, nil
 }
 
 // mediaOut is what the embedded media give: the attachments and the first decoded TelegramMediaAction with a raw
@@ -300,7 +356,8 @@ type mediaOut struct {
 // the listed items only (itemList: the first maxItems), so an item past the cap states nothing on a raw entry, yet
 // every item is still read: an action past the cap still decides the call, a file past it is still counted. The
 // attachments are cut at maxItems with raw.attachments_total always and raw.attachments_truncated when cut (final
-// review F4: every cap is counted). The error is a poll's refused charge of its voter join, fatal to the run (ruling T6c).
+// review F4: every cap is counted). The error is a refused budget (ruling T11b) or a poll's refused charge of its voter
+// join (ruling T6c), fatal to the run.
 func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc detailCtx) (mediaOut, error) {
 	var out mediaOut
 	for i, it := range items {
@@ -310,8 +367,10 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 		}
 		switch it.Class {
 		case classAction:
-			rv, st, ok := lookup(it.Obj, "_rawValue", postbox.TInt32)
+			rv, st, ok, err := lookup(it.Obj, "_rawValue", postbox.TInt32)
 			switch {
+			case err != nil:
+				return mediaOut{}, fmt.Errorf("the %s: %w", classAction, err)
 			case ok:
 				if i < len(entries) {
 					entries[i]["action"] = rv.Int
@@ -331,7 +390,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 			}
 			extra, polls, err := mediumDetail(it, dc)
 			if err != nil {
-				return mediaOut{}, err // a poll's refused voter join charge, fatal to the run (ruling T6c)
+				return mediaOut{}, err // a refused budget, fatal to the run (rulings T6c, T11b)
 			}
 			if i < len(entries) {
 				maps.Copy(entries[i], extra)
@@ -379,30 +438,43 @@ func (o *mediaOut) addAttachments(raw map[string]any, atts []message.Attachment)
 // size as stored, name) and its states (mime_state with mime_len and mime_sha256, size_state, file_name_state:
 // conflict for two names, type-mismatch or undecided when the at list cannot give one), so the states of one file
 // never overwrite another's (ruling T7d). A cleaned name is named nameFlag in raw.text_flags. Nothing is ever a
-// source_ref.
-func fileDetail(raw map[string]any, nameFlag string, o postbox.Object, tab typeTable) map[string]any {
+// source_ref. The error is a refused budget (ruling T11b).
+func fileDetail(raw map[string]any, nameFlag string, o postbox.Object, tab typeTable) (map[string]any, error) {
 	extra := map[string]any{}
-	if mt, ok := lookupInto(extra, "mime_state", o, "mt", postbox.TString); ok {
+	mt, ok, err := lookupInto(extra, "mime_state", o, "mt", postbox.TString)
+	if err != nil {
+		return nil, err
+	}
+	if ok {
 		if s, ok := ident(extra, "mime", mt.Bytes); ok && s != "" {
 			extra["mime"] = s
 		}
 	}
 	size, hasSize := int64(0), false
-	s64, st, ok := lookup(o, "s64", postbox.TInt64)
+	s64, st, ok, err := lookup(o, "s64", postbox.TInt64)
 	switch {
+	case err != nil:
+		return nil, err
 	case ok:
 		size, hasSize = s64.Int, true
 	case st != "":
 		extra["size_state"] = st
 	default:
-		if s, ok := lookupInto(extra, "size_state", o, "s", postbox.TInt32); ok {
+		s, ok, err := lookupInto(extra, "size_state", o, "s", postbox.TInt32)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
 			size, hasSize = s.Int, true
 		}
 	}
 	if hasSize {
 		extra["size"] = size
 	}
-	names, st := fileNames(o, tab)
+	names, st, err := fileNames(o, tab)
+	if err != nil {
+		return nil, err
+	}
 	switch {
 	case st != "":
 		extra["file_name_state"] = st
@@ -413,7 +485,7 @@ func fileDetail(raw map[string]any, nameFlag string, o postbox.Object, tab typeT
 	case len(names) > 1:
 		extra["file_name_state"] = fieldConflict
 	}
-	return extra
+	return extra, nil
 }
 
 // fileAttachment is the attachment of a file's raw entry additions (fileDetail): its mime, its size when not negative
@@ -432,33 +504,38 @@ func fileAttachment(extra map[string]any) message.Attachment {
 // name in fn), in order. The state says why the list gives no name (fix round 1 I3): the state of the at key;
 // undecided for an element that cannot be read or is sealed (its body is never read, so its class is unknown); for a
 // FileName attribute, type-mismatch when its t or fn has another wire type, undecided when either is undecidable,
-// conflict when fn's copies differ. The first such element decides.
-func fileNames(o postbox.Object, tab typeTable) ([][]byte, string) {
-	at, st, ok := lookup(o, "at", postbox.TObjectArray)
+// conflict when fn's copies differ. The first such element decides. The error is a refused budget (ruling T11b).
+func fileNames(o postbox.Object, tab typeTable) ([][]byte, string, error) {
+	at, st, ok, err := lookup(o, "at", postbox.TObjectArray)
 	if !ok {
-		return nil, st
+		return nil, st, err
 	}
 	var names [][]byte
 	for i := range at.Count {
-		el, err := at.Elem(i)
-		if err != nil || el.Obj.Sealed {
-			return nil, fieldUndecided
+		el, failed, err := elemOf(at, i)
+		if err != nil {
+			return nil, "", err
+		}
+		if failed || el.Obj.Sealed {
+			return nil, fieldUndecided, nil
 		}
 		if name, _ := tab.classOf(el.Obj.Hash); name != classFileAttr {
 			continue
 		}
-		kind, st, ok := lookup(el.Obj, "t", postbox.TInt32)
+		kind, st, ok, err := lookup(el.Obj, "t", postbox.TInt32)
 		switch {
+		case err != nil:
+			return nil, "", err
 		case st == fieldTypeMismatch:
-			return nil, fieldTypeMismatch
+			return nil, fieldTypeMismatch, nil
 		case st != "":
-			return nil, fieldUndecided
+			return nil, fieldUndecided, nil
 		case !ok || kind.Int != fileAttrKindFileName:
 			continue
 		}
-		fn, st, ok := lookup(el.Obj, "fn", postbox.TString)
-		if st != "" {
-			return nil, st
+		fn, st, ok, err := lookup(el.Obj, "fn", postbox.TString)
+		if err != nil || st != "" {
+			return nil, st, err
 		}
 		if !ok {
 			continue
@@ -471,5 +548,5 @@ func fileNames(o postbox.Object, tab typeTable) ([][]byte, string) {
 			names = append(names, fn.Bytes)
 		}
 	}
-	return names, ""
+	return names, "", nil
 }

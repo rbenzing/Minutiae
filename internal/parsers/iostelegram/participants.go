@@ -23,9 +23,12 @@ func secretDialog(k postbox.MessageKey, keyOK bool) bool {
 // counterparty, with raw.secret_chat and raw.counterparty_state when the row gives none. raw.peer_class is the
 // dialog's Postbox class (user, group, channel, community, secret) when its decoded row's class fits the namespace,
 // else raw.peer_class_state (classFor, ruling T8d). A group or channel thread takes its title from the row, or states
-// raw.thread_title_state. th is the key's thread.
-func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Thread, j joins) string {
-	info := j.info(packed)
+// raw.thread_title_state. th is the key's thread. The error is a refused budget of the t2 join (ruling T11b).
+func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Thread, j joins) (string, error) {
+	info, err := j.info(packed)
+	if err != nil {
+		return "", err
+	}
 	var dialog string
 	switch p.Namespace {
 	case 3:
@@ -36,7 +39,9 @@ func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Th
 		case info.Class != "secret":
 			raw["counterparty_state"] = joinBlobUndecided
 		case info.HasCounterparty:
-			dialog, _ = j.addr(info.Counterparty)
+			if dialog, _, err = j.addr(info.Counterparty); err != nil {
+				return "", err
+			}
 		}
 		if dialog == "" && raw["counterparty_state"] == nil {
 			raw["counterparty_state"] = fieldUndecided
@@ -63,7 +68,7 @@ func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Th
 			raw["thread_title_state"] = info.TitleState
 		}
 	}
-	return dialog
+	return dialog, nil
 }
 
 // participantsOf are the participants of a message (design 10.2, rulings Q8, T5s) and whether they are unknown: none
@@ -73,27 +78,31 @@ func dialogOf(raw map[string]any, p postbox.PeerID, packed int64, th *message.Th
 // cannot give states raw.author_peer_class_state, an author without an address raw.author_peer_state or
 // raw.author_peer_namespace_label, rulings T8b, T8e), else from the dialog of a user or secret
 // chat, else none with raw.sender_state absent (a group or channel post with no author). An author the entry did not
-// reach leaves the sender undecided: none, with no sender state.
-func participantsOf(raw map[string]any, k postbox.MessageKey, keyOK bool, th *message.Thread, r entryRead, dir string, j joins) ([]message.Participant, bool) {
+// reach leaves the sender undecided: none, with no sender state. The error is a refused budget of the t2 join (ruling
+// T11b).
+func participantsOf(raw map[string]any, k postbox.MessageKey, keyOK bool, th *message.Thread, r entryRead, dir string, j joins) ([]message.Participant, bool, error) {
 	if !keyOK {
-		return nil, true
+		return nil, true, nil
 	}
 	p := postbox.SplitPeerID(k.PeerID)
 	if p.Max || !p.Canonical || p.Namespace > 3 {
-		return nil, true
+		return nil, true, nil
 	}
-	dialog := dialogOf(raw, p, k.PeerID, th, j)
-	one := func(role, addr string) ([]message.Participant, bool) {
+	dialog, err := dialogOf(raw, p, k.PeerID, th, j)
+	if err != nil {
+		return nil, false, err
+	}
+	one := func(role, addr string) ([]message.Participant, bool, error) {
 		if addr == "" {
-			return nil, true
+			return nil, true, nil
 		}
-		return []message.Participant{{Role: role, Address: addr}}, false
+		return []message.Participant{{Role: role, Address: addr}}, false, nil
 	}
 	switch {
 	case dir == message.DirOut:
 		return one(message.RoleTo, dialog)
 	case dir != message.DirIn || !r.read(postbox.FAuthor):
-		return nil, true
+		return nil, true, nil
 	}
 	userLike := p.Namespace == 0 || p.Namespace == 3
 	switch {
@@ -101,13 +110,16 @@ func participantsOf(raw map[string]any, k postbox.MessageKey, keyOK bool, th *me
 		return one(message.RoleFrom, dialog)
 	case !r.en.HasAuthor:
 		raw["sender_state"] = senderAbsent
-		return nil, true
+		return nil, true, nil
 	case p.Namespace == 0 && r.en.Author != k.PeerID:
 		raw["author_conflict"] = true
 	case !userLike && r.en.Author == k.PeerID:
 		raw["sender_basis"] = senderAuthorIsChat
 	}
-	a, st := j.addr(r.en.Author)
+	a, st, err := j.addr(r.en.Author)
+	if err != nil {
+		return nil, false, err
+	}
 	if st != "" {
 		raw["author_peer_class_state"] = st // rulings T8b, T8d
 	}

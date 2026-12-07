@@ -35,12 +35,15 @@ type reactionsOut struct {
 // pending_reactions_state) undecided; two that differ are conflict; either way nothing of them is listed. The copies
 // the typed lookup of each array key saw are raw.<list>_value_flags (reactions_results, reactions_recent,
 // reactions_top, pending_reactions). A peer is an
-// address (peerInto); no reaction peer becomes a participant.
-func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) {
+// address (peerInto); no reaction peer becomes a participant. The error is a refused budget (ruling T11b).
+func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) error {
 	lf := listFlags{}
-	r, st, ok := siteAttrs(attrs, classReactions, func(o postbox.Object, whole bool) (reactionsOut, string, string) {
+	r, st, ok, err := siteAttrs(attrs, classReactions, func(o postbox.Object, whole bool) (reactionsOut, string, string, error) {
 		return reactionsOf(o, s, j, whole, lf)
 	})
+	if err != nil {
+		return err
+	}
 	switch {
 	case !ok:
 	case st != "":
@@ -53,12 +56,18 @@ func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) {
 			raw[k] = v
 		}
 	}
-	p, st, ok := siteAttrs(attrs, classPendingReactions, func(o postbox.Object, whole bool) (siteList, string, string) {
-		l := siteItems(o, classPendingReactions, "reac", s, maxItems, whole, func(postbox.Object, *keyReader) {})
+	p, st, ok, err := siteAttrs(attrs, classPendingReactions, func(o postbox.Object, whole bool) (siteList, string, string, error) {
+		l, err := siteItems(o, classPendingReactions, "reac", s, maxItems, whole, func(postbox.Object, *keyReader) {})
+		if err != nil {
+			return siteList{}, "", "", err
+		}
 		lf["pending_reactions"] |= l.flags
 		l.present = true // an attribute without the array states a total of 0
-		return l, l.digest, l.state
+		return l, l.digest, l.state, nil
 	})
+	if err != nil {
+		return err
+	}
 	switch {
 	case !ok:
 	case st != "":
@@ -68,12 +77,14 @@ func reactionsRaw(raw map[string]any, attrs []item, s siteTable, j joins) {
 		raw["pending_state"] = pendingLocalNotSent
 	}
 	lf.put(raw)
+	return nil
 }
 
 // reactionsOf reads one ReactionsMessageAttribute: its three lists (an absent key gives no list), their array keys'
 // flags gathered in lf, and its two bools, one the view cannot give stating <name>_state; the first list the view
-// cannot give bars the attribute (the lists after it are not read). The digest covers the lists and the bools.
-func reactionsOf(o postbox.Object, s siteTable, j joins, whole bool, lf listFlags) (reactionsOut, string, string) {
+// cannot give bars the attribute (the lists after it are not read). The digest covers the lists and the bools. The
+// error is a refused budget (ruling T11b).
+func reactionsOf(o postbox.Object, s siteTable, j joins, whole bool, lf listFlags) (reactionsOut, string, string, error) {
 	var out reactionsOut
 	build := [len(reactionLists)]siteBuild{
 		reactionResultOf,
@@ -82,10 +93,13 @@ func reactionsOf(o postbox.Object, s siteTable, j joins, whole bool, lf listFlag
 	}
 	digest := ""
 	for i, l := range reactionLists {
-		out.lists[i] = siteItems(o, classReactions, l.key, s, maxItems, whole, build[i])
+		var err error
+		if out.lists[i], err = siteItems(o, classReactions, l.key, s, maxItems, whole, build[i]); err != nil {
+			return reactionsOut{}, "", "", err
+		}
 		lf[l.name] |= out.lists[i].flags
 		if st := out.lists[i].state; st != "" {
-			return reactionsOut{}, "", st
+			return reactionsOut{}, "", st, nil
 		}
 		digest += strconv.FormatBool(out.lists[i].present) + ":" + out.lists[i].digest + "|"
 	}
@@ -96,8 +110,11 @@ func reactionsOf(o postbox.Object, s siteTable, j joins, whole bool, lf listFlag
 			out.bools[f.name] = v.Int != 0
 		}
 	}
+	if k.err != nil {
+		return reactionsOut{}, "", "", fmt.Errorf("the %s: %w", classReactions, k.err)
+	}
 	digest += fmt.Sprint(out.bools) // fmt prints maps in key order
-	return out, digest, ""
+	return out, digest, "", nil
 }
 
 // reactionValue states a reaction's value (design 4.8): emoji:<v cleaned> for v, paid when star is there, else
@@ -109,9 +126,10 @@ func reactionValue(el postbox.Object, k *keyReader) {
 		key string
 		t   postbox.Type
 	}{{"v", postbox.TString}, {"star", postbox.TInt64}, {"cfid", postbox.TInt64}} {
-		f, st, fl, ok := findTyped(el, key.key, key.t)
-		k.flags |= fl
+		f, st, ok := k.typed(el, key.key, key.t)
 		switch {
+		case k.err != nil:
+			return
 		case st != "":
 			e["value_state"] = st
 			return
@@ -136,13 +154,12 @@ func reactionResultOf(el postbox.Object, k *keyReader) {
 	if c, ok := k.get(el, "c", postbox.TInt32, "count"); ok {
 		k.out["count"] = c.Int
 	}
-	f, st, fl, ok := findTyped(el, "cord", postbox.TInt32)
-	k.flags |= fl
-	if !ok && st == "" {
-		f, st, fl, ok = findTyped(el, "s", postbox.TInt32)
-		k.flags |= fl
+	f, st, ok := k.typed(el, "cord", postbox.TInt32)
+	if !ok && st == "" && k.err == nil {
+		f, st, ok = k.typed(el, "s", postbox.TInt32)
 	}
 	switch {
+	case k.err != nil:
 	case ok:
 		k.out["chosen_order"] = f.Int
 	case st != "":
@@ -155,7 +172,7 @@ func reactionResultOf(el postbox.Object, k *keyReader) {
 func reactionRecentOf(el postbox.Object, k *keyReader, j joins) {
 	reactionValue(el, k)
 	if p, ok := k.get(el, "p", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", "peer", p.Int, j)
+		k.keep(peerInto(k.out, "peer", "peer", p.Int, j))
 	}
 	for _, f := range [...]struct{ key, name string }{{"l", "large"}, {"u", "unseen"}, {"my", "mine"}} {
 		if v, ok := k.get(el, f.key, postbox.TInt32, f.name); ok {
@@ -171,7 +188,7 @@ func reactionRecentOf(el postbox.Object, k *keyReader, j joins) {
 // (t), mine (m) and anonymous (anon).
 func reactionTopOf(el postbox.Object, k *keyReader, j joins) {
 	if p, ok := k.get(el, "p", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", "peer", p.Int, j)
+		k.keep(peerInto(k.out, "peer", "peer", p.Int, j))
 	}
 	if c, ok := k.get(el, "c", postbox.TInt32, "count"); ok {
 		k.out["count"] = c.Int

@@ -291,9 +291,10 @@ func TestTelegramIOSPollVoterJoinRefusedBudgetIsFatal(t *testing.T) {
 // entry's c written twice is voters_count_state conflict, an entry with no c voters_count_state absent (never 0); an
 // option added by a canonical peer of a namespace with no address form is added_by_namespace_label from facts.tsv, or
 // added_by_state unknown-namespace for a namespace the facts do not name; pb written twice is public_state conflict;
-// an empty site table makes kn, rs and every option no-site. Under a budget that refuses every charge past the n-th,
-// for every n, each key is stated or covered (unknown is never absent): some reach undecided, voters_count_state and
-// recent_voters_total_state (with no recent voter row) included, and a refusal at the join is the fatal error.
+// an empty site table makes kn, rs and every option no-site. Every key of a full poll is stated or covered (unknown is
+// never absent); under a budget that refuses every charge past the n-th, for every n, the detail is the fatal budget
+// error, at a key, an element or the join, and nothing else, or the open budget's detail (plan 4I6c ruling T11b: a
+// refusal is never a key's, an option's or a list's undecided).
 func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 	const nonCanonical, maxPeer = int64(7) << 32, int64(0x7fffffff) << 32
 	long := strings.Repeat("Fixture text. ", 400) // 5,600 bytes
@@ -384,53 +385,42 @@ func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 		pollResults(pbArray("v", pollVoters(a, pbI32("c", 2), pbI32("s", 1), pbI32("cr", 0), pbI64s("orv", 1000002))),
 			pbI32("t", 2), pbI64s("rv", 1000002), pbStr("sol", "S"), pbArray("solent"), pbObjField("solmd", pbObj("TelegramMediaImage")),
 			pbBool("uns", true), pbBool("cvs", true)))
-	seen := map[string]bool{}
-	fatal := 0
+	whole, wholeOpts, wholeVoters, err := iostelegram.PollDetailOf(full, false, -1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range keys {
+		_, v := whole[k]
+		_, hash := whole[k+"_hash_state"]
+		_, st := whole[k+"_state"]
+		_, cov := whole[covered[k]+"_state"]
+		if !v && !hash && !st && (covered[k] == "" || !cov) {
+			t.Errorf("open budget: %s neither stated nor covered: %v", k, whole)
+		}
+	}
+	// a refusal at any read is fatal (plan 4I6c ruling T11b, withdrawing 4I6b ruling T8b): never a key's, an
+	// option's or a list's undecided; each read below must be the refused one at some grant
+	named := map[string]bool{}
+	sites := []string{"poll voter join", `key "pb"`, `key "kn"`, `element 0 of key "os"`, `element 0 of key "rv"`, `key "c"`}
 	for n := 0; n < 200; n++ {
 		d, opts, voters, err := iostelegram.PollDetailOf(full, false, n)
 		if err != nil {
-			if !strings.Contains(err.Error(), "poll voter join") {
-				t.Errorf("grant %d: error %v outside the join", n, err)
+			if (!errors.Is(err, postbox.ErrNoBudget) && !errors.Is(err, parse.ErrBudget)) || d != nil || opts != nil || voters != nil {
+				t.Errorf("grant %d: error %v beside %v, %v, %v; want the budget error alone", n, err, d, opts, voters)
 			}
-			fatal++
+			for _, s := range sites {
+				named[s] = named[s] || strings.Contains(err.Error(), s)
+			}
 			continue
 		}
-		if d["item_state"] != nil {
-			continue // the root itself was refused
-		}
-		if d["recent_voters_total_state"] != nil && len(voters) != 0 {
-			t.Errorf("grant %d: recent_voters_total_state %v beside %d recent voter rows, want none", n, d["recent_voters_total_state"], len(voters))
-		}
-		for _, k := range keys {
-			_, v := d[k]
-			_, hash := d[k+"_hash_state"]
-			_, st := d[k+"_state"]
-			_, cov := d[covered[k]+"_state"]
-			if !v && !hash && !st && (covered[k] == "" || !cov) {
-				t.Errorf("grant %d: %s neither stated nor covered: %v", n, k, d)
-			}
-			if s, _ := d[k+"_state"].(string); s != "" {
-				seen[k+"_state "+s] = true
-			}
-		}
-		for _, o := range opts {
-			for k, v := range o {
-				if s, ok := v.(string); ok && strings.HasSuffix(k, "_state") {
-					seen[k+" "+s] = true
-				}
-			}
+		if fmt.Sprint(d, opts, voters) != fmt.Sprint(whole, wholeOpts, wholeVoters) {
+			t.Errorf("grant %d: no error, yet the detail differs from the open budget's: %v", n, d)
 		}
 	}
-	for _, w := range []string{
-		"poll_id_state undecided", "public_state undecided", "voters_count_state undecided", "options_total_state undecided",
-		"recent_voters_total_state undecided",
-	} {
-		if !seen[w] {
-			t.Errorf("no grant reached %s: %v", w, seen)
+	for _, s := range sites {
+		if !named[s] {
+			t.Errorf("no grant refused the read naming %s: the fatal path is not reached there", s)
 		}
-	}
-	if fatal == 0 {
-		t.Error("no grant refused the join: the fatal path is not reached")
 	}
 }
 

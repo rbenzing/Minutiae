@@ -86,12 +86,21 @@ func SiteRawOf(attrs [][]byte, noSites bool) map[string]any {
 	return siteRawWith(attrs, noSites, openBudget{})
 }
 
-// SiteRawRefusedAfter is SiteRawOf under a budget that grants n charges and refuses every later one.
-func SiteRawRefusedAfter(attrs [][]byte, n int) map[string]any {
-	return siteRawWith(attrs, false, &countBudget{n: n})
+// SiteRawRefusedAfter is SiteRawOf under a budget that grants n charges and refuses every later one: the raw, or the
+// fatal error of a refused read (ruling T11b) and no raw.
+func SiteRawRefusedAfter(attrs [][]byte, n int) (map[string]any, error) {
+	return siteRawErr(attrs, false, &countBudget{n: n})
 }
 
 func siteRawWith(attrs [][]byte, noSites bool, b postbox.Budget) map[string]any {
+	raw, err := siteRawErr(attrs, noSites, b)
+	if err != nil {
+		return map[string]any{"site_error": err.Error()}
+	}
+	return raw
+}
+
+func siteRawErr(attrs [][]byte, noSites bool, b postbox.Budget) (map[string]any, error) {
 	items, vals := readItems(attrs, newTypeTable(), postboxOpts(b))
 	defer func() {
 		for _, v := range vals {
@@ -103,21 +112,25 @@ func siteRawWith(attrs [][]byte, noSites bool, b postbox.Budget) map[string]any 
 		s = siteTable{}
 	}
 	raw := map[string]any{}
-	entitiesRaw(raw, items, s, joins{})
-	reactionsRaw(raw, items, s, joins{})
-	return raw
+	if err := entitiesRaw(raw, items, s, joins{}); err != nil {
+		return nil, err
+	}
+	if err := reactionsRaw(raw, items, s, joins{}); err != nil {
+		return nil, err
+	}
+	return raw, nil
 }
 
 // MediaDetailOf is the detail of one stored medium root (mediumDetail) through the generated tables, joining nothing
 // (the typed pass's joins); its text flags named in the record's raw are dropped.
 func MediaDetailOf(root []byte) map[string]any { return mediaDetailWith(root, openBudget{}) }
 
-// countBudget grants its first n charges and refuses every later one.
+// countBudget grants its first n charges and refuses every later one, as the job budget does (parse.ErrBudget).
 type countBudget struct{ n int }
 
 func (b *countBudget) Alloc(int64) error {
 	if b.n <= 0 {
-		return errors.New("refused")
+		return parse.ErrBudget
 	}
 	b.n--
 	return nil
@@ -125,15 +138,24 @@ func (b *countBudget) Alloc(int64) error {
 func (*countBudget) Free(int64) {}
 
 // MediaDetailRefusedAfter is MediaDetailOf under a budget that grants n charges and refuses every later one (a view
-// that cannot give an element or a key past that point).
-func MediaDetailRefusedAfter(root []byte, n int) map[string]any {
-	return mediaDetailWith(root, &countBudget{n: n})
+// that cannot give an element or a key past that point): the detail, or the fatal error of a refused read (ruling
+// T11b) and no detail.
+func MediaDetailRefusedAfter(root []byte, n int) (map[string]any, error) {
+	return mediaDetailErr(root, &countBudget{n: n})
 }
 
 // MediaDetailWithoutBudget is MediaDetailOf with no budget at all (postbox.ReadRoot refuses the read).
 func MediaDetailWithoutBudget(root []byte) map[string]any { return mediaDetailWith(root, nil) }
 
 func mediaDetailWith(root []byte, b postbox.Budget) map[string]any {
+	d, err := mediaDetailErr(root, b)
+	if err != nil {
+		return map[string]any{"detail_error": err.Error()}
+	}
+	return d
+}
+
+func mediaDetailErr(root []byte, b postbox.Budget) (map[string]any, error) {
 	items, vals := readItems([][]byte{root}, newTypeTable(), postboxOpts(b))
 	defer func() {
 		for _, v := range vals {
@@ -141,13 +163,13 @@ func mediaDetailWith(root []byte, b postbox.Budget) map[string]any {
 		}
 	}()
 	if items[0].State != stateDecoded {
-		return map[string]any{"item_state": items[0].State}
+		return map[string]any{"item_state": items[0].State}, nil
 	}
 	d, _, err := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, label: "media", b: b})
 	if err != nil {
-		return map[string]any{"detail_error": err.Error()}
+		return nil, err
 	}
-	return d
+	return d, nil
 }
 
 // PollDetailOf is the detail and the poll rows of one stored medium root (mediumDetail) through the generated tables

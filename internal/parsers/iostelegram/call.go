@@ -1,6 +1,7 @@
 package iostelegram
 
 import (
+	"fmt"
 	"strconv"
 	"time"
 
@@ -56,14 +57,24 @@ func (md mediaOut) phoneCall() (postbox.Object, bool) {
 // androidtelegram/call.go); a key the view cannot give (i, dr, d, vc) states its field state and no value (ruling
 // T9d), a Nil one included (design 10.3 says nothing of Nil, so it stays type-mismatch, ruling T9c); the address
 // user:<id> only for a canonical user dialog (else raw.address_state not-user-dialog). start is the key timestamp's
-// time (nil when there is none). It returns the call and its end time; the action's fields are added to raw.
-func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, act postbox.Object, raw map[string]any) (call.Call, *records.Time) {
+// time (nil when there is none). It returns the call and its end time; the action's fields are added to raw. The error
+// is a refused budget of a key read, naming the action (ruling T11b).
+func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, act postbox.Object, raw map[string]any) (call.Call, *records.Time, error) {
 	c := call.Call{Direction: dir, Outcome: call.OutcomeUnknown, Kind: call.KindVoice, Service: channelTelegram}
-	if id, ok := lookupInto(raw, "call_id_state", act, "i", postbox.TInt64); ok {
+	refused := func(err error) (call.Call, *records.Time, error) {
+		return call.Call{}, nil, fmt.Errorf("the phone-call %s: %w", classAction, err)
+	}
+	id, ok, err := lookupInto(raw, "call_id_state", act, "i", postbox.TInt64)
+	if err != nil {
+		return refused(err)
+	}
+	if ok {
 		raw["call_id"] = id.Int
 	}
-	vc, st, ok := lookup(act, "vc", postbox.TInt32)
+	vc, st, ok, err := lookup(act, "vc", postbox.TInt32)
 	switch {
+	case err != nil:
+		return refused(err)
 	case ok && vc.Int != 0:
 		raw["video"] = true
 		c.Kind = call.KindVideo
@@ -71,8 +82,10 @@ func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, a
 		raw["video_state"] = st
 		c.Kind = call.KindUnknown
 	}
-	dr, st, ok := lookup(act, "dr", postbox.TInt32)
+	dr, st, ok, err := lookup(act, "dr", postbox.TInt32)
 	switch {
+	case err != nil:
+		return refused(err)
 	case ok:
 		raw["reason"] = dr.Int
 		switch label := callReasonLabel(dr.Int); {
@@ -89,8 +102,10 @@ func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, a
 		raw["reason_state"] = st
 	}
 	var end *records.Time
-	d, st, ok := lookup(act, "d", postbox.TInt32)
+	d, st, ok, err := lookup(act, "d", postbox.TInt32)
 	switch {
+	case err != nil:
+		return refused(err)
 	case st != "":
 		raw["duration_state"] = st
 	case !ok:
@@ -115,5 +130,5 @@ func callOf(k postbox.MessageKey, keyOK bool, dir string, start *records.Time, a
 	} else {
 		raw["address_state"] = addressNotUserDialog
 	}
-	return c, end
+	return c, end, nil
 }

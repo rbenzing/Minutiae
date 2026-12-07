@@ -57,14 +57,17 @@ func imageFlagLabels(fl int32) string {
 }
 
 // detailOf is the flat detail of a decoded medium of a class of media detail I or II (webpage.go) or a poll (poll.go,
-// plan 4I6c Task 10) and the poll's rows; nil for any other class. The error is a poll's refused charge of its voter
-// join, fatal to the run (ruling T6c): the poll then states nothing.
+// plan 4I6c Task 10) and the poll's rows; nil for any other class. The error is a refused budget of a key read (ruling
+// T11b) or a poll's refused charge of its voter join (ruling T6c), fatal to the run: the medium then states nothing.
 func detailOf(it item, dc detailCtx) (map[string]any, pollRows, error) {
 	var build func(o postbox.Object, dc detailCtx, k *keyReader)
 	switch it.Class {
 	case classPoll:
 		k := &keyReader{out: map[string]any{}}
 		rows, err := pollDetail(it.Obj, dc, k)
+		if err == nil {
+			err = k.err
+		}
 		if err != nil {
 			return nil, pollRows{}, err
 		}
@@ -87,6 +90,9 @@ func detailOf(it item, dc detailCtx) (map[string]any, pollRows, error) {
 	}
 	k := &keyReader{out: map[string]any{}}
 	build(it.Obj, dc, k)
+	if k.err != nil {
+		return nil, pollRows{}, k.err
+	}
 	k.done()
 	return k.out, pollRows{}, nil
 }
@@ -112,11 +118,12 @@ func identKey(k *keyReader, o postbox.Object, key, name string) {
 // presentKey states whether an object key is there (its object is never walked): true for a copy of an object, false
 // when absent (NilFirst included), <name>_state when the view cannot give it (conflict, undecided).
 func presentKey(k *keyReader, o postbox.Object, key, name string) {
-	_, st, fl, ok := findTyped(o, key, postbox.TObject)
-	k.flags |= fl
-	if st != "" {
+	_, st, ok := k.typed(o, key, postbox.TObject)
+	switch {
+	case k.err != nil:
+	case st != "":
 		k.out[name+"_state"] = st
-	} else {
+	default:
 		k.out[name] = ok
 	}
 }
@@ -173,13 +180,18 @@ func imageDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 // among the representations whose dx and dy read (ties keep the first); largest_state is undecided, with no size, when
 // any element is undecidable or none gives a size. resource_present is true once a representation holds an r object
 // (its body is never asked for), whatever follows; else resource_present_state undecided when any element is
-// undecidable, else false. The flags the representations' keys saw join the image's value_flags.
+// undecidable, else false. The flags the representations' keys saw join the image's value_flags. A refused budget
+// (ruling T11b) is kept on k and stops the read.
 func representations(f postbox.Field, tab typeTable, k *keyReader) {
 	var w, h int64
 	best, res, undecidable := false, false, false
 	for i := range f.Count {
-		el, err := f.Elem(i)
+		el, failed, err := elemOf(f, i)
 		if err != nil {
+			k.keep(err)
+			return
+		}
+		if failed {
 			undecidable = true
 			break
 		}
@@ -191,10 +203,12 @@ func representations(f postbox.Field, tab typeTable, k *keyReader) {
 		if name != classImageRep {
 			continue
 		}
-		_, rst, rfl, rok := findTyped(el.Obj, "r", postbox.TObject)
-		dx, xst, xfl, okx := findTyped(el.Obj, "dx", postbox.TInt32)
-		dy, yst, yfl, oky := findTyped(el.Obj, "dy", postbox.TInt32)
-		k.flags |= rfl | xfl | yfl
+		_, rst, rok := k.typed(el.Obj, "r", postbox.TObject)
+		dx, xst, okx := k.typed(el.Obj, "dx", postbox.TInt32)
+		dy, yst, oky := k.typed(el.Obj, "dy", postbox.TInt32)
+		if k.err != nil {
+			return
+		}
 		res = res || rok
 		if rst != "" || xst != "" || yst != "" {
 			undecidable = true
@@ -293,7 +307,7 @@ func contactDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	textKey(k, o, "n.l", "last_name", maxName)
 	identKey(k, o, "pn", "phone")
 	if p, ok := k.get(o, "p", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", "peer", p.Int, dc.j)
+		k.keep(peerInto(k.out, "peer", "peer", p.Int, dc.j))
 	}
 	if vc, ok := k.get(o, "vc", postbox.TString, "vcard"); ok {
 		k.out["vcard_len"], k.out["vcard_sha256"] = int64(len(vc.Bytes)), sha256Hex(vc.Bytes)
@@ -310,7 +324,7 @@ func diceDetail(o postbox.Object, _ detailCtx, k *keyReader) {
 // is_mention.
 func storyDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	if p, ok := k.get(o, "pid", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", "peer", p.Int, dc.j)
+		k.keep(peerInto(k.out, "peer", "peer", p.Int, dc.j))
 	}
 	intKey(k, o, "sid", postbox.TInt32, "story_id")
 	if m, ok := k.get(o, "mns", postbox.TBool, "is_mention"); ok {

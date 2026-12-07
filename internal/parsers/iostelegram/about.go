@@ -40,7 +40,8 @@ func aboutTablePinned() pinnedTable {
 // class, unknown-class or sealed with the hash), a typed lookup of a that is absent (no copy, or Nil), in conflict
 // (copies that differ, a Nil beside a value; about_value_flags names the copies seen) or undecided, each state it;
 // a string is about, cleaned and cut at 4 KiB (about named in text_flags; an empty string is kept as stored). A failed
-// Get is undecided and noted once per run. A refused budget, in ReadRoot or in the read of a, is fatal: it is returned and no record is emitted.
+// Get is undecided and noted once per run. A refused budget, of the Get, in ReadRoot or in the read of a, is fatal: it
+// is returned and no record is emitted (rulings T11a, T11b).
 func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab typeTable) error {
 	if e == nil {
 		return nil
@@ -52,6 +53,8 @@ func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab 
 	e.stats.aboutGets++
 	row, found, err := m.Get(tableCachedPeer, packed)
 	switch {
+	case budgetRefused(err):
+		return fmt.Errorf("%s: the %s lookup of user key %d: %w", Name, tableCachedPeer, packed, err)
 	case errors.Is(err, sqlitedb.ErrNoSuchTable) && !e.schemaPartial:
 		raw["about_state"] = aboutNoTable
 		return nil
@@ -73,7 +76,7 @@ func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab 
 	}
 	val, root, err := postbox.ReadRoot(v, postboxOpts(budgetOf(m)))
 	defer val.Release()
-	if errors.Is(err, postbox.ErrNoBudget) {
+	if budgetRefused(err) {
 		return fmt.Errorf("%s: the %s root of user key %d: %w", Name, tableCachedPeer, packed, err)
 	}
 	if err != nil {
@@ -92,12 +95,10 @@ func aboutRaw(m parse.MapContext, raw map[string]any, packed int64, e *env, tab 
 		raw["about_state"], raw["about_class"] = classMismatch, name
 		return nil
 	}
-	// FindTyped directly, not findTyped: a refused charge is fatal here, never a state (ruling T11a)
-	fa, fnd, err := root.FindTyped("a", postbox.TString)
-	if errors.Is(err, postbox.ErrNoBudget) || errors.Is(err, parse.ErrBudget) {
-		return fmt.Errorf("%s: the %s about read of user key %d: %w", Name, tableCachedPeer, packed, err)
+	f, st, fl, ok, err := findTyped(root, "a", postbox.TString)
+	if err != nil {
+		return fmt.Errorf("the %s about read of user key %d: %w", tableCachedPeer, packed, err)
 	}
-	f, st, fl, ok := typedAnswer(fa, fnd, err)
 	if n := flagNames(fl); n != "" {
 		raw["about_value_flags"] = n
 	}

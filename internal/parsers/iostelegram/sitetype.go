@@ -12,49 +12,48 @@ import (
 
 // siteElems visits the first n elements of f, an object array read at the site (container, f.Key), in order: each
 // element object with its state (siteTable.element in the array form, from its stored hash); it returns the array's
-// count. Nothing is
-// kept between two visits. An element the view cannot give (a refused charge, a seek past the step budget) stops the
-// read with its error.
-func siteElems(f postbox.Field, container string, s siteTable, n int, visit func(i int, el postbox.Object, state string)) (total int, err error) {
+// count. Nothing is kept between two visits. An element the view cannot give (a seek past the step budget) stops the
+// read, stopped; a refused budget (ruling T11b), or an error visit returns, stops it with that error.
+func siteElems(f postbox.Field, container string, s siteTable, n int, visit func(i int, el postbox.Object, state string) error) (total int, stopped bool, err error) {
 	total = f.Count
 	for i := range min(total, n) {
-		el, err := f.Elem(i)
-		if err != nil {
-			return total, err
+		el, failed, err := elemOf(f, i)
+		if failed {
+			return total, true, err
 		}
 		_, st := s.element(container, f.Key, siteFormArray, el.Obj.Hash)
-		visit(i, el.Obj, st)
+		if err := visit(i, el.Obj, st); err != nil {
+			return total, true, err
+		}
 	}
-	return total, nil
+	return total, false, nil
 }
 
 // findTyped is the app's typed lookup of key (postbox FindTyped, design 4.6) as a field state: ok with the field for
 // one copy of type t or several equal ones; absent ("" state) for none, a Nil copy alone included (NilFirst, facts.tsv
 // lookup.nil); conflict for copies that differ or a Nil copy beside a value; undecided when the view cannot decide (a
-// stopped or sealed object, a refused charge: a failure confined to this value). The flags are the copies FindTyped
-// saw: mixed-type-key, nil-and-value, duplicate-key (copies of t that differ are duplicates too).
-func findTyped(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, postbox.Flag, bool) {
+// stopped or sealed object: a failure confined to this value). A refused budget is the error with no state, fatal to
+// the run (ruling T11b, which withdraws 4I6b ruling T8b). The flags are the copies FindTyped saw: mixed-type-key,
+// nil-and-value, duplicate-key (copies of t that differ are duplicates too).
+func findTyped(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, postbox.Flag, bool, error) {
 	f, found, err := o.FindTyped(key, t)
-	return typedAnswer(f, found, err)
-}
-
-// typedAnswer is findTyped's answer for what o.FindTyped returned.
-func typedAnswer(f postbox.Field, found postbox.Found, err error) (postbox.Field, string, postbox.Flag, bool) {
 	fl := f.Flags & (postbox.FlagMixedTypeKey | postbox.FlagNilAndValue | postbox.FlagDuplicateKey)
 	switch {
+	case budgetRefused(err):
+		return postbox.Field{}, "", 0, false, refusedKey(key, err)
 	case err != nil:
-		return postbox.Field{}, fieldUndecided, fl, false
+		return postbox.Field{}, fieldUndecided, fl, false, nil
 	case found == postbox.Unique || found == postbox.Agree:
-		return f, "", fl, true
+		return f, "", fl, true, nil
 	case found == postbox.Absent || found == postbox.NilFirst:
-		return postbox.Field{}, "", fl, false
+		return postbox.Field{}, "", fl, false, nil
 	case found == postbox.Conflict:
 		if fl&postbox.FlagNilAndValue == 0 {
 			fl |= postbox.FlagDuplicateKey
 		}
-		return postbox.Field{}, fieldConflict, fl, false
+		return postbox.Field{}, fieldConflict, fl, false, nil
 	}
-	return postbox.Field{}, fieldUndecided, fl, false // Undecided, UniquenessUndecided
+	return postbox.Field{}, fieldUndecided, fl, false, nil // Undecided, UniquenessUndecided
 }
 
 // stageBFlagOrder names the flags a Stage B mapping states in value_flags, in the vocabulary's order.
@@ -93,15 +92,32 @@ func mergeFlagNames(a, b string) string {
 
 // keyReader reads the keys of one object onto one flat entry by the app's typed lookup: a key the view cannot give
 // states <name>_state (conflict, undecided) and no value; the flags of every key read are gathered for value_flags.
+// err is the first refused budget of a read (ruling T11b): that read gives nothing and states nothing, and whoever
+// made the reader returns err once the entry is built, so an entry with a refused read is never emitted.
 type keyReader struct {
 	out   map[string]any
 	flags postbox.Flag
+	err   error
+}
+
+// keep keeps err as the reader's error when it is the first.
+func (k *keyReader) keep(err error) {
+	if k.err == nil {
+		k.err = err
+	}
+}
+
+// typed is findTyped with its flags gathered and a refused budget kept: the field, its state and ok.
+func (k *keyReader) typed(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool) {
+	f, st, fl, ok, err := findTyped(o, key, t)
+	k.flags |= fl
+	k.keep(err)
+	return f, st, ok
 }
 
 // get is key of type t, or false: absent states nothing, conflict and undecided state <name>_state.
 func (k *keyReader) get(o postbox.Object, key string, t postbox.Type, name string) (postbox.Field, bool) {
-	f, st, fl, ok := findTyped(o, key, t)
-	k.flags |= fl
+	f, st, ok := k.typed(o, key, t)
 	if st != "" {
 		k.out[name+"_state"] = st
 	}
@@ -109,11 +125,10 @@ func (k *keyReader) get(o postbox.Object, key string, t postbox.Type, name strin
 }
 
 // want is get, and <name>_state absent for a key with no copy of t (no copy, a Nil copy alone or copies of another
-// type only; plan 4I6c design 6.6: an absent key is stated, never the app's default).
+// type only; plan 4I6c design 6.6: an absent key is stated, never the app's default). A refused read states nothing.
 func (k *keyReader) want(o postbox.Object, key string, t postbox.Type, name string) (postbox.Field, bool) {
-	f, st, fl, ok := findTyped(o, key, t)
-	k.flags |= fl
-	if !ok {
+	f, st, ok := k.typed(o, key, t)
+	if !ok && k.err == nil {
 		if st == "" {
 			st = fieldAbsent
 		}
@@ -149,11 +164,15 @@ type siteList struct {
 // 6.3): {index, element_hash_state, ...build's keys, value_flags} for an element mapped as its site's class (match,
 // unverified-rendering); {index, state, hash} with nothing of it mapped for element-hash-mismatch or no-site. Only the
 // first limit entries are kept; whole reads every element (two copies of the attribute are to be compared), each
-// entry past limit built, digested and dropped, so what is held stays the emitted entries.
-func siteItems(o postbox.Object, container, key string, s siteTable, limit int, whole bool, build siteBuild) siteList {
-	f, st, fl, ok := findTyped(o, key, postbox.TObjectArray)
+// entry past limit built, digested and dropped, so what is held stays the emitted entries. The error is a refused
+// budget of the array key, an element or a key of an entry, naming the site (ruling T11b).
+func siteItems(o postbox.Object, container, key string, s siteTable, limit int, whole bool, build siteBuild) (siteList, error) {
+	f, st, fl, ok, err := findTyped(o, key, postbox.TObjectArray)
+	if err != nil {
+		return siteList{}, fmt.Errorf("the %s %s list: %w", container, key, err)
+	}
 	if !ok {
-		return siteList{state: st, present: st != "", flags: fl}
+		return siteList{state: st, present: st != "", flags: fl}, nil
 	}
 	n := limit
 	if whole {
@@ -161,7 +180,7 @@ func siteItems(o postbox.Object, container, key string, s siteTable, limit int, 
 	}
 	h := sha256.New()
 	var items []any
-	total, err := siteElems(f, container, s, n, func(i int, el postbox.Object, st string) {
+	total, stopped, err := siteElems(f, container, s, n, func(i int, el postbox.Object, st string) error {
 		e := map[string]any{"index": int64(i)}
 		if st != elemMatch && st != elemUnverified {
 			e["state"], e["hash"] = st, fmt.Sprintf("0x%08x", el.Hash)
@@ -169,6 +188,9 @@ func siteItems(o postbox.Object, container, key string, s siteTable, limit int, 
 			e["element_hash_state"] = st
 			k := &keyReader{out: e}
 			build(el, k)
+			if k.err != nil {
+				return k.err
+			}
 			k.done()
 		}
 		// fmt prints maps in key order, so two entries print alike exactly when they state the same
@@ -178,11 +200,15 @@ func siteItems(o postbox.Object, container, key string, s siteTable, limit int, 
 		if i < limit {
 			items = append(items, e)
 		}
+		return nil
 	})
-	if err != nil {
-		return siteList{state: fieldUndecided, present: true, flags: fl}
+	switch {
+	case err != nil:
+		return siteList{}, fmt.Errorf("the %s %s list: %w", container, key, err)
+	case stopped:
+		return siteList{state: fieldUndecided, present: true, flags: fl}, nil
 	}
-	return siteList{items: items, total: total, present: true, flags: fl, digest: fmt.Sprintf("%d:%x", total, h.Sum(nil))}
+	return siteList{items: items, total: total, present: true, flags: fl, digest: fmt.Sprintf("%d:%x", total, h.Sum(nil))}, nil
 }
 
 // put states raw.<key>_total (0 included), raw.<key> (the first limit entries) when there is any and
@@ -218,8 +244,8 @@ func (lf listFlags) put(raw map[string]any) {
 // two or more decoded copies to compare. The answer is the first value, or the state that bars every value: undecided
 // when an attribute of class was not decoded, else the first state a build gives (conflict, undecided), else conflict
 // when two digests differ. Every decoded copy is built (its array keys' flags are stated whatever the answer). ok is
-// false when the entry holds no attribute of class.
-func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, whole bool) (v V, digest, bad string)) (v V, state string, ok bool) {
+// false when the entry holds no attribute of class. The error is a build's (a refused budget, ruling T11b).
+func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, whole bool) (v V, digest, bad string, err error)) (v V, state string, ok bool, err error) {
 	decoded, undecoded := 0, false
 	for _, it := range attrs {
 		if it.Class == class {
@@ -238,7 +264,11 @@ func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, w
 		if it.Class != class || it.State != stateDecoded {
 			continue
 		}
-		got, d, b := build(it.Obj, compare && bad == "")
+		got, d, b, berr := build(it.Obj, compare && bad == "")
+		if berr != nil {
+			var none V
+			return none, "", ok, berr
+		}
 		switch {
 		case b != "":
 			if bad == "" {
@@ -256,13 +286,13 @@ func siteAttrs[V any](attrs []item, class string, build func(o postbox.Object, w
 	var none V
 	switch {
 	case undecoded:
-		return none, fieldUndecided, ok
+		return none, fieldUndecided, ok, nil
 	case bad != "":
-		return none, bad, ok
+		return none, bad, ok, nil
 	case differ:
-		return none, fieldConflict, ok
+		return none, fieldConflict, ok, nil
 	}
-	return v, "", ok
+	return v, "", ok, nil
 }
 
 // siteField is the object at key of o, read at the field site (container, key) (design 6.5): the app decodes it through

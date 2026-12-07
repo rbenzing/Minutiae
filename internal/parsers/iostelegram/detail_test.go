@@ -4,6 +4,8 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
+	"errors"
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -363,88 +365,83 @@ func TestTelegramIOSHostileImageAndVenueStates(t *testing.T) {
 	wantDetail(t, "X57", x57, map[string]any{"venue_state": "sealed", "venue_title": nil, "venue_provider": nil, "latitude": 1.5})
 }
 
-// TestTelegramIOSRepresentationRefusedByTheView (plan 4I6b Task 8 fix round 1, ruling T8b): under a budget that refuses
-// every charge past a point, an image whose r array was read but whose elements the view stops giving states
-// largest_state undecided with no size; when the stop comes before any resource was found resource_present_state is
-// undecided with no value, and when an earlier representation already held one resource_present stays true. Every
-// refusal point is tried, so the element read (Elem) and the key reads after it are both cut somewhere.
+// TestTelegramIOSRepresentationRefusedByTheView (plan 4I6b Task 8 fix round 1; changed by plan 4I6c ruling T11b,
+// which withdraws 4I6b ruling T8b): under a budget that refuses every charge past a point, an image whose r array the
+// view stops giving is never stated: the detail is the fatal budget error, naming the refused read, with no detail
+// (once largest_state and resource_present_state undecided). Every refusal point is tried, so the element read (Elem)
+// and the key reads after it (dx, r) are each refused somewhere; past every charge the detail is the whole one.
 func TestTelegramIOSRepresentationRefusedByTheView(t *testing.T) {
 	root := pbRoot(pbObj("TelegramMediaImage", pbArray("r", pbRep(10, 10, true), pbRep(30, 30, false), pbRep(20, 20, false))))
 	whole := iostelegram.MediaDetailOf(root)
 	if w, _ := asInt(whole["largest_width"]); w != 30 || whole["resource_present"] != true {
 		t.Fatalf("whole read: %v", whole)
 	}
-	cutBefore, cutAfter := 0, 0
+	named := map[string]bool{}
+	reached := false
 	for n := 0; n < 200; n++ {
-		d := iostelegram.MediaDetailRefusedAfter(root, n)
-		if total, ok := asInt(d["representations_total"]); !ok || total != 3 {
-			continue // refused before the array was read
-		}
-		if d["largest_width"] != nil { // the refusal came after every representation was read
-			if d["largest_state"] != nil || d["resource_present"] != true {
-				t.Errorf("refused after %d: a size beside a state: %v", n, d)
+		d, err := iostelegram.MediaDetailRefusedAfter(root, n)
+		if err == nil {
+			if fmt.Sprint(d) != fmt.Sprint(whole) {
+				t.Errorf("refused after %d: no error, yet the detail differs from the whole one: %v", n, d)
 			}
+			reached = true
 			continue
 		}
-		if d["largest_state"] != "undecided" {
-			t.Errorf("refused after %d: largest_state %v, want undecided", n, d["largest_state"])
+		if !errors.Is(err, postbox.ErrNoBudget) || d != nil {
+			t.Errorf("refused after %d: error %v, detail %v; want the budget error and no detail", n, err, d)
 		}
-		switch {
-		case d["resource_present"] == true && d["resource_present_state"] == nil:
-			cutAfter++
-		case d["resource_present_state"] == "undecided" && d["resource_present"] == nil:
-			cutBefore++
-		default:
-			t.Errorf("refused after %d: resource_present %v, state %v", n, d["resource_present"], d["resource_present_state"])
+		for _, s := range []string{`element 1 of key "r"`, `element 2 of key "r"`, `key "dx"`, `key "r"`} {
+			named[s] = named[s] || strings.Contains(err.Error(), s)
 		}
 	}
-	if cutBefore == 0 || cutAfter == 0 {
-		t.Errorf("cuts before the first resource %d, after it %d: the check proves nothing for one of them", cutBefore, cutAfter)
+	for _, s := range []string{`element 1 of key "r"`, `element 2 of key "r"`, `key "dx"`, `key "r"`} {
+		if !named[s] {
+			t.Errorf("no refusal point named %s: the check proves nothing for it", s)
+		}
+	}
+	if !reached {
+		t.Error("no point granted every charge: the whole detail was never read under the refusing budget")
 	}
 }
 
-// TestTelegramIOSDetailKeysRefusedByTheView (plan 4I6b final review I1, ruling FR1): a key the view cannot give (a
-// charge the budget refuses) is <key>_state undecided with no value, never absent: an image's MediaId (image_id_state),
-// a map's acc (accuracy_m_state) and venue (venue_state), and a reaction's cord (chosen_order_state). No SQLite fixture
-// reaches them (the fixtures run under an open budget), so every refusal point is tried and each state must be met at
-// least once. (Mutation: findTyped's refusal stated as absent, i.e. ok false with no state, fails every one.)
+// TestTelegramIOSDetailKeysRefusedByTheView (plan 4I6b final review I1, ruling FR1; changed by plan 4I6c ruling T11b): a
+// key the view cannot give because the budget refuses its charge is never stated, neither undecided nor absent: an
+// image's MediaId (i), a map's acc and venue (ve) and a reaction's cord each give the fatal budget error naming the
+// key, with no detail and no raw. No SQLite fixture reaches them (the fixtures run under an open budget), so every
+// refusal point is tried and each key must be the refused one at least once. (Mutation: findTyped's refusal stated as
+// undecided, the 4I6b rule, fails every one.)
 func TestTelegramIOSDetailKeysRefusedByTheView(t *testing.T) {
 	seen := map[string]bool{}
 	img := pbRoot(pbObj("TelegramMediaImage", pbField("i", postbox.TBytes, cat(le32(12), make([]byte, 12)))))
 	mp := pbRoot(pbObj("TelegramMediaMap", pbDouble("la", 1.5), pbDouble("lo", 2.5), pbDouble("acc", 3),
 		pbField("ve", postbox.TObject, pbObj("MapVenue", pbStr("ti", "Fixture Cafe")))))
 	react := pbRoot(pbObj("ReactionsMessageAttribute", pbArray("r", pbObj("MessageReaction", pbI64("cfid", 7), pbI32("c", 1), pbI32("cord", 2)))))
-	for n := 0; n < 200; n++ {
-		if d := iostelegram.MediaDetailRefusedAfter(img, n); d["image_id_state"] == "undecided" {
-			seen["image_id"] = true
-			if d["image_id"] != nil || d["image_id_namespace"] != nil {
-				t.Errorf("refused after %d: image_id_state undecided beside %v", n, d)
+	check := func(n int, what string, got map[string]any, err error, keys ...string) {
+		t.Helper()
+		if err == nil {
+			if s := fmt.Sprint(got); strings.Contains(s, "undecided") {
+				t.Errorf("%s refused after %d: no error, yet a state undecided: %s", what, n, s)
 			}
+			return
 		}
-		d := iostelegram.MediaDetailRefusedAfter(mp, n)
-		if d["accuracy_m_state"] == "undecided" {
-			seen["accuracy_m"] = true
-			if d["accuracy_m"] != nil {
-				t.Errorf("refused after %d: accuracy_m_state undecided beside accuracy_m %v", n, d["accuracy_m"])
-			}
+		if !errors.Is(err, postbox.ErrNoBudget) || got != nil {
+			t.Errorf("%s refused after %d: error %v, output %v; want the budget error and nothing", what, n, err, got)
 		}
-		if d["venue_state"] == "undecided" {
-			seen["venue"] = true
-			if d["venue_title"] != nil {
-				t.Errorf("refused after %d: venue_state undecided beside venue_title %v", n, d["venue_title"])
-			}
-		}
-		raw := iostelegram.SiteRawRefusedAfter([][]byte{react}, n)
-		if res := itemsOf(t, raw, "reactions_results"); len(res) == 1 && res[0]["chosen_order_state"] == "undecided" {
-			seen["chosen_order"] = true
-			if res[0]["chosen_order"] != nil {
-				t.Errorf("refused after %d: chosen_order_state undecided beside chosen_order %v", n, res[0]["chosen_order"])
-			}
+		for _, k := range keys {
+			seen[k] = seen[k] || strings.Contains(err.Error(), `key "`+k+`"`)
 		}
 	}
-	for _, k := range []string{"image_id", "accuracy_m", "venue", "chosen_order"} {
+	for n := 0; n < 200; n++ {
+		d, err := iostelegram.MediaDetailRefusedAfter(img, n)
+		check(n, "image", d, err, "i")
+		d, err = iostelegram.MediaDetailRefusedAfter(mp, n)
+		check(n, "map", d, err, "acc", "ve")
+		raw, err := iostelegram.SiteRawRefusedAfter([][]byte{react}, n)
+		check(n, "reaction", raw, err, "cord")
+	}
+	for _, k := range []string{"i", "acc", "ve", "cord"} {
 		if !seen[k] {
-			t.Errorf("no refusal point gave %s's state undecided: the check proves nothing for it", k)
+			t.Errorf("no refusal point refused key %s: the check proves nothing for it", k)
 		}
 	}
 }

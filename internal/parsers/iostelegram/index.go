@@ -141,7 +141,10 @@ func mapIndexTrace(m parse.MapContext, row parse.Row, sc *storeCheck) ([]records
 	}
 	k := ik.MessageKey(en.Timestamp)
 	kb7 := k.Bytes()
-	live := liveKeyState(m, sc, kb7)
+	live, err := liveKeyState(m, sc, kb7)
+	if err != nil {
+		return nil, err
+	}
 	if live == liveKeyPresent {
 		return nil, rowrun.Unmappable("%s", reasonIndexT7Live)
 	}
@@ -174,7 +177,10 @@ func mapIndexTrace(m parse.MapContext, row parse.Row, sc *storeCheck) ([]records
 		GUID:   strconv.FormatInt(int64(k.Namespace), 10) + ":" + strconv.FormatInt(int64(k.ID), 10),
 		Thread: threadOf(k),
 	}
-	parts, unknown := participantsOf(raw, k, true, msg.Thread, traceRead(k), dir, joins{m: m})
+	parts, unknown, err := participantsOf(raw, k, true, msg.Thread, traceRead(k), dir, joins{m: m})
+	if err != nil {
+		return nil, err // never: a trace joins nothing
+	}
 	msg.Participants, msg.ParticipantsUnknown = parts, unknown
 	if msg.Participants == nil {
 		msg.Participants = []message.Participant{}

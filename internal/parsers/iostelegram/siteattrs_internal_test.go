@@ -34,21 +34,21 @@ func TestTelegramIOSSiteAttrsKeepTheFirstBadState(t *testing.T) {
 	} {
 		n := 0
 		var wholes []bool
-		v, st, ok := siteAttrs(c.attrs, class, func(_ postbox.Object, whole bool) (string, string, string) {
+		v, st, ok, err := siteAttrs(c.attrs, class, func(_ postbox.Object, whole bool) (string, string, string, error) {
 			b := c.builds[n]
 			n++
 			wholes = append(wholes, whole)
-			return b[0], b[0], b[1]
+			return b[0], b[0], b[1], nil
 		})
-		if !ok || st != c.want || n != c.builtN || v != c.wantVal {
+		if err != nil || !ok || st != c.want || n != c.builtN || v != c.wantVal {
 			t.Errorf("%s: value %q, state %q, %d built; want %q, %q, %d", c.name, v, st, n, c.wantVal, c.want, c.builtN)
 		}
 		if c.name == "agree" && (!wholes[0] || !wholes[1]) {
 			t.Errorf("agree: whole %v, want every element read to compare", wholes)
 		}
 	}
-	if _, st, ok := siteAttrs(copies(), class, func(postbox.Object, bool) (string, string, string) { return "", "", "" }); ok || st != "" {
-		t.Errorf("no copy: ok %v, state %q", ok, st)
+	if _, st, ok, err := siteAttrs(copies(), class, func(postbox.Object, bool) (string, string, string, error) { return "", "", "", nil }); ok || st != "" || err != nil {
+		t.Errorf("no copy: ok %v, state %q, error %v", ok, st, err)
 	}
 }
 

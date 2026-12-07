@@ -2,6 +2,7 @@ package iostelegram
 
 import (
 	"encoding/binary"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -84,24 +85,25 @@ type userRead struct {
 	dup bool
 }
 
-// get is lookup of key with the copies noted: Agree and Conflict both mean the key occurs more than once.
-func (u *userRead) get(key string, t postbox.Type) (postbox.Field, string, bool) {
-	f, found, st, ok := find(u.o, key, t)
+// get is lookup of key with the copies noted: Agree and Conflict both mean the key occurs more than once. The error is
+// a refused budget (ruling T11b).
+func (u *userRead) get(key string, t postbox.Type) (postbox.Field, string, bool, error) {
+	f, found, st, ok, err := find(u.o, key, t)
 	if found == postbox.Agree || found == postbox.Conflict {
 		u.dup = true
 	}
-	return f, st, ok
+	return f, st, ok, err
 }
 
 // present is the presence of an optional key (design 10.4: "bi present and not Nil"): true for a field of type t,
 // false with no state for an absent key or one whose every copy is Nil (decided as not present, ruling T9c), else
-// false with the field state (presence undecidable: never stated as absent).
-func (u *userRead) present(key string, t postbox.Type) (bool, string) {
-	f, st, ok := u.get(key, t)
+// false with the field state (presence undecidable: never stated as absent). The error is a refused budget.
+func (u *userRead) present(key string, t postbox.Type) (bool, string, error) {
+	f, st, ok, err := u.get(key, t)
 	if st == fieldTypeMismatch && f.Type == postbox.TNil {
-		return false, ""
+		return false, "", nil
 	}
-	return ok, st
+	return ok, st, err
 }
 
 // labelUserNamespace is the facts' name of the peer namespace of users (namespace.peer.<n> = cloud-user).
@@ -186,7 +188,8 @@ func (e *env) countPeer(state string) {
 // not Nil), raw.access_hash_present (ah present and not Nil; its value is never read out), raw.value_flags,
 // raw.contact_row from the t16 key set (or raw.contact_row_state), and for a canonical user key the about text of t18 (aboutRaw). A key the view cannot give states
 // raw.<field>_state (conflict, type-mismatch, undecided: a value that did not read whole, raw.value_state, has every
-// key undecided, ruling T5s) and no value. Record.Time is unset.
+// key undecided, ruling T5s) and no value. Record.Time is unset. A refused budget of a key read is returned, naming the
+// row, fatal to the run, and the row gives no record (plan 4I6c ruling T11b).
 func userContact(m parse.MapContext, row parse.Row, e *env, tab typeTable, root postbox.Object, state string) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
@@ -207,33 +210,40 @@ func userContact(m parse.MapContext, row parse.Row, e *env, tab typeTable, root 
 		raw["value_state"] = state
 	}
 	u := &userRead{o: root}
-	text := func(k, stateKey string) ([]byte, bool) {
-		f, st, ok := u.get(k, postbox.TString)
-		if st != "" {
-			raw[stateKey] = st
-		}
-		return f.Bytes, ok
+	refused := func(err error) ([]records.Record, error) {
+		return nil, fmt.Errorf("the %s %s row of key %d: %w", tablePeers, classUser, key, err)
 	}
 	var names contact.Names
-	if b, ok := text("fn", "given_name_state"); ok {
-		names.Given = cleanInto(raw, "names.given", b, maxName)
-	}
-	if b, ok := text("ln", "family_name_state"); ok {
-		names.Family = cleanInto(raw, "names.family", b, maxName)
-	}
 	var phone, username string
-	if b, ok := text("p", "phone_state"); ok {
-		phone, _ = ident(raw, "phone", b)
+	for _, f := range []struct {
+		key, stateKey string
+		set           func(b []byte)
+	}{
+		{"fn", "given_name_state", func(b []byte) { names.Given = cleanInto(raw, "names.given", b, maxName) }},
+		{"ln", "family_name_state", func(b []byte) { names.Family = cleanInto(raw, "names.family", b, maxName) }},
+		{"p", "phone_state", func(b []byte) { phone, _ = ident(raw, "phone", b) }},
+		{"un", "username_state", func(b []byte) { username, _ = ident(raw, "username", b) }},
+	} {
+		v, st, ok, err := u.get(f.key, postbox.TString)
+		switch {
+		case err != nil:
+			return refused(err)
+		case ok:
+			f.set(v.Bytes)
+		case st != "":
+			raw[f.stateKey] = st
+		}
 	}
-	if b, ok := text("un", "username_state"); ok {
-		username, _ = ident(raw, "username", b)
-	}
-	if f, st, ok := u.get("fl", postbox.TInt32); ok {
+	f, st, ok, err := u.get("fl", postbox.TInt32)
+	switch {
+	case err != nil:
+		return refused(err)
+	case ok:
 		raw["flags"] = f.Int
 		if l := userFlagLabels(f.Int); l != "" {
 			raw["flag_labels"] = l
 		}
-	} else if st != "" {
+	case st != "":
 		raw["flags_state"] = st
 	}
 	for _, p := range []struct {
@@ -241,9 +251,13 @@ func userContact(m parse.MapContext, row parse.Row, e *env, tab typeTable, root 
 		t       postbox.Type
 		out, st string
 	}{{"bi", postbox.TObject, "bot", "bot_state"}, {"ah", postbox.TInt64, "access_hash_present", "access_hash_state"}} {
-		if ok, st := u.present(p.key, p.t); ok {
+		ok, st, err := u.present(p.key, p.t)
+		switch {
+		case err != nil:
+			return refused(err)
+		case ok:
 			raw[p.out] = true
-		} else if st != "" {
+		case st != "":
 			raw[p.st] = st // presence undecidable: never stated as absent
 		}
 	}

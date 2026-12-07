@@ -79,26 +79,34 @@ func entityTypeLabel(n int32) string {
 // raw.entities_offset_unit (facts.tsv entity.offset_unit) beside a non-empty list. An attribute not decoded, or whose
 // array the view cannot give, is raw.entities_state undecided; two whose lists differ are conflict; either way no
 // list. The copies the entities key's typed lookup saw are raw.entities_value_flags. The text is never sliced by an entity: its offsets stay the stored integers.
-func entitiesRaw(raw map[string]any, attrs []item, s siteTable, j joins) {
+// The error is a refused budget (ruling T11b).
+func entitiesRaw(raw map[string]any, attrs []item, s siteTable, j joins) error {
 	lf := listFlags{}
-	l, st, ok := siteAttrs(attrs, classTextEntities, func(o postbox.Object, whole bool) (siteList, string, string) {
-		l := siteItems(o, classTextEntities, "entities", s, maxEntities, whole, func(el postbox.Object, k *keyReader) { entityOf(el, k, j) })
+	l, st, ok, err := siteAttrs(attrs, classTextEntities, func(o postbox.Object, whole bool) (siteList, string, string, error) {
+		l, err := siteItems(o, classTextEntities, "entities", s, maxEntities, whole, func(el postbox.Object, k *keyReader) { entityOf(el, k, j) })
+		if err != nil {
+			return siteList{}, "", "", err
+		}
 		lf["entities"] |= l.flags
 		l.present = true // an attribute without the array states a total of 0
-		return l, l.digest, l.state
+		return l, l.digest, l.state, nil
 	})
+	if err != nil {
+		return err
+	}
 	lf.put(raw)
 	switch {
 	case !ok:
-		return
+		return nil
 	case st != "":
 		raw["entities_state"] = st
-		return
+		return nil
 	}
 	l.put(raw, "entities", maxEntities)
 	if l.total > 0 {
 		raw["entities_offset_unit"] = entityOffsetUnit
 	}
+	return nil
 }
 
 // entityOf maps one MessageTextEntity (design 4.8, 6.6): type (the facts' label, else unknown:<n>; type_state
@@ -148,7 +156,7 @@ func entityOf(el postbox.Object, k *keyReader, j joins) {
 		}
 	case entityTextMention:
 		if f, ok := k.get(el, "peerId", postbox.TInt64, "mention"); ok {
-			peerInto(e, "mention", "mention_peer", f.Int, j)
+			k.keep(peerInto(e, "mention", "mention_peer", f.Int, j))
 		}
 	case entityBlockQuote:
 		if f, ok := k.get(el, "cl", postbox.TBool, "collapsed"); ok {
