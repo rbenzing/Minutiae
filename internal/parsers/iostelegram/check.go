@@ -17,8 +17,8 @@ import (
 // answer before any decode. versionReads counts the reads of t0 key 1 through the mapping context (ruling F16:
 // asserted without an env).
 //
-// The answer is computed once per input and kept with the input it was computed for (in), as is the once-per-run
-// live-key note (liveNoted): a row whose MapContext names another input computes the answer again and may note
+// The answer is computed once per input and kept with the input it was computed for (in), as are the once-per-run
+// live-key note (liveNoted) and the typed pass's t4 answer (indexReason, plan 4I6c): a row whose MapContext names another input computes the answer again and may note
 // again, never reuses a verdict about another store (final review F1, the androidtelegram band check's precedent).
 // A storeCheck serves one job and is driven from one goroutine (rowrun.Run and recrun.Run map rows in turn), so it
 // holds no lock.
@@ -35,7 +35,8 @@ type storeCheck struct {
 	done         bool
 	err          error
 	versionReads int
-	liveNoted    bool // the typed pass noted a failed live-key lookup on in (ruling T10e: once per run)
+	liveNoted    bool   // the typed pass noted a failed live-key lookup on in (ruling T10e: once per run)
+	indexReason  string // the typed pass's t4 answer for in: the reason every t4 row is unmapped with, "" when none (plan 4I6c)
 }
 
 // newStoreCheck is the check of one Parse call over gated (Parse gated that input's live view before it opened it)
@@ -48,7 +49,7 @@ func newStoreCheck(gated *parse.Input) *storeCheck { return &storeCheck{gated: g
 // verdict). An input other than the one the kept answer is about is checked anew.
 func (s *storeCheck) check(m parse.MapContext) error {
 	if in := m.Input(); !s.done || in != s.in {
-		s.in, s.liveNoted = in, false
+		s.in, s.liveNoted, s.indexReason = in, false, ""
 		s.err, s.done = s.run(m, in), true
 	}
 	return s.err
@@ -77,7 +78,7 @@ func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
 		if sv.Reason != "" {
 			return rowrun.Unmappable("%s", sv.reason(app))
 		}
-		want = sv.Version
+		want, s.indexReason = sv.Version, sv.IndexReason
 	}
 	s.versionReads++
 	row, found, err := m.Get(tableMeta, 1)
@@ -106,8 +107,9 @@ func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
 }
 
 // secondView checks the table signature and the version of a second view of in, as Parse does (plan 4I6b Task 1),
-// and releases it before returning: the verdict, else the error of the open or the read (a *secondViewError worded
-// with the parser's name, ruling T1c-M3; a fact about this run, fatal to it).
+// then, for a store that passes, t4's definition (IndexReason, plan 4I6c design 6.3.2), and releases it before
+// returning: the verdict, else the error of the open or the read (a *secondViewError worded with the parser's name,
+// ruling T1c-M3; a fact about this run, fatal to it).
 func secondView(in *parse.Input) (storeVerdict, error) {
 	files, err := filesOf(in)
 	if err != nil {
@@ -121,6 +123,9 @@ func secondView(in *parse.Input) (storeVerdict, error) {
 	}
 	defer db.Release() // released before the first row is mapped: check returns before the mapping decodes
 	sv, err := checkStore(ctx, db, censusPartial(ctx, files, in.Budget))
+	if err == nil && sv.Reason == "" {
+		sv.IndexReason, err = indexReason(ctx, db)
+	}
 	if err != nil {
 		return storeVerdict{}, &secondViewError{err: err}
 	}

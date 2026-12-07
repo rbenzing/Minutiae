@@ -24,12 +24,12 @@ import (
 
 const notJoined = "not-joined-recovered" // pinned literally (plan P10)
 
-// TestClaimsEqualClaimableTables (design 13, ruling B5): ios.telegram claims t7 only, on the db role; Meta().Claims is
-// ClaimableTables(), and Mappings() maps exactly the claimed tables.
+// TestClaimsEqualClaimableTables (design 13, ruling B5; plan 4I6c design 6.3.2): ios.telegram claims t7 and t4, on the
+// db role; Meta().Claims is ClaimableTables(), and Mappings() maps exactly the claimed tables.
 func TestClaimsEqualClaimableTables(t *testing.T) {
 	p := iostelegram.Parser{}
-	if got := iostelegram.ClaimableTables(); !slices.Equal(got, []string{"t7"}) {
-		t.Fatalf("ClaimableTables() = %v, want [t7]", got)
+	if got := iostelegram.ClaimableTables(); !slices.Equal(got, []string{"t7", "t4"}) {
+		t.Fatalf("ClaimableTables() = %v, want [t7 t4]", got)
 	}
 	var claimed []string
 	for _, c := range p.Meta().Claims {
@@ -91,7 +91,9 @@ var labelKeys = []string{"account", "app", "app_basis", "app_state", "container_
 // no label; a recovered secret-dialog row (M10, only in WAL frames of a Go-built store) states raw.counterparty_state
 // not-joined-recovered and no participant. No recovered t2 row reaches a mapping (U9 is deleted from t2 in
 // tgios-deleted): every row a mapping is handed is a t7 row, and no contact is typed; plan 4I6c Task 5 adds
-// tgios-indextrace (every row handed is a t7 row; IT14, a recovered secret-chat message, joins nothing).
+// tgios-indextrace (IT14, a recovered secret-chat message, joins nothing), where Task 8 hands its t4 rows to the t4
+// mapping too: every row handed there is a t7 or t4 row, every typed record a message of one of them, and a trace
+// joins nothing either.
 func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
 	e := typedRun(t, "tgios-deleted")
 	for _, c := range []struct {
@@ -135,7 +137,7 @@ func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
 			return inner(m, row)
 		}
 	}
-	for _, v := range []string{"tgios-deleted", "tgios-indextrace"} {
+	for v, allowed := range map[string][]string{"tgios-deleted": {"t7"}, "tgios-indextrace": {"t7", "t4"}} {
 		tables = nil
 		h := parsertest.NewHarness(t)
 		te := &typedEmitter{notes: map[string]string{}}
@@ -147,31 +149,42 @@ func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
 			t.Fatal("no row was handed to a mapping")
 		}
 		for _, tb := range tables {
-			if tb != "t7" {
-				t.Errorf("a recovered %s row reached a mapping", tb)
+			if !slices.Contains(allowed, tb) {
+				t.Errorf("%s: a recovered %s row reached a mapping", v, tb)
 			}
 		}
+		if v == "tgios-indextrace" && !slices.Contains(tables, "t4") {
+			t.Errorf("%s: no t4 row reached a mapping", v)
+		}
 	}
-	// plan 4I6c Task 5: over tgios-indextrace every typed record is a t7 message, and IT14, a message of the secret
-	// chat 4000002 recovered from page images, joins no TelegramSecretChat row
+	// plan 4I6c Task 5: over tgios-indextrace every typed record is a message of t7 (Task 8: or a t4 trace), and IT14, a
+	// message of the secret chat 4000002 recovered from page images, joins no TelegramSecretChat row, as its trace does
 	ie := typedRun(t, "tgios-indextrace")
-	secret := 0
+	secret := map[string]int{}
 	for i, r := range ie.recs {
-		if r.Type == "contact" || ie.facts[i].Table != "t7" {
+		if r.Type != "message" || (ie.facts[i].Table != "t7" && ie.facts[i].Table != "t4") {
 			t.Errorf("tgios-indextrace %s: a typed %s record of table %s", ie.facts[i].Locator, r.Type, ie.facts[i].Table)
 		}
 		raw := rawOf(r)
+		if raw["peer_class_state"] != notJoined || raw["peer_class"] != nil {
+			t.Errorf("tgios-indextrace %s (%s): peer_class_state %v, peer_class %v", ie.facts[i].Locator, ie.facts[i].Table, raw["peer_class_state"], raw["peer_class"])
+		}
+		for _, k := range labelKeys {
+			if _, ok := raw[k]; ok {
+				t.Errorf("tgios-indextrace %s: raw.%s is stated on a recovered record", ie.facts[i].Locator, k)
+			}
+		}
 		if raw["secret_chat"] != true {
 			continue
 		}
-		secret++
+		secret[ie.facts[i].Table]++
 		parts, _ := partsOf(t, r)
 		if raw["counterparty_state"] != notJoined || len(parts) != 0 || raw["account"] != nil {
 			t.Errorf("tgios-indextrace %s: counterparty_state %v, participants %v, account %v", ie.facts[i].Locator, raw["counterparty_state"], parts, raw["account"])
 		}
 	}
-	if secret == 0 {
-		t.Error("tgios-indextrace: no recovered secret-chat record (IT14)")
+	if secret["t7"] == 0 || secret["t4"] == 0 {
+		t.Errorf("tgios-indextrace: recovered secret-chat records by table %v, want t7 and t4 records (IT14)", secret)
 	}
 	// the secret dialog: M10 recovered from WAL frames joins no TelegramSecretChat row
 	se, err := typedRunFiles(t, secretRowsInWAL(t))
@@ -538,6 +551,16 @@ func indexValue(flags byte, ts int32) []byte {
 // exists).
 func indexStore(t *testing.T, steps func(exec func(q string, args ...any))) map[string][]byte {
 	t.Helper()
+	return indexStoreWith(t, []string{
+		"CREATE TABLE t7 (key BLOB PRIMARY KEY, value BLOB)",
+		"CREATE TABLE t4 (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID",
+	}, steps)
+}
+
+// indexStoreWith is indexStore with the tables of ddl in place of t7 and t4 (plan 4I6c Task 8: a whole Postbox
+// signature beside a t4 of another definition, or none).
+func indexStoreWith(t *testing.T, ddl []string, steps func(exec func(q string, args ...any))) map[string][]byte {
+	t.Helper()
 	p := filepath.Join(t.TempDir(), "store.db")
 	db, err := sql.Open("sqlite", p)
 	if err != nil {
@@ -555,8 +578,9 @@ func indexStore(t *testing.T, steps func(exec func(q string, args ...any))) map[
 	exec("PRAGMA journal_mode = WAL")
 	exec("PRAGMA wal_autocheckpoint = 0")
 	exec("PRAGMA secure_delete = OFF")
-	exec("CREATE TABLE t7 (key BLOB PRIMARY KEY, value BLOB)")
-	exec("CREATE TABLE t4 (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID")
+	for _, s := range ddl {
+		exec(s)
+	}
 	steps(exec)
 	files := map[string][]byte{}
 	for role, name := range map[string]string{"db": p, "wal": p + "-wal"} {

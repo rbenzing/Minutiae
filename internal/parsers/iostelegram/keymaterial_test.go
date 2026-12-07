@@ -274,7 +274,10 @@ func rawKeys(v any, out map[string]bool) {
 // raw-key check reaches the media detail keys, and th is never read (ruling A3): the string literal "th" appears in no
 // non-test file of the package (go/ast walk). Plan 4I6b Task 9: K11 (M47's webpage image resource, ipd and ip) and K12
 // (M48's and M49's poll and option ids and the quiz's ca; poll detail is 4I6c's, ruling T2a) are held and never
-// emitted, and the raw-key check reaches the webpage detail keys.
+// emitted, and the raw-key check reaches the webpage detail keys. Plan 4I6c Task 8: the typed pass over
+// tgios-indextrace (its t4 rows now mapped) emits no pattern either, and K16, IT9's three t4 tail bytes (A5 16 A5),
+// lies in its files inside IT9's 8-byte t4 value and in no typed output: neither the value in any encoded form nor
+// the tail in hex; the trace states only raw.tail_len 3 (design 2: a tail's bytes are never read).
 func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	thNeverRead(t)
 	ps, ints := keyMaterial()
@@ -354,7 +357,10 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 	// whose WAL frames alone hold M10 (its SecretFileEncryptionKey) and the rows of the two key-material tables (K1,
 	// K2), emits no pattern, credential or sealed digest in any record, unmapped reason, note, warning or fact
 	wal := secretRowsInWAL(t)
-	for name, files := range map[string]map[string][]byte{"tgios-deleted": variantFiles(t, "tgios-deleted", true), "secret rows in WAL": wal} {
+	indexFiles := variantFiles(t, "tgios-indextrace", true)
+	for name, files := range map[string]map[string][]byte{
+		"tgios-deleted": variantFiles(t, "tgios-deleted", true), "secret rows in WAL": wal, "tgios-indextrace": indexFiles,
+	} {
 		e, err := typedRunFiles(t, files)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -366,10 +372,9 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		if name == "tgios-deleted" && !f.labels(string(files["db"]) + string(files["wal"]))["key:14"] {
 			t.Errorf("%s's files hold no key:14 (MR8's t6 image): the typed check proves nothing for it", name)
 		}
-		texts := outputTexts(t, parsertest.Result{Records: e.recs, Notes: e.notes})
-		texts = append(append(append(texts, e.warnings...), e.unmapped...), e.reasons...)
-		for _, f := range e.facts {
-			texts = append(texts, f.Locator, strings.Join(f.Notes, ","))
+		texts := typedTexts(t, e)
+		if name == "tgios-indextrace" {
+			k16Never(t, files, e, texts)
 		}
 		for _, s := range texts {
 			if label, form, ok := f.find(s); ok {
@@ -387,6 +392,60 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 		if !held[want] {
 			t.Errorf("the WAL-only store's WAL holds no %s: the typed check proves nothing for it", want)
 		}
+	}
+}
+
+// typedTexts are the texts of a typed pass: its records' and notes' output texts, its warnings, unmapped rows and
+// reasons, and every fact's locator and notes.
+func typedTexts(t *testing.T, e *typedEmitter) []string {
+	t.Helper()
+	texts := outputTexts(t, parsertest.Result{Records: e.recs, Notes: e.notes})
+	texts = append(append(append(texts, e.warnings...), e.unmapped...), e.reasons...)
+	for _, f := range e.facts {
+		texts = append(texts, f.Locator, strings.Join(f.Notes, ","))
+	}
+	return texts
+}
+
+// k16Never is plan 4I6c Task 8's K16 check over tgios-indextrace's typed pass: the files hold IT9's t4 value (flags
+// 0xFE, a 4-byte timestamp, then K16 = A5 16 A5), no text holds that value in any encoded form or K16 in hex of either
+// case, and a trace states raw.tail_len 3 (IT9 was mapped, so the check is not vacuous).
+func k16Never(t *testing.T, files map[string][]byte, e *typedEmitter, texts []string) {
+	t.Helper()
+	k16 := []byte{0xa5, 0x16, 0xa5}
+	var it9 []byte
+	for _, b := range [][]byte{files["db"], files["wal"]} {
+		for off := 0; ; {
+			i := bytes.Index(b[off:], k16)
+			if i < 0 {
+				break
+			}
+			if at := off + i; at >= 5 && b[at-5] == 0xfe {
+				it9 = b[at-5 : at+3]
+			}
+			off += i + 1
+		}
+	}
+	if it9 == nil {
+		t.Fatal("tgios-indextrace's files hold no IT9 t4 value ending in K16: the K16 check proves nothing")
+	}
+	h := hex.EncodeToString(k16)
+	needles := append(encodedForms(it9), h, strings.ToUpper(h))
+	for _, s := range texts {
+		for _, n := range needles {
+			if strings.Contains(s, n) {
+				t.Errorf("tgios-indextrace: the typed output holds K16 (form %q)", n)
+			}
+		}
+	}
+	tail := false
+	for i, r := range e.recs {
+		if n, ok := asInt(rawOf(r)["tail_len"]); ok && e.facts[i].Table == "t4" && n == 3 {
+			tail = true
+		}
+	}
+	if !tail {
+		t.Error("tgios-indextrace: no trace states raw.tail_len 3 (IT9): the K16 check proves nothing")
 	}
 }
 

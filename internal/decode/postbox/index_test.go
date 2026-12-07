@@ -18,6 +18,12 @@ func TestPostboxIndexEntryLayout(t *testing.T) {
 	if err != nil || k != (IndexKey{PeerID: 1, Namespace: 0, ID: 42}) {
 		t.Fatalf("key = %+v, %v", k, err)
 	}
+	// a literal vector of multi-byte parts, the peer negative (ruling T7a): pins the big-endian offsets 0, 8 and 12
+	lit := []byte{0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x6e, 0x5d, 0x4c}
+	k, err = ParseIndexKey(lit)
+	if want := (IndexKey{PeerID: -81985529216486896, Namespace: 16909060, ID: 2137939276}); err != nil || k != want {
+		t.Errorf("literal key = %+v, %v; want %+v", k, err, want)
+	}
 	for _, n := range []int{15, 17} {
 		_, err := ParseIndexKey(make([]byte, n))
 		var pe *Error

@@ -375,7 +375,8 @@ func TestTelegramIOSMediaCacheCapRepeatsLookups(t *testing.T) {
 // there because some of its entries stop before their refs; a budget that refuses the charge of the set of named keys makes the note
 // undecided, never a number. The step emits no record (the records are the oracle's). Recovered t6 rows stay generic:
 // t6 is not claimed, so the typed pass over tgios-securedelete, whose WAL frames hold deleted t6 rows, types t7 rows
-// only (PASSES ON ARRIVAL: the claim list is t7 alone; mutation: claim t6).
+// and (plan 4I6c Task 8) t4 traces only, never a t6 row (PASSES ON ARRIVAL: t6 is not in the claim list; mutation:
+// claim t6).
 func TestTelegramIOSUnreferencedMediaAreCounted(t *testing.T) {
 	for _, v := range []string{"tgios-main", "tgios-hostile"} {
 		f := parsertest.LoadFixture(t, "testdata", v)
@@ -411,8 +412,8 @@ func TestTelegramIOSUnreferencedMediaAreCounted(t *testing.T) {
 		t.Fatal("no typed record: the check proves nothing")
 	}
 	for i, f := range e.facts {
-		if !strings.Contains(f.Locator, "t7") || e.recs[i].Type != "message" {
-			t.Errorf("typed record %d at %s of type %s: only t7 rows are typed", i, f.Locator, e.recs[i].Type)
+		if (f.Table != "t7" && f.Table != "t4") || e.recs[i].Type != "message" {
+			t.Errorf("typed record %d at %s of type %s: only t7 rows and (plan 4I6c) t4 traces are typed", i, f.Locator, e.recs[i].Type)
 		}
 	}
 }

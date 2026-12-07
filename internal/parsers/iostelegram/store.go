@@ -46,6 +46,10 @@ func signatureTables() []pinnedTable {
 // contactsTable is t16, checked only when present (design 6: absent is a fact the contacts state reports).
 func contactsTable() pinnedTable { return pinnedTable{name: tableContacts, compact: compactT16} }
 
+// indexTable is t4, checked by the typed pass's second view only (plan 4I6c, design 6.3.2): its rows are mapped from
+// recovered images alone, so a definition other than the pin's refuses them, never the store.
+func indexTable() pinnedTable { return pinnedTable{name: tableIndex, compact: compactT4} }
+
 // differs says how table t departs from p ("" when it does not). Only what the reader exposes is compared: the two
 // columns in order, their declared types, the rowid alias of an int64 key and the compaction; a primary key on a BLOB
 // column is not visible to it.
@@ -97,33 +101,22 @@ func dataDamage(err error) bool {
 // that cannot be read is sigUndecided. Budget, context and I/O errors are returned.
 func readSignature(ctx context.Context, db *sqlitedb.DB, partial func() (bool, error)) (state sigState, reason string, err error) {
 	check := func(p pinnedTable, optional bool) (sigState, string, error) {
-		t, err := db.Table(ctx, p.name, nil, nil)
-		var us *sqlitedb.UnsupportedSchemaError
+		st, why, err := tableState(ctx, db, p)
+		if err != nil || st != sigAbsent {
+			return st, why, err
+		}
+		part, perr := partial()
 		switch {
-		case errors.Is(err, sqlitedb.ErrNoSuchTable):
-			part, perr := partial()
-			switch {
-			case perr != nil:
-				return sigUndecided, "", perr
-			case part:
-				return sigUndecided, reasonSchemaPart, nil
-			case optional:
-				return sigPresent, "", nil
-			case p.name == tableMessages:
-				return sigAbsent, "", nil
-			}
-			return sigMismatch, reasonDiffers(p.name, "the table is absent"), nil
-		case errors.As(err, &us) && (us.Virtual || len(us.Missing) > 0):
-			return sigMismatch, reasonDiffers(p.name, "not a table of (key, value)"), nil
-		case err != nil && dataDamage(err):
-			return sigUndecided, reasonUnreadable(p.name), nil
-		case err != nil:
-			return sigUndecided, "", err
+		case perr != nil:
+			return sigUndecided, "", perr
+		case part:
+			return sigUndecided, reasonSchemaPart, nil
+		case optional:
+			return sigPresent, "", nil
+		case p.name == tableMessages:
+			return sigAbsent, "", nil
 		}
-		if why := p.differs(t); why != "" {
-			return sigMismatch, reasonDiffers(p.name, why), nil
-		}
-		return sigPresent, "", nil
+		return sigMismatch, reasonDiffers(p.name, "the table is absent"), nil
 	}
 	for _, p := range signatureTables() {
 		if st, why, err := check(p, false); err != nil || st != sigPresent {
@@ -131,6 +124,36 @@ func readSignature(ctx context.Context, db *sqlitedb.DB, partial func() (bool, e
 		}
 	}
 	return check(contactsTable(), true)
+}
+
+// tableState is what the schema says of table p alone: sigAbsent when it has no such table, sigMismatch with the
+// reason when it is virtual, lacks a column or differs from p, sigUndecided with the unreadable reason when its
+// definition cannot be read, else sigPresent. Budget, context and I/O errors are returned.
+func tableState(ctx context.Context, db *sqlitedb.DB, p pinnedTable) (sigState, string, error) {
+	t, err := db.Table(ctx, p.name, nil, nil)
+	var us *sqlitedb.UnsupportedSchemaError
+	switch {
+	case errors.Is(err, sqlitedb.ErrNoSuchTable):
+		return sigAbsent, "", nil
+	case errors.As(err, &us) && (us.Virtual || len(us.Missing) > 0):
+		return sigMismatch, reasonDiffers(p.name, "not a table of (key, value)"), nil
+	case err != nil && dataDamage(err):
+		return sigUndecided, reasonUnreadable(p.name), nil
+	case err != nil:
+		return sigUndecided, "", err
+	}
+	if why := p.differs(t); why != "" {
+		return sigMismatch, reasonDiffers(p.name, why), nil
+	}
+	return sigPresent, "", nil
+}
+
+// indexReason is the reason every recovered t4 row is unmapped with (design 6.3.2): "" when t4 has the pinned
+// definition or is absent (the host then delivers no t4 row, ruling C6), else the differs or could-not-be-read reason.
+// Budget, context and I/O errors are returned.
+func indexReason(ctx context.Context, db *sqlitedb.DB) (string, error) {
+	_, why, err := tableState(ctx, db, indexTable())
+	return why, err
 }
 
 // postboxVersion reads the stored version of t0 key 1: a native Int32, exactly 4 bytes, little-endian on the devices
@@ -172,13 +195,16 @@ func readVersion(ctx context.Context, db *sqlitedb.DB) (v int32, ok bool, err er
 }
 
 // storeVerdict is what checkStore decided: Reason "" when the store passes; else the Probe reason and the Parse error
-// of the app path (Err wraps one of the sentinels). Version is the version read when one was.
+// of the app path (Err wraps one of the sentinels). Version is the version read when one was. IndexReason, set by the
+// typed pass's secondView only and only for a store that passes, is the reason every recovered t4 row is unmapped with
+// ("" when t4 is as pinned or absent; plan 4I6c, design 6.3.2).
 type storeVerdict struct {
-	Version   int32
-	HasVer    bool
-	Reason    string
-	Err       error
-	OtherKind bool // the store is of another kind (no message table): elsewhere the reason is reasonNotTelegram
+	Version     int32
+	HasVer      bool
+	Reason      string
+	Err         error
+	OtherKind   bool // the store is of another kind (no message table): elsewhere the reason is reasonNotTelegram
+	IndexReason string
 }
 
 // checkStore runs the signature, then the version (I1: signature first) on an opened store. An error is a fact about

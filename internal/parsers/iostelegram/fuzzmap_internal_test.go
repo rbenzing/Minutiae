@@ -231,22 +231,40 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 	st1 := binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint32(nil, 1), 0)
 	st1 = append(append(st1, 1), make([]byte, 48)...)
 	bad := append(binary.LittleEndian.AppendUint32(nil, 1), 0, 0, 0, 0, 2)
-	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0), []byte(nil), byte(1))
-	f.Add(key, entry, []byte{1, '_', 19}, []byte(nil), true, byte(1), []byte(nil), byte(1))
-	f.Add(key[:19], []byte{0}, []byte(nil), []byte(nil), false, byte(2), []byte(nil), byte(1))
-	f.Add([]byte(nil), []byte(nil), []byte(nil), []byte(nil), true, byte(0), []byte(nil), byte(1))
+	// t4 cells (plan 4I6c Task 8): a 16-byte key and a 5-byte entry, incoming
+	k4 := binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint64(nil, 1000002), 0), 1)
+	v4 := binary.LittleEndian.AppendUint32([]byte{2}, 1700000001)
+	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0), []byte(nil), byte(1), k4, v4)
+	f.Add(key, entry, []byte{1, '_', 19}, []byte(nil), true, byte(1), []byte(nil), byte(1), k4[:15], append(v4[:5:5], 0xa5))
+	f.Add(key[:19], []byte{0}, []byte(nil), []byte(nil), false, byte(2), []byte(nil), byte(1), k4, v4)
+	f.Add([]byte(nil), []byte(nil), []byte(nil), []byte(nil), true, byte(0), []byte(nil), byte(1), k4[:15], append(v4[:5:5], 0xa5))
 	for _, mode := range []byte{0x00, 0x10, 0x20, 0x30, 0x40, 0x50, 0x01, 0x02, 0x03, 0x04, 0x05} {
-		f.Add(key, refs, []byte(nil), direct, true, mode, st0, byte(0))
-		f.Add(key, refs, []byte(nil), self, true, mode, st0, byte(1))
+		f.Add(key, refs, []byte(nil), direct, true, mode, st0, byte(0), k4, v4)
+		f.Add(key, refs, []byte(nil), self, true, mode, st0, byte(1), k4[:15], append(v4[:5:5], 0xa5))
 	}
-	f.Add(key, refs, []byte(nil), direct, false, byte(0), st0, byte(0))
+	f.Add(key, refs, []byte(nil), direct, false, byte(0), st0, byte(0), k4, v4)
 	for rmode, reads := range [][]byte{st0, st1, st0[:20], bad, nil, st0, st0} {
-		f.Add(key, entry, []byte(nil), []byte(nil), true, byte(1), reads, byte(rmode%4))
+		f.Add(key, entry, []byte(nil), []byte(nil), true, byte(1), reads, byte(rmode%4), k4[:15], append(v4[:5:5], 0xa5))
 	}
-	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte, reads []byte, rmode byte) {
+	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), k4, []byte{1, 0, 0, 0, 0})
+	f.Add(k4, v4, []byte(nil), []byte(nil), false, byte(1), []byte(nil), byte(1), []byte("TGIOS-IT16-KEY16"), v4[:4])
+	f.Fuzz(func(t *testing.T, k, v, peer, media []byte, live bool, mode byte, reads []byte, rmode byte, k4, v4 []byte) {
 		b := parse.NewBudget(1 << 24).View()
 		in := &parse.Input{Budget: b, Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
 		c := &fuzzCtx{in: in, peer: peer, mode: mode, key: k, value: v, media: media, reads: reads, rmode: rmode}
+		// the t4 mapping over the cells k4, v4 (plan 4I6c Task 8), after a store check that passed for in: a fake row
+		// is no sqlitedb.Row, so its relation cannot be read and it reaches at most the undecided step (ruling C7: the
+		// other relation branches are reached by concrete rows of Go-built stores, TestTelegramIOSIndexLiveState and
+		// TestTelegramIOSIndexTraceT7LookupOverCap, and of the fixtures, TestTelegramIOSIndexTraces); every outcome is
+		// one named row error, never a record, a panic or a charge left on the budget
+		recs4, err4 := mapIndexTrace(c, fuzzRow{key: k4, value: v4}, &storeCheck{in: in, done: true})
+		var re4 *rowrun.RowError
+		if len(recs4) != 0 || !errors.As(err4, &re4) || !fuzzIndexReason(re4.Reason) {
+			t.Fatalf("t4 row: %d records, error %v", len(recs4), err4)
+		}
+		if used := b.Used(); used != 0 {
+			t.Fatalf("the budget holds %d bytes after the t4 mapping", used)
+		}
 		var e *env
 		if live {
 			e = newEnv("1", b, defaultMediaCap)
@@ -297,4 +315,17 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 			t.Fatalf("typed pass: read_state %v", raw["read_state"])
 		}
 	})
+}
+
+// fuzzIndexReason says reason is one a fake t4 row may end in (design 6.3.2 steps 1-4, ruling C7): the key, value and
+// entry-type reasons, or the undecided live index state its relation leaves.
+func fuzzIndexReason(reason string) bool {
+	switch reason {
+	case "message-index row: the key is not a 16-byte BLOB; it names no message",
+		"message-index row: the value is not a 5-byte index entry",
+		"message-index entry type 1 is not a message entry of the pinned writer",
+		"message-index row: live index state undecided":
+		return true
+	}
+	return false
 }

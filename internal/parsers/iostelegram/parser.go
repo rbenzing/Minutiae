@@ -26,8 +26,8 @@ const (
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
 // tablePeers, tableMedia (plan 4I6b Task 6: by key for a media ref, and stepped over for t6_unreferenced),
 // tableMessages, tableReadState (plan 4I6b Task 10: by the packed peer, a message's read state) and tableContacts;
-// tableIndex is only counted; tableText is only looked for. The two tables that hold key material are never named
-// here.
+// tableIndex is counted by Parse and read only as the recovered rows the typed pass hands its mapping (plan 4I6c);
+// tableText is only looked for. The two tables that hold key material are never named here.
 const (
 	tableMeta      = "t0"
 	tablePeers     = "t2"
@@ -129,11 +129,13 @@ func (Parser) Meta() parse.Meta {
 	}
 }
 
-// Mappings are the typed pass's mappings (plan P7, P8, P10, ruling B4): the t7 mapping with no env (a recovered row
-// joins nothing) and one store check of its own, which on the first row gates the live view, checks the table
-// signature and the version of a second view of it (plan 4I6b Task 1) and reads the version.
+// Mappings are the typed pass's mappings (plan P7, P8, P10, ruling B4; plan 4I6c design 6.3.2): the t7 mapping with
+// no env (a recovered row joins nothing) and the t4 mapping (message-index traces), sharing one store check, which on
+// the first row of either gates the live view, checks the table signature, the version and t4's definition on a second
+// view of it (plan 4I6b Task 1) and reads the version.
 func (Parser) Mappings() []parse.TableMapping {
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), newStoreCheck(nil))}
+	sc := newStoreCheck(nil)
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc), indexMapping(sc)}
 }
 
 // refusal is a Probe answer that refuses: loud at the app path (the given status), not-applicable elsewhere.

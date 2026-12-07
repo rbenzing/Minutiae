@@ -2124,6 +2124,9 @@ GO_FACTS = (
     # plan 4I6b Task 10 (ruling F8): t14's definition, checked before it is read by rowid
     ("table.compact.t14", "compactT14", "compact"),
     ("table.keytype.t14", "keyTypeT14", "string"),
+    # plan 4I6c Task 8 (design 4.1, 6.3.2): t4's compaction (its store check) and a trace's supersession basis
+    ("table.compact.t4", "compactT4", "compact"),
+    ("t4.supersession", "t4Supersession", "string"),
 )
 
 

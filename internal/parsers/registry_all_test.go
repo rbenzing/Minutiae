@@ -48,7 +48,7 @@ var claimsOf = map[string][]string{
 	"ios.calendar":              {"CalendarItem"},
 	"android.telegram":          {"messages", "messages_v2", "users"},
 	"android.googlemessages":    {"messages", "parts"},
-	"ios.telegram":              {"t7"},
+	"ios.telegram":              {"t7", "t4"},
 }
 
 // 4A's registry tests ranged over an empty registry; with the Android telephony parsers in it they are real
@@ -504,7 +504,7 @@ func TestGoogleMessagesParserReadsCompanionRolesAndEmitsOneType(t *testing.T) {
 
 // TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes pins what plan 4I6 promises about ios.telegram (4I6-P1): it
 // emits exactly message, call and contact at payload version 1, reads db_sqlite with its WAL and journal companions
-// (roles db, wal, journal only) and claims t7 on the db role.
+// (roles db, wal, journal only) and claims t7 and (plan 4I6c, the message-index traces) t4 on the db role.
 func TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes(t *testing.T) {
 	var m parse.Meta
 	found := false
@@ -541,7 +541,7 @@ func TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes(t *testing.T) {
 		}
 		claims = append(claims, c.Table)
 	}
-	if want := []string{"t7"}; !slices.Equal(claims, want) {
+	if want := []string{"t7", "t4"}; !slices.Equal(claims, want) {
 		t.Errorf("claims %v, want %v", claims, want)
 	}
 }

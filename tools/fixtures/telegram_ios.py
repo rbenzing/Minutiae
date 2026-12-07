@@ -523,7 +523,7 @@ CACHED_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t18"]
 # name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
 STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
 # The plan 4I6c oracle features whose expectations are written (P5), passed beside STAGE_B; Tasks 8-11 each add theirs.
-STAGE_C = ("embedding-packed",)
+STAGE_C = ("embedding-packed", "index-traces")
 
 
 def claimed_of(features):
@@ -1135,6 +1135,14 @@ def variant_indextrace(work, features=STAGE_B + STAGE_C):
     scen.want("t4", [(None, {"key": k, "value": v}) for k, v in t4gone])
     for w in scen.wants:
         w["required"] = True
+    if "t4" in scen.claimed:
+        # plan 4I6c Task 8: t7's automatic index (sqlite_autoindex_t7_1, from key BLOB PRIMARY KEY) is stored with NULL
+        # sql, so its columns are unknown to the reader and the images of its leaf page are labelled by fit alone;
+        # here t4 is the only WITHOUT ROWID table, and an index entry (a 20-byte t7 key, the t7 rowid) fits it
+        # strictly, so the reader hands those entries to the t4 mapping with basis fit (relation unknown). Each is
+        # wanted under the label t4 wherever a page image holds it (not required: IT7's was zeroed); the mapping
+        # reports it unmapped with the key reason. A store with a second table of t4's shape (t16) names no table.
+        scen.want("t4", [(None, {"key": k, "value": rowid[k]}) for _n, k in t7v], label="t4")
     exp = exp_of("tgios-indextrace", files)
     # the reader's warning about H's frames, which the oracle never applies (it reads committed frames only): handed on
     # with the reader's warnings, after the per-row t2 warnings (the calendar families' precedent states it the same way)
@@ -1863,9 +1871,13 @@ def check_recover(name, obj, log, exp, features):
     names = {it_index(IT[n])[0]: n for n in IT}
     names.update({k: n for n, (k, _) in IT_T4.items()})
     by = {}
-    for _, key, _, relation, got in log:
-        by.setdefault(names.get(key, "?"), []).append((relation, got))
+    for _, key, value, relation, got in log:
+        # an entry of t7's automatic index (a 20-byte t7 key and the t7 rowid) that the reader labels t4 by fit
+        n = "IX" if isinstance(key, bytes) and len(key) == 20 and isinstance(value, int) else names.get(key, "?")
+        by.setdefault(n, []).append((relation, got))
     need("every t4 row named", "?" not in by)
+    need("t7's index entries fit to t4: unmapped by the key reason, relation unknown",
+         all(rel == "unknown" and got == P.TRACE_REASONS["key"] for rel, got in by.get("IX", [])))
     need("IT7 not recovered (checkpointed, its cell in a live page's free space)", "IT7" not in by)
     reasons = {"IT2": "its key is in the live t4", "IT3": "its key is in the live t4", "IT5": "its t7 key is live",
                "IT6": "live index state undecided", "IT10": "entry type 1", "IT11": "the key is not", "IT16": "the key is not",

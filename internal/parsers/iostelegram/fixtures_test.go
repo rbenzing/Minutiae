@@ -610,15 +610,17 @@ func TestTelegramIOSSecureDeleteFixture(t *testing.T) {
 // tgios-securedelete: a typed t7 record from the main file is an earlier version of a live message (raw.live_key_state
 // present), never a deletion, and SD5's earlier entry is one (a main-file cell under the WAL's newer frame, origin
 // db-under-wal); SD3 and SD4 come back from the -wal;
-// SD1 and SD2, secure-deleted and checkpointed, never come back from the main file; the claim is t7 only, so the
-// recovered t4 and t6 cells are no typed record (PASSES ON ARRIVAL for the claim; mutation: claimed t6 in the
-// oracle's file fails it).
+// SD1 and SD2, secure-deleted and checkpointed, never come back from the main file; the claim is t7 and (plan 4I6c
+// Task 8, the stated move) t4, never t6, so the recovered t6 cells are no typed record and the t4 cells are
+// message-index traces of SD3 and SD4 only, never a message with content (PASSES ON ARRIVAL for the claim; mutation:
+// claimed t6 in the oracle's file fails it).
 func secureDeleteRecoverFacts(t *testing.T) {
 	t.Helper()
 	want := parsertest.LoadRecoverExpect(t, "testdata", "tgios-securedelete")
-	if !slices.Equal(want.Claimed, []string{"t7"}) {
-		t.Errorf("the oracle claims %v, want t7 only (t4 and t6 are not claimed, ruling A1)", want.Claimed)
+	if !slices.Equal(want.Claimed, []string{"t7", "t4"}) {
+		t.Errorf("the oracle claims %v, want t7 and t4 (t6 is not claimed, ruling Q8; t4 since plan 4I6c)", want.Claimed)
 	}
+	traced := map[string]bool{}
 	fromWAL, fromDB := map[string]bool{}, map[string]bool{}
 	for _, r := range want.Records {
 		body := ""
@@ -628,6 +630,8 @@ func secureDeleteRecoverFacts(t *testing.T) {
 		raw, _ := r.Record.Payload["raw"].(map[string]any)
 		id := fmt.Sprintf("%s %q (%s page %d offset %d)", r.Table, body, r.File, r.Page, r.Offset)
 		switch {
+		case r.Table == "t4" && r.Record.Type == "message" && body == "" && raw["trace"] == "message-index":
+			traced[fmt.Sprint(raw["namespace"], ":", raw["id"])] = true
 		case r.Table != "t7" || r.Record.Type != "message":
 			t.Errorf("%s: a typed %s record of table %s", id, r.Record.Type, r.Table)
 		case r.Record.Deleted:
@@ -643,9 +647,12 @@ func secureDeleteRecoverFacts(t *testing.T) {
 		}
 	}
 	for _, d := range want.Digests {
-		if d.Table != "t7" {
+		if d.Table != "t7" && d.Table != "t4" {
 			t.Errorf("a typed recovery digest of table %s", d.Table)
 		}
+	}
+	if len(traced) != 2 || !traced["0:3"] || !traced["0:4"] {
+		t.Errorf("message-index traces of %v, want SD3 and SD4 (0:3, 0:4) only", traced)
 	}
 	if !fromDB["TGIOS-SD-5"] {
 		t.Error("SD5's earlier entry does not come back from the main file")

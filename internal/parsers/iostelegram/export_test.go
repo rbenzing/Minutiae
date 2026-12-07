@@ -9,6 +9,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
 // Exports for the external tests (plan 4I6 Task 6).
@@ -45,6 +46,8 @@ const (
 	WebpageContent1         = webpageContent1
 	CompactT14              = compactT14
 	KeyTypeT14              = keyTypeT14
+	CompactT4               = compactT4
+	T4Supersession          = t4Supersession
 )
 
 // ImageFlagLabel and ImageFlagLabels are the facts' labels of a TelegramMediaImage flag bit and of a flags value
@@ -256,7 +259,7 @@ func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Re
 // reads of t0 key 1 so far (plan 4I6b Task 1, ruling F16: asserted without an env).
 func TypedMappings() (ms []parse.TableMapping, versionReads func() int) {
 	sc := newStoreCheck(nil)
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc)}, func() int { return sc.versionReads }
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc), indexMapping(sc)}, func() int { return sc.versionReads }
 }
 
 // MapTypedRows maps rows as the typed pass does (no env, a store check with gated nil, which gates the input of m and
@@ -287,3 +290,19 @@ func UndecidedReasons(source string, failed []string, disagree bool) (reason, pa
 
 // PythonCommand is pythonCommand: a Python 3 interpreter for the tests that run a fixture script (plan 4I6b Task 5).
 var PythonCommand = pythonCommand
+
+// IndexLiveState and RelationOf are indexLiveState and relationOf (TestTelegramIOSIndexLiveState, plan 4I6c P3).
+func IndexLiveState(rel sqlitefile.Relation, ok bool) string { return indexLiveState(rel, ok) }
+func RelationOf(row parse.Row) (sqlitefile.Relation, bool)   { return relationOf(row) }
+
+// MapIndexRows maps rows with one t4 mapping and one store check over the input of m taken as gated (only t0 key 1 is
+// read, through m; no second view, so no t4 store check), as MapRecoveredRows does for t7: each row's records and
+// error, and the store check's index reason ("" here).
+func MapIndexRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
+	mp := indexMapping(newStoreCheck(m.Input()))
+	for _, r := range rows {
+		got, err := mp.Map(m, r)
+		recs, errs = append(recs, got), append(errs, err)
+	}
+	return recs, errs
+}

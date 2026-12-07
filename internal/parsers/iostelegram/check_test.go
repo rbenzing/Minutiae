@@ -69,7 +69,7 @@ func (c *fakeCtx) Note(k, v string) { c.notes = append(c.notes, [2]string{k, v})
 
 func (c *fakeCtx) Column(table, col string) int {
 	switch {
-	case table == "t0" && col == "value", table == "t7" && col == "value", table == "t6" && col == "value", table == "t14" && col == "value":
+	case table == "t0" && col == "value", table == "t7" && col == "value", table == "t6" && col == "value", table == "t14" && col == "value", table == "t4" && col == "value":
 		return 1
 	case col == "key":
 		return 0
@@ -132,13 +132,14 @@ func TestTelegramIOSMappingChecksTheVersion(t *testing.T) {
 }
 
 // typedEmitter keeps everything the typed pass hands over: the recovered records with their facts, the unmapped rows
-// (reason, then the facts' locator and notes), the warnings and notes, and the count of live emits (which a typed pass
-// never makes).
+// (reason, then the facts' locator and notes; and the table of each, plan 4I6c Task 8), the warnings and notes, and the
+// count of live emits (which a typed pass never makes).
 type typedEmitter struct {
 	recs     []records.Record
 	facts    []parse.RecoveredFacts
 	unmapped []string
 	reasons  []string
+	utables  []string
 	warnings []string
 	notes    map[string]string
 	live     int
@@ -151,7 +152,7 @@ func (e *typedEmitter) EmitRecovered(_ context.Context, r records.Record, f pars
 }
 
 func (e *typedEmitter) Unmapped(_ context.Context, f parse.RecoveredFacts, reason string) error {
-	e.reasons = append(e.reasons, reason)
+	e.reasons, e.utables = append(e.reasons, reason), append(e.utables, f.Table)
 	e.unmapped = append(e.unmapped, reason+" "+f.Locator+" "+strings.Join(f.Notes, ","))
 	return nil
 }

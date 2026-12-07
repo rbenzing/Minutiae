@@ -220,8 +220,10 @@ var stateVocabulary = map[string][]string{
 	"accuracy_m_state":           {"invalid", "conflict", "undecided"},
 	"venue_state":                {"class-mismatch", "unknown-class", "ambiguous", "sealed", "conflict", "undecided"},
 	"webpage_id_state":           {"malformed", "conflict", "undecided"}, // plan 4I6b Task 9 (design 6.5)
-	"content_state":              {"pending", "loaded"},                  // a webpage's form (facts.tsv webpage.content.<ct>), not a state of a value
+	"content_state":              {"pending", "loaded", "not-in-index"},  // a webpage's form (facts.tsv webpage.content.<ct>), not a state of a value; a t4 trace's: not-in-index (plan 4I6c Task 8)
 	"content_state_state":        {"conflict", "undecided"},              // ct absent is undecided: never guessed as pending
+	"live_index_state":           {"absent"},                             // plan 4I6c Task 8 (design 6.3.2, ruling C2): a trace is emitted only when absent
+	"live_message_state":         {"absent", "undecided"},                // a trace's own t7 key against live t7 (4I6b Q7, ruling PL2)
 	"read_state": {
 		"no-read-state-table", "no-read-state-row", "no-namespace-state", "unknown-kind", "conflict", "undecided",
 		"not-joined-recovered",
@@ -327,27 +329,76 @@ func checkRefPeerKeys(t *testing.T, at string, ref map[string]any) {
 
 // TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-9):
 // every raw.*_state value (and every item state, and every media ref state) of every record of every tgios variant
-// Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary; a media ref's
-// embedding peer keys are an address or embedding_peer_packed with its state (checkRefPeerKeys, plan 4I6c ruling Q13).
+// Parse maps, and of every typed record of tgios-deleted, tgios-securedelete and (plan 4I6c Task 8) tgios-indextrace,
+// lies in the vocabulary; a media ref's embedding peer keys are an address or embedding_peer_packed with its state
+// (checkRefPeerKeys, plan 4I6c ruling Q13); a message-index trace states exactly the trace vocabulary of plan 4I6c
+// (checkTrace) and no live record states a trace label.
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 	n := 0
 	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted", "tgios-securedelete"} {
 		for _, r := range runVariant(t, v).Records {
 			checkStates(t, v+" "+r.Locator, rawOf(r))
+			for _, k := range traceKeys {
+				if _, ok := rawOf(r)[k]; ok {
+					t.Errorf("%s %s: a live record states raw.%s", v, r.Locator, k)
+				}
+			}
 			n++
 		}
 	}
 	// and every typed record of the typed pass (plan Task 10: live_key_state, the not-joined-recovered states; plan 4I6b
 	// Task 6: tgios-securedelete's recovered refs)
-	typed := 0
-	for _, v := range []string{"tgios-deleted", "tgios-securedelete"} {
+	typed, traces := 0, 0
+	for _, v := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace"} {
 		e := typedRun(t, v)
 		for i, r := range e.recs {
-			checkStates(t, "typed "+v+" "+e.facts[i].Locator, rawOf(r))
+			at := "typed " + v + " " + e.facts[i].Locator
+			checkStates(t, at, rawOf(r))
 			typed++
+			if e.facts[i].Table == "t4" {
+				checkTrace(t, at, r)
+				traces++
+			}
 		}
 	}
-	if n == 0 || typed == 0 {
-		t.Fatal("no record was checked")
+	if n == 0 || typed == 0 || traces == 0 {
+		t.Fatalf("%d live, %d typed and %d trace records checked", n, typed, traces)
+	}
+}
+
+// traceKeys are the raw keys only a message-index trace states (plan 4I6c "State vocabularies").
+var traceKeys = []string{"trace", "live_index_state", "live_message_state", "supersession", "supersession_basis", "tail_len"}
+
+// checkTrace pins the trace vocabulary of plan 4I6c (design 6.3.3, rulings C1, C2): raw.trace message-index,
+// content_state not-in-index, live_index_state absent, live_message_state absent or undecided, supersession not-excluded
+// with supersession_basis id-change-unjoinable, flags an int and tail_len an int above 0 when stated; direction in or
+// out; kind and status unknown; no body.
+func checkTrace(t *testing.T, at string, r records.Record) {
+	t.Helper()
+	raw := rawOf(r)
+	for k, want := range map[string]string{
+		"trace": "message-index", "content_state": "not-in-index", "live_index_state": "absent",
+		"supersession": "not-excluded", "supersession_basis": "id-change-unjoinable",
+	} {
+		if raw[k] != want {
+			t.Errorf("%s: raw.%s = %v, want %q", at, k, raw[k], want)
+		}
+	}
+	if s := raw["live_message_state"]; s != "absent" && s != "undecided" {
+		t.Errorf("%s: raw.live_message_state = %v", at, s)
+	}
+	if _, ok := asInt(raw["flags"]); !ok {
+		t.Errorf("%s: raw.flags = %v (%T), want an int", at, raw["flags"], raw["flags"])
+	}
+	if v, has := raw["tail_len"]; has {
+		if n, ok := asInt(v); !ok || n <= 0 {
+			t.Errorf("%s: raw.tail_len = %v, want an int above 0", at, v)
+		}
+	}
+	if d := r.Payload["direction"]; d != "in" && d != "out" {
+		t.Errorf("%s: direction %v", at, d)
+	}
+	if r.Payload["kind"] != "unknown" || r.Payload["status"] != "unknown" || r.Body != "" {
+		t.Errorf("%s: kind %v, status %v, body %q", at, r.Payload["kind"], r.Payload["status"], r.Body)
 	}
 }

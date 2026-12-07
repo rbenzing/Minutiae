@@ -351,7 +351,9 @@ func TestTelegramIOSSealedIsAGeneratedConstantSet(t *testing.T) {
 // either of those two names (go/ast walk); every MapContext Get of the package reads tableMeta (key 1, the store
 // check), tablePeers (the peer join) or tableReadState (a peer's read states), every Match tableMessages (the live key, an embedding message) or tableMedia
 // (a media ref), nothing else; and t4 never reaches a Get, a Match or a Step: tableIndex is named only by its
-// declaration and the two count lists (countedTables, rowNoteTables).
+// declaration, the two count lists (countedTables, rowNoteTables) and, plan 4I6c Task 8, the claim (ClaimableTables),
+// the store check's pinned definition (indexTable) and index.go, whose mapping reads t4 only as the recovered rows the
+// typed pass hands it.
 func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t6", "t7", "t14", "t16"}) {
 		t.Errorf("rows read from %v", got)
@@ -387,10 +389,14 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		// tableIndex (t4) is named only where it is declared and in the two count lists (ruling A1: no t4 reader)
+		// tableIndex (t4) is named only where it is declared, in the two count lists, the claim, the pinned definition
+		// and index.go (ruling A1: no live t4 reader; plan 4I6c: the typed pass maps its recovered rows)
 		for _, d := range f.Decls {
+			if name == "index.go" {
+				break
+			}
 			fn, isFunc := d.(*ast.FuncDecl)
-			if isFunc && (fn.Name.Name == "countedTables" || fn.Name.Name == "rowNoteTables") {
+			if isFunc && slices.Contains([]string{"countedTables", "rowNoteTables", "ClaimableTables", "indexTable"}, fn.Name.Name) {
 				continue
 			}
 			ast.Inspect(d, func(nd ast.Node) bool {
@@ -398,7 +404,7 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 					return false // its declaration
 				}
 				if id, ok := nd.(*ast.Ident); ok && id.Name == "tableIndex" {
-					t.Errorf("%s: tableIndex is named outside its declaration and the count lists", name)
+					t.Errorf("%s: tableIndex is named outside its declaration, the count lists, the claim, the pinned definition and index.go", name)
 				}
 				return true
 			})

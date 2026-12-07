@@ -230,3 +230,9 @@ const compactT14 = false
 
 // keyTypeT14 is facts.tsv table.keytype.t14 = int64 at 24638bc (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-5.11 (submodules/Postbox/Postbox/MessageHistoryReadStateTable.swift:20), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-11.5 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20), release-12.6 (submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:20).
 const keyTypeT14 = "int64"
+
+// compactT4 is facts.tsv table.compact.t4 = without-rowid at 24638bc (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40), release-5.11 (submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:40), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40), release-11.5 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40), release-12.6 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:40).
+const compactT4 = true
+
+// t4Supersession is facts.tsv t4.supersession = id-change-unjoinable at 24638bc (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-5.11 (submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:136-161), release-7.3.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-9.4.1 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-11.5 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161), release-12.6 (submodules/Postbox/Sources/MessageHistoryIndexTable.swift:136-161).
+const t4Supersession = "id-change-unjoinable"
