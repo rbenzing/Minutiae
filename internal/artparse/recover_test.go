@@ -97,20 +97,25 @@ type recCase struct {
 
 func newRecCase(t *testing.T, fixture string, withWAL bool, paths ...string) *recCase {
 	t.Helper()
+	var wal []byte
+	if withWAL {
+		wal = fixtureFile(t, fixture+".db-wal")
+	}
+	return newRecCaseOf(t, fixtureFile(t, fixture+".db"), wal, paths...)
+}
+
+// newRecCaseOf is a case with one acquisition holding db (and wal, when not nil) at each path.
+func newRecCaseOf(t *testing.T, db, wal []byte, paths ...string) *recCase {
+	t.Helper()
 	if len(paths) == 0 {
 		paths = []string{dbPathA}
 	}
 	c := newCase(t)
 	acquireStart(t, c, "D1", "A1", "logical")
 	rc := &recCase{t: t, c: c}
-	db := fixtureFile(t, fixture+".db")
-	var wal []byte
-	if withWAL {
-		wal = fixtureFile(t, fixture+".db-wal")
-	}
 	for _, p := range paths {
 		rc.dbs = append(rc.dbs, putFile(t, c, "D1", "A1", p, string(db)))
-		if withWAL {
+		if wal != nil {
 			rc.wal = append(rc.wal, putFile(t, c, "D1", "A1", p+"-wal", string(wal)))
 		}
 	}

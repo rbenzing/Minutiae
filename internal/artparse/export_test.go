@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/recrun"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/resrun"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -120,6 +121,11 @@ func WithMaxUnmapped(o *Options, n int) { o.maxUnmapped = n }
 // WithTypedRunner replaces the typed recovery runner (recrun.Run) of the host.
 func WithTypedRunner(o *Options, f func(context.Context, *parse.Input, parse.RecoveryEmitter, []parse.TableMapping, []parse.TableClaim) (recrun.Report, error)) {
 	o.typedRun = f
+}
+
+// WithResidueRunner replaces the typed residue runner (resrun.Run) of the host.
+func WithResidueRunner(o *Options, f func(context.Context, *parse.Input, parse.RecoveryEmitter, []parse.ResidueMapping) (resrun.Report, error)) {
+	o.residueRun = f
 }
 
 // WithScanMaxSize lowers the size above which --scan counts an artifact instead of probing it.

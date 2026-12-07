@@ -561,7 +561,7 @@ func (r *run) parseJob(ctx context.Context, j Job, b *bundle, st *jobState) (run
 		if rem == nil {
 			return j.Parser.p.Parse(pctx, in, em)
 		}
-		return runTyped(pctx, h.typedRun, j.Parser, in, rem, &rep)
+		return runTyped(pctx, h.typedRun, h.residueRun, j.Parser, in, rem, &rep)
 	})
 	sealAll() // every way out of Parse: success, error, panic, timeout, cancel (abandonment sealed in guard too)
 
@@ -570,7 +570,8 @@ func (r *run) parseJob(ctx context.Context, j Job, b *bundle, st *jobState) (run
 	st.res.Notes = em.notes()
 	reason, cause := r.parseFailure(g, em)
 	if rem != nil {
-		reason, cause = r.settleRecovery(st, rem, rep.get(), reason, cause)
+		typed, residue := rep.get()
+		reason, cause = r.settleRecovery(st, rem, typed, residue, reason, cause)
 	}
 
 	hctx, hcancel := context.WithTimeout(context.WithoutCancel(ctx), recheckTimeout)

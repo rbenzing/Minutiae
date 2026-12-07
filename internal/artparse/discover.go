@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/recrun"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/resrun"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -40,6 +41,7 @@ type Options struct {
 	auditHook         func(action string, d map[string]any) error // called before each host audit append; an error refuses the append
 	maxUnmapped       int                                         // lowers the unmapped-locator bound of every recovery job (0 = the default)
 	typedRun          typedRunner                                 // replaces recrun.Run (test seam)
+	residueRun        residueRunner                               // replaces resrun.Run (test seam)
 	scanMaxSize       int64                                       // lowers ScanMaxSize (0 = the default)
 	maxScanFindings   int                                         // lowers MaxScanFindings (0 = the default)
 
@@ -66,6 +68,7 @@ type Host struct {
 	noPropagate     bool // test seam: the emitters skip recovered-ness propagation
 	maxUnmapped     int  // test seam: the unmapped-locator bound of a recovery job (0 = the default)
 	typedRun        typedRunner
+	residueRun      residueRunner
 	scanMaxSize     int64 // test seam: the size above which --scan counts an artifact (0 = ScanMaxSize)
 	maxScanFindings int   // test seam: the findings a scan keeps (0 = MaxScanFindings)
 
@@ -124,7 +127,7 @@ func New(c *evidence.Case, ps []Registered, opt Options) (*Host, error) {
 	h := &Host{
 		c: c, registry: slices.Clone(ps), namers: opt.Namers, limits: opt.Limits,
 		src: opt.source, newWriter: opt.newWriter, onOpen: opt.onOpen, afterSize: opt.afterSize, afterSt: opt.afterStart, wrapFile: opt.wrapFile,
-		batchRows: opt.batchRows, auditHook: opt.auditHook, relaxed: opt.RelaxedSync, maxUnmapped: opt.maxUnmapped, typedRun: opt.typedRun, scanMaxSize: opt.scanMaxSize, maxScanFindings: opt.maxScanFindings,
+		batchRows: opt.batchRows, auditHook: opt.auditHook, relaxed: opt.RelaxedSync, maxUnmapped: opt.maxUnmapped, typedRun: opt.typedRun, residueRun: opt.residueRun, scanMaxSize: opt.scanMaxSize, maxScanFindings: opt.maxScanFindings,
 		maxFilesRows: opt.maxFilesRows, resolveBudget: opt.resolveBudget, afterManifestRead: opt.afterManifestRead,
 	}
 	if h.src == nil {
@@ -138,6 +141,9 @@ func New(c *evidence.Case, ps []Registered, opt Options) (*Host, error) {
 	}
 	if h.typedRun == nil {
 		h.typedRun = recrun.Run
+	}
+	if h.residueRun == nil {
+		h.residueRun = resrun.Run
 	}
 	return h, nil
 }

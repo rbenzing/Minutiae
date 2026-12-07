@@ -15,11 +15,13 @@ import (
 )
 
 const (
-	viaTypedRecovery  = "typed-recovery"
-	noteRangeOutside  = "range-outside-artifact"
-	maxFactNotes      = 32  // notes one row's facts may carry
-	maxFactNoteBytes  = 128 // bytes of one such note
-	unmappedWarnLabel = "recovered row not mapped: "
+	viaTypedRecovery     = "typed-recovery"
+	viaTypedResidue      = "typed-residue" // facts of origin live-structure: a residue finding (plan 4I6d P3)
+	noteRangeOutside     = "range-outside-artifact"
+	maxFactNotes         = 32  // notes one row's facts may carry
+	maxFactNoteBytes     = 128 // bytes of one such note
+	unmappedWarnLabel    = "recovered row not mapped: "
+	unmappedResidueLabel = "residue not mapped: "
 )
 
 // maxUnmappedLocators bounds the locators a recovery emitter remembers (4G-R25); past it the overflow
@@ -104,8 +106,12 @@ func stampRecovered(r records.Record, f parse.RecoveredFacts, b bundleFacts) (re
 		warnings = append(warnings, fmt.Sprintf("%s: the cell range %d+%d lies outside the %d-byte %s artifact", noteRangeOutside, g.Offset, g.Length, info.size, f.Role))
 	}
 
+	via := viaTypedRecovery
+	if f.Origin == parse.OriginLiveStructure {
+		via = viaTypedResidue
+	}
 	rec := map[string]any{
-		"relation": f.Relation, "table_basis": f.Basis, "origin": f.Origin, "via": viaTypedRecovery,
+		"relation": f.Relation, "table_basis": f.Basis, "origin": f.Origin, "via": via,
 		"page": int64(f.Page), "cell": int64(f.Cell), "file": string(f.Role),
 	}
 	if f.WAL != nil {
@@ -255,7 +261,10 @@ func (r *recoveryEmitter) EmitRecovered(_ context.Context, rec records.Record, f
 }
 
 // Unmapped reports a claimed row that produced no record: an analysis.warning at its locator, counted,
-// and its locator remembered (bounded) for the composed command.
+// and its locator remembered (bounded) for the composed command. A residue finding (origin
+// live-structure, plan 4I6d P3) is only the warning: it names a live row, not a claimed recovered row
+// the generic run could keep, so it is neither counted as unmapped nor remembered (the residue runner
+// notes its count).
 func (r *recoveryEmitter) Unmapped(_ context.Context, f parse.RecoveredFacts, reason string) error {
 	if err := r.begin(); err != nil {
 		return err
@@ -264,10 +273,17 @@ func (r *recoveryEmitter) Unmapped(_ context.Context, f parse.RecoveredFacts, re
 	if err := checkFacts(f); err != nil {
 		return r.refuseFacts(records.Record{}, f, err)
 	}
-	if err := r.w.Warn(r.writerCtx(), cleanAuditText(f.Locator, 4096), cleanAuditText(unmappedWarnLabel+reason, maxReason)); err != nil {
+	label := unmappedWarnLabel
+	if f.Origin == parse.OriginLiveStructure {
+		label = unmappedResidueLabel
+	}
+	if err := r.w.Warn(r.writerCtx(), cleanAuditText(f.Locator, 4096), cleanAuditText(label+reason, maxReason)); err != nil {
 		return err
 	}
 	r.warnings.Add(1)
+	if f.Origin == parse.OriginLiveStructure {
+		return nil
+	}
 	r.unmapped.Add(1)
 	d := dbrecover.LocatorDigest(f.Locator)
 	r.locMu.Lock()

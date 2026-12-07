@@ -106,7 +106,7 @@ var allowed = map[string][]string{
 	"internal/parsers/iosaddressbook":      {"internal/decode/sqlitedb", "internal/decode/sqlitedb/cellx", "internal/decode/sqlitedb/rowrun", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/contact"},
 	"internal/parsers/iossms":              {"internal/decode/plist", "internal/decode/sqlitedb", "internal/decode/sqlitedb/cellx", "internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/decode/typedstream", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/message"},
 	"internal/parsers/safari":              {"internal/decode/sqlitedb", "internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/web", "internal/sqlitefile"},
-	"internal/artparse":                    {"internal/dbrecover", "internal/decode/iosbackup", "internal/decode/sqlitedb", "internal/decode/sqlitedb/recrun", "internal/evidence", "internal/version", "internal/records", "internal/parse", "internal/recordtypes/all"},
+	"internal/artparse":                    {"internal/dbrecover", "internal/decode/iosbackup", "internal/decode/sqlitedb", "internal/decode/sqlitedb/recrun", "internal/decode/sqlitedb/resrun", "internal/evidence", "internal/version", "internal/records", "internal/parse", "internal/recordtypes/all"},
 	"tools/check":                          {},
 	"tools/fuzzcampaign":                   {},
 	"tools/recoveryaccept":                 {},

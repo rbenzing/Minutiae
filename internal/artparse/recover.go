@@ -2,6 +2,7 @@ package artparse
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"sort"
@@ -9,6 +10,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/recrun"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/resrun"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/parse"
 )
@@ -32,6 +34,9 @@ type RecoverOptions struct {
 
 // typedRunner is recrun.Run (a test seam replaces it).
 type typedRunner func(ctx context.Context, in *parse.Input, out parse.RecoveryEmitter, mappings []parse.TableMapping, claims []parse.TableClaim) (recrun.Report, error)
+
+// residueRunner is resrun.Run (a test seam replaces it).
+type residueRunner func(ctx context.Context, in *parse.Input, out parse.RecoveryEmitter, rs []parse.ResidueMapping) (resrun.Report, error)
 
 // recoverMode is the state a typed recovery run adds to run.
 type recoverMode struct{ opt RecoverOptions }
@@ -153,42 +158,98 @@ func (h *Host) RecoverTyped(ctx context.Context, opt RecoverOptions) (RunSummary
 	return h.runJobs(ctx, r, parsers, jobs, backups)
 }
 
-// recoveryReport carries the runner's report from the guarded goroutine to the host, safely even when
+// recoveryReport carries the runners' reports from the guarded goroutine to the host, safely even when
 // the goroutine is abandoned.
 type recoveryReport struct {
-	mu sync.Mutex
-	r  recrun.Report
+	mu      sync.Mutex
+	r       recrun.Report
+	residue resrun.Report
 }
 
-func (c *recoveryReport) set(r recrun.Report) { c.mu.Lock(); c.r = r; c.mu.Unlock() }
-func (c *recoveryReport) get() recrun.Report  { c.mu.Lock(); defer c.mu.Unlock(); return c.r }
+func (c *recoveryReport) set(r recrun.Report)        { c.mu.Lock(); c.r = r; c.mu.Unlock() }
+func (c *recoveryReport) setResidue(r resrun.Report) { c.mu.Lock(); c.residue = r; c.mu.Unlock() }
+func (c *recoveryReport) get() (recrun.Report, resrun.Report) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.r, c.residue
+}
 
 // runTyped is the body of a typed recovery job, run inside the guard: the parser's mappings and Map run
-// on the guarded goroutine, like Parse.
-func runTyped(ctx context.Context, run typedRunner, reg Registered, in *parse.Input, rem *recoveryEmitter, rep *recoveryReport) error {
+// on the guarded goroutine, like Parse. A parser that declares residue mappings (parse.ResidueMapper) has
+// them run by the residue runner after the typed runner, in the same job and only when the typed runner
+// succeeded (plan 4I6d P6): the typed runner writes the job's incomplete.<role> notes, so the residue
+// runner needs none. Both runners open a view of the same files and forward its library warnings; the
+// residue runner's copy of a warning the typed runner already forwarded is dropped (sharedWarnings), so
+// one copy reaches the job.
+func runTyped(ctx context.Context, run typedRunner, runResidue residueRunner, reg Registered, in *parse.Input, rem *recoveryEmitter, rep *recoveryReport) error {
 	rm, ok := reg.p.(parse.RowMapper)
 	if !ok {
 		return fmt.Errorf("parser %s claims tables but is not a parse.RowMapper", reg.meta.Name)
 	}
-	r, err := run(ctx, in, rem, rm.Mappings(), reg.meta.Claims)
+	resm, residues := reg.p.(parse.ResidueMapper)
+	if !residues {
+		r, err := run(ctx, in, rem, rm.Mappings(), reg.meta.Claims)
+		rep.set(r)
+		return err
+	}
+	sw := &sharedWarnings{RecoveryEmitter: rem, seen: map[[sha256.Size]byte]struct{}{}}
+	r, err := run(ctx, in, sw, rm.Mappings(), reg.meta.Claims)
 	rep.set(r)
+	if err != nil {
+		return err
+	}
+	sw.filter = true
+	rr, err := runResidue(ctx, in, sw, resm.Residues())
+	rep.setResidue(rr)
 	return err
 }
 
-// settleRecovery copies what the recovery emitter and the runner counted into the job result and turns
+// maxSharedWarnings bounds the warnings of the typed runner sharedWarnings remembers. The runner forwards
+// at most 1000 library warnings and 100 skip warnings, so it is not reached; past it a warning is no
+// longer remembered, and its copy from the residue runner is kept (a duplicate, never a loss).
+const maxSharedWarnings = 1 << 12
+
+// sharedWarnings is the emitter of the two runners of a residue-declaring job. While filter is false (the
+// typed runner) it remembers the digest of every warning it passes on; once filter is set (the residue
+// runner) it drops a warning equal, locator and reason, to a remembered one. Every other call passes
+// through. The runners run one after the other on one goroutine, so it needs no lock.
+type sharedWarnings struct {
+	parse.RecoveryEmitter
+	seen   map[[sha256.Size]byte]struct{}
+	filter bool
+}
+
+func (s *sharedWarnings) Warn(ctx context.Context, locator, reason string) error {
+	d := sha256.Sum256(fmt.Appendf(nil, "%d:%s%s", len(locator), locator, reason)) // length-prefixed: no two pairs share a key
+	if _, dup := s.seen[d]; s.filter && dup {
+		return nil
+	}
+	if !s.filter && len(s.seen) < maxSharedWarnings {
+		s.seen[d] = struct{}{}
+	}
+	return s.RecoveryEmitter.Warn(ctx, locator, reason)
+}
+
+// settleRecovery copies what the recovery emitter and the runners counted into the job result and turns
 // the conditions that make a typed job incomplete into its failure: a claimed row skipped for invalid
-// facts (it is neither typed nor unmapped, so the job did not cover its claims) and a narrowed run.
-func (r *run) settleRecovery(st *jobState, rem *recoveryEmitter, rep recrun.Report, reason string, cause error) (string, error) {
+// facts (it is neither typed nor unmapped, so the job did not cover its claims), a residue finding the
+// host could not locate or whose facts were invalid (never stamped, so the job did not record it; plan
+// 4I6d P5) and a narrowed run. SkippedInvalid counts the skips of both runners.
+func (r *run) settleRecovery(st *jobState, rem *recoveryEmitter, rep recrun.Report, res resrun.Report, reason string, cause error) (string, error) {
 	st.res.Unmapped = rem.unmapped.Load()
 	st.res.BelowMinConfidence = rem.belowMin.Load()
 	st.res.UnmappedLocators, st.res.UnmappedOverflow = rem.unmappedLocators()
-	st.res.SkippedInvalid = rep.Skipped
+	st.res.SkippedInvalid = rep.Skipped + res.Skipped
 	if r.rec.opt.MinConfidence > 0 {
 		st.res.Narrowed = []string{"min-confidence"}
 	}
+	// read from the runners' counts, not from the (capped) warnings
 	if cause == nil && rep.Skipped > 0 {
-		// read from the runner's count, not from the (capped) warnings
 		reason = fmt.Sprintf("%d claimed recovered rows skipped: their facts were invalid", rep.Skipped)
+		cause = errors.New(reason)
+	}
+	if cause == nil && res.Skipped > 0 {
+		reason = fmt.Sprintf("%d residue versions skipped: the host could not locate them", res.Skipped)
 		cause = errors.New(reason)
 	}
 	if cause == nil && len(st.res.Narrowed) > 0 {
