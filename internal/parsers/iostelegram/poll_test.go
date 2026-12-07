@@ -225,31 +225,34 @@ func TestTelegramIOSPollVotersByOpaqueID(t *testing.T) {
 		t.Errorf("decided ids: %v %v %v", states, match, err)
 	}
 
-	// PF-F5: linear in options + entries on hostile input of 100,000 elements a side
-	const n = 100_000
-	same := make([][]byte, n)
-	ok := make([]bool, n)
-	distinct := make([][]byte, n)
-	for i := range n {
-		same[i], ok[i] = b("one id"), true
-		distinct[i] = binary.LittleEndian.AppendUint32(nil, uint32(i)) //nolint:gosec // G115: below 2^32
-	}
-	states, _, ops, err := iostelegram.JoinVoters(same, ok, same, ok, false)
-	if err != nil || ops != 2*n {
-		t.Fatalf("one shared id: %d map operations, error %v; want %d", ops, err, 2*n)
-	}
-	for i, s := range states {
-		if s != "ambiguous" {
-			t.Fatalf("one shared id: option %d %q, want ambiguous", i, s)
+	// PF-F5: linear in options + entries on hostile input of up to 100,000 elements a side. The work counter counts
+	// every loop step and every map operation of the join: at most 3 per element, and doubling both sides at most
+	// doubles it (a quadratic join, n steps per option, fails both bounds).
+	work := func(n int, shared bool) int {
+		t.Helper()
+		ids, ok := make([][]byte, n), make([]bool, n)
+		for i := range n {
+			ok[i] = true
+			if ids[i] = b("one id"); !shared {
+				ids[i] = binary.LittleEndian.AppendUint32(nil, uint32(i)) //nolint:gosec // G115: below 2^32
+			}
 		}
+		states, match, ops, err := iostelegram.JoinVoters(ids, ok, ids, ok, false)
+		if err != nil {
+			t.Fatalf("%d ids (shared %v): %v", n, shared, err)
+		}
+		for i := range states {
+			if shared && states[i] != "ambiguous" || !shared && (states[i] != "" || match[i] != i) {
+				t.Fatalf("%d ids (shared %v): option %d %q at %d", n, shared, i, states[i], match[i])
+			}
+		}
+		return ops
 	}
-	states, match, ops, err = iostelegram.JoinVoters(distinct, ok, distinct, ok, false)
-	if err != nil || ops != 2*n {
-		t.Fatalf("distinct ids: %d map operations, error %v; want %d", ops, err, 2*n)
-	}
-	for i := range states {
-		if states[i] != "" || match[i] != i {
-			t.Fatalf("distinct ids: option %d %q at %d, want decided at %d", i, states[i], match[i], i)
+	const n = 100_000
+	for _, shared := range []bool{true, false} {
+		half, full := work(n/2, shared), work(n, shared)
+		if full > 3*2*n || full > 2*half {
+			t.Errorf("shared %v: work %d at %d a side, %d at %d; want at most %d and at most twice the half", shared, full, n, half, n/2, 3*2*n)
 		}
 	}
 }
@@ -285,10 +288,12 @@ func TestTelegramIOSPollVoterJoinRefusedBudgetIsFatal(t *testing.T) {
 // added_by_packed with added_by_state; a recent voter with no address is peer_packed with peer_state; an option
 // element of another class is a row of index, state element-hash-mismatch and hash only, and makes its sibling
 // undecided (ruling T6c); a question, a solution and an option text over 4 KiB are cut and named in text_flags; an
-// entry's c written twice is voters_count_state conflict; pb written twice is public_state conflict; an empty site
-// table makes kn, rs and every option no-site. Under a budget that refuses every charge past the n-th, for every n,
-// each key is stated or covered (unknown is never absent): some reach undecided, voters_count_state included, and a
-// refusal at the join is the fatal error.
+// entry's c written twice is voters_count_state conflict, an entry with no c voters_count_state absent (never 0); an
+// option added by a canonical peer of a namespace with no address form is added_by_namespace_label from facts.tsv, or
+// added_by_state unknown-namespace for a namespace the facts do not name; pb written twice is public_state conflict;
+// an empty site table makes kn, rs and every option no-site. Under a budget that refuses every charge past the n-th,
+// for every n, each key is stated or covered (unknown is never absent): some reach undecided, voters_count_state and
+// recent_voters_total_state (with no recent voter row) included, and a refusal at the join is the fatal error.
 func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 	const nonCanonical, maxPeer = int64(7) << 32, int64(0x7fffffff) << 32
 	long := strings.Repeat("Fixture text. ", 400) // 5,600 bytes
@@ -337,6 +342,25 @@ func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 	}
 	wantDetail(t, "an option of another class", opts[1], want)
 
+	// an entry with no c is voters_count_state absent, never a count of 0; an option added by a canonical peer of a
+	// namespace with no address form is added_by_packed with added_by_namespace_label (facts.tsv) or, for a namespace
+	// the facts do not name, added_by_state unknown-namespace
+	secret, unnamed := packed(3, 5), packed(5, 5)
+	noCount := pollRoot(953, pbI32("pb", 0), pollKind(0, 0), pbStr("t", "Q?"),
+		pbArray("os", pollOption("A", a, pbI64("ab", secret)), pollOption("B", c, pbI64("ab", unnamed))),
+		pollResults(pbArray("v", pollVoters(a, pbI32("s", 1)), pollVoters(c, pbI32("c", 1))), pbI32("t", 1)))
+	d, opts, _, err = iostelegram.PollDetailOf(noCount, false, -1)
+	if err != nil || d["public"] != false || len(opts) != 2 {
+		t.Fatalf("no count: %v, options %v, error %v", d, opts, err)
+	}
+	wantDetail(t, "an entry with no c", opts[0], map[string]any{
+		"voters_count_state": "absent", "voters": nil, "voters_state": nil, "selected": true,
+		"added_by_packed": secret, "added_by_namespace_label": "secret-chat", "added_by_state": nil, "added_by": nil,
+	})
+	wantDetail(t, "an unnamed namespace", opts[1], map[string]any{
+		"voters": int64(1), "added_by_packed": unnamed, "added_by_state": "unknown-namespace", "added_by_namespace_label": nil,
+	})
+
 	d, opts, _, _ = iostelegram.PollDetailOf(twice, true, -1)
 	if d["kind_state"] != "no-site" || d["results_state"] != "no-site" || len(opts) != 2 || opts[0]["state"] != "no-site" || opts[0]["voters_state"] != nil {
 		t.Errorf("no site table: kind_state %v, results_state %v, options %v; want no-site everywhere", d["kind_state"], d["results_state"], opts)
@@ -363,7 +387,7 @@ func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 	seen := map[string]bool{}
 	fatal := 0
 	for n := 0; n < 200; n++ {
-		d, opts, _, err := iostelegram.PollDetailOf(full, false, n)
+		d, opts, voters, err := iostelegram.PollDetailOf(full, false, n)
 		if err != nil {
 			if !strings.Contains(err.Error(), "poll voter join") {
 				t.Errorf("grant %d: error %v outside the join", n, err)
@@ -373,6 +397,9 @@ func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 		}
 		if d["item_state"] != nil {
 			continue // the root itself was refused
+		}
+		if d["recent_voters_total_state"] != nil && len(voters) != 0 {
+			t.Errorf("grant %d: recent_voters_total_state %v beside %d recent voter rows, want none", n, d["recent_voters_total_state"], len(voters))
 		}
 		for _, k := range keys {
 			_, v := d[k]
@@ -394,12 +421,98 @@ func TestTelegramIOSPollGoOnlyStates(t *testing.T) {
 			}
 		}
 	}
-	for _, w := range []string{"poll_id_state undecided", "public_state undecided", "voters_count_state undecided", "options_total_state undecided"} {
+	for _, w := range []string{
+		"poll_id_state undecided", "public_state undecided", "voters_count_state undecided", "options_total_state undecided",
+		"recent_voters_total_state undecided",
+	} {
 		if !seen[w] {
 			t.Errorf("no grant reached %s: %v", w, seen)
 		}
 	}
 	if fatal == 0 {
 		t.Error("no grant refused the join: the fatal path is not reached")
+	}
+}
+
+// TestTelegramIOSPollPeersJoined (ruling T6-C10, design 10.2): over a live mapping whose t2 has no row for them, an
+// option added by a namespace-2 peer is added_by channel: with added_by_class_state no-peer-row, and a namespace-2
+// recent voter is peer channel: with peer_class_state no-peer-row beside peer_namespace_label of none; a namespace-3
+// recent voter has no address and is peer_packed with peer_namespace_label from facts.tsv.
+func TestTelegramIOSPollPeersJoined(t *testing.T) {
+	channel, secret := packed(2, 3000070), packed(3, 5)
+	a := []byte("TGIOS-OPT-A")
+	poll := pollRoot(960, pbI32("pb", 1), pollKind(0, 0), pbStr("t", "Q?"),
+		pbArray("os", pollOption("A", a, pbI64("ab", channel))),
+		pollResults(pbArray("v", pollVoters(a, pbI32("c", 1))), pbI32("t", 1), pbI64s("rv", channel, secret)))
+	m := &fakeCtx{version: []byte{0x19, 0, 0, 0}, match: func(string, string, parse.JoinKey) ([]parse.Row, error) {
+		return nil, nil // no row
+	}, peers: func(int64) (parse.Row, bool, error) { return nil, false, nil }} // no t2 row
+	row := fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 9), pbEntry(4, nil, "Poll", nil, [][]byte{poll}, nil)}}
+	recs, errs := iostelegram.MapLiveRows(m, []parse.Row{row}, false)
+	if errs[0] != nil || len(recs[0]) != 1 {
+		t.Fatalf("%v, %d records", errs[0], len(recs[0]))
+	}
+	opts := pollRows(t, recs[0][0], "poll_options", "media")
+	if len(opts) != 1 {
+		t.Fatalf("options %v", opts)
+	}
+	wantDetail(t, "option A", opts[0], map[string]any{
+		"added_by": "channel:3000070", "added_by_class_state": "no-peer-row", "added_by_packed": nil, "voters": int64(1),
+	})
+	voters := pollRows(t, recs[0][0], "poll_recent_voters", "media")
+	if len(voters) != 2 {
+		t.Fatalf("recent voters %v", voters)
+	}
+	wantDetail(t, "recent voter 0", voters[0], map[string]any{
+		"peer": "channel:3000070", "peer_class_state": "no-peer-row", "peer_packed": nil, "peer_namespace_label": nil,
+	})
+	wantDetail(t, "recent voter 1", voters[1], map[string]any{
+		"peer": nil, "peer_packed": secret, "peer_namespace_label": "secret-chat", "peer_state": nil,
+	})
+}
+
+// TestTelegramIOSPollFatalThroughT6 (ruling T6c, fix round 1 M1, M2): a refused charge of the voter join of a poll
+// reached through t6 is fatal on both routes, a Direct t6 entry and a Reference to an embedding message: the mapping
+// returns the budget error with no record, and the failed lookup is not cached, so a second message naming the same
+// ref looks it up again (the Direct entry's t6 lookup; the Reference's embedding t7 lookup, its t6 summary, which
+// holds no poll, is cached) and fails the same way.
+func TestTelegramIOSPollFatalThroughT6(t *testing.T) {
+	long := func(c byte) []byte { return []byte(strings.Repeat(string(c), 50_000)) }
+	poll := pollRoot(700, pbI32("pb", 1), pollKind(0, 0), pbStr("t", "Q?"),
+		pbArray("os", pollOption("Yes", long('y')), pollOption("No", long('n'))),
+		pollResults(pbArray("v", pollVoters(long('y'), pbI32("c", 3)), pollVoters(long('n'), pbI32("c", 1))), pbI32("t", 4)))
+	direct := cat([]byte{0}, le32(len(poll)), poll, le32(1))
+	embedding := pbEntry(4, nil, "Embedding", nil, [][]byte{poll}, nil)
+	for name, t6Value := range map[string][]byte{"direct": direct, "reference": t6Reference(peerUser, 3, 1700000003)} {
+		lookups := map[string]int{}
+		m := &fakeCtx{version: []byte{0x19, 0, 0, 0}, in: &parse.Input{
+			Budget: parse.NewBudget(40000).View(), Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}},
+		}, match: func(table, _ string, _ parse.JoinKey) ([]parse.Row, error) {
+			lookups[table]++
+			switch table {
+			case "t6":
+				return []parse.Row{fakeRow{table: "t6", cells: [][]byte{t6Key(700), t6Value}}}, nil
+			case "t7":
+				return []parse.Row{fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 3), embedding}}}, nil
+			}
+			return nil, nil
+		}}
+		rows := []parse.Row{
+			fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 7), refEntry("x", nil, [2]int64{0, 700})}},
+			fakeRow{table: "t7", cells: [][]byte{msgKey(peerUser, 8), refEntry("y", nil, [2]int64{0, 700})}},
+		}
+		recs, errs := iostelegram.MapLiveRows(m, rows, false)
+		for i := range rows {
+			if !errors.Is(errs[i], parse.ErrBudget) || !strings.Contains(fmt.Sprint(errs[i]), "poll voter join") || len(recs[i]) != 0 {
+				t.Errorf("%s row %d: %v, %d records; want the poll voter join's budget error and no record", name, i, errs[i], len(recs[i]))
+			}
+		}
+		want := map[string]int{"t6": 2}
+		if name == "reference" {
+			want = map[string]int{"t6": 1, "t7": 2}
+		}
+		if lookups["t6"] != want["t6"] || lookups["t7"] != want["t7"] {
+			t.Errorf("%s: lookups %v, want %v (a failed lookup is never cached)", name, lookups, want)
+		}
 	}
 }

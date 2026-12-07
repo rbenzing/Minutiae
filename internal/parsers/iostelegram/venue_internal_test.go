@@ -41,7 +41,10 @@ func TestTelegramIOSVenueAmbiguousClass(t *testing.T) {
 	if items[0].State != stateDecoded {
 		t.Fatalf("the map item is %s, want decoded", items[0].State)
 	}
-	d, _ := mediumDetail(items[0], detailCtx{tab: tab, s: newSiteTable(), raw: map[string]any{}, label: "media"})
+	d, _, err := mediumDetail(items[0], detailCtx{tab: tab, s: newSiteTable(), raw: map[string]any{}, label: "media"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	// a medium root of that hash is item state ambiguous: the word a t6 medium's item_state copies (describe)
 	ambiguous := append([]byte{1, '_', byte(postbox.TObject)}, venue...)
 	amb, avals := readItems([][]byte{ambiguous}, tab, postboxOpts(openBudget{}))

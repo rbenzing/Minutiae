@@ -155,7 +155,7 @@ func reactionResultOf(el postbox.Object, k *keyReader) {
 func reactionRecentOf(el postbox.Object, k *keyReader, j joins) {
 	reactionValue(el, k)
 	if p, ok := k.get(el, "p", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", p.Int, j)
+		peerInto(k.out, "peer", "peer", p.Int, j)
 	}
 	for _, f := range [...]struct{ key, name string }{{"l", "large"}, {"u", "unseen"}, {"my", "mine"}} {
 		if v, ok := k.get(el, f.key, postbox.TInt32, f.name); ok {
@@ -171,7 +171,7 @@ func reactionRecentOf(el postbox.Object, k *keyReader, j joins) {
 // (t), mine (m) and anonymous (anon).
 func reactionTopOf(el postbox.Object, k *keyReader, j joins) {
 	if p, ok := k.get(el, "p", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", p.Int, j)
+		peerInto(k.out, "peer", "peer", p.Int, j)
 	}
 	if c, ok := k.get(el, "c", postbox.TInt32, "count"); ok {
 		k.out["count"] = c.Int

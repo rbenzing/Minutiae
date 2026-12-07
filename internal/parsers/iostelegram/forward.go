@@ -6,15 +6,12 @@ import (
 
 // peerInto states the peer packed as n under role in m (ruling T7d): m[role] is its address (a namespace-2 peer names
 // its class from its t2 row, design 10.2; the typed pass joins nothing and says channel:); a peer without one keeps
-// its packed id in m[<role>_packed] with the key's peer-state words: <p>_state max or non-canonical, or for a canonical
-// peer of a namespace with no address form <p>_namespace_label from facts.tsv, else <p>_state unknown-namespace (T5p);
-// <p> is role+"_peer", or "peer" when role is "peer". A namespace-2 address whose class the t2 join cannot give states
-// <p>_class_state beside it (rulings T8b, T8d).
-func peerInto(m map[string]any, role string, n int64, j joins) {
-	p := role + "_peer"
-	if role == "peer" {
-		p = "peer"
-	}
+// its packed id in m[<role>_packed] with the key's peer-state words under the prefix p: <p>_state max or
+// non-canonical, or for a canonical peer of a namespace with no address form <p>_namespace_label from facts.tsv, else
+// <p>_state unknown-namespace (T5p). A namespace-2 address whose class the t2 join cannot give states <p>_class_state
+// beside it (rulings T8b, T8d). p is role+"_peer" for a peer named in a role ("author_peer"), "peer" for the peer
+// itself and the role for a key that is itself the peer (an option's added_by, plan 4I6c Task 10).
+func peerInto(m map[string]any, role, p string, n int64, j joins) {
 	a, st := j.addr(n)
 	if a != "" {
 		m[role] = a
@@ -53,16 +50,16 @@ func peerStateInto(m map[string]any, p string, n int64) {
 func forwardRaw(raw map[string]any, f *postbox.Forward, j joins) {
 	out := map[string]any{}
 	if f.Author != 0 {
-		peerInto(out, "author", f.Author, j)
+		peerInto(out, "author", "author_peer", f.Author, j)
 	}
 	out["date"] = int64(f.Date)
 	out["date_unit"] = unitForwardDate
 	if f.Flags&2 != 0 {
-		peerInto(out, "source", f.SourcePeer, j)
+		peerInto(out, "source", "source_peer", f.SourcePeer, j)
 	}
 	if f.Flags&4 != 0 {
 		sm := map[string]any{"namespace": int64(f.SourceMessage.Namespace), "id": int64(f.SourceMessage.ID)}
-		peerInto(sm, "peer", f.SourceMessage.Peer, j)
+		peerInto(sm, "peer", "peer", f.SourceMessage.Peer, j)
 		out["source_message"] = sm
 	}
 	if f.Flags&8 != 0 {

@@ -53,6 +53,7 @@ type fakeCtx struct {
 	gets    int
 	match   func(table, col string, key parse.JoinKey) ([]parse.Row, error)
 	reads   func(rowid int64) (parse.Row, bool, error)
+	peers   func(rowid int64) (parse.Row, bool, error) // t2 by rowid (nil: an error)
 	keys    []parse.JoinKey
 	notes   [][2]string
 	in      *parse.Input // made on the first Input call and kept: one input per context (final review F1)
@@ -81,6 +82,9 @@ func (c *fakeCtx) Get(table string, rowid int64) (parse.Row, bool, error) {
 	c.gets++
 	if table == "t14" && c.reads != nil {
 		return c.reads(rowid)
+	}
+	if table == "t2" && c.peers != nil {
+		return c.peers(rowid)
 	}
 	if table != "t0" || rowid != 1 {
 		return nil, false, errors.New("only t0 key 1 is read")

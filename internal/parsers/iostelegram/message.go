@@ -422,11 +422,9 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 			}
 		}
 		times = mapAttributes(raw, attrs, j)
-		var fatal error // a refused charge of a poll's voter join (ruling T6c)
-		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media", b: bud, err: &fatal}
-		md = mapMedia(raw, media, entries, dc)
-		if fatal != nil {
-			return nil, fatal
+		dc := detailCtx{tab: tab, s: s, j: j, raw: raw, label: "media", b: bud}
+		if md, err = mapMedia(raw, media, entries, dc); err != nil {
+			return nil, err // a refused charge of a poll's voter join (ruling T6c)
 		}
 		if e != nil && !r.read(postbox.FMediaRefs) {
 			e.refsIncomplete = true // the keys this message names are unknown (ruling T6d)

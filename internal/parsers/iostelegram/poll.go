@@ -243,30 +243,17 @@ func pollOptions(o postbox.Object, dc detailCtx, k *keyReader) []pollOption {
 }
 
 // optionKeys are an option's keys on its row: text (4 KiB, the row's text_flags), entities_total, media_present (md is
-// never walked), added_by (addedBy) and date with date_unit.
+// never walked), added_by (peerInto under the prefix added_by: added_by_packed with added_by_state or
+// added_by_namespace_label for a peer with no address, added_by_class_state beside a namespace-2 address) and date
+// with date_unit.
 func optionKeys(el postbox.Object, dc detailCtx, k *keyReader) {
 	pollText(k, el, "t", "text")
 	countKey(k, el, "et", postbox.TObjectArray, "entities_total")
 	presentKey(k, el, "md", "media_present")
 	if f, ok := k.want(el, "ab", postbox.TInt64, "added_by"); ok {
-		addedBy(k.out, f.Int, dc.j)
+		peerInto(k.out, "added_by", "added_by", f.Int, dc.j)
 	}
 	unitKey(k, el, "d", "date", unitPollOptionDate)
-}
-
-// addedBy states the peer packed as n that added an option: added_by, its address (with added_by_class_state beside a
-// namespace-2 address whose class the t2 join cannot give), else added_by_packed with its peer state under the prefix
-// added_by (added_by_state max | non-canonical | unknown-namespace, or added_by_namespace_label).
-func addedBy(m map[string]any, n int64, j joins) {
-	if a, st := j.addr(n); a != "" {
-		m["added_by"] = a
-		if st != "" {
-			m["added_by_class_state"] = st
-		}
-		return
-	}
-	m["added_by_packed"] = n
-	peerStateInto(m, "added_by", n)
 }
 
 // recentVoters are the rows of rs.rv (recent_voters_total, recent_voters_truncated past 64): each {peer} as peerInto
@@ -284,7 +271,7 @@ func recentVoters(rs postbox.Object, dc detailCtx, k *keyReader) []map[string]an
 			return nil
 		}
 		r := map[string]any{}
-		peerInto(r, "peer", e.Int, dc.j)
+		peerInto(r, "peer", "peer", e.Int, dc.j)
 		out = append(out, r)
 	}
 	k.out["recent_voters_total"] = int64(f.Count)
@@ -372,7 +359,8 @@ type voterEntry struct {
 }
 
 // voterJoin is the join's answer per option: its state ("" decided, no-results-entry, ambiguous, undecided), the index
-// of its one entry (-1 unless decided), and the map operations the join made (the work counter of PF-F5).
+// of its one entry (-1 unless decided), and the work the join did (the work counter of PF-F5: one step per iteration
+// of each of its loops and one per map operation).
 type voterJoin struct {
 	states []string
 	match  []int
@@ -383,9 +371,10 @@ type voterJoin struct {
 // PF-F5): an option whose id is not read (optOK false) is undecided; an id two options or two entries carry is
 // ambiguous; else any undecidable entry, or any option whose id is not read (it may carry the same id), makes the
 // option undecided; else no entry is no-results-entry and one entry decides it. The ids of both sides are kept in one
-// map, each distinct id charged len(id)+64 to b and freed before it returns: one map operation per read option id and
-// per decidable entry, so the join is linear in options + entries. A refused charge is returned, fatal to the run
-// (ruling T6c), never a state.
+// map, each distinct id charged len(id)+64 to b and freed before it returns: one pass over the entries, one over the
+// options and one over the decisions, with one map operation per read option id and per decidable entry, so the join
+// is linear in options + entries (every step counted in ops). A refused charge is returned, fatal to the run (ruling
+// T6c), never a state.
 func joinVoters(opts [][]byte, optOK []bool, entries []voterEntry, b postbox.Budget) (voterJoin, error) {
 	if b == nil {
 		return voterJoin{}, fmt.Errorf("%s: the poll voter join: %w", Name, postbox.ErrNoBudget)
@@ -411,6 +400,7 @@ func joinVoters(opts [][]byte, optOK []bool, entries []voterEntry, b postbox.Bud
 	}
 	undecidable := false
 	for i, e := range entries {
+		out.ops++
 		if !e.ok {
 			undecidable = true
 			continue
@@ -427,6 +417,7 @@ func joinVoters(opts [][]byte, optOK []bool, entries []voterEntry, b postbox.Bud
 	unknown := false
 	slots := make([]*slot, len(opts))
 	for i, id := range opts {
+		out.ops++
 		if !optOK[i] {
 			unknown = true
 			continue
@@ -439,6 +430,7 @@ func joinVoters(opts [][]byte, optOK []bool, entries []voterEntry, b postbox.Bud
 		slots[i] = s
 	}
 	for i, s := range slots {
+		out.ops++
 		out.match[i] = -1
 		switch {
 		case s == nil:

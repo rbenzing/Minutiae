@@ -57,20 +57,19 @@ func imageFlagLabels(fl int32) string {
 }
 
 // detailOf is the flat detail of a decoded medium of a class of media detail I or II (webpage.go) or a poll (poll.go,
-// plan 4I6c Task 10) and the poll's rows; nil for any other class. A poll's fatal error (a refused charge of its voter
-// join, ruling T6c) is kept in dc.err for the mapping to return, and the poll then states nothing.
-func detailOf(it item, dc detailCtx) (map[string]any, pollRows) {
+// plan 4I6c Task 10) and the poll's rows; nil for any other class. The error is a poll's refused charge of its voter
+// join, fatal to the run (ruling T6c): the poll then states nothing.
+func detailOf(it item, dc detailCtx) (map[string]any, pollRows, error) {
 	var build func(o postbox.Object, dc detailCtx, k *keyReader)
 	switch it.Class {
 	case classPoll:
 		k := &keyReader{out: map[string]any{}}
 		rows, err := pollDetail(it.Obj, dc, k)
 		if err != nil {
-			dc.fail(err)
-			return nil, pollRows{}
+			return nil, pollRows{}, err
 		}
 		k.done()
-		return k.out, rows
+		return k.out, rows, nil
 	case classImage:
 		build = imageDetail
 	case classMap:
@@ -84,12 +83,12 @@ func detailOf(it item, dc detailCtx) (map[string]any, pollRows) {
 	case classWebpage:
 		build = webpageDetail
 	default:
-		return nil, pollRows{}
+		return nil, pollRows{}, nil
 	}
 	k := &keyReader{out: map[string]any{}}
 	build(it.Obj, dc, k)
 	k.done()
-	return k.out, pollRows{}
+	return k.out, pollRows{}, nil
 }
 
 // textKey states a free text cut at limit under name (a cleaned or cut text named name in the entry's text_flags).
@@ -294,7 +293,7 @@ func contactDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	textKey(k, o, "n.l", "last_name", maxName)
 	identKey(k, o, "pn", "phone")
 	if p, ok := k.get(o, "p", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", p.Int, dc.j)
+		peerInto(k.out, "peer", "peer", p.Int, dc.j)
 	}
 	if vc, ok := k.get(o, "vc", postbox.TString, "vcard"); ok {
 		k.out["vcard_len"], k.out["vcard_sha256"] = int64(len(vc.Bytes)), sha256Hex(vc.Bytes)
@@ -311,7 +310,7 @@ func diceDetail(o postbox.Object, _ detailCtx, k *keyReader) {
 // is_mention.
 func storyDetail(o postbox.Object, dc detailCtx, k *keyReader) {
 	if p, ok := k.get(o, "pid", postbox.TInt64, "peer"); ok {
-		peerInto(k.out, "peer", p.Int, dc.j)
+		peerInto(k.out, "peer", "peer", p.Int, dc.j)
 	}
 	intKey(k, o, "sid", postbox.TInt32, "story_id")
 	if m, ok := k.get(o, "mns", postbox.TBool, "is_mention"); ok {

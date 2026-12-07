@@ -234,7 +234,7 @@ func replyOf(o postbox.Object, j joins) attrOut {
 	}
 	rt := map[string]any{"namespace": int64(int32(uint32(i.Int))), "id": i.Int >> 32} //nolint:gosec // G115: the low 32 bits as the app reads them
 	if pok {
-		peerInto(rt, "peer", p.Int, j)
+		peerInto(rt, "peer", "peer", p.Int, j)
 	}
 	out.raw["reply_to"] = rt
 	return out
@@ -296,13 +296,12 @@ type mediaOut struct {
 // mapMedia maps the decoded media items (design 10.1): a TelegramMediaFile is an attachment (fileAttachment) whose
 // values are also stated on its raw entry; a TelegramMediaAction states its _rawValue on its raw entry as action; any
 // other class states its detail (mediumDetail, plan 4I6b Task 8) on its raw entry, a poll its rows in raw.poll_options
-// and raw.poll_recent_voters (media_list media, plan 4I6c P6; a fatal error of its detail is kept in dc.err). dc.label
-// is "media". entries holds
+// and raw.poll_recent_voters (media_list media, plan 4I6c P6). dc.label is "media". entries holds
 // the listed items only (itemList: the first maxItems), so an item past the cap states nothing on a raw entry, yet
 // every item is still read: an action past the cap still decides the call, a file past it is still counted. The
 // attachments are cut at maxItems with raw.attachments_total always and raw.attachments_truncated when cut (final
-// review F4: every cap is counted).
-func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc detailCtx) mediaOut {
+// review F4: every cap is counted). The error is a poll's refused charge of its voter join, fatal to the run (ruling T6c).
+func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc detailCtx) (mediaOut, error) {
 	var out mediaOut
 	for i, it := range items {
 		if it.State != stateDecoded {
@@ -330,7 +329,10 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 			if it.Class != classFile && i >= len(entries) {
 				continue // past the cap only a file is still read (it is still counted)
 			}
-			extra, polls := mediumDetail(it, dc)
+			extra, polls, err := mediumDetail(it, dc)
+			if err != nil {
+				return mediaOut{}, err // a poll's refused voter join charge, fatal to the run (ruling T6c)
+			}
 			if i < len(entries) {
 				maps.Copy(entries[i], extra)
 				polls.put(raw, "media", i) // a poll's rows (plan 4I6c P6)
@@ -347,7 +349,7 @@ func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc det
 		}
 	}
 	out.stateTotals(raw)
-	return out
+	return out, nil
 }
 
 // stateTotals states raw.attachments_total whenever there is an attachment and raw.attachments_truncated past the cap.

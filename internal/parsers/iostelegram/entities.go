@@ -148,7 +148,7 @@ func entityOf(el postbox.Object, k *keyReader, j joins) {
 		}
 	case entityTextMention:
 		if f, ok := k.get(el, "peerId", postbox.TInt64, "mention"); ok {
-			peerInto(e, "mention", f.Int, j)
+			peerInto(e, "mention", "mention_peer", f.Int, j)
 		}
 	case entityBlockQuote:
 		if f, ok := k.get(el, "cl", postbox.TBool, "collapsed"); ok {

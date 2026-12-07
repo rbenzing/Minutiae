@@ -141,8 +141,10 @@ func mediaDetailWith(root []byte, b postbox.Budget) map[string]any {
 	if items[0].State != stateDecoded {
 		return map[string]any{"item_state": items[0].State}
 	}
-	var fatal error
-	d, _ := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, label: "media", b: b, err: &fatal})
+	d, _, err := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, label: "media", b: b})
+	if err != nil {
+		return map[string]any{"detail_error": err.Error()}
+	}
 	return d
 }
 
@@ -168,9 +170,8 @@ func PollDetailOf(root []byte, noSites bool, grant int) (detail map[string]any, 
 	if noSites {
 		s = siteTable{}
 	}
-	var fatal error
-	d, rows := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: s, raw: map[string]any{}, label: "media", b: b, err: &fatal})
-	return d, rows.Options, rows.Voters, fatal
+	d, rows, err := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: s, raw: map[string]any{}, label: "media", b: b})
+	return d, rows.Options, rows.Voters, err
 }
 
 // JoinVoters is joinVoters over the option ids opts (optOK: read) and the results entries of ids entryIDs (entryOK:

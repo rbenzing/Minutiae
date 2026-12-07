@@ -252,8 +252,7 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 	// voters), live and typed, and the poll as a t6 Direct medium of the ref (0, 555)
 	for i, poll := range fuzzPolls() {
 		items, vals := readItems([][]byte{poll}, newTypeTable(), postboxOpts(parse.NewBudget(1<<24).View()))
-		var fatal error
-		d, rows := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, b: parse.NewBudget(1 << 24).View(), err: &fatal})
+		d, rows, fatal := mediumDetail(items[0], detailCtx{tab: newTypeTable(), s: newSiteTable(), raw: map[string]any{}, b: parse.NewBudget(1 << 24).View()})
 		for _, v := range vals {
 			v.Release()
 		}
