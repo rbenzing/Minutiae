@@ -359,8 +359,9 @@ func lookupMedia(m parse.MapContext, e *env, key []byte, dc detailCtx) resolved 
 }
 
 // embeddingInto states the index of a Reference (design 6.4, ruling T5a): embedding_peer as an address (with
-// embedding_peer_class_state beside a namespace-2 address whose class the t2 join cannot give), else the packed id
-// with its peer state; then the namespace, id and timestamp.
+// embedding_peer_class_state beside a namespace-2 address whose class the t2 join cannot give), else
+// embedding_peer_packed, the packed id, with its peer state (plan 4I6c ruling Q13: embedding_peer is an address only,
+// the peerInto <role>_packed convention); then the namespace, id and timestamp.
 func embeddingInto(d map[string]any, idx postbox.MessageIndex, j joins) {
 	if a, st := j.addr(idx.PeerID); a != "" {
 		d["embedding_peer"] = a
@@ -368,7 +369,7 @@ func embeddingInto(d map[string]any, idx postbox.MessageIndex, j joins) {
 			d["embedding_peer_class_state"] = st
 		}
 	} else {
-		d["embedding_peer"] = idx.PeerID
+		d["embedding_peer_packed"] = idx.PeerID
 		peerStateInto(d, "embedding_peer", idx.PeerID)
 	}
 	d["embedding_namespace"] = int64(idx.Namespace)

@@ -420,6 +420,8 @@ READ_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t14"]
 # (media-refs, site-elements, media-detail-1, media-detail-2, read-state). A feature task's only oracle change is one
 # name added here, then the expectations are regenerated; check_scenario's checks follow the features named.
 STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
+# The plan 4I6c oracle features whose expectations are written (P5), passed beside STAGE_B; Tasks 8-11 each add theirs.
+STAGE_C = ("embedding-packed",)
 
 
 def entry_of(r):
@@ -545,11 +547,11 @@ def wal_child(path, work, statements):
 
 # ---------------------------------------------------------------- the app's secure_delete (design 4.4, ruling A4)
 
-def secure_flags():
+def secure_flags(path=os.path.join(E.SCHEMAS, "facts.tsv")):
     """table -> the secure flag every remove site of that table passes at the pin (facts.tsv secure.t4.*, secure.t6.*,
     secure.t7.*, secure.t14.*, secure.ft41.*): t4, t6 and t14 false, t7 and ft41 true. Sites of one table that disagree
     stop the generator, and so does a secure.pragma other than set-when-differs."""
-    with open(os.path.join(E.SCHEMAS, "facts.tsv"), encoding="utf-8") as f:
+    with open(path, encoding="utf-8") as f:
         rows = [line.rstrip("\n").split("\t") for line in f][1:]
     out, pragma = {}, None
     for r in rows:
@@ -558,9 +560,11 @@ def secure_flags():
         if r[0] == "secure.pragma":
             pragma = r[1]
             continue
+        if r[0] == "secure.fts.remove":
+            continue  # not a remove site's row (plan 4I6c): the value box's text-index delete, its flag the argument's
         parts = r[0].split(".")
         if len(parts) != 3 or not parts[2].isdigit():
-            continue  # not a remove site's row (plan 4I6c: secure.fts.remove is the value box's text-index delete)
+            raise SystemExit("facts.tsv: %s is not secure.<table>.<n>" % r[0])
         tab, on = parts[1], {"true": True, "false": False}[r[1]]
         if out.setdefault(tab, on) != on:
             raise SystemExit("facts.tsv: the remove sites of %s disagree on secure" % tab)
@@ -661,9 +665,9 @@ def exp_of(name, files):
     if verdict["verdict"] != "plaintext":
         raise SystemExit("%s: the oracle's gate gives %s" % (name, verdict))
     if name not in REFUSED:
-        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, STAGE_B))
+        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, STAGE_B + STAGE_C))
         if name == "tgios-main":
-            check_scenario(exp, STAGE_B)
+            check_scenario(exp, STAGE_B + STAGE_C)
     return exp
 
 
@@ -1083,7 +1087,7 @@ def recover_expect(variant, files):
     live = P.live_t7_keys(files["db"], files.get("wal"))
 
     def expect_fn(table, d, env, file):
-        return P.recovered(d["rowid"], d["key"], d["value"], live, file, STAGE_B)
+        return P.recovered(d["rowid"], d["key"], d["value"], live, file, STAGE_B + STAGE_C)
 
     return C.recover_oracle(variant, files, RECOVER_SCENARIOS[variant], lambda f: None, expect_fn)
 

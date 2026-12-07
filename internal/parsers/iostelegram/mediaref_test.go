@@ -68,7 +68,8 @@ func attsText(r records.Record) string {
 // M37's Direct image is resolved-direct, class TelegramMediaImage, and no attachment (its detail is Task 8's). Every
 // Reference ref carries the embedding_* keys. The typed pass over tgios-securedelete maps the recovered SD3, whose
 // entry refers to its own t6 row, joining nothing: every ref not-joined-recovered, media_ref_state
-// not-joined-recovered, no attachment from a ref.
+// not-joined-recovered, no attachment from a ref. Over every variant Parse maps, every embedding_peer is an address
+// string and every embedding_peer_packed an int64 (ruling Q13, plan 4I6c Task 2).
 func TestTelegramIOSMediaRefsResolve(t *testing.T) {
 	res := runVariant(t, "tgios-main")
 	m19 := byBody(t, res.Records, "Referenced media")
@@ -120,6 +121,32 @@ func TestTelegramIOSMediaRefsResolve(t *testing.T) {
 				t.Errorf("%q: the Reference ref has no %s: %v", body, k, e)
 			}
 		}
+	}
+
+	// ruling Q13 (plan 4I6c Task 2): over every variant, every embedding_peer is an address string; a peer with no
+	// address is embedding_peer_packed (int64) beside its embedding_peer_state or _namespace_label; the variants are the
+	// ones Parse maps (the others are refused)
+	n := 0
+	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted", "tgios-securedelete"} {
+		for _, r := range runVariant(t, v).Records {
+			for _, e := range refsOf(t, r) {
+				if p, ok := e["embedding_peer"]; ok {
+					n++
+					if _, s := p.(string); !s {
+						t.Errorf("%s %s: embedding_peer %v (%T), want an address string", v, r.Locator, p, p)
+					}
+				}
+				if p, ok := e["embedding_peer_packed"]; ok {
+					n++
+					if _, i := p.(int64); !i {
+						t.Errorf("%s %s: embedding_peer_packed %v (%T), want an int64", v, r.Locator, p, p)
+					}
+				}
+			}
+		}
+	}
+	if n == 0 {
+		t.Fatal("no variant gives an embedding peer: the check proves nothing")
 	}
 
 	m37 := byBody(t, res.Records, "Referenced image")

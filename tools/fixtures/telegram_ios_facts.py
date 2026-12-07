@@ -5,6 +5,7 @@ B1, B11).
     py -3 -I tools/fixtures/telegram_ios_facts.py --check <schemasdir> --pin <name> <srcdir> [--write-report FILE]
     py -3 -I tools/fixtures/telegram_ios_facts.py --assemble <schemasdir> <report.md>...
     py -3 -I tools/fixtures/telegram_ios_facts.py --go <typehashes.go> <schemasdir>
+    py -3 -I tools/fixtures/telegram_ios_facts.py --self-test
 
 A <srcdir> holds the app source fetched at one pinned commit of the repository TelegramMessenger/Telegram-iOS, under
 the repository's own paths, in a directory named after its pin (`24638bc` or a release tag, PINS below). The files
@@ -34,7 +35,8 @@ is executed, imported, or used as a path or a command, and it never starts a pro
 a markdown report: the commit, every file of <srcdir> with its SHA-256, then one row per check, `verified`,
 `MISMATCH: <why>`, `MANUAL, read by hand at <file>:<line>` (a HAND_FACTS row whose cited line exists) or
 `absent-at-tag`. At a tag it also checks membership: every class declared there is a typehashes row naming that tag.
-Exit status 1 on any MISMATCH. --assemble writes <schemasdir>/CROSSCHECK.md from the fixed text below and the reports.
+Exit status 1 on any MISMATCH. --self-test (plan 4I6c Task 2) runs the dupkey scan over the fictional encode bodies of
+SELF_TEST_ENCODES and exits 1 on any case that does not give its rows. --assemble writes <schemasdir>/CROSSCHECK.md from the fixed text below and the reports.
 --go (plan 4I6 Task 6, P4, ruling F4) writes the parser's two generated files from the TSVs alone (no source is read):
 <typehashes.go> (one typeRow literal per typehashes.tsv registry row, status other than site; the fixed set of the
 sealed classes' hashes that the parser hands the decoder as Opts.Sealed; and, plan 4I6b Task 7, newSiteTable: one
@@ -408,10 +410,10 @@ HAND_FACTS = (
      "itemId(_:): p, the packed peer id, a, the message namespace, b, the message id, each an unsigned decimal"),
     ("fts.tags", "t<tag>,space-joined", PB + "MessageHistoryTextIndexTable.swift:11-20",
      "messageTags(_:): t then each tag's raw value, joined by single spaces"),
-    ("secure.fts.remove", "true", PB + "SqliteValueBox.swift:2236-2252",
+    ("secure.fts.remove", "follows-argument", PB + "SqliteValueBox.swift:2236-2252",
      "fullTextRemove sets PRAGMA secure_delete to its secure argument when it differs from the connection's last "
-     "setting (:2238-2242), then runs DELETE FROM ft<id> WHERE itemId=? (:1602); the text index removes with secure "
-     "true (secure.ft41.1)"),
+     "setting (:2238-2242), then runs DELETE FROM ft<id> WHERE itemId=? (:1602): the flag is the caller's; the text "
+     "index removes with secure true (secure.ft41.1)"),
     ("fts.namespaces", "secret-chat", SC + "SyncCore_StandaloneAccountTransaction.swift:51",
      "telegramPostboxSeedConfiguration (:5) sets peerNamespacesRequiringMessageTextIndex to [Namespaces.Peer.SecretChat] "
      "(namespace.peer.3); the seed configuration is passed to the account's Postbox (submodules/TelegramCore/Sources/"
@@ -454,7 +456,7 @@ HAND_WANT = {
     "ddl.fts5.docsize": "\"id INTEGER PRIMARY KEY, sz BLOB\"", "ddl.fts5.config": "\"k PRIMARY KEY, v\", 1",
     "fts5.version": "#define FTS5_CURRENT_VERSION               4", "fts.collectionid": "return \"p\\(UInt64",
     "fts.itemid": ")a\\(UInt32(bitPattern: messageId.namespace))b\\(", "fts.tags": "result += \"t\\(tag.rawValue)\"",
-    "secure.fts.remove": "PRAGMA secure_delete=",
+    "secure.fts.remove": "PRAGMA secure_delete=\\(secure ? 1 : 0)",
     "fts.namespaces": "peerNamespacesRequiringMessageTextIndex: [Namespaces.Peer.SecretChat]",
     "am.atomic_state.keys": "case accessChallengeData", "am.record.keys": "case temporarySessionId",
     "am.db.encryption": "encryptionParameters: nil", "am.tables": "NoticeTable.tableSpec(3)",
@@ -1271,15 +1273,87 @@ def encode_writes(src, cls):
 def alternatives(lines, depths, a, b):
     """Whether the writes at lines a < b sit in two branches of one if/else or switch: some line after a, up to b's own
     line, opens an else or a case at a depth t no deeper than either write, and no line between is shallower than t
-    (plan 4I6c Task 1: b's own line counts, for a one-line `else { <write> }` branch)."""
+    (plan 4I6c Task 1: b's own line counts, for a one-line `else { <write> }` branch). A bare `else` (its if closed on
+    an earlier line) counts only when the if it belongs to holds write a (plan 4I6c Task 2, ruling T1b M3)."""
     for j in range(a + 1, b + 1):
         s = lines[j - 1].strip()
         if not (s.startswith("} else") or s.startswith("else") or s.startswith("case ") or s.startswith("default:")):
             continue
         t = depths[j]
-        if depths[a] >= t and depths[b] >= t and all(depths[k] >= t for k in range(a + 1, b)):
-            return True
+        if not (depths[a] >= t and depths[b] >= t and all(depths[k] >= t for k in range(a + 1, b))):
+            continue
+        if s.startswith("else") and not if_holds(lines, depths, a, j, t):
+            continue
+        return True
     return False
+
+
+def if_holds(lines, depths, a, j, t):
+    """Whether the if a bare `else` at line j (depth t) belongs to holds the write at line a: that if opens at the last
+    line before j at depth t (a one-line if is that line itself), which must be line a or precede it and start with
+    `if `. A `} else if` line starts deeper than t, so an else-if chain resolves to its first if."""
+    k = j - 1
+    while k > a and depths[k] > t:
+        k -= 1
+    if k > a:
+        return False  # the if opens after write a
+    while depths[k] > t and k - 1 in depths:
+        k -= 1
+    return depths[k] == t and lines[k - 1].strip().startswith("if ")
+
+
+# Plan 4I6c Task 2 (ruling T1b M3): fictional encode bodies (not app source) and the dupkey rows double_writes must give
+# for them. Accepted: two writes of one key in the branches of one if/else (each branch one line, several lines, or an
+# else-if chain closed by a bare else); rejected: an unconditional write, then an if whose bare else writes the key
+# again (the if does not hold the first).
+SELF_TEST_ENCODES = [
+    ("one-line if, one-line else", [
+        "if let v = self.v { encoder.encodeInt32(v, forKey: \"k\") }",
+        "else { encoder.encodeNil(forKey: \"k\") }"], {}),
+    ("multi-line if/else", [
+        "if let v = self.v {",
+        "    encoder.encodeInt32(v, forKey: \"k\")",
+        "} else {",
+        "    encoder.encodeNil(forKey: \"k\")",
+        "}"], {}),
+    ("multi-line if, bare else", [
+        "if let v = self.v {",
+        "    encoder.encodeInt32(v, forKey: \"k\")",
+        "}",
+        "else { encoder.encodeNil(forKey: \"k\") }"], {}),
+    ("else-if chain, bare else", [
+        "if let v = self.v {",
+        "    encoder.encodeInt32(v, forKey: \"k\")",
+        "} else if let w = self.w {",
+        "    encoder.encodeInt64(w, forKey: \"x\")",
+        "}",
+        "else { encoder.encodeNil(forKey: \"k\") }"], {}),
+    ("unconditional write, then if/else", [
+        "encoder.encodeInt32(1, forKey: \"k\")",
+        "if self.c {",
+        "    encoder.encodeInt32(2, forKey: \"x\")",
+        "}",
+        "else { encoder.encodeNil(forKey: \"k\") }"], {"k": "int32,nil"}),
+    ("unconditional write, then one-line if, bare else", [
+        "encoder.encodeInt32(1, forKey: \"k\")",
+        "if self.c { encoder.encodeInt32(2, forKey: \"x\") }",
+        "else { encoder.encodeNil(forKey: \"k\") }"], {"k": "int32,nil"}),
+]
+
+
+def self_test():
+    """Runs double_writes over SELF_TEST_ENCODES; returns the failures (empty when every case gives its rows)."""
+    bad = []
+    for name, body, want in SELF_TEST_ENCODES:
+        src = Source.__new__(Source)
+        src.root, src.pin, src.cfiles = "", PIN, {}
+        src.files = {"submodules/Postbox/Sources/SelfTest.swift": [
+            "final class SelfTest: PostboxCoding {", "    func encode(_ encoder: PostboxEncoder) {"] +
+            ["        " + b for b in body] + ["    }", "}"]}
+        got = {k: v[0] for k, v in double_writes(src, "SelfTest", ["SelfTest"]).items()}
+        if got != want:
+            bad.append("%s: dupkey rows %s, want %s" % (name, got, want))
+    return bad
 
 
 def double_writes(src, cls, writers):
@@ -2033,8 +2107,9 @@ def go_sites(rows, sites):
             raise SystemExit("typehashes.tsv names %s twice" % cls)
         by_class[cls] = (h, rend)
     out = ["// newSiteTable is the site table of tools/fixtures/schemas/telegram-ios/sites.tsv (plan 4I6b P3, design 6.3, ruling",
-           "// T2c): one literal per row present at the pin, in its order, keyed by its container and key, with the element's",
-           "// hash and rendering from its typehashes.tsv row. A function, not a package variable: each caller builds its own.",
+           "// T2c): one literal per `array` row present at the pin (a `field` row is skipped until the parser reads field",
+           "// sites, plan 4I6c P5), in its order, keyed by its container and key, with the element's hash and rendering from",
+           "// its typehashes.tsv row. A function, not a package variable: each caller builds its own.",
            "func newSiteTable() siteTable {", "\treturn buildSiteTable([]siteEntry{"]
     for row in sites:
         cont, key, elem, source, form = row[0], row[1], row[2], row[3], row[-1]
@@ -2117,6 +2192,12 @@ def main(argv):
         else:
             sys.stdout.buffer.write(text.encode("utf-8"))
         sys.stderr.write("%s: %d MISMATCH\n" % (rest[1], bad))
+        return 1 if bad else 0
+    if argv[0] == "--self-test" and len(argv) == 1:
+        bad = self_test()
+        for b in bad:
+            sys.stderr.write("self-test: %s\n" % b)
+        sys.stderr.write("self-test: %d of %d cases failed\n" % (len(bad), len(SELF_TEST_ENCODES)))
         return 1 if bad else 0
     if argv[0] == "--assemble":
         assemble(argv[1], argv[2:])

@@ -82,10 +82,11 @@ Raw shapes the oracle states (the contract Tasks 7-10 implement; the vocabularie
 Plan 4I6b (Task 5; design 4.2-4.9, 6.3-6.8, 7.3; the plan's P2-P11 and state vocabularies) adds independent readers
 of the t6 entry, the t14 read states, the app's typed lookup and the site-typed arrays, and the mappings they feed.
 expect(db, wal, account, features) and recovered(..., features) apply a mapping only when its feature is named
-(FEATURES: media-refs, site-elements, media-detail-1, media-detail-2, read-state; the generator's STAGE_B names the
-ones whose expectations are committed, P5). Stage B detail is flat scalar keys on a raw list item and every list sits
-at the top of raw (P2: the payload depth bound); each function below states its keys and states. The typed pass (env
-None) maps a recovered row's own bytes and states every join not-joined-recovered (P7).
+(FEATURES: media-refs, site-elements, media-detail-1, media-detail-2, read-state; plan 4I6c adds embedding-packed;
+the generator's STAGE_B and STAGE_C name the ones whose expectations are committed, P5). Stage B detail is flat scalar
+keys on a raw list item and every list sits at the top of raw (P2: the payload depth bound); each function below
+states its keys and states. The typed pass (env None) maps a recovered row's own bytes and states every join
+not-joined-recovered (P7).
 """
 import argparse
 import hashlib
@@ -1626,7 +1627,8 @@ def map_t2(key, peer, env, file="any"):
 # Written from the design, the plan's calls and vocabularies and the rows of facts.tsv, keys.tsv, sites.tsv and
 # typehashes.tsv (plan 4I6b Task 5); no Go code was read. Each mapping applies only when its feature is named (P5).
 
-FEATURES = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
+FEATURES = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state",
+            "embedding-packed")  # the last: plan 4I6c Task 2 (ruling Q13)
 MAX_ENTITIES = 256
 MAX_TEXT = 4 << 10  # descriptions, titles (C4)
 T6_DIRECT, T6_REFERENCE = 0, 1  # facts.tsv layout.t6.direct type:int8=0, layout.t6.reference type:int8=1
@@ -2045,11 +2047,11 @@ def resolve_refs(raw, k, refs, env, features):
     type-mismatch; an entry stop -> its word. A Direct entry -> resolved-direct, source t6, ref_count (or
     ref_count_state truncated), value_flags trailing-bytes for bytes past the count; its object is described (class,
     hash, item_state) and mapped as an embedded medium. A Reference -> the embedding_* keys of its index
-    (embedding_peer an address, or the packed id with embedding_peer_state), then: the message's own index ->
-    self-reference (no lookup); its t7 row absent -> embedding-message-absent; present: the decoded medium whose i
-    (12-byte MediaId) equals the ref -> resolved-embedded, source t6-embedded, mapped; none -> embedded-media-absent,
-    or undecided when the embedding entry's media were not read whole, a medium was not read whole or its i is
-    unreadable, or two media match. One hop: a Reference never leads to another t6 read. media_refs lists the first 64
+    (embedding_peer an address, or the packed id with embedding_peer_state: as embedding_peer_packed under the feature
+    embedding-packed, plan 4I6c), then: the message's own index -> self-reference (no lookup); its t7 row absent ->
+    embedding-message-absent; present: the decoded medium whose i (12-byte MediaId) equals the ref ->
+    resolved-embedded, source t6-embedded, mapped; none -> embedded-media-absent, or undecided when the embedding
+    entry's media were not read whole, a medium was not read whole or its i is unreadable, or two media match. One hop: a Reference never leads to another t6 read. media_refs lists the first 64
     refs (media_refs_total and media_refs_truncated when more); every ref is resolved and counted. media_ref_state:
     resolved (every ref that is not a duplicate), partial, none-resolved, or not-joined-recovered.
     raw.media_refs_lookup_state undecided only for a lookup that failed (never in a committed fixture: the oracle reads
@@ -2117,7 +2119,8 @@ def resolve_ref(e, k, ns, i, env, features):
     if a:
         e["embedding_peer"] = a
     else:
-        e["embedding_peer"] = peer
+        # plan 4I6c (ruling Q13): embedding_peer is an address only; a peer with none keeps its packed id beside it
+        e["embedding_peer_packed" if "embedding-packed" in features else "embedding_peer"] = peer
         peer_state_into(e, "embedding_peer", peer)
     e["embedding_namespace"], e["embedding_id"], e["embedding_timestamp"] = rns, rid, rts
     if k is not None and (k[0], k[1], k[2], k[3]) == (peer, rns, rts, rid):

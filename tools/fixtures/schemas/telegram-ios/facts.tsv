@@ -205,7 +205,7 @@ secure.ft41.1	true	release-7.3.1	submodules/Postbox/Sources/MessageHistoryTextIn
 secure.ft41.1	true	release-9.4.1	submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69	fullTextRemove in remove
 secure.ft41.1	true	release-11.5	submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69	fullTextRemove in remove
 secure.ft41.1	true	release-12.6	submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69	fullTextRemove in remove
-secure.fts.remove	true	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:2236-2252	fullTextRemove sets PRAGMA secure_delete to its secure argument when it differs from the connection's last setting (:2238-2242), then runs DELETE FROM ft<id> WHERE itemId=? (:1602); the text index removes with secure true (secure.ft41.1)
+secure.fts.remove	follows-argument	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:2236-2252	fullTextRemove sets PRAGMA secure_delete to its secure argument when it differs from the connection's last setting (:2238-2242), then runs DELETE FROM ft<id> WHERE itemId=? (:1602): the flag is the caller's; the text index removes with secure true (secure.ft41.1)
 secure.pragma	set-when-differs	24638bc	submodules/Postbox/Sources/SqliteValueBox.swift:2139-2147	remove(_:key:secure:) runs PRAGMA secure_delete=<secure> when secure differs from the connection's last setting (secureDeleteEnabled, false at open, :352), then deletes; fullTextRemove likewise (:2236-2242)
 secure.t4.1	false	24638bc	submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166	remove in updateTimestamp
 secure.t4.1	false	release-5.11	submodules/Postbox/Postbox/MessageHistoryIndexTable.swift:166	remove in updateTimestamp

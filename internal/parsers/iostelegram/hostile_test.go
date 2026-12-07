@@ -68,7 +68,8 @@ func TestTelegramIOSHostileInputsAreStated(t *testing.T) {
 // venue_state class-mismatch with no venue key. X62 and X63 hold two differing ReactionsMessageAttribute and
 // PendingReactionsMessageAttribute copies: reactions_state and pending_reactions_state conflict with no list. X64's
 // reaction writes cord twice with two values: chosen_order_state conflict with no chosen_order. X65m's ref resolves to
-// a Reference whose index peer is non-canonical: the packed embedding_peer with embedding_peer_state non-canonical.
+// a Reference whose index peer is non-canonical: embedding_peer_packed (no embedding_peer: an address only, plan 4I6c
+// ruling Q13) with embedding_peer_state non-canonical.
 // X66m's Reference names a namespace-2 peer with no t2 row: embedding_peer channel: with embedding_peer_class_state
 // no-peer-row. X67's entity without _rawValue is type_state undecided; X68's entities key beside a copy of another
 // type is entities_value_flags mixed-type-key; X69's venue of a class the table does not name is venue_state
@@ -114,8 +115,10 @@ func TestTelegramIOSHostileReachesEveryEmittedState(t *testing.T) {
 	x65 := refsOf(t, byID(t, res, 65))
 	if len(x65) != 1 || x65[0]["embedding_peer_state"] != "non-canonical" || x65[0]["state"] != "embedding-message-absent" {
 		t.Errorf("X65m: refs %v, want one embedding-message-absent with embedding_peer_state non-canonical", x65)
-	} else if _, ok := asInt(x65[0]["embedding_peer"]); !ok {
-		t.Errorf("X65m: embedding_peer %v, want the packed id", x65[0]["embedding_peer"])
+	} else if p, ok := x65[0]["embedding_peer_packed"].(int64); !ok || p != 7<<32 || x65[0]["embedding_peer"] != nil {
+		// ruling Q13 (plan 4I6c Task 2): embedding_peer is an address only; X65's index peer (7 << 32) has none
+		t.Errorf("X65m: embedding_peer %v, embedding_peer_packed %v (%T); want no embedding_peer and the packed id %d as int64",
+			x65[0]["embedding_peer"], x65[0]["embedding_peer_packed"], x65[0]["embedding_peer_packed"], int64(7<<32))
 	}
 	x66 := refsOf(t, byID(t, res, 66))
 	if len(x66) != 1 || x66[0]["embedding_peer"] != "channel:3000066" || x66[0]["embedding_peer_class_state"] != "no-peer-row" {

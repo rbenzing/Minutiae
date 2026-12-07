@@ -283,6 +283,7 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 					if (has || m["media_ref_state"] != "not-resolved") && !slices.Contains(refStateVocabulary, s) {
 						t.Errorf("%s.state = %v, not in the vocabulary %v", at, sub["state"], refStateVocabulary)
 					}
+					checkRefPeerKeys(t, at, sub)
 					rest := maps.Clone(sub)
 					delete(rest, "state")
 					sub = rest
@@ -304,9 +305,30 @@ func checkStates(t *testing.T, where string, m map[string]any) {
 	}
 }
 
+// checkRefPeerKeys pins the embedding peer keys of a media ref (ruling Q13, plan 4I6c Task 2): embedding_peer is an
+// address string only; a peer with no address is embedding_peer_packed, never beside embedding_peer, and only it
+// carries embedding_peer_state or embedding_peer_namespace_label.
+func checkRefPeerKeys(t *testing.T, at string, ref map[string]any) {
+	t.Helper()
+	p, hasAddr := ref["embedding_peer"]
+	if _, s := p.(string); hasAddr && !s {
+		t.Errorf("%s.embedding_peer = %v (%T), want an address string", at, p, p)
+	}
+	_, packed := ref["embedding_peer_packed"]
+	if packed && hasAddr {
+		t.Errorf("%s: embedding_peer_packed beside embedding_peer %v", at, p)
+	}
+	for _, k := range []string{"embedding_peer_state", "embedding_peer_namespace_label"} {
+		if _, ok := ref[k]; ok && !packed {
+			t.Errorf("%s: %s without embedding_peer_packed", at, k)
+		}
+	}
+}
+
 // TestTelegramIOSStateVocabularyIsPinned (plan "State vocabularies", extended in Tasks 8-10 and plan 4I6b Tasks 6-9):
 // every raw.*_state value (and every item state, and every media ref state) of every record of every tgios variant
-// Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary.
+// Parse maps, and of every typed record of tgios-deleted and tgios-securedelete, lies in the vocabulary; a media ref's
+// embedding peer keys are an address or embedding_peer_packed with its state (checkRefPeerKeys, plan 4I6c ruling Q13).
 func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 	n := 0
 	for _, v := range []string{"tgios-main", "tgios-hostile", "tgios-deleted", "tgios-securedelete"} {

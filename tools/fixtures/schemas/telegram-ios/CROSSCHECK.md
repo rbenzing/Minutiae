@@ -929,7 +929,7 @@ Fetched files (path at this pin, SHA-256):
 | fact | layout.t14.entry.kind1 | MANUAL, read by hand at submodules/Postbox/Sources/MessageHistoryReadStateTable.swift:73-99 | namespace:int32le,kind:int8=1,in_timestamp:int32le,in_peer:int64le,in_namespace:int32le,in_id:int32le,out_timestamp:int32le,out_peer:int64le,out_namespace:int32le,out_id:int32le,count:int32le,flags:int32le;53 |
 | fact | order.message_index | verified | timestamp,namespace,id,peer at submodules/Postbox/Sources/Message.swift:236 |
 | fact | secure.ft41.1 | verified | true at submodules/Postbox/Sources/MessageHistoryTextIndexTable.swift:69 |
-| fact | secure.fts.remove | MANUAL, read by hand at submodules/Postbox/Sources/SqliteValueBox.swift:2236-2252 | true |
+| fact | secure.fts.remove | MANUAL, read by hand at submodules/Postbox/Sources/SqliteValueBox.swift:2236-2252 | follows-argument |
 | fact | secure.pragma | MANUAL, read by hand at submodules/Postbox/Sources/SqliteValueBox.swift:2139-2147 | set-when-differs |
 | fact | secure.t4.1 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:166 |
 | fact | secure.t4.2 | verified | false at submodules/Postbox/Sources/MessageHistoryIndexTable.swift:194 |

@@ -3710,10 +3710,13 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
       py -3 -I tools/fixtures/telegram_ios_facts.py --emit [--kind typehashes|keys|facts|sites] <src>/24638bc <src>/release-5.11 ... <src>/release-12.6
       py -3 -I tools/fixtures/telegram_ios_facts.py --check tools/fixtures/schemas/telegram-ios --pin <pin> <src>/<pin> --write-report <scratch>/<pin>.md
       py -3 -I tools/fixtures/telegram_ios_facts.py --assemble tools/fixtures/schemas/telegram-ios <scratch>/24638bc.md <scratch>/release-5.11.md ... <scratch>/release-12.6.md
+      py -3 -I tools/fixtures/telegram_ios_facts.py --self-test
 
   `--emit` writes each TSV from the sources (the hand-read unit and sealed-site rows are the script's `HAND_FACTS`, each
   citing the line it was read at); `--check` recomputes every row naming that pin and writes `verified`, `MISMATCH`,
-  `MANUAL, read by hand at <file>:<line>` per row (exit 1 on a mismatch); `--assemble` writes `CROSSCHECK.md`. Sources are
+  `MANUAL, read by hand at <file>:<line>` per row (exit 1 on a mismatch); `--assemble` writes `CROSSCHECK.md`;
+  `--self-test` (plan 4I6c Task 2) runs the dupkey scan over fictional encode bodies, which pin when two writes of one key
+  are branches of one if/else (`TestTelegramIOSFactsDupkeySelfTest` runs it). Sources are
   untrusted text read by regular expressions, never executed or imported. Facts only, GPL: no code is copied, and no URL
   is written.
 

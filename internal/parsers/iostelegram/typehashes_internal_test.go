@@ -268,6 +268,21 @@ func TestTelegramIOSTypeTableIsGenerated(t *testing.T) {
 	}
 }
 
+// TestTelegramIOSFactsDupkeySelfTest (plan 4I6c Task 2, ruling T1b M3): the facts script's --self-test passes. Its
+// fictional encode bodies pin which two writes of one key are branches of one if/else (no dupkey row) and that a bare
+// else whose if does not hold the first write leaves both writes sequential (a dupkey row).
+func TestTelegramIOSFactsDupkeySelfTest(t *testing.T) {
+	py, ok := pythonCommand()
+	if !ok {
+		t.Skip("no usable Python 3 (python3, python or py -3)")
+	}
+	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios_facts.py")
+	args := append(append([]string(nil), py[1:]...), "-I", script, "--self-test")
+	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
+		t.Fatalf("--self-test: %v: %s", err, out)
+	}
+}
+
 // TestTelegramIOSSealedIsAGeneratedConstantSet (design 12, P5, rulings B10, B11): the decoder's Opts.Sealed that the
 // parser passes is sealedHash, a switch over constants in the generated file (a fixed set, pure), true exactly for the
 // hashes of the nine classes design 12 seals.

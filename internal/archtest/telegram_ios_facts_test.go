@@ -1036,7 +1036,11 @@ func tgiosCheckStageC(t *testing.T, s tgiosStageB) {
 			t.Errorf("facts.tsv: %s is empty", key)
 		}
 	}
-	for key, want := range map[string]string{"fts5.version": "4", "secure.fts.remove": "true", "am.db.encryption": "none"} {
+	// plan 4I6c Task 2 (ruling T1b M4): secure.fts.remove states the mechanism (the pragma follows fullTextRemove's
+	// secure argument); the text index's flag is its remove site's, secure.ft41.1 true
+	for key, want := range map[string]string{
+		"fts5.version": "4", "secure.fts.remove": "follows-argument", "secure.ft41.1": "true", "am.db.encryption": "none",
+	} {
 		if v := atPin(key); v != want {
 			t.Errorf("facts.tsv: %s is %q, want %s", key, v, want)
 		}
