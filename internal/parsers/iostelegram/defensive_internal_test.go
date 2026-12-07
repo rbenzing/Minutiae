@@ -7,7 +7,7 @@ import (
 )
 
 // TestTelegramIOSDefensiveUndecidedStates (plan 4I6c ruling T11c, FR1 of the T11b review): a refused budget is fatal
-// (ruling T11b), so the undecided word of these keys is only for a view that cannot give the key or element for a
+// (plan 4I6c ruling T11b), so the undecided word of these keys is only for a view that cannot give the key or element for a
 // reason other than the budget, which no stored value is known to produce (a seek past the step budget, a recovered
 // decoder panic). The branches are kept, so such a read stays stated, never silently absent; each is reached here
 // through the decoder's documented non-budget answers: FindTyped of a zero Object is Undecided with no error, and Elem

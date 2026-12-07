@@ -185,6 +185,8 @@ func TestTelegramIOSEmbedCacheChargeCoversLiveHeap(t *testing.T) {
 // TestTelegramIOSRefSetChargeCoversLiveHeap (plan 4I6c Task 12, design 6.8, ruling Q15): the set of named t6 keys
 // (behind t6_unreferenced, B2) of 1,000,000 distinct 12-byte keys, added as resolveRefs adds them, holds at most
 // chargeLiveFactor times what it charged. (PASSES ON ARRIVAL at 1.12: mutated by halving refKeyCost, it fails at 2.24.)
+// The margin is thin: the measured live heap over the charge is 1.12 against the bound of 1.25 (chargeLiveFactor), so
+// a change of the key size or of the map's layout can break it without any bug in the charge.
 func TestTelegramIOSRefSetChargeCoversLiveHeap(t *testing.T) {
 	const n = 1_000_000
 	s := newRefSet(openBudget{})

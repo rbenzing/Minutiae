@@ -157,7 +157,8 @@ func elemOf(f postbox.Field, i int) (el postbox.Field, failed bool, err error) {
 }
 
 // lookup reads key of type t from o through the find-by-key view: ok with the field when every copy agrees, else
-// absent (state "") or the field state. Nothing else of o is materialised. The error is a refused budget (plan 4I6c ruling T11b).
+// absent (state "") or the field state. Nothing else of o is materialised. The error is a refused budget (plan 4I6c
+// ruling T11b).
 func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string, bool, error) {
 	f, _, st, ok, err := find(o, key, t)
 	if !ok {
@@ -167,7 +168,8 @@ func lookup(o postbox.Object, key string, t postbox.Type) (postbox.Field, string
 }
 
 // find is lookup that also returns the view's Found state (Undecided for a failed read) and, on type-mismatch, the
-// field as found (its Type says which wire type it holds). A refused budget is the error, with no state (plan 4I6c ruling T11b).
+// field as found (its Type says which wire type it holds). A refused budget is the error, with no state (plan 4I6c
+// ruling T11b).
 func find(o postbox.Object, key string, t postbox.Type) (postbox.Field, postbox.Found, string, bool, error) {
 	f, found, err := o.Find(key)
 	switch {
@@ -367,8 +369,8 @@ type mediaOut struct {
 // the listed items only (itemList: the first maxItems), so an item past the cap states nothing on a raw entry, yet
 // every item is still read: an action past the cap still decides the call, a file past it is still counted. The
 // attachments are cut at maxItems with raw.attachments_total always and raw.attachments_truncated when cut (final
-// review F4: every cap is counted). The error is a refused budget (plan 4I6c ruling T11b) or a poll's refused charge of its voter
-// join (ruling T6c), fatal to the run.
+// review F4: every cap is counted). The error is a refused budget (plan 4I6c ruling T11b) or a poll's refused charge
+// of its voter join (ruling T6c), fatal to the run.
 func mapMedia(raw map[string]any, items []item, entries []map[string]any, dc detailCtx) (mediaOut, error) {
 	var out mediaOut
 	for i, it := range items {
@@ -515,7 +517,8 @@ func fileAttachment(extra map[string]any) message.Attachment {
 // name in fn), in order. The state says why the list gives no name (fix round 1 I3): the state of the at key;
 // undecided for an element that cannot be read or is sealed (its body is never read, so its class is unknown); for a
 // FileName attribute, type-mismatch when its t or fn has another wire type, undecided when either is undecidable,
-// conflict when fn's copies differ. The first such element decides. The error is a refused budget (plan 4I6c ruling T11b).
+// conflict when fn's copies differ. The first such element decides. The error is a refused budget (plan 4I6c ruling
+// T11b).
 func fileNames(o postbox.Object, tab typeTable) ([][]byte, string, error) {
 	at, st, ok, err := lookup(o, "at", postbox.TObjectArray)
 	if !ok {

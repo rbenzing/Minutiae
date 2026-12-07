@@ -7,7 +7,8 @@
     py -3 -I tools/fixtures/telegram_ios.py --self-test # the generator's guards (secure_flags), prints self-test ok
     py -3 -I tools/fixtures/telegram_ios.py --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
         --out <scratch>                                 # oracle self-test over the committed fixtures (plan 4I6b P5;
-                                                        # plan 4I6c adds embedding-packed,index-traces,field-sites,poll,about)
+                                                        # plan 4I6c adds embedding-packed, index-traces, field-sites,
+                                                        # poll, about)
 
 Needs Python 3 with its bundled sqlite3 (FTS5) only. Every value is written by telegram_postbox_encode.py from the
 pinned facts in schemas/telegram-ios; every random byte comes from random.Random(4006). A WAL written by the engine
@@ -31,10 +32,10 @@ X40-X51) and the app-faithful variant tgios-securedelete, whose deletes set secu
 delete).
 
 Plan 4I6c Task 5 adds the plan's Stage C rows: the polls M48 and M49 with every key the pin reads, M60-M62 and M64
-(its ref names MR9, a t6 Direct poll), the t18 rows CU1-CU6 (in tgios-main, -deleted, -v24, -noversion,
--nosig, -sigmismatch and -walonly; tgios-hostile's t18 holds X120-X124 only, and tgios-securedelete,
-tgios-indextrace and the header source have no t18), the hostile rows X89 and X110-X124, and the app-faithful variant tgios-indextrace (IT1-IT16, the
-t4 message-index rows whose traces Stage C maps). K15 and K16 are fixture key bytes like K1-K14.
+(its ref names MR9, a t6 Direct poll), the t18 rows CU1-CU6 (in tgios-main, -deleted, -v24, -noversion, -nosig,
+-sigmismatch and -walonly; tgios-hostile's t18 holds X120-X124 only, and tgios-securedelete, tgios-indextrace and the
+header source have no t18), the hostile rows X89 and X110-X124, and the app-faithful variant tgios-indextrace
+(IT1-IT16, the t4 message-index rows whose traces Stage C maps). K15 and K16 are fixture key bytes like K1-K14.
 
 Plan 4I6c Task 6: the oracle's Stage C features (index-traces, field-sites, poll, about) are checked by --features
 against the Stage C rows (check_stage_c, check_hostile) and, for the variants of RECOVER_SCENARIOS, against the
@@ -974,9 +975,8 @@ def variant_securedelete(work, features=STAGE_B + STAGE_C):
 # Self 1000001, user 1000007 and the secret chat 4000002; the tables t0, t2, t4, t6 (empty), t7 and t14 (empty), in WAL
 # mode. Deletes as the app makes them (SecureDelete: secure_delete off before each t4 remove, on before each t7
 # remove; t4 removes first). The message rows IT<n> have id n (IT4 namespace 1, re-keyed to namespace 0 id 5001; IT17
-# in the group 2000017) and
-# the text TGIOS-IT-<n>; IT6, IT10-IT13 and IT16 are t4 rows only. K16 is IT9's three tail bytes. Defined after
-# MSG_ROWS, so tgios-main holds none of them.
+# in the group 2000017) and the text TGIOS-IT-<n>; IT6, IT10-IT13 and IT16 are t4 rows only. K16 is IT9's three tail
+# bytes. Defined after MSG_ROWS, so tgios-main holds none of them.
 IT_PEER, IT_SECRET, IT_GROUP = uid(1000007), E.peer(3, 4000002), E.peer(1, 2000017)
 K16 = bytes([0xA5, 0x16, 0xA5])
 IT = {}  # name -> the scenario row of a message IT row

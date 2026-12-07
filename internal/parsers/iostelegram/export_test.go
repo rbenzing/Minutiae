@@ -138,8 +138,8 @@ func (b *countBudget) Alloc(int64) error {
 func (*countBudget) Free(int64) {}
 
 // MediaDetailRefusedAfter is MediaDetailOf under a budget that grants n charges and refuses every later one (a view
-// that cannot give an element or a key past that point): the detail, or the fatal error of a refused read (plan 4I6c ruling
-// T11b) and no detail.
+// that cannot give an element or a key past that point): the detail, or the fatal error of a refused read (plan 4I6c
+// ruling T11b) and no detail.
 func MediaDetailRefusedAfter(root []byte, n int) (map[string]any, error) {
 	return mediaDetailErr(root, &countBudget{n: n})
 }
@@ -423,7 +423,8 @@ func AboutRawNilEnv(m parse.MapContext, raw map[string]any, packed int64) error 
 	return aboutRaw(m, raw, packed, nil, newTypeTable())
 }
 
-// RefusingInput is an Input whose budget refuses every charge, being of no bytes (plan 4I6c Task 11 fix round 1, ruling T11a).
+// RefusingInput is an Input whose budget refuses every charge, being of no bytes (plan 4I6c Task 11 fix round 1,
+// ruling T11a).
 func RefusingInput() *parse.Input {
 	return &parse.Input{Budget: parse.NewBudget(0).View(), Artifacts: map[string]parse.Artifact{"db": {ID: "a1", Size: 1 << 20}}}
 }
