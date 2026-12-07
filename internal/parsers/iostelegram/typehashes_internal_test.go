@@ -271,7 +271,8 @@ func TestTelegramIOSTypeTableIsGenerated(t *testing.T) {
 // TestTelegramIOSFactsDupkeySelfTest (plan 4I6c Task 2, ruling T1b M3): the facts script's --self-test passes. Its
 // fictional encode bodies pin which two writes of one key are branches of one if/else (no dupkey row) and that a bare
 // else whose if does not hold the first write leaves both writes sequential (a dupkey row); plan 4I6c Task 5 (ruling
-// T2b M1): so does a `} else` or `} else if` line, and an if whose condition runs over several lines holds its branch.
+// T2b M1, ruling T5c): so does a `} else` or `} else if` line (the depth test), and an if whose condition runs over
+// several lines, continued after a comma or an `&&`, holds its branch.
 func TestTelegramIOSFactsDupkeySelfTest(t *testing.T) {
 	py, ok := pythonCommand()
 	if !ok {

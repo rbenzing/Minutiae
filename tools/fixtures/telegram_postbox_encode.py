@@ -15,11 +15,9 @@ give it (plan 4I6b M55: a count written as Int32 and as String). "hash" (an int)
 while the keys are still checked against "cls" (plan 4I6b M52: a site-typed element whose stored hash is another
 class's).
 
-type is one of i32 i64 bool double str obj i32a i64a objs objd bytes nil stra bytesa, or wire. A bytes value is a
-hex string, or {"root": <object spec>} (the encode-codable form: a root object stored in a Data value); objs is a list
-of object specs; objd a list of [key object, value object] pairs; bytesa a list of hex strings. A wire value is
-[<type>, <hex>]: the field head of that type, then those bytes as they are, unchecked (plan 4I6c Task 5: a hostile
-value cut inside, such as a poll's rs whose v element runs past the object's end).
+type is one of i32 i64 bool double str obj i32a i64a objs objd bytes nil stra bytesa. A bytes value is a hex
+string, or {"root": <object spec>} (the encode-codable form: a root object stored in a Data value); objs is a list
+of object specs; objd a list of [key object, value object] pairs; bytesa a list of hex strings.
 """
 import os
 import struct
@@ -138,9 +136,6 @@ def obj_body(spec):
             # a fourth item is only the "unchecked" marker (a key of another wire type, written on purpose)
             raise ValueError("%s: a field is (key, type, value[, \"unchecked\"]), not %r" % (cls, field))
         key, typ, val = field[:3]
-        if typ == "wire":
-            out += field_head(key, TYPE_CODE[val[0]]) + bytes.fromhex(val[1])
-            continue
         unchecked = len(field) == 4
         known = KEYS.get((cls, key)) if isinstance(cls, str) else None
         # an optional key may be written as Nil (design 10.4: "bi present and not Nil"); any other type must match

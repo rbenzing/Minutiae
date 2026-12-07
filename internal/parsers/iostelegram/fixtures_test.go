@@ -493,6 +493,50 @@ func TestTelegramIOSStageCFixtureRows(t *testing.T) {
 	}
 }
 
+// TestTelegramIOSHostilePollX117IsWhole (plan 4I6c Task 5 fix round 1, ruling T5a, design 6.6): X117's poll reads as
+// one whole value (ReadRoot checks it once, so a cut would lose the whole poll) and its rs.v holds two entries, the
+// first with a Bytes i and the second with an i written as Int32: an entry whose i cannot be read.
+func TestTelegramIOSHostilePollX117IsWhole(t *testing.T) {
+	o := postbox.Opts{Budget: noBudget{}}
+	found := 0
+	for _, v := range blobRows(t, openVariant(t, "tgios-hostile"), "select value from t7") {
+		e, err := postbox.ReadMessageEntry(v, o)
+		if err != nil {
+			continue
+		}
+		for _, item := range e.Media {
+			_, root, err := postbox.ReadRoot(item, o)
+			if err != nil || root.Hash != postbox.TypeHash("TelegramMediaPoll") {
+				continue
+			}
+			if q, st, _ := root.Find("t"); st != postbox.Unique || string(q.Bytes) != "X117?" {
+				continue
+			}
+			found++
+			rs, st, err := root.Find("rs")
+			if err != nil || st != postbox.Unique || rs.Type != postbox.TObject {
+				t.Fatalf("X117: rs is %v %v (%v), want one object", rs.Type, st, err)
+			}
+			vs, st, err := rs.Obj.Find("v")
+			if err != nil || st != postbox.Unique || vs.Count != 2 {
+				t.Fatalf("X117: rs.v is %v with %d entries (%v), want 2 entries", st, vs.Count, err)
+			}
+			for i, want := range []postbox.Type{postbox.TBytes, postbox.TInt32} {
+				el, err := vs.Elem(i)
+				if err != nil {
+					t.Fatalf("X117: rs.v[%d]: %v", i, err)
+				}
+				if id, st, err := el.Obj.Find("i"); err != nil || st != postbox.Unique || id.Type != want {
+					t.Errorf("X117: rs.v[%d].i is %v %v (%v), want %v", i, id.Type, st, err, want)
+				}
+			}
+		}
+	}
+	if found != 1 {
+		t.Errorf("tgios-hostile: %d whole polls titled X117?, want 1", found)
+	}
+}
+
 // TestTelegramIOSSecureDeleteFixture (plan 4I6b Task 4, design 7.2, rulings A4 and F9): tgios-securedelete deletes as
 // the app does (facts.tsv secure.pragma, secure.t4.*, secure.t6.*, secure.t7.*): the t4 rows of SD1 and SD2 were freed
 // with secure_delete off, so the main file still holds their 16-byte keys, and their t7 rows with it on, so it holds

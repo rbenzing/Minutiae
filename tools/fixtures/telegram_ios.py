@@ -30,8 +30,9 @@ X40-X51) and the app-faithful variant tgios-securedelete, whose deletes set secu
 delete).
 
 Plan 4I6c Task 5 adds the plan's Stage C rows: the polls M48 and M49 with every key the pin reads, M60-M62 and M64
-(its ref names MR9, a t6 Direct poll), the t18 rows CU1-CU6 (every variant built from base_store but
-tgios-securedelete), the hostile rows X89 and X110-X124, and the app-faithful variant tgios-indextrace (IT1-IT16, the
+(its ref names MR9, a t6 Direct poll), the t18 rows CU1-CU6 (in tgios-main, -deleted, -v24, -noversion,
+-nosig, -sigmismatch and -walonly; tgios-hostile's t18 holds X120-X124 only, and tgios-securedelete,
+tgios-indextrace and the header source have no t18), the hostile rows X89 and X110-X124, and the app-faithful variant tgios-indextrace (IT1-IT16, the
 t4 message-index rows whose traces Stage C maps). K15 and K16 are fixture key bytes like K1-K14.
 """
 import argparse
@@ -561,7 +562,8 @@ def ddl(kind, tid):
 
 def base_store(rows=None, peers=None, version=25, t7="rowid"):
     """The rows every table holds. t7 is "rowid" (the pin), "compact" (WITHOUT ROWID) or None (no t7). t18 holds
-    CU1-CU6 (plan 4I6c Task 5); tgios-securedelete and the header source drop it."""
+    CU1-CU6 (plan 4I6c Task 5); tgios-hostile replaces them with X120-X124, tgios-securedelete and the header source
+    drop it."""
     rows = MSG_ROWS if rows is None else rows
     peers = PEER_ROWS if peers is None else peers
     return {
@@ -610,7 +612,7 @@ def create_db(path, st):
         con.execute(ddl("int64", 14))  # facts.tsv table.keytype.t14 int64: the packed peer (ruling PF-F8')
     con.execute(ddl("binary.compact", 16))
     con.execute(ddl("fts", 41))
-    if "t18" in st:  # plan 4I6c Task 5: every variant from base_store but tgios-securedelete (facts.tsv table.*.t18)
+    if "t18" in st:  # plan 4I6c Task 5: not in tgios-securedelete or the header source (facts.tsv table.*.t18)
         con.execute(ddl("int64", 18))
     if st["version"] is not None:
         con.execute("insert into t0(key, value) values (1, ?)", (struct.pack("<i", st["version"]),))
@@ -1349,7 +1351,7 @@ def stage_c_hostile_rows():
     namespace with no address form (embedding_peer_packed with embedding_peer_namespace_label), named by X89m. X110-X119
     (message ids 90-99; X50 is the 65-option poll): a poll whose kn is stored with another class's hash, kn's _v 7, 65
     recent voters, two options with one opaque id and one results entry, kn an Int32, pb 5, rs stored with another
-    class's hash, an rs.v element cut inside rs, a 4-byte i, kn written twice and differing. X120-X124: t18 rows of
+    class's hash, an rs.v entry whose i is an Int32, a 4-byte i, kn written twice and differing. X120-X124: t18 rows of
     users 1000010-1000014 (X120p and X124p are the t2 rows of the two users no earlier hostile row has; X11-X13 are the
     other three): a TEXT value, a root cut inside a, a sealed class's root (written with no body), an empty a and a
     5,000-byte a."""
@@ -1368,10 +1370,9 @@ def stage_c_hostile_rows():
         """Poll X<n>: its i (0, 9000 + n), then the fields."""
         return E.root(poll(9000 + n, *fields))
 
-    # X117's rs: its v declares two elements, the second's length runs past rs's end (the reader stops inside rs)
-    body = (E.field_head("v", E.T_OBJS) + E.i32(2) + E.obj_wire(voters(k12(0x41), 1))
-            + E.u32(E.class_hash("TelegramMediaPollOptionVoters")) + E.i32(100) + b"cut")
-    rs_cut = E.u32(E.class_hash("TelegramMediaPollResults")) + E.i32(len(body)) + body
+    # X117's rs: the poll and rs whole, one rs.v entry's i an Int32 (design 6.6: an entry whose i cannot be read)
+    rs_bad_i = results([voters(k12(0x41), 1), O("TelegramMediaPollOptionVoters", ("i", "i32", 0x42, "unchecked"), ("c", "i32", 1))],
+                       ("t", "i32", 2))
     for name, mid, media in (
             ("X110", 90, p(110, ("pb", "i32", 1), ("kn", "obj", poll_kind(0, 0, hash=E.murmur3_32(b"NotAPollKind"))),
                            ("t", "str", "X110?"), opts, ("rs", "obj", rs))),
@@ -1385,7 +1386,7 @@ def stage_c_hostile_rows():
             ("X115", 95, p(115, ("pb", "i32", 5), kn, ("t", "str", "X115?"), opts, ("rs", "obj", rs))),
             ("X116", 96, p(116, ("pb", "i32", 1), kn, ("t", "str", "X116?"), opts,
                            ("rs", "obj", dict(rs, hash=E.murmur3_32(b"NotAPollResults"))))),
-            ("X117", 97, p(117, ("pb", "i32", 1), kn, ("t", "str", "X117?"), opts, ("rs", "wire", ["obj", rs_cut.hex()]))),
+            ("X117", 97, p(117, ("pb", "i32", 1), kn, ("t", "str", "X117?"), opts, ("rs", "obj", rs_bad_i))),
             ("X118", 98, E.root(O("TelegramMediaPoll", ("i", "bytes", "00010203"), ("pb", "i32", 1), kn, ("t", "str", "X118?"), opts,
                                   ("rs", "obj", rs)))),
             ("X119", 99, p(119, ("pb", "i32", 1), kn, ("kn", "obj", poll_kind(1, 0)), ("t", "str", "X119?"), opts, ("rs", "obj", rs)))):
@@ -1673,7 +1674,9 @@ def small_db(work):
         if os.path.exists(path + suffix):
             os.remove(path + suffix)
     st = base_store([], [n for n in PEER_ROWS if n in ("U1", "U2", "G1")])
-    del st["t18"]  # the header shapes keep the plan 4I6 source (plan 4I6c Task 5)
+    # the header shapes keep the plan 4I6b source (plan 4I6c Task 5): no t18, and t6 without MR9
+    del st["t18"]
+    st["t6"] = [(k, v) for k, v in st["t6"] if k != bytes.fromhex(SCENARIOS["MR9"]["key"])]
     create_db(path, st)
     data = read(path)
     if len(data) % PAGE or len(data) < 2 * PAGE:

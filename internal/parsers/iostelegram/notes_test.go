@@ -14,8 +14,9 @@ import (
 )
 
 // TestTelegramIOSStoreNotes (plan "Notes", rulings B9, F12, F14): tgios-main with its -wal gives every store note
-// with the census values of the oracle; unmapped_tables names t1 and t13 as found, never a table the parser reads,
-// counts or looks for, nor ft41's shadow tables; plan 4I6b Task 6 adds t6_unreferenced (B2).
+// with the census values of the oracle; unmapped_tables names t1, t13 and t18 (t18 until plan 4I6c Task 11) as
+// found, never a table the parser reads, counts or looks for, nor ft41's shadow tables; plan 4I6b Task 6 adds
+// t6_unreferenced (B2).
 func TestTelegramIOSStoreNotes(t *testing.T) {
 	f := parsertest.LoadFixture(t, "testdata", "tgios-main")
 	res := parseOf(t, variantFiles(t, "tgios-main", true), appRemote, appLogical)
