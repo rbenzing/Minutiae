@@ -286,18 +286,22 @@ func (z *resolver) key(g []*source) error {
 			v = &Version{Segment: s.c.seg.ID, Level: s.level, AgeRank: s.rank, Rowid: se.Rowid}
 			z.groups[k] = v
 		}
-		if len(se.Pos) == 0 {
-			continue
-		}
+		// every superseded entry counts, a delete marker too: a store of many superseded marker
+		// groups reaches the cap (ErrLimit), never only the budget (plan 4I6d ruling T6a)
 		z.entries++
 		if z.entries > z.r.entryLimit {
-			return fail(ErrLimit, se.Leaf, se.Offset, "resolve: more residue entries than the entry limit")
+			return fail(ErrLimit, se.Leaf, se.Offset, "resolve: more superseded entries than the entry limit")
+		}
+		if len(se.Pos) == 0 {
+			continue
 		}
 		kept, err := z.keep(se)
 		if err != nil {
 			return err
 		}
-		v.Entries = append(v.Entries, kept)
+		if v.Entries, err = z.appendEntry(v.Entries, kept); err != nil {
+			return err
+		}
 		z.termResidue = z.termResidue || hasColumn(se.Pos, 1)
 	}
 	return nil
@@ -328,9 +332,7 @@ func (z *resolver) result() Result {
 			z.free(groupOverhead)
 			continue
 		}
-		if cap(v.Entries) > len(v.Entries) {
-			v.Entries = slices.Clip(append([]Entry(nil), v.Entries...))
-		}
+		v.Entries = z.clipEntries(v.Entries)
 		res.Residue = append(res.Residue, *v)
 	}
 	slices.SortFunc(res.Residue, func(a, b Version) int {
@@ -359,7 +361,7 @@ func (z *resolver) result() Result {
 // current entry is live data and is returned only through Current (and CurrentEntries).
 //
 // It is all or nothing: any error (a format error of any segment, ErrSteps, ErrLimit past the
-// entry limit, ErrNoBudget, the page source's or the context's error) returns the zero Result
+// entry limit of superseded entries, delete markers included, ErrNoBudget, the page source's or the context's error) returns the zero Result
 // with every charge freed, since the merge cannot tell superseded from current once a segment
 // stops reading. A structure ParseStructure would not return is ErrInternal. The kept entries,
 // versions and Current terms are charged to o.Budget (EntryOverhead, budget.go) and stay charged
@@ -427,16 +429,16 @@ func CurrentEntries(ctx context.Context, st Structure, pages Pages, rowids []int
 			if err != nil {
 				return err
 			}
-			out[e.Rowid] = append(es, k)
-			return nil
+			out[e.Rowid], err = c.appendEntry(es, k)
+			return err
 		}
 	})
 	if err != nil {
 		return nil, err
 	}
 	for id, es := range out {
-		if cap(es) > len(es) {
-			out[id] = slices.Clip(append([]Entry(nil), es...))
+		if es != nil {
+			out[id] = c.clipEntries(es)
 		}
 	}
 	return out, nil

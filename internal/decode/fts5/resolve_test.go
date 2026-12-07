@@ -100,16 +100,22 @@ func checkAgainstEngine(t *testing.T, name string, s *engineStore) Result {
 	want := s.instance()
 	diffInst(t, name, currentOf(t, rows), want)
 	res := resolveRows(t, rows)
-	for term, ids := range res.Current {
-		var w []int64
-		for _, i := range want {
-			if i.term == term && i.col == 1 && !slices.Contains(w, i.rowid) {
-				w = append(w, i.rowid)
+	// every term with a superseded column-1 entry, with the engine's column-1 rowids of it
+	terms := map[string][]int64{}
+	for _, v := range res.Residue {
+		for _, e := range v.Entries {
+			if hasColumn(e.Pos, 1) {
+				terms[string(e.Term)] = []int64{}
 			}
 		}
-		if !slices.Equal(ids, w) && len(ids)+len(w) > 0 {
-			t.Fatalf("%s: Current[%q] = %v, the engine's column-1 rowids %v", name, term, ids, w)
+	}
+	for _, i := range want {
+		if ids, ok := terms[i.term]; ok && i.col == 1 && !slices.Contains(ids, i.rowid) {
+			terms[i.term] = append(ids, i.rowid)
 		}
+	}
+	if !reflect.DeepEqual(res.Current, terms) {
+		t.Fatalf("%s: Current %v, from the engine %v", name, res.Current, terms)
 	}
 	return res
 }
@@ -130,13 +136,14 @@ func TestFTS5CurrentMatchesEngine(t *testing.T) {
 	cases := []struct {
 		name    string
 		steps   func(s *engineStore)
-		residue []int64 // rowids of residue versions before the merge, one per version
+		residue []int64 // the rowids of the residue versions before the merge, one per version
+		after   func(t *testing.T, s *engineStore)
 	}{
 		{"P2: two rows, one deleted", func(s *engineStore) {
 			s.insert("p5a0b1", "hello world")
 			s.insert("p5a0b2", "other words")
 			s.remove("p5a0b1")
-		}, []int64{1}},
+		}, []int64{1}, nil},
 		{"P4: five rows, one deleted, nine more", func(s *engineStore) {
 			for k := 1; k <= 5; k++ {
 				s.insert(fmt.Sprintf("p4000002a0b%d", k), fmt.Sprintf("common word%d", k))
@@ -145,12 +152,12 @@ func TestFTS5CurrentMatchesEngine(t *testing.T) {
 			for k := 6; k <= 14; k++ {
 				s.insert(fmt.Sprintf("p4000002a0b%d", k), fmt.Sprintf("common word%d", k))
 			}
-		}, []int64{2}},
+		}, []int64{2}, nil},
 		{"a tag change", func(s *engineStore) {
 			s.insertRow("p4000002a0b1", "alpha bravo", "t1")
 			s.remove("p4000002a0b1")
 			s.insertRow("p4000002a0b1", "alpha bravo", "t1 t2")
-		}, []int64{1}},
+		}, []int64{1}, nil},
 		// the only row is removed and re-added each time, so the engine reuses rowid 1: two
 		// versions of rowid 1, one per segment, never merged (plan Review Focus 3)
 		{"an edit, then another", func(s *engineStore) {
@@ -159,14 +166,45 @@ func TestFTS5CurrentMatchesEngine(t *testing.T) {
 			s.insert("p4000002a0b1", "second text")
 			s.remove("p4000002a0b1")
 			s.insert("p4000002a0b1", "third text")
-		}, []int64{1, 1}},
+		}, []int64{1, 1}, nil},
 		{"a reused rowid", func(s *engineStore) {
 			s.insert("p4000002a0b1", "one")
 			s.insert("p4000002a0b2", "two")
 			s.insert("p4000002a0b3", "three removed")
 			s.remove("p4000002a0b3")
 			s.insert("p4000002a0b4", "four reuses")
-		}, []int64{3}},
+		}, []int64{3}, nil},
+		// a delete and a reinsert of the same rowid in one transaction: the pending hash writes
+		// one entry per term with the delete flag and the new positions, which is current (its
+		// positions are live)
+		{"a delete and reinsert of one rowid in one transaction", func(s *engineStore) {
+			s.insertRow("p4000002a0b1", "alpha bravo", "t1")
+			s.tx(func() {
+				s.remove("p4000002a0b1")
+				s.exec("INSERT INTO ft41 (rowid, collectionId, itemId, contents, tags) VALUES(1, 'p4000002', 'p4000002a0b1', 'alpha charlie', 't1')")
+			})
+		}, []int64{1}, func(t *testing.T, s *engineStore) {
+			rows := s.rows()
+			st, err := ParseStructure(rows[RowidStructure])
+			if err != nil {
+				t.Fatal(err)
+			}
+			b := &testBudget{}
+			m, err := CurrentEntries(context.Background(), st, pagesOf(rows), []int64{1}, Opts{Columns: 4, Budget: b})
+			if err != nil {
+				t.Fatal(err)
+			}
+			flagged := 0
+			for _, e := range m[1] {
+				if e.Delete && len(e.Pos) > 0 {
+					flagged++
+				}
+			}
+			if flagged == 0 {
+				t.Fatalf("no current entry of rowid 1 carries the delete flag and positions: %+v", m[1])
+			}
+			ReleaseEntries(b, m)
+		}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -180,6 +218,12 @@ func TestFTS5CurrentMatchesEngine(t *testing.T) {
 					t.Fatalf("before the merge: residue rowids %v, want %v among them", residueRowids(res), c.residue)
 				}
 				got = slices.Delete(got, i, i+1)
+			}
+			if len(got) != 0 {
+				t.Fatalf("before the merge: residue rowids %v, want exactly %v", residueRowids(res), c.residue)
+			}
+			if c.after != nil {
+				c.after(t, s)
 			}
 			s.exec("INSERT INTO ft41(ft41) VALUES('optimize')")
 			res = checkAgainstEngine(t, "after optimize", s)
@@ -620,6 +664,19 @@ func TestFTS5ResolveLimits(t *testing.T) {
 				t.Errorf("CurrentEntries, %s: %v, %v; want %v", c.name, err, m, c.err)
 			}
 		}
+	}
+	// ruling T6a: delete markers count toward the entry limit, so marker-only groups past it are
+	// the cap (ErrLimit), never only the budget: with segment 1 (`one`) newer than the marker
+	// page, the markers of (ab, 3) and (ac, 2) are two superseded marker-only groups
+	markerSt := Structure{Levels: []Level{{Segments: []Segment{{2, 1, 1}, {1, 1, 1}}}}}
+	res, err = Resolve(ctx, markerSt, pagesOf(handRows), Opts{Columns: 4, Budget: b, EntryLimit: 2})
+	if err != nil || res.MarkerOnly != 2 || len(res.Residue) != 0 {
+		t.Fatalf("two marker-only groups, entry limit 2: %v, %+v", err, res)
+	}
+	res.Release(b)
+	res, err = Resolve(ctx, markerSt, pagesOf(handRows), Opts{Columns: 4, Budget: b, EntryLimit: 1})
+	if !errors.Is(err, ErrLimit) || errors.Is(err, ErrNoBudget) || !reflect.DeepEqual(res, Result{}) {
+		t.Errorf("two marker-only groups, entry limit 1: %v, %+v; want ErrLimit and the zero Result", err, res)
 	}
 	if res, err := Resolve(ctx, handSt, nil, Opts{Columns: 4, Budget: b}); !errors.Is(err, ErrInternal) || !reflect.DeepEqual(res, Result{}) {
 		t.Errorf("no page source: %v, %+v; want ErrInternal", err, res)

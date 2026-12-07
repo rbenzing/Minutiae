@@ -102,3 +102,50 @@ func TestFTS5ChargeCoversLiveHeap(t *testing.T) {
 		t.Errorf("a refusing budget: %v, %d versions, %d bytes charged; want ErrNoBudget, the zero Result, none", err, len(res.Residue), refuse.used)
 	}
 }
+
+// Fix round 1 of plan 4I6d Task 6 (review M1): a version or a CurrentEntries list of many
+// entries grows its backing array, and the charge covers it: the peak charge is at least the
+// final charge plus one entrySlot per kept entry (the spare capacity and the clip's copy, held
+// at once just before the clip), and nothing beyond the result stays charged.
+func TestFTS5ChargeCoversGrowingLists(t *testing.T) {
+	const words = 5000 // one rowid with 5,003 distinct terms
+	var text []string
+	for k := range words {
+		text = append(text, fmt.Sprintf("w%d", k))
+	}
+	s := newEngineStore(t)
+	s.insert("p4000002a0b1", strings.Join(text, " "))
+	live := s.rows()
+	s.remove("p4000002a0b1")
+	removed := s.rows()
+
+	st, err := ParseStructure(removed[RowidStructure])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := &peakBudget{}
+	res, err := Resolve(context.Background(), st, mapLeaves(removed), Opts{Columns: 4, Budget: b})
+	if err != nil || len(res.Residue) != 1 || len(res.Residue[0].Entries) != words+3 {
+		t.Fatalf("Resolve: %v, %d versions", err, len(res.Residue))
+	}
+	n := int64(len(res.Residue[0].Entries))
+	if b.used != res.Charged() || b.peak < res.Charged()+n*entrySlot {
+		t.Errorf("Resolve: peak charge %d, final %d (budget %d); want the peak at least the final plus %d slots of %d bytes", b.peak, res.Charged(), b.used, n, entrySlot)
+	}
+	res.Release(b)
+
+	st, err = ParseStructure(live[RowidStructure])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b = &peakBudget{}
+	m, err := CurrentEntries(context.Background(), st, mapLeaves(live), []int64{1}, Opts{Columns: 4, Budget: b})
+	if err != nil || len(m[1]) != words+3 {
+		t.Fatalf("CurrentEntries: %v, %d entries", err, len(m[1]))
+	}
+	final := b.used
+	ReleaseEntries(b, m)
+	if b.used != 0 || b.peak < final+int64(len(m[1]))*entrySlot {
+		t.Errorf("CurrentEntries: peak charge %d, final %d, %d left after ReleaseEntries; want the peak at least the final plus %d slots", b.peak, final, b.used, len(m[1]))
+	}
+}

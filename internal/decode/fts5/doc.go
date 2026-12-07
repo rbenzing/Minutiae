@@ -62,7 +62,8 @@
 // returned only as rowids (Result.Current) and by CurrentEntries. Any error leaves no result: the
 // merge cannot tell superseded from current once a segment stops reading. Each kept entry is
 // copied out of the reader and charged (EntryOverhead, budget.go) until the caller releases it;
-// more kept entries than the entry limit is ErrLimit, a cap rather than hostile input.
+// more superseded entries (delete markers included) than the entry limit is ErrLimit, a cap
+// rather than hostile input.
 //
 // Bounds (errors.go) are constants: Opts may narrow the step and entry limits, never widen them.
 // Leaves are visited by strictly increasing page number within [First, Last], every read

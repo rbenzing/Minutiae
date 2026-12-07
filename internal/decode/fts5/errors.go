@@ -22,7 +22,8 @@ const (
 	// MaxSteps bounds the work of one read: every page loaded and every term, rowid and position
 	// read is one step.
 	MaxSteps = 20_000_000
-	// MaxResidueEntries bounds the residue entries one resolution keeps (plan 4I6d Task 6).
+	// MaxResidueEntries bounds the superseded entries, delete markers included, one resolution
+	// takes, and the live entries CurrentEntries keeps (plan 4I6d Task 6, ruling T6a).
 	MaxResidueEntries = 1_000_000
 )
 
@@ -64,7 +65,8 @@ var (
 	ErrStructureV2 = errors.New("fts5: V2 structure record")
 	// ErrSteps: more than the step limit (MaxSteps or Opts.StepLimit).
 	ErrSteps = errors.New("fts5: step limit reached")
-	// ErrLimit: more residue entries than the entry limit (MaxResidueEntries or
+	// ErrLimit: more superseded entries (Resolve, delete markers included) or kept live entries
+	// (CurrentEntries) than the entry limit (MaxResidueEntries or
 	// Opts.EntryLimit). A cap, not hostile input: kept apart from ErrCount (plan 4I6d F5).
 	ErrLimit = errors.New("fts5: entry limit reached")
 	// ErrNoBudget: no budget was given, or the caller's budget refused a charge.
