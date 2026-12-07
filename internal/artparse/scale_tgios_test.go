@@ -8,13 +8,19 @@ package artparse_test
 // decode/postbox); tgios-decode parses it with MemBudget 1 GiB.
 
 import (
+	"compress/gzip"
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
+	"runtime/pprof"
 	"strings"
 	"testing"
 	"time"
@@ -67,6 +73,12 @@ const (
 	hMessageReaction     = 0xc654877c
 	hTextEntitiesAttr    = 0xf0ebb0e3
 	hMessageTextEntity   = 0x7d520d1e
+	hCachedUserData      = 0x761f9d91
+	hMediaPoll           = 0xf61ea3d6
+	hPollKind            = 0xea08a254
+	hPollOption          = 0x5d8130f7
+	hPollOptionVoters    = 0x3fe29b70
+	hPollResults         = 0x37f0f990
 )
 
 // The pinned table definitions (facts.tsv ddl.int64, ddl.binary, ddl.binary.compact).
@@ -204,7 +216,8 @@ func tgiosImage(i int) []byte {
 	return pbRoot(hMediaImage, img)
 }
 
-// tgiosReactions is a ReactionsMessageAttribute with two results (an emoji, a custom emoji) and one recent peer.
+// tgiosReactions is a ReactionsMessageAttribute with two results (an emoji, a custom emoji) and one recent peer, peer
+// (the author, or the dialog's peer for an outgoing message: plan 4I6c design 6.8).
 func tgiosReactions(peer int64, ts int32) []byte {
 	r1 := (&pbObject{}).str("v", "\U0001F44D").i32("c", 3).i32("cord", 0)
 	r2 := (&pbObject{}).i64("cfid", 5_000_000_001).i32("c", 1)
@@ -222,6 +235,28 @@ func tgiosEntities() []byte {
 	return pbRoot(hTextEntitiesAttr, a)
 }
 
+// tgiosPoll is an embedded TelegramMediaPoll of MediaId (2, i) (plan 4I6c design 6.6, 6.8): anonymous, kind poll of
+// one answer, a question, two options (Yes, No; opaque ids 1 and 2), open, and results of four voters, one entry per
+// option (3 and 1 voters).
+func tgiosPoll(i int) []byte {
+	opt := func(text string, id byte) *pbObject { return (&pbObject{}).str("t", text).bytes("i", []byte{id}) }
+	votes := func(id byte, c int32) *pbObject { return (&pbObject{}).bytes("i", []byte{id}).i32("c", c).i32("s", 0) }
+	rs := (&pbObject{}).objs("v", hPollOptionVoters, votes(1, 3), votes(2, 1)).i32("t", 4)
+	p := (&pbObject{}).bytes("i", tgiosMediaID(2, int64(i))).i32("pb", 0).obj("kn", hPollKind, (&pbObject{}).i32("_v", 0).i32("m", 0)).
+		str("t", fmt.Sprintf("Question %d?", i)).objs("os", hPollOption, opt("Yes", 1), opt("No", 2)).i32("ic", 0).obj("rs", hPollResults, rs)
+	return pbRoot(hMediaPoll, p)
+}
+
+// tgiosCachedUser is the t18 CachedUserData of user u (plan 4I6c design 6.7, 6.8): with an about text a on even user
+// indexes, none on odd ones.
+func tgiosCachedUser(u int64) []byte {
+	o := &pbObject{}
+	if u%2 == 0 {
+		o.str("a", fmt.Sprintf("About user %d", u))
+	}
+	return pbRoot(hCachedUserData, o)
+}
+
 // tgiosEntry is the t7 value of message i (design 4.7 of plan 4I6): type 0, stable id and version, no data flags, the
 // flags (bit 2 Incoming), tags 0, no forward, the author, the text, the attributes, the media and the media refs,
 // integers little-endian; no custom-tags tail.
@@ -237,9 +272,15 @@ func tgiosEntry(i int, m tgiosMsg, author int64, text []byte) []byte {
 	case r == 3:
 		refs = append(refs, int64(i))
 	case r == 4:
-		attrs = append(attrs, tgiosReactions(author, m.ts))
+		rp := author
+		if rp == 0 { // an outgoing message has no author: its recent peer is the dialog's (plan 4I6c design 6.8)
+			rp = m.peer
+		}
+		attrs = append(attrs, tgiosReactions(rp, m.ts))
 	case r == 5:
 		attrs = append(attrs, tgiosEntities())
+	case i%1000 == 7:
+		media = append(media, tgiosPoll(i))
 	}
 	flags := uint32(0)
 	if m.incoming {
@@ -295,11 +336,13 @@ func tgiosPerDialog(d, n, dialogs int) int {
 }
 
 // tgiosTableRows are the rows of each table of a store of the given size: one t7 and one t4 row per message, one t6
-// row per tenth message (one in ten of them a Reference), one t14 row per dialog, a t2 row per user, group and channel.
+// row per tenth message (one in ten of them a Reference), one t14 row per dialog, a t2 row per user, group and channel,
+// a t18 row per user.
 func tgiosTableRows(messages, dialogs, users int) map[string]int64 {
 	return map[string]int64{
 		"t7": int64(messages), "t4": int64(messages), "t6": int64((messages + 6) / 10), "t14": int64(dialogs),
-		"t2": int64(users + dialogs - dialogs/2), "users": int64(users), "dialogs": int64(dialogs),
+		"t2": int64(users + dialogs - dialogs/2), "t18": int64(users), "users": int64(users),
+		"dialogs": int64(dialogs),
 	}
 }
 
@@ -307,8 +350,9 @@ func tgiosTableRows(messages, dialogs, users int) map[string]int64 {
 // version), t2 (users users, then one row per group and channel dialog), t4 (one index row per message), t6 (a Direct
 // TelegramMediaFile for every message i with i%10 == 3, or for i%100 == 3 a Reference to message i-1, which embeds
 // that file beside its photo), t7 (messages messages over dialogs dialogs; by i: i%10 < 3 an embedded photo, == 3 a
-// media ref (0, i), == 4 reactions, == 5 entities), t14 (one id-based read state of namespace 0 per dialog, the
-// incoming and outgoing marks at the dialog's middle message) and an empty t16.
+// media ref (0, i), == 4 reactions, == 5 entities, i%1000 == 7 an embedded poll), t14 (one id-based read state of
+// namespace 0 per dialog, the incoming and outgoing marks at the dialog's middle message), an empty t16 and t18 (one
+// CachedUserData per user, with an about text on even user indexes).
 func genTelegramIOS(path string, messages, dialogs, users int) (genInfo, error) {
 	db, err := openGen(path)
 	if err != nil {
@@ -318,7 +362,7 @@ func genTelegramIOS(path string, messages, dialogs, users int) (genInfo, error) 
 	for _, s := range []string{
 		fmt.Sprintf(tgiosDDLInt64, 0), fmt.Sprintf(tgiosDDLInt64, 2), fmt.Sprintf(tgiosDDLCompact, 4),
 		fmt.Sprintf(tgiosDDLBinary, 6), fmt.Sprintf(tgiosDDLBinary, 7), fmt.Sprintf(tgiosDDLInt64, 14),
-		fmt.Sprintf(tgiosDDLCompact, 16),
+		fmt.Sprintf(tgiosDDLCompact, 16), fmt.Sprintf(tgiosDDLInt64, 18),
 	} {
 		if _, err := db.Exec(s); err != nil {
 			return fail(err)
@@ -331,6 +375,11 @@ func genTelegramIOS(path string, messages, dialogs, users int) (genInfo, error) 
 		p := tgiosUserPeer(int(id))
 		u := (&pbObject{}).i64("i", p).str("fn", fmt.Sprintf("User %d", id)).str("p", fmt.Sprintf("1555%07d", id)).i32("fl", 0)
 		return []any{p, pbRoot(hTelegramUser, u)}
+	}); err != nil {
+		return fail(err)
+	}
+	if err := genRows(db, int64(users), "INSERT INTO t18 (key, value) VALUES (?,?)", func(id int64) []any {
+		return []any{tgiosUserPeer(int(id)), tgiosCachedUser(id)}
 	}); err != nil {
 		return fail(err)
 	}
@@ -443,6 +492,22 @@ type tgiosCheckWriter struct {
 	attachments, named          int64
 	entities, reactions         int64
 	incoming, readDecided, read int64
+	recentPeers, recentZero     int64 // raw.reactions_recent entries, and those whose peer is user:0 or packed 0
+	abouts, aboutAbsent         int64 // contacts with raw.about, and with raw.about_state absent
+	polls                       int64 // records with a raw.media entry of options_total 2
+}
+
+// tgiosInt is a payload number as an int64 (false for any other value).
+func tgiosInt(v any) (int64, bool) {
+	switch n := v.(type) {
+	case int64:
+		return n, true
+	case int:
+		return int64(n), true
+	case float64:
+		return int64(n), float64(int64(n)) == n
+	}
+	return 0, false
 }
 
 func (w *tgiosCheckWriter) Add(ctx context.Context, r records.Record) error {
@@ -465,6 +530,30 @@ func (w *tgiosCheckWriter) Add(ctx context.Context, r records.Record) error {
 		}
 		if _, ok := raw["reactions_results"]; ok {
 			w.reactions++
+		}
+		recent, _ := raw["reactions_recent"].([]any)
+		for _, e := range recent {
+			w.recentPeers++
+			rp, _ := e.(map[string]any)
+			if p, ok := tgiosInt(rp["peer_packed"]); rp["peer"] == "user:0" || ok && p == 0 {
+				w.recentZero++
+			}
+		}
+		media, _ := raw["media"].([]any)
+		for _, e := range media {
+			me, _ := e.(map[string]any)
+			if n, ok := tgiosInt(me["options_total"]); ok && n == 2 {
+				w.polls++
+				break
+			}
+		}
+		if r.Type == "contact" {
+			if _, ok := raw["about"].(string); ok {
+				w.abouts++
+			}
+			if raw["about_state"] == "absent" {
+				w.aboutAbsent++
+			}
 		}
 	}
 	if r.Type == "message" && r.Payload["direction"] == "in" {
@@ -536,8 +625,12 @@ func telegramIOSDecode(t *testing.T, e scaleEnv) {
 // phases. The phase fails on any budget state, any undecided state, a media_ref_state other than resolved, refs other
 // than resolved-direct (messages/10 - messages/100) and resolved-embedded (messages/100), attachments
 // other than one per file message and one per embedding message (messages/10 + messages/100), entities or reactions
-// on other than messages/10 records, an incoming message whose read is not decided, or when the database file plus the
-// peak resident set exceed 2 GiB.
+// on other than messages/10 records, an incoming message whose read is not decided, a reaction recent peer that is
+// user:0 or packed 0, a user contact with neither about nor about_state absent (or other than half with about), poll
+// detail of options_total 2 on other than messages/1000 records (plan 4I6c design 6.8), or when the database file plus
+// the peak resident set exceed 2 GiB. The peak heap objects and the peak live heap are logged; with
+// MINUTIAE_SCALE_HEAPPROFILE=1 the heap profiles are written under MINUTIAE_SCALE_DIR (sampleTGIOSHeap) and must read
+// as gzip.
 func telegramIOSDecodeRun(t *testing.T, e scaleEnv) {
 	t.Helper()
 	b, err := os.ReadFile(genPath(e, "tgios-gen.json")) //nolint:gosec // the operator's work directory
@@ -554,7 +647,7 @@ func telegramIOSDecodeRun(t *testing.T, e scaleEnv) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// the parser claims t7: a claiming parser needs a recovery identity
+	// the parser claims t7 and t4: a claiming parser needs a recovery identity
 	if reg, err = reg.WithRecoveryHash(parsertest.FakeHash(iostelegram.Name + ".recover")); err != nil {
 		t.Fatal(err)
 	}
@@ -573,23 +666,29 @@ func telegramIOSDecodeRun(t *testing.T, e scaleEnv) {
 	// the collector's memory limit as the CLI sets it: twice the budget
 	prev := debug.SetMemoryLimit(min(debug.SetMemoryLimit(-1), 2*lim.MemBudget))
 	defer debug.SetMemoryLimit(prev)
-	stop := sampleHeap()
+	profile := os.Getenv("MINUTIAE_SCALE_HEAPPROFILE") == "1"
+	stop := sampleTGIOSHeap(e.dir, profile)
 	start := time.Now()
 	sum, err := h.Run(context.Background(), artparse.RunOptions{})
 	wall := time.Since(start)
-	live, total := stop()
+	peaks := stop()
 	if err != nil {
 		t.Fatalf("Run: %v", err)
 	}
 	rss, ok := peakRSS()
-	t.Logf("tgios-decode: peak live heap objects %d MiB, peak Go-mapped memory %d MiB (runtime/metrics, sampled every 50 ms)", live/scaleMiB, total/scaleMiB)
+	t.Logf("tgios-decode: peak heap objects %d MiB, peak live heap %d MiB, peak Go-mapped memory %d MiB (runtime/metrics, sampled every 50 ms)",
+		peaks.Objects/scaleMiB, peaks.Live/scaleMiB, peaks.Total/scaleMiB)
+	if profile {
+		checkTGIOSProfiles(t, e.dir, peaks)
+	}
 	n := g.Rows["t7"]
 	res := phaseResult{Phase: "tgios-decode", MemBudget: tgiosBudget, InputBytes: g.Bytes, Rows: n, PeakRSSLimit: tgiosSizeCap - g.Bytes, TableRows: g.Rows}
 	fillResult(&res, sum, wall, rss, ok)
 	res.Streamed = streamedOf(t, c)
 	writeResult(t, e, res)
-	t.Logf("tgios-decode: records by type %v, media_ref_state %v, attachments %d (named %d), entities %d, reactions %d, incoming %d (read decided %d, read %d), budget states %d",
-		w.types, w.refStates, w.attachments, w.named, w.entities, w.reactions, w.incoming, w.readDecided, w.read, w.budget)
+	t.Logf("tgios-decode: records by type %v, media_ref_state %v, attachments %d (named %d), entities %d, reactions %d, incoming %d (read decided %d, read %d), budget states %d, recent peers %d (user:0 or packed 0: %d), about %d (absent %d), polls %d",
+		w.types, w.refStates, w.attachments, w.named, w.entities, w.reactions, w.incoming, w.readDecided, w.read, w.budget,
+		w.recentPeers, w.recentZero, w.abouts, w.aboutAbsent, w.polls)
 	t.Logf("tgios-decode: states %v", w.states)
 	if len(sum.Jobs) != 1 {
 		t.Fatalf("%d jobs, want 1", len(sum.Jobs))
@@ -629,8 +728,133 @@ func telegramIOSDecodeRun(t *testing.T, e scaleEnv) {
 	if want := n - (n+3)/4; w.incoming != want || w.readDecided != want {
 		t.Errorf("%d incoming messages, %d with read decided, want %d each", w.incoming, w.readDecided, want)
 	}
+	// plan 4I6c (design 6.8): every recent peer is the author or the dialog's peer, never the outgoing author 0
+	if w.recentZero != 0 || w.recentPeers != (n+5)/10 {
+		t.Errorf("%d reaction recent peers, %d of them user:0 or packed 0; want %d and none", w.recentPeers, w.recentZero, (n+5)/10)
+	}
+	// every user has a t18 row, with a on even user indexes (design 6.7, 6.8)
+	if u := g.Rows["users"]; w.abouts != u/2 || w.aboutAbsent != u-u/2 {
+		t.Errorf("%d contacts with about, %d with about_state absent; want %d and %d", w.abouts, w.aboutAbsent, u/2, u-u/2)
+	}
+	if want := (n + 992) / 1000; w.polls != want { // i%1000 == 7 embeds a poll of two options
+		t.Errorf("%d records with a poll of options_total 2, want %d", w.polls, want)
+	}
 	if got := sum.Jobs[0].Notes["t6_unreferenced"]; got != "0" {
 		t.Errorf("note t6_unreferenced %q, want 0: every t6 row is named by a message", got)
 	}
 	checkRSS(t, res) // the file plus the peak resident set within 2 GiB; skips where the platform cannot read it
+}
+
+// heapPeaks are the highest values tgios-decode's sampler saw (runtime/metrics): the heap objects
+// (/memory/classes/heap/objects:bytes, the live objects plus those allocated since the last collection), the live heap
+// (/gc/heap/live:bytes, what the last collection kept: plan 4I6c BC5) and the memory the Go runtime had mapped
+// (/memory/classes/total:bytes); Err is the first heap profile that could not be written.
+type heapPeaks struct {
+	Objects, Live, Total int64
+	Err                  error
+}
+
+// sampleTGIOSHeap samples runtime/metrics every 50 ms until the returned stop is called and gives the peaks seen
+// (plan 4I6c P10; sampleHeap is unchanged). With profile, at each sample whose live heap is at least 1.10 times the
+// live heap of the last profile (the first sample included), it forces a collection and writes the in-use heap
+// profile to dir/heap-inuse.pb.gz, replacing the last; stop writes dir/allocs.pb.gz. A profile that cannot be written
+// ends the profiling and is Err. The forced collections perturb the run: its timing is taken from a run without
+// profile (ruling C5).
+func sampleTGIOSHeap(dir string, profile bool) (stop func() heapPeaks) {
+	samples := []metrics.Sample{{Name: "/memory/classes/heap/objects:bytes"}, {Name: "/gc/heap/live:bytes"}, {Name: "/memory/classes/total:bytes"}}
+	done, out := make(chan struct{}), make(chan heapPeaks)
+	go func() {
+		var p heapPeaks
+		var profiled int64 // the live heap of the last profile
+		tick := time.NewTicker(50 * time.Millisecond)
+		defer tick.Stop()
+		for {
+			metrics.Read(samples)
+			v := [3]int64{}
+			for i, s := range samples {
+				if s.Value.Kind() == metrics.KindUint64 {
+					v[i] = int64(s.Value.Uint64()) //nolint:gosec // G115: a heap size
+				}
+			}
+			p.Objects, p.Live, p.Total = max(p.Objects, v[0]), max(p.Live, v[1]), max(p.Total, v[2])
+			if profile && p.Err == nil && v[1] > 0 && v[1]*10 >= profiled*11 {
+				runtime.GC()
+				metrics.Read(samples[1:2])
+				profiled = int64(samples[1].Value.Uint64()) //nolint:gosec // G115: a heap size
+				p.Live = max(p.Live, profiled)
+				p.Err = writeTGIOSProfile(dir, tgiosHeapProfile, "heap")
+			}
+			select {
+			case <-done:
+				out <- p
+				return
+			case <-tick.C:
+			}
+		}
+	}()
+	return func() heapPeaks {
+		close(done)
+		p := <-out
+		if profile && p.Err == nil {
+			p.Err = writeTGIOSProfile(dir, tgiosAllocsProfile, "allocs")
+		}
+		return p
+	}
+}
+
+// checkTGIOSProfiles fails unless both heap profiles were written under dir and read as gzip.
+func checkTGIOSProfiles(t *testing.T, dir string, p heapPeaks) {
+	t.Helper()
+	if p.Err != nil {
+		t.Errorf("heap profile: %v", p.Err)
+	}
+	for _, name := range []string{tgiosHeapProfile, tgiosAllocsProfile} {
+		f, err := os.Open(filepath.Join(dir, name)) //nolint:gosec // the operator's work directory
+		if err != nil {
+			t.Errorf("heap profile %s: %v", name, err)
+			continue
+		}
+		zr, err := gzip.NewReader(f)
+		if err == nil {
+			// read whole (its checksum checked at the end), within 1 GiB: a profile is never that large
+			if _, err = io.CopyN(io.Discard, zr, 1<<30); err == nil {
+				err = fmt.Errorf("larger than 1 GiB unpacked")
+			} else if errors.Is(err, io.EOF) {
+				err = nil
+			}
+		}
+		_ = f.Close()
+		if err != nil {
+			t.Errorf("heap profile %s does not read as gzip: %v", name, err)
+		}
+	}
+}
+
+// The heap profiles of tgios-decode under MINUTIAE_SCALE_HEAPPROFILE=1, written under MINUTIAE_SCALE_DIR (never in the
+// repository): the in-use heap at the last new peak, and the allocations at the phase end.
+const (
+	tgiosHeapProfile   = "heap-inuse.pb.gz"
+	tgiosAllocsProfile = "allocs.pb.gz"
+)
+
+// writeTGIOSProfile writes the runtime/pprof profile kind (heap or allocs) to dir/name, replacing it whole: written
+// beside it first, then renamed over it.
+func writeTGIOSProfile(dir, name, kind string) error {
+	tmp := filepath.Join(dir, name+".tmp")
+	f, err := os.Create(tmp) //nolint:gosec // the operator's work directory
+	if err != nil {
+		return err
+	}
+	err = pprof.Lookup(kind).WriteTo(f, 0)
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, filepath.Join(dir, name))
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("%s profile %s: %w", kind, name, err)
+	}
+	return nil
 }

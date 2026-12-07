@@ -1352,7 +1352,8 @@ func TestScaleParseSmoke(t *testing.T) {
 	}
 	gmessagesDecodeRun(t, e)
 	// the iOS Telegram phases on a small store, the same way (plan 4I6b Task 12): 2,000 messages over 20 dialogs and
-	// 200 users
+	// 200 users; with the heap profile on, so the profile files are proven written (plan 4I6c Task 12, P10)
+	t.Setenv("MINUTIAE_SCALE_HEAPPROFILE", "1")
 	gi, err = genTelegramIOS(genPath(e, "tgios-1m.db"), 2000, 20, 200)
 	if err != nil {
 		t.Fatal(err)
