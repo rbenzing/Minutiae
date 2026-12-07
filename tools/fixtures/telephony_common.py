@@ -586,15 +586,21 @@ def residue_expect(variant, files, mappings, findings, notes, warnings):
     "method", "notes", "record"} whose record is the expected record or Unmapped(reason); notes: {key: value} the run
     must note; warnings: [{"locator", "contains"}] it must raise. A record entry gets the live cell of its row
     (live_cells), the method's base confidence (RESIDUE_BASE), origin live-structure, basis schema and the digest of
-    its record. A finding whose row is not live or whose method is not in the table is refused (ValueError): the host
-    would skip it, so no oracle may expect it."""
+    its record; an unmapped entry gets the file and frame of that cell. Refused (ValueError): a finding whose row is not
+    live, whose live cell lies in a hot journal (live-structure facts name a cell of the db file or the WAL only) or
+    whose method is not in the table, which the host would skip, and two findings at one locator (table, rowid,
+    blob_offset), which one emitted version would satisfy."""
     out = {"generator": {"tool": "tools/fixtures/telephony_gen.py --recover-oracle", "files": {}}, "variant": variant,
            "mappings": list(mappings), "records": [], "unmapped": [],
            "warnings": [{"locator": w["locator"], "contains": w["contains"]} for w in warnings], "notes": dict(notes)}
     for role, data in files.items():
         out["generator"]["files"][role] = hashlib.sha256(data).hexdigest()
-    cells = {}
+    cells, seen = {}, set()
     for f in findings:
+        at = (f["table"].lower(), f["rowid"], f["blob_offset"])
+        if at in seen:
+            raise ValueError("residue_expect: two findings at %s rowid %r blob_offset %r" % at)
+        seen.add(at)
         if f["method"] not in RESIDUE_BASE:
             raise ValueError("residue_expect: method %r is not in RESIDUE_BASE" % f["method"])
         table = f["table"]
@@ -603,10 +609,12 @@ def residue_expect(variant, files, mappings, findings, notes, warnings):
         cell = cells[table.lower()].get(f["rowid"])
         if cell is None:
             raise ValueError("residue_expect: %s has no live row of rowid %r" % (table, f["rowid"]))
+        if cell["file"] not in ("db", "wal"):
+            raise ValueError("residue_expect: the live cell of %s rowid %r lies in the %s" % (table, f["rowid"], cell["file"]))
         key = {"table": table, "rowid": f["rowid"], "blob_offset": f["blob_offset"]}
         rec = f["record"]
         if isinstance(rec, Unmapped):
-            out["unmapped"].append(dict(key, contains=rec.reason))
+            out["unmapped"].append(dict(key, file=cell["file"], frame=cell["frame"], contains=rec.reason))
             continue
         out["records"].append(dict(key, **cell, method=f["method"], relation=f["relation"], origin="live-structure",
                                    basis="schema", confidence=RESIDUE_BASE[f["method"]], notes=list(f["notes"]),
@@ -845,17 +853,37 @@ def residue_self_test():
                                          relation="absent-from-live", origin="live-structure", basis="schema",
                                          confidence=50, notes=["n1"], digest=record_digest(rec), record=rec)],
              "records %s" % json.dumps(out.get("records"), sort_keys=True))
-        need(out.get("unmapped") == [{"table": "d", "rowid": 1, "blob_offset": 7, "contains": "why"}],
+        need(out.get("unmapped") == [{"table": "d", "rowid": 1, "blob_offset": 7, "file": "db", "frame": 0, "contains": "why"}],
              "unmapped %s" % json.dumps(out.get("unmapped"), sort_keys=True))
         need(out.get("variant") == "self-test" and out.get("mappings") == ["fake"] and out.get("warnings") == warnings
              and out.get("notes") == {"residue_versions.fake": "2"}, "header %r" % {k: out.get(k) for k in
                                                                                    ("variant", "mappings", "warnings", "notes")})
         need(out.get("generator", {}).get("files") == {r: hashlib.sha256(b).hexdigest() for r, b in files.items()},
              "generator files %r" % out.get("generator"))
-        for what, f in (("a rowid with no live row", dict(findings[0], rowid=99)),
-                        ("an unknown method", dict(findings[0], method="made-up"))):
+        refusals = [("a rowid with no live row", files, [dict(findings[0], rowid=99)]),
+                    ("an unknown method", files, [dict(findings[0], method="made-up")]),
+                    ("two findings at one locator", files, [findings[0], dict(findings[1], rowid=13, blob_offset=4)])]
+        # a hot journal left by a killed writer: the live view reads the pages it rewrote from the journal, so a live
+        # cell lies in it, where the host states no residue (live-structure facts are in the db file or the WAL)
+        jpath = os.path.join(work, "j.db")
+        con = connect(jpath, page_size=1024)
+        con.execute("create table d (id INTEGER PRIMARY KEY, block BLOB)")
+        with batch(con):
+            for i in range(1, 41):
+                insert(con, "d", {"id": i, "block": bytes([i]) * 400})
+        con.close()
+        kill_child(jpath, ["pragma cache_size = 2", "pragma cache_spill = 2", "BEGIN",
+                           "update d set block = zeroblob(400) where id % 2 = 0"])
+        jfiles = {"db": read(jpath), "journal": read(jpath + "-journal")}
+        jcells = live_cells(jfiles, "d")
+        in_journal = sorted(r for r, c in jcells.items() if c["file"] == "journal")
+        need(in_journal != [], "no live cell of the hot-journal store lies in the journal: %r" % sorted(
+            {c["file"] for c in jcells.values()}))
+        if in_journal:
+            refusals.append(("a live cell in a hot journal", jfiles, [dict(findings[0], rowid=in_journal[0])]))
+        for what, fs, fds in refusals:
             try:
-                residue_expect("self-test", files, ["fake"], [f], {}, [])
+                residue_expect("self-test", fs, ["fake"], fds, {}, [])
             except ValueError:
                 continue
             except Exception as e:  # noqa: BLE001

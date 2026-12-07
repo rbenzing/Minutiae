@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
@@ -263,6 +264,24 @@ func (e *recoverRecorder) Progress(int64, int64) {}
 
 var _ parse.RecoveryEmitter = (*recoverRecorder)(nil)
 
+// newRecoverRecorder is the strict recovery emitter of a kit run over in: its records are validated by the writer's
+// rules (records.NewValidator) for the input's artifacts. It fails the test and returns nil when the validator cannot
+// be built.
+func newRecoverRecorder(t testing.TB, h *Harness, in *parse.Input) *recoverRecorder {
+	t.Helper()
+	ids := []string{in.Primary.ID}
+	for _, a := range in.Artifacts {
+		ids = append(ids, a.ID)
+	}
+	slices.Sort(ids)
+	validate, err := records.NewValidator(h.Case, slices.Compact(ids))
+	if err != nil {
+		t.Fatalf("parsertest: %v", err)
+		return nil
+	}
+	return &recoverRecorder{t: t, validate: validate, notes: map[string]string{}}
+}
+
 // capturingMappings wraps each mapping so the row it reads is captured before it maps it.
 func capturingMappings(ms []parse.TableMapping, cols map[string][]string, e *recoverRecorder) []parse.TableMapping {
 	out := make([]parse.TableMapping, len(ms))
@@ -293,18 +312,10 @@ func capturingMappings(ms []parse.TableMapping, cols map[string][]string, e *rec
 func AssertClaimedTablesMapRecoveredRows(t testing.TB, h *Harness, p parse.RowMapper, b Bundle, want RecoverExpect) {
 	t.Helper()
 	in := b.Input(h, p, false)
-	ids := []string{in.Primary.ID}
-	for _, a := range in.Artifacts {
-		ids = append(ids, a.ID)
-	}
-	slices.Sort(ids)
-	ids = slices.Compact(ids)
-	validate, err := records.NewValidator(h.Case, ids)
-	if err != nil {
-		t.Fatalf("parsertest: %v", err)
+	e := newRecoverRecorder(t, h, in)
+	if e == nil {
 		return
 	}
-	e := &recoverRecorder{t: t, validate: validate, notes: map[string]string{}}
 	meta := p.Meta()
 	rep, err := recrun.Run(context.Background(), in, e, capturingMappings(p.Mappings(), want.Columns, e), meta.Claims)
 	if err != nil {
@@ -496,46 +507,61 @@ func compareRecovered(t testing.TB, b Bundle, g recoverEmitted, w RecoverExpectR
 	if r.Range == nil || r.Range.Offset != w.Offset || r.Range.Length != w.Length {
 		t.Errorf("%s: record range %+v, want %d+%d", id, r.Range, w.Offset, w.Length)
 	}
-	e := w.Record
-	if r.Type != e.Type {
-		t.Errorf("%s: Type %q, want %q", id, r.Type, e.Type)
+	for _, p := range recordProblems(id, b, r, w.Record) {
+		t.Errorf("%s", p)
 	}
-	compareTime(t, id+" time", r.Time, e.Time)
-	compareTime(t, id+" time_end", r.TimeEnd, e.TimeEnd)
+}
+
+// recordProblems compares the typed fields of a record with an oracle record, one line per difference: type, time,
+// time_end, times, summary (when stated), body and payload (its placeholders resolved from b). The place (artifact,
+// source path, range) and Deleted are the host's and are compared by the callers that need them.
+func recordProblems(id string, b Bundle, r records.Record, e ExpRecord) []string {
+	var out []string
+	if r.Type != e.Type {
+		out = append(out, fmt.Sprintf("%s: Type %q, want %q", id, r.Type, e.Type))
+	}
+	if p := timeProblem(id+" time", r.Time, e.Time); p != "" {
+		out = append(out, p)
+	}
+	if p := timeProblem(id+" time_end", r.TimeEnd, e.TimeEnd); p != "" {
+		out = append(out, p)
+	}
 	gotTimes := map[string]time.Time{}
 	for _, nt := range r.Times {
 		if nt.Time.Basis != "" && nt.Time.Basis != records.BasisUTC {
-			t.Errorf("%s: time %s has basis %q", id, nt.Kind, nt.Time.Basis)
+			out = append(out, fmt.Sprintf("%s: time %s has basis %q", id, nt.Kind, nt.Time.Basis))
 		}
 		gotTimes[nt.Kind] = nt.Time.T
 	}
 	if len(r.Times) != len(e.Times) {
-		t.Errorf("%s: %d Times %v, want %d %v", id, len(r.Times), gotTimes, len(e.Times), e.Times)
+		out = append(out, fmt.Sprintf("%s: %d Times %v, want %d %v", id, len(r.Times), gotTimes, len(e.Times), e.Times))
 	}
-	for k, s := range e.Times {
+	for _, k := range slices.Sorted(maps.Keys(e.Times)) {
+		s := e.Times[k]
 		wt, err := time.Parse(time.RFC3339Nano, s)
 		if err != nil {
-			t.Errorf("%s: oracle time %s: %v", id, k, err)
+			out = append(out, fmt.Sprintf("%s: oracle time %s: %v", id, k, err))
 		} else if gt, ok := gotTimes[k]; !ok || !gt.Equal(wt) {
-			t.Errorf("%s: time %s = %v, want %s", id, k, gt, s)
+			out = append(out, fmt.Sprintf("%s: time %s = %v, want %s", id, k, gt, s))
 		}
 	}
 	if e.Summary != nil && r.Summary != *e.Summary {
-		t.Errorf("%s: Summary %q, want %q", id, r.Summary, *e.Summary)
+		out = append(out, fmt.Sprintf("%s: Summary %q, want %q", id, r.Summary, *e.Summary))
 	}
 	wantBody := ""
 	if e.Body != nil {
 		wantBody = *e.Body
 	}
 	if r.Body != wantBody {
-		t.Errorf("%s: Body %q, want %q", id, clip(r.Body), clip(wantBody))
+		out = append(out, fmt.Sprintf("%s: Body %q, want %q", id, clip(r.Body), clip(wantBody)))
 	}
 	gp, wp := normalize(r.Payload), normalize(subst(e.Payload, b))
 	if !reflect.DeepEqual(gp, wp) {
 		gj, _ := json.Marshal(gp)
 		wj, _ := json.Marshal(wp)
-		t.Errorf("%s: payload differs\n got %s\nwant %s", id, clip(string(gj)), clip(string(wj)))
+		out = append(out, fmt.Sprintf("%s: payload differs\n got %s\nwant %s", id, clip(string(gj)), clip(string(wj))))
 	}
+	return out
 }
 
 // isWritten reports whether the captured values of g equal a version the scenario wrote to the table the

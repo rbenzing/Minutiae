@@ -3029,14 +3029,18 @@ version, a finding `{"table", "rowid", "blob_offset", "relation", "method", "not
 expected record or `Unmapped(reason)`; `telephony_common.residue_expect(variant, files, mappings, findings, notes,
 warnings)` adds to each record the live cell of its row (`live_cells(files, table)`: the rowid table walked through
 `sqlite_oracle.State` and `walk`, giving `file`, `page`, the cell's file `offset` and `length`, and `frame`, the
-1-based WAL slot of the page, 0 in the database file or a journal), the method's base confidence (`RESIDUE_BASE`,
-restating `resrun.BaseConfidence`: `fts5-segment-residue` 50), origin `live-structure`, basis `schema` and
-`record_digest`; an `Unmapped` finding becomes an `unmapped` entry `{"table", "rowid", "blob_offset", "contains"}`.
-A finding whose row is not live, or whose method is not in `RESIDUE_BASE`, is refused (the host would skip it).
-`write_residue_expect(out_dir, variant, obj)` writes it in the canonical form of `write_recover_expect`. The
-self-test case (`--self-test`, run by `TestRecoverOracleModelsWithoutRowid`) builds a WAL-mode store with
+1-based WAL slot of the page, 0 in the database file), the method's base confidence (`RESIDUE_BASE`, restating
+`resrun.BaseConfidence`: `fts5-segment-residue` 50), origin `live-structure`, basis `schema` and `record_digest`; an
+`Unmapped` finding becomes an `unmapped` entry `{"table", "rowid", "blob_offset", "file", "frame", "contains"}`, at
+the file and frame of the same live cell, so the kit matches its report by the exact locator. Refused: a finding
+whose row is not live, whose live cell lies in a hot journal (`live-structure` facts name a cell of the database file
+or the WAL only) or whose method is not in `RESIDUE_BASE` (the host would skip it), and two findings at one locator
+(table, rowid, blob offset), which one emitted version would satisfy. `write_residue_expect(out_dir, variant, obj)`
+writes it in the canonical form of `write_recover_expect` (both through `write_oracle`). The self-test case
+(`--self-test`, run by `TestRecoverOracleModelsWithoutRowid`) builds a WAL-mode store with
 `d(id INTEGER PRIMARY KEY, block BLOB)`: a checkpointed row is `file db`, `frame 0`; a row only in the WAL is
-`file wal` with the frame whose page image holds its cell.
+`file wal` with the frame whose page image holds its cell. It also builds a hot-journal store (a killed writer with a
+spilling cache) and requires a finding in a cell of the journal to be refused.
 
 `telephony_calllog.py` holds the call log scenario rows and oracle. Its first three variants are lone databases (no WAL, no
 journal), so the oracle states the db path as `source_path` of every row (rulings T48, T51): `in-contacts2` states the

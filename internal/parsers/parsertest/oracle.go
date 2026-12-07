@@ -476,32 +476,41 @@ func clip(s string) string {
 // the calendar oracles' time encoding), compared as the wall-clock reading of the record time.
 const localReading = "2006-01-02T15:04:05.999999999"
 
-// compareTime compares a record time with the oracle's text, by the basis the text states: with a zone ("Z" or an
-// offset) it is an instant, and the record time must be that instant with basis utc (or unset); without one it is a
-// local-unknown reading, and the record time must have basis local-unknown, no offset and that wall-clock reading.
+// compareTime compares a record time with the oracle's text and reports timeProblem's line, if any.
 func compareTime(t testing.TB, label string, got *records.Time, want *string) {
 	t.Helper()
+	if p := timeProblem(label, got, want); p != "" {
+		t.Errorf("%s", p)
+	}
+}
+
+// timeProblem compares a record time with the oracle's text, by the basis the text states: with a zone ("Z" or an
+// offset) it is an instant, and the record time must be that instant with basis utc (or unset); without one it is a
+// local-unknown reading, and the record time must have basis local-unknown, no offset and that wall-clock reading. It
+// returns "" when they agree, else the line that says how they differ.
+func timeProblem(label string, got *records.Time, want *string) string {
 	switch {
 	case got == nil && want == nil:
+		return ""
 	case got == nil || want == nil:
-		t.Errorf("%s: got %v, want %v", label, got, want)
-	default:
-		if wt, err := time.Parse(time.RFC3339Nano, *want); err == nil {
-			if !got.T.Equal(wt) || (got.Basis != "" && got.Basis != records.BasisUTC) {
-				t.Errorf("%s: got %v (%q), want %s", label, got.T, got.Basis, *want)
-			}
-			return
-		}
-		wt, err := time.Parse(localReading, *want)
-		switch {
-		case err != nil:
-			t.Errorf("%s: the oracle time %q is neither an instant nor a local reading: %v", label, *want, err)
-		case got.Basis != records.BasisLocalUnknown || got.OffsetMin != 0:
-			t.Errorf("%s: got basis %q offset %d, want the local-unknown reading %s", label, got.Basis, got.OffsetMin, *want)
-		case got.T.UTC().Format(localReading) != wt.Format(localReading):
-			t.Errorf("%s: got the reading %s, want %s", label, got.T.UTC().Format(localReading), *want)
-		}
+		return fmt.Sprintf("%s: got %v, want %v", label, got, want)
 	}
+	if wt, err := time.Parse(time.RFC3339Nano, *want); err == nil {
+		if !got.T.Equal(wt) || (got.Basis != "" && got.Basis != records.BasisUTC) {
+			return fmt.Sprintf("%s: got %v (%q), want %s", label, got.T, got.Basis, *want)
+		}
+		return ""
+	}
+	wt, err := time.Parse(localReading, *want)
+	switch {
+	case err != nil:
+		return fmt.Sprintf("%s: the oracle time %q is neither an instant nor a local reading: %v", label, *want, err)
+	case got.Basis != records.BasisLocalUnknown || got.OffsetMin != 0:
+		return fmt.Sprintf("%s: got basis %q offset %d, want the local-unknown reading %s", label, got.Basis, got.OffsetMin, *want)
+	case got.T.UTC().Format(localReading) != wt.Format(localReading):
+		return fmt.Sprintf("%s: got the reading %s, want %s", label, got.T.UTC().Format(localReading), *want)
+	}
+	return ""
 }
 
 // normalize round-trips v through JSON so integers, floats and nested types

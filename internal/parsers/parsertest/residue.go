@@ -11,11 +11,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/resrun"
 	"github.com/rbenzing/minutiae/internal/parse"
-	"github.com/rbenzing/minutiae/internal/records"
 )
 
 // ResidueExpect is a <variant>.residue.expect.json: what the host's residue runner (resrun.Run) must make of a
@@ -56,11 +54,14 @@ type ResidueExpectRecord struct {
 	Record     *ExpRecord `json:"record"` // Deleted, SourcePath, artifact and range are the host's, not compared
 }
 
-// ResidueExpectUnmapped is a residue version that must be reported unmapped with a reason containing Contains.
+// ResidueExpectUnmapped is a residue version that must be reported unmapped with a reason containing Contains, at the
+// locator of its finding in the live cell of its row (File, and Frame, the 1-based WAL frame, 0 outside the WAL).
 type ResidueExpectUnmapped struct {
 	Table      string `json:"table"`
 	Rowid      int64  `json:"rowid"`
 	BlobOffset int64  `json:"blob_offset"`
+	File       string `json:"file"`
+	Frame      uint32 `json:"frame"`
 	Contains   string `json:"contains"`
 }
 
@@ -98,6 +99,7 @@ func LoadResidueExpect(t testing.TB, dir, variant string) ResidueExpect {
 	}
 	if x.Variant != variant {
 		t.Fatalf("%s residue oracle is for variant %q", variant, x.Variant)
+		return ResidueExpect{}
 	}
 	if !reflect.DeepEqual(x.Generator.Files, fx.Expect.Generator.Files) {
 		t.Fatalf("%s residue oracle was computed from other fixture files (%v) than the committed ones (%v): regenerate it",
@@ -112,23 +114,16 @@ func LoadResidueExpect(t testing.TB, dir, variant string) ResidueExpect {
 func AssertResidueMapsLiveRows(t testing.TB, h *Harness, p parse.ResidueMapper, b Bundle, want ResidueExpect) {
 	t.Helper()
 	in := b.Input(h, p, false)
-	ids := []string{in.Primary.ID}
-	for _, a := range in.Artifacts {
-		ids = append(ids, a.ID)
-	}
-	slices.Sort(ids)
-	validate, err := records.NewValidator(h.Case, slices.Compact(ids))
-	if err != nil {
-		t.Fatalf("parsertest: %v", err)
+	e := newRecoverRecorder(t, h, in)
+	if e == nil {
 		return
 	}
-	e := &recoverRecorder{t: t, validate: validate, notes: map[string]string{}}
 	rep, err := resrun.Run(context.Background(), in, e, p.Residues())
 	if err != nil {
 		t.Errorf("parsertest: the residue runner failed: %v", err)
 		return
 	}
-	for _, pr := range residueProblems(want, e.recs, e.unmapped, e.warns, e.notes, rep) {
+	for _, pr := range residueProblems(want, b, e.recs, e.unmapped, e.warns, e.notes, rep) {
 		t.Errorf("%s", pr)
 	}
 }
@@ -136,15 +131,16 @@ func AssertResidueMapsLiveRows(t testing.TB, h *Harness, p parse.ResidueMapper, 
 // residueProblems compares a residue run with its oracle:
 //
 //	(r1) every want record has exactly one emitted record whose facts' locator is resrun.Locator of its table, rowid,
-//	     blob offset, file and frame, with the oracle's method, relation, origin, basis, confidence, notes, cell (file,
-//	     page, offset, length) and digest, and, when Record is set, the oracle's type, times, summary, body and payload;
-//	(r2) no emitted residue record (origin live-structure) is left that no want takes;
-//	(r3) every unmapped want takes one unmapped residue report at its locator (in any file) whose reason contains
-//	     Contains, and no unmapped residue report is left over;
+//	     blob offset, file and frame, that no other want takes, with the oracle's method, relation, origin, basis,
+//	     confidence, notes, cell (file, page, offset, length) and digest, and, when Record is set, the oracle's type,
+//	     times, summary, body and payload (recordProblems, placeholders resolved from b);
+//	(r2) no emitted record, of any origin, is left that no want takes;
+//	(r3) every unmapped want takes one unmapped report at its exact locator whose reason contains Contains, and no
+//	     unmapped report, of any origin, is left over;
 //	(r4) the run's mappings are want.Mappings, nothing was skipped, and per mapping Versions == Emitted + Unmapped;
 //	(r5) every want warning takes one warning at its locator whose reason contains Contains;
 //	(r6) every want note was noted with that value.
-func residueProblems(want ResidueExpect, recs []recoverEmitted, un []recoverUnmapped, warns []Warning, notes map[string]string, rep resrun.Report) []string {
+func residueProblems(want ResidueExpect, b Bundle, recs []recoverEmitted, un []recoverUnmapped, warns []Warning, notes map[string]string, rep resrun.Report) []string {
 	var out []string
 	// (r1), (r2)
 	takenRec := make([]bool, len(recs))
@@ -167,22 +163,25 @@ func residueProblems(want ResidueExpect, recs []recoverEmitted, un []recoverUnma
 			}
 			continue
 		}
+		if takenRec[at[0]] {
+			out = append(out, fmt.Sprintf("residue %s: the oracle lists that locator twice", loc))
+			continue
+		}
 		takenRec[at[0]] = true
-		out = append(out, residueRecordProblems(loc, recs[at[0]], w)...)
+		out = append(out, residueRecordProblems(loc, b, recs[at[0]], w)...)
 	}
 	for i, g := range recs {
-		if !takenRec[i] && g.facts.Origin == parse.OriginLiveStructure {
-			out = append(out, fmt.Sprintf("residue %s: a residue record that the oracle does not list (relation %s)", g.facts.Locator, g.facts.Relation))
+		if !takenRec[i] {
+			out = append(out, fmt.Sprintf("residue %s: a record (origin %s, relation %s) that the oracle does not list", g.facts.Locator, g.facts.Origin, g.facts.Relation))
 		}
 	}
 	// (r3)
 	takenUn := make([]bool, len(un))
 	for _, u := range want.Unmapped {
-		loc := resrun.Locator(u.Table, u.Rowid, u.BlobOffset, "", 0)
+		loc := resrun.Locator(u.Table, u.Rowid, u.BlobOffset, parse.FileRole(u.File), u.Frame)
 		found := false
 		for i, g := range un {
-			at := g.facts.Locator == loc || strings.HasPrefix(g.facts.Locator, loc+";wal_frame=")
-			if !takenUn[i] && at && strings.Contains(g.reason, u.Contains) {
+			if !takenUn[i] && g.facts.Locator == loc && strings.Contains(g.reason, u.Contains) {
 				takenUn[i], found = true, true
 				break
 			}
@@ -192,8 +191,8 @@ func residueProblems(want ResidueExpect, recs []recoverEmitted, un []recoverUnma
 		}
 	}
 	for i, g := range un {
-		if !takenUn[i] && g.facts.Origin == parse.OriginLiveStructure {
-			out = append(out, fmt.Sprintf("residue %s: reported unmapped (%q), which the oracle does not list", g.facts.Locator, g.reason))
+		if !takenUn[i] {
+			out = append(out, fmt.Sprintf("residue %s: reported unmapped (origin %s, %q), which the oracle does not list", g.facts.Locator, g.facts.Origin, g.reason))
 		}
 	}
 	// (r4)
@@ -243,7 +242,7 @@ func sortedKeys(m map[string]string) []string {
 }
 
 // residueRecordProblems compares one emitted residue record with the want at its locator.
-func residueRecordProblems(loc string, g recoverEmitted, w ResidueExpectRecord) []string {
+func residueRecordProblems(loc string, b Bundle, g recoverEmitted, w ResidueExpectRecord) []string {
 	var out []string
 	f := g.facts
 	if f.Method != w.Method || f.Relation != w.Relation || f.Origin != w.Origin || f.Basis != w.Basis || f.Confidence != w.Confidence {
@@ -261,58 +260,7 @@ func residueRecordProblems(loc string, g recoverEmitted, w ResidueExpectRecord) 
 		out = append(out, fmt.Sprintf("residue %s: record digest %s is not the oracle's (type, time, body or payload differ)", loc, got))
 	}
 	if w.Record != nil {
-		out = append(out, expRecordProblems("residue "+loc, g.rec, *w.Record)...)
-	}
-	return out
-}
-
-// expRecordProblems compares the typed fields of a record with an oracle record: type, time, time_end, times (instants
-// in RFC 3339), summary (when stated), body and payload. The place (artifact, source path, range) and Deleted are the
-// host's and are not compared.
-func expRecordProblems(id string, r records.Record, e ExpRecord) []string {
-	var out []string
-	if r.Type != e.Type {
-		out = append(out, fmt.Sprintf("%s: Type %q, want %q", id, r.Type, e.Type))
-	}
-	instant := func(label string, got *records.Time, want *string) {
-		switch {
-		case got == nil && want == nil:
-		case got == nil || want == nil:
-			out = append(out, fmt.Sprintf("%s: %s %v, want %v", id, label, got, want))
-		default:
-			wt, err := time.Parse(time.RFC3339Nano, *want)
-			if err != nil || !got.T.Equal(wt) || (got.Basis != "" && got.Basis != records.BasisUTC) {
-				out = append(out, fmt.Sprintf("%s: %s %v (%q), want the instant %s", id, label, got.T, got.Basis, *want))
-			}
-		}
-	}
-	instant("time", r.Time, e.Time)
-	instant("time_end", r.TimeEnd, e.TimeEnd)
-	if len(r.Times) != len(e.Times) {
-		out = append(out, fmt.Sprintf("%s: %d Times, want %d", id, len(r.Times), len(e.Times)))
-	}
-	for _, nt := range r.Times {
-		s, ok := e.Times[nt.Kind]
-		if !ok {
-			out = append(out, fmt.Sprintf("%s: time %s is not the oracle's", id, nt.Kind))
-			continue
-		}
-		instant("time "+nt.Kind, &nt.Time, &s)
-	}
-	if e.Summary != nil && r.Summary != *e.Summary {
-		out = append(out, fmt.Sprintf("%s: Summary %q, want %q", id, r.Summary, *e.Summary))
-	}
-	wantBody := ""
-	if e.Body != nil {
-		wantBody = *e.Body
-	}
-	if r.Body != wantBody {
-		out = append(out, fmt.Sprintf("%s: Body %q, want %q", id, clip(r.Body), clip(wantBody)))
-	}
-	if gp, wp := normalize(r.Payload), normalize(e.Payload); !reflect.DeepEqual(gp, wp) {
-		gj, _ := json.Marshal(gp)
-		wj, _ := json.Marshal(wp)
-		out = append(out, fmt.Sprintf("%s: payload differs\n got %s\nwant %s", id, clip(string(gj)), clip(string(wj))))
+		out = append(out, recordProblems("residue "+loc, b, g.rec, *w.Record)...)
 	}
 	return out
 }

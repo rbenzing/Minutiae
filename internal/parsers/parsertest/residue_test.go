@@ -3,6 +3,10 @@ package parsertest
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -19,7 +23,7 @@ import (
 // blob offset and WAL frame), never by its order, and every fact the host stamps is compared.
 
 func residueRec() records.Record {
-	return records.Record{Type: "message", Body: "deleted words", Summary: "telegram: deleted words"}
+	return records.Record{Type: "message", Body: "deleted words", Summary: "telegram: deleted words", Payload: map[string]any{"k": "v"}}
 }
 
 func residueWant(rec records.Record) ResidueExpectRecord {
@@ -50,7 +54,7 @@ func TestResidueKitMatchesByLocator(t *testing.T) {
 	wal := w
 	wal.File, wal.Frame, wal.Offset = "wal", 3, 9000
 	full := w
-	exp := ExpRecord{Type: "message", Body: &rec.Body, Summary: &rec.Summary}
+	exp := ExpRecord{Type: "message", Body: &rec.Body, Summary: &rec.Summary, Payload: map[string]any{"k": "v"}}
 	full.Record = &exp
 	with := func(f func(*recoverEmitted)) recoverEmitted {
 		g := residueGot(rec, w)
@@ -82,6 +86,12 @@ func TestResidueKitMatchesByLocator(t *testing.T) {
 		{"no record at the locator", []ResidueExpectRecord{w}, nil, 1, "no residue record"},
 		{"two records at one locator", []ResidueExpectRecord{w}, []recoverEmitted{residueGot(rec, w), residueGot(rec, w)}, 1, "2 residue records"},
 		{"a surplus record", []ResidueExpectRecord{w}, []recoverEmitted{residueGot(rec, w), residueGot(rec, other)}, 1, "does not list"},
+		{"two wants at one locator, one record", []ResidueExpectRecord{w, w}, []recoverEmitted{residueGot(rec, w)}, 1, "twice"},
+		{"a surplus record of another origin", []ResidueExpectRecord{w}, []recoverEmitted{residueGot(rec, w), func() recoverEmitted {
+			g := residueGot(rec, other)
+			g.facts.Origin = "db-under-wal"
+			return g
+		}()}, 1, "does not list"},
 		{"another WAL frame", []ResidueExpectRecord{wal}, []recoverEmitted{func() recoverEmitted {
 			g := residueGot(rec, wal)
 			g.facts.Locator = resrun.Locator(wal.Table, wal.Rowid, wal.BlobOffset, parse.RoleWAL, 4)
@@ -89,7 +99,7 @@ func TestResidueKitMatchesByLocator(t *testing.T) {
 		}()}, 2, "no residue record"},
 	}
 	for _, c := range cases {
-		got := residueProblems(ResidueExpect{Mappings: []string{"ft41"}, Records: c.want}, c.got, nil, nil, nil, oneMapping(1, 1, 0))
+		got := residueProblems(ResidueExpect{Mappings: []string{"ft41"}, Records: c.want}, Bundle{}, c.got, nil, nil, nil, oneMapping(1, 1, 0))
 		if len(got) != c.n || (c.n > 0 && !strings.Contains(got[0], c.word)) {
 			t.Errorf("%s: problems %q, want %d naming %q", c.name, got, c.n, c.word)
 		}
@@ -97,7 +107,9 @@ func TestResidueKitMatchesByLocator(t *testing.T) {
 }
 
 func TestResidueKitUnmappedAndWarnings(t *testing.T) {
-	u := ResidueExpectUnmapped{Table: "ft41_data", Rowid: 137438953473, BlobOffset: 40, Contains: "no item identifier"}
+	u := ResidueExpectUnmapped{Table: "ft41_data", Rowid: 137438953473, BlobOffset: 40, File: "db", Contains: "no item identifier"}
+	uw := u
+	uw.File, uw.Frame = "wal", 7
 	report := func(role parse.FileRole, frame uint32, reason string) recoverUnmapped {
 		return recoverUnmapped{reason: reason, facts: parse.RecoveredFacts{
 			Table: u.Table, Origin: parse.OriginLiveStructure, Role: role,
@@ -105,6 +117,8 @@ func TestResidueKitUnmappedAndWarnings(t *testing.T) {
 		}}
 	}
 	reason := "text-index residue: no item identifier in column 1"
+	otherOrigin := report(parse.RoleDB, 0, reason)
+	otherOrigin.facts.Origin = "db-under-wal"
 	w := ResidueExpectWarning{Locator: "sqlite:table=ft41_config", Contains: "format version 6"}
 	warn := Warning{Locator: "sqlite:table=ft41_config", Reason: "text index format version 6 is not 4 or 5"}
 	cases := []struct {
@@ -117,7 +131,10 @@ func TestResidueKitUnmappedAndWarnings(t *testing.T) {
 		n     int
 	}{
 		{"unmapped matched", []ResidueExpectUnmapped{u}, []recoverUnmapped{report(parse.RoleDB, 0, reason)}, nil, nil, nil, 0},
-		{"unmapped matched in a WAL frame", []ResidueExpectUnmapped{u}, []recoverUnmapped{report(parse.RoleWAL, 7, reason)}, nil, nil, nil, 0},
+		{"unmapped matched in a WAL frame", []ResidueExpectUnmapped{uw}, []recoverUnmapped{report(parse.RoleWAL, 7, reason)}, nil, nil, nil, 0},
+		{"unmapped in another WAL frame", []ResidueExpectUnmapped{uw}, []recoverUnmapped{report(parse.RoleWAL, 8, reason)}, nil, nil, nil, 2},
+		{"unmapped in the WAL, wanted in the db file", []ResidueExpectUnmapped{u}, []recoverUnmapped{report(parse.RoleWAL, 7, reason)}, nil, nil, nil, 2},
+		{"unmapped surplus of another origin", nil, []recoverUnmapped{otherOrigin}, nil, nil, nil, 1},
 		{"unmapped missing", []ResidueExpectUnmapped{u}, nil, nil, nil, nil, 1},
 		{"unmapped surplus", nil, []recoverUnmapped{report(parse.RoleDB, 0, reason)}, nil, nil, nil, 1},
 		{"unmapped for another reason", []ResidueExpectUnmapped{u}, []recoverUnmapped{report(parse.RoleDB, 0, "something else")}, nil, nil, nil, 2},
@@ -135,7 +152,7 @@ func TestResidueKitUnmappedAndWarnings(t *testing.T) {
 		if c.notes != nil {
 			want.Notes = map[string]string{"ft41_residue_state": "read"}
 		}
-		if got := residueProblems(want, nil, c.got, c.warns, c.notes, oneMapping(0, 0, 0)); len(got) != c.n {
+		if got := residueProblems(want, Bundle{}, nil, c.got, c.warns, c.notes, oneMapping(0, 0, 0)); len(got) != c.n {
 			t.Errorf("%s: problems %q, want %d", c.name, got, c.n)
 		}
 	}
@@ -154,11 +171,11 @@ func TestResidueKitCounts(t *testing.T) {
 		{"versions are not emitted plus unmapped", oneMapping(3, 1, 1), "versions"},
 		{"another mapping ran", resrun.Report{Mappings: []resrun.MappingCounts{{Name: "ft42"}}}, "mappings"},
 	}
-	if got := residueProblems(want, nil, nil, nil, nil, oneMapping(2, 1, 1)); len(got) != 0 {
+	if got := residueProblems(want, Bundle{}, nil, nil, nil, nil, oneMapping(2, 1, 1)); len(got) != 0 {
 		t.Errorf("consistent counts: problems %q", got)
 	}
 	for _, c := range cases {
-		got := residueProblems(want, nil, nil, nil, nil, c.rep)
+		got := residueProblems(want, Bundle{}, nil, nil, nil, nil, c.rep)
 		if len(got) != 1 || !strings.Contains(got[0], c.word) {
 			t.Errorf("%s: problems %q, want one naming %q", c.name, got, c.word)
 		}
@@ -170,13 +187,13 @@ func TestResidueExpectRefusesUnknownFields(t *testing.T) {
 		`"records":[{"table":"ft41_data","rowid":1,"blob_offset":2,"file":"db","page":3,"offset":4,"length":5,"frame":0,` +
 		`"method":"fts5-segment-residue","relation":"absent-from-live","origin":"live-structure","basis":"schema",` +
 		`"confidence":50,"notes":[],"digest":"ab","record":{"type":"message","body":"x","payload":{}}}],` +
-		`"unmapped":[{"table":"ft41_data","rowid":1,"blob_offset":9,"contains":"why"}],` +
+		`"unmapped":[{"table":"ft41_data","rowid":1,"blob_offset":9,"file":"db","frame":0,"contains":"why"}],` +
 		`"warnings":[{"locator":"sqlite:table=ft41","contains":"differs"}],"notes":{"ft41_residue_state":"read"}}`
 	x, err := decodeResidueExpect([]byte(good))
 	if err != nil {
 		t.Fatalf("a well-formed residue oracle: %v", err)
 	}
-	if len(x.Records) != 1 || x.Records[0].BlobOffset != 2 || x.Records[0].Record == nil || x.Unmapped[0].BlobOffset != 9 ||
+	if len(x.Records) != 1 || x.Records[0].BlobOffset != 2 || x.Records[0].Record == nil || x.Unmapped[0].BlobOffset != 9 || x.Unmapped[0].File != "db" ||
 		x.Warnings[0].Contains != "differs" || x.Notes["ft41_residue_state"] != "read" {
 		t.Errorf("decoded %+v", x)
 	}
@@ -252,7 +269,7 @@ func TestResidueKitRunsTheHostRunner(t *testing.T) {
 			Method: resrun.MethodFTS5SegmentResidue, Relation: "absent-from-live", Origin: parse.OriginLiveStructure,
 			Basis: "schema", Confidence: 50, Notes: []string{"n1"}, Digest: recordDigest(messageRecord(b.Primary.ID, 1, "deleted words", 0, 0)),
 		}},
-		Unmapped: []ResidueExpectUnmapped{{Table: "d", Rowid: 1, BlobOffset: 0, Contains: "item identifier"}},
+		Unmapped: []ResidueExpectUnmapped{{Table: "d", Rowid: 1, BlobOffset: 0, File: "db", Contains: "item identifier"}},
 		Notes:    map[string]string{"residue_versions.fake": "2", "unmapped_residue.fake": "1"},
 	}
 	rec := &recorder{TB: t}
@@ -273,5 +290,38 @@ func TestResidueKitRunsTheHostRunner(t *testing.T) {
 	AssertResidueMapsLiveRows(rec, h, p, b, want)
 	if !slices.ContainsFunc(rec.errs, func(s string) bool { return strings.Contains(s, "skipped") }) {
 		t.Errorf("a skipped finding: %q, want a problem naming it", rec.errs)
+	}
+}
+
+// TestLoadResidueExpectRefusesAStaleOrForeignOracle: LoadResidueExpect accepts an oracle computed from the committed
+// fixture files, and refuses one computed from other files, one for another variant and one with an unknown key.
+func TestLoadResidueExpectRefusesAStaleOrForeignOracle(t *testing.T) {
+	db := []byte("SQLite format 3\x00 fake body")
+	sum := sha256.Sum256(db)
+	hash := hex.EncodeToString(sum[:])
+	dir := t.TempDir()
+	writeFixture(t, dir, "v", db, hash)
+	oracle := func(files, variant, extra string) string {
+		return `{"generator":{"tool":"t","files":{"db":"` + files + `"}},"variant":"` + variant + `","mappings":["ft41"],` +
+			`"records":[],"unmapped":[],"warnings":[],"notes":{}` + extra + `}`
+	}
+	cases := []struct{ name, body, word string }{
+		{"current", oracle(hash, "v", ""), ""},
+		{"stale generator files", oracle(strings.Repeat("0", 64), "v", ""), "other fixture files"},
+		{"another variant", oracle(hash, "w", ""), "for variant"},
+		{"an unknown key", oracle(hash, "v", `,"residues":[]`), "unknown field"},
+	}
+	for _, c := range cases {
+		if err := os.WriteFile(filepath.Join(dir, "v.residue.expect.json"), []byte(c.body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		rec := &recorder{TB: t}
+		x := LoadResidueExpect(rec, dir, "v")
+		switch {
+		case c.word == "" && (rec.Failed() || x.Variant != "v" || x.Mappings[0] != "ft41"):
+			t.Errorf("%s: refused or misread: %q %+v", c.name, rec.errs, x)
+		case c.word != "" && (len(rec.errs) != 1 || !strings.Contains(rec.errs[0], c.word)):
+			t.Errorf("%s: failures %q, want one naming %q", c.name, rec.errs, c.word)
+		}
 	}
 }
