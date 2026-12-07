@@ -3862,13 +3862,15 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   read), never through the module's query path, and imports only `argparse`, `json`, `os`, `sqlite3`, `struct` and
   `sys` (`TestFTS5OracleIsIndependent`). `--resolve` prints the structure, the current entries, the residue versions
   (superseded entries with positions, grouped by segment and rowid, newest first) and the count of marker-only groups
-  as JSON, or `"state": "undecided"` with the reason when the structure or a leaf does not read (its docstring states
-  the format). `--self-test` runs hand-written vectors of every record kind and the refusals of design §6.7, then
-  refuses to go on unless `fts5_source_id()` equals `facts.tsv` `fts5.source_id` and builds stores by plain statements
-  (residue before an annihilating merge and none after, an edit, a split poslist, a doclist index, a merge stopped
-  part-way that leaves an empty segment, a marker-only group), each checked against its rows' own tokens; it prints
-  `self-test ok` (`TestFTS5OracleSelfTest`). `--keep-stores DIR` keeps those stores, for the decoder's comparison with
-  `--resolve`:
+  as JSON; `"state": "undecided"` with the reason when the store, the structure or a leaf does not read, and
+  `"no-text-index"` when the store has no `<table>_data` (each exits 0; its docstring states the format).
+  `--self-test` runs hand-written vectors of every record kind and the refusals of design §6.7 and checks `--resolve`
+  on a database without the table and on a file that is not a database, on every host; then it builds stores by
+  plain statements (residue before an annihilating merge and none after, an edit, a split poslist, a doclist index, a
+  merge stopped part-way that leaves an empty segment, a marker-only group), each checked against its rows' own
+  tokens, and prints `self-test ok` (`TestFTS5OracleSelfTest`). When the host's `sqlite3` has no FTS5 it builds no
+  store, and with passing vectors exits 3, which the Go test skips (ruling T4b: the pinned-engine guard is the
+  generator's, ruling Q8). `--keep-stores DIR` keeps those stores, for the decoder's comparison with `--resolve`:
 
       py -3 -I tools/fixtures/fts5_oracle.py --self-test [--keep-stores <scratch>/stores]
       py -3 -I tools/fixtures/fts5_oracle.py --resolve <db> [--wal <wal>] [--table ft41]

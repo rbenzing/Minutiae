@@ -12,8 +12,10 @@ Usage:
 
 --self-test runs the hand-written vectors of every record kind, then builds stores by plain statements (CREATE
 VIRTUAL TABLE, INSERT, DELETE and the module's own commands) and checks the resolver on them: residue present before an
-annihilating merge and absent after. It prints "self-test ok" and exits 0, or prints each failing line and exits 1. The
-stores are built only by the pinned engine: fts5_source_id() must equal facts.tsv fts5.source_id (the engine guard).
+annihilating merge and absent after. It prints "self-test ok" and exits 0, or prints each failing line and exits 1.
+The vectors and the --resolve file checks run on every host. When this sqlite3 has no FTS5 the stores cannot be built:
+a self-test whose vectors pass then prints why and exits 3, and the Go test skips on 3. Pinning the engine is the
+generator's job (ruling Q8), not this oracle's: each store is checked against its own rows, on any FTS5 build.
 With --keep-stores the stores are kept in DIR (created; it must not exist) for plan 4I6d Task 6, which compares its
 resolver with --resolve over each DIR/*.db; without it they are built in a new directory under TMPDIR, TEMP or TMP and
 removed.
@@ -25,8 +27,10 @@ removed.
      "age_rank", "rowid", "entries": [{"term": term_hex, "delete", "pos": [[col, off], ...], "leaf", "offset"}]}],
      "marker_only": n}
 or, when the structure or a leaf does not read, {"table": t, "state": "undecided", "error": "<why, naming the rowid
-and offset>"} (still exit 0: an unreadable index is a result, not an oracle failure). Terms are the index terms with
-their leading '0' byte, hex-encoded. The source store is never opened.
+and offset>"}; when the store cannot be read at all (not a database, say), {"table": t, "state": "undecided", "error":
+"the store could not be read: <engine error>"}; when it holds no <table>_data table, {"table": t, "state":
+"no-text-index", "error": "<why>"}. Each still exits 0: an unreadable or absent index is a result, not an oracle
+failure. Terms are the index terms with their leading '0' byte, hex-encoded. The source store is never opened.
 
 Definitions (what Task 6 compares):
 - Segment order (fts5MultiIterNew, sqlite3.c:260912-260937): level 0 is the newest level; within a level the last
@@ -64,7 +68,7 @@ MAX_TERM = 32769                     # FTS5_MAX_TOKEN_SIZE (sqlite3.c:248281) pl
 MAX_OFFSET = 0x7FFFFFFF              # a position is 31 bits (sqlite3Fts5PoslistNext64, sqlite3.c:251673-251705)
 COLUMNS = 4                          # ft41: collectionId, itemId, contents, tags
 MAIN_PREFIX = b"0"                   # FTS5_MAIN_PREFIX, sqlite3.c:256973
-PIN_KEY = "fts5.source_id"
+NO_FTS5_EXIT = 3                     # --self-test: the vectors passed, but this sqlite3 has no FTS5 to build stores
 
 
 def leaf_rowid(segid, pgno):
@@ -209,17 +213,19 @@ def page_layout(b, rowid):
 def decode_poslist(p, where, columns):
     """The positions of one poslist body (sqlite3.c:257075-257091): [(col, off)]."""
     out = []
-    col, prev, need = 0, 0, False
+    col, prev, need, marked = 0, 0, False, False
     j = 0
     while j < len(p):
         v, j = varint(p, j, len(p))
         if v == 1:
+            if need:
+                raise ValueError("%s: column %d has no position" % (where, col))
             c, j = varint(p, j, len(p))
-            if c <= col and (out or c == 0):
+            if c <= col and (out or marked or c == 0):
                 raise ValueError("%s: column %d does not follow column %d" % (where, c, col))
             if c >= columns:
                 raise ValueError("%s: column %d, the table has %d" % (where, c, columns))
-            col, prev, need = c, 0, True
+            col, prev, need, marked = c, 0, True, True
             continue
         if v == 0:
             raise ValueError("%s: a zero position varint" % where)
@@ -435,6 +441,10 @@ def copy_file(src, dst):
             g.write(chunk)
 
 
+class NoTextIndex(Exception):
+    """The store holds no <table>_data table."""
+
+
 def check_table(table):
     if not (table.isascii() and table.isidentifier()):
         raise ValueError("table name %r is not a plain identifier" % table)
@@ -452,6 +462,9 @@ def read_rows(path_db, path_wal=None, table="ft41"):
             copy_file(path_wal, db + "-wal")
         con = sqlite3.connect(db)
         try:
+            if not con.execute("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+                               (table + "_data",)).fetchall():
+                raise NoTextIndex("the store has no table %s_data" % table)
             return {r[0]: r[1] for r in con.execute('SELECT id, block FROM "%s_data"' % table)}
         finally:
             con.close()
@@ -461,7 +474,12 @@ def read_rows(path_db, path_wal=None, table="ft41"):
 
 def resolve_store(path_db, path_wal=None, table="ft41", columns=COLUMNS):
     """The --resolve object of one store (module docstring)."""
-    rows = read_rows(path_db, path_wal, table)
+    try:
+        rows = read_rows(path_db, path_wal, table)
+    except NoTextIndex as e:
+        return {"table": table, "state": "no-text-index", "error": str(e)}
+    except sqlite3.Error as e:
+        return {"table": table, "state": "undecided", "error": "the store could not be read: %s" % e}
     try:
         if STRUCTURE_ROWID not in rows:
             raise ValueError("rowid %d: no structure record" % STRUCTURE_ROWID)
@@ -488,16 +506,6 @@ def resolve_store(path_db, path_wal=None, table="ft41", columns=COLUMNS):
 
 
 # ---- self-test -------------------------------------------------------------------------------------------------------
-
-def pinned_source_id():
-    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "schemas", "telegram-ios", "facts.tsv")
-    with open(path, encoding="utf-8") as f:
-        for line in f:
-            cells = line.rstrip("\n").split("\t")
-            if cells[0] == PIN_KEY:
-                return cells[1]
-    raise ValueError("facts.tsv has no %s row" % PIN_KEY)
-
 
 def page(first_rowid, data, terms):
     """A leaf blob: the 4-byte header, data (the bytes after the header) and the footer of term offsets."""
@@ -685,6 +693,12 @@ def vectors():
         ("bytes before any term", page(0, bytes.fromhex("0202") + bytes.fromhex("02") + b"0x"
                                        + bytes.fromhex("0100"), [6])),
         ("two equal term offsets", one[:-2] + bytes.fromhex("04" "00")),
+        # a column marker with no position before the next marker: column 2 empty, then column 3
+        ("an empty column before the next column", page(0, bytes.fromhex("02") + b"0x" + bytes.fromhex(
+            "01" "0a" "01" "02" "01" "03" "02"), [4])),
+        # column 2 empty, then column 1: the columns go backwards before any position
+        ("a column going backwards after an empty one", page(0, bytes.fromhex("02") + b"0x" + bytes.fromhex(
+            "01" "0a" "01" "02" "01" "01" "02"), [4])),
         ("a term with no doclist before the next term", page(0, bytes.fromhex("02") + b"0x" + bytes.fromhex("0101")
                                                               + b"y" + bytes.fromhex("0102" "02"), [4, 7])),
         ("a term longer than the cap", page(0, put_varint(MAX_TERM + 1) + b"0" * 8, [4])),
@@ -729,7 +743,7 @@ def vectors():
     return cases
 
 
-# ---- self-test stores (built by plain statements through the pinned engine) ------------------------------------------
+# ---- self-test stores (built by plain statements through the host's FTS5) --------------------------------------------
 
 DDL = "CREATE VIRTUAL TABLE ft41 USING fts5(collectionId, itemId, contents, tags)"
 INSERT = "INSERT INTO ft41 (collectionId, itemId, contents, tags) VALUES(?, ?, ?, ?)"
@@ -874,19 +888,19 @@ def store_scenarios():
     ]
 
 
-def run_stores(store_dir, fail):
+def fts5_missing():
+    """None when this sqlite3 has FTS5, else why not."""
     con = sqlite3.connect(":memory:")
     try:
-        engine = con.execute("SELECT fts5_source_id()").fetchone()[0]
+        con.execute("CREATE VIRTUAL TABLE temp.probe USING fts5(a)")
+        return None
     except sqlite3.Error as e:
-        fail("engine guard: this sqlite3 has no FTS5 (%s)" % e)
-        return
+        return str(e)
     finally:
         con.close()
-    pin = pinned_source_id()
-    if engine != pin:
-        fail("engine guard: fts5_source_id() is %r, not the pinned %r (facts.tsv %s)" % (engine, pin, PIN_KEY))
-        return
+
+
+def run_stores(store_dir, fail):
     for name, steps, check in store_scenarios():
         path = os.path.join(store_dir, name + ".db")
         try:
@@ -907,6 +921,29 @@ def run_stores(store_dir, fail):
             fail("store %s: %s" % (name, e))
 
 
+def file_checks(work, fail):
+    """--resolve on files that hold no readable text index (no FTS5 needed): a database without <table>_data is
+    "no-text-index", a file that is not a database is "undecided" with the engine's error."""
+    plain = os.path.join(work, "plain.sqlite")
+    con = sqlite3.connect(plain)
+    try:
+        con.execute("CREATE TABLE t(a)")
+        con.commit()
+    finally:
+        con.close()
+    junk = os.path.join(work, "junk.bin")
+    with open(junk, "xb") as f:
+        f.write(b"not a database " * 300)
+    for path, state in ((plain, "no-text-index"), (junk, "undecided")):
+        try:
+            got = resolve_store(path)
+        except (ValueError, sqlite3.Error) as e:
+            fail("resolve %s: raised %s: %s" % (os.path.basename(path), type(e).__name__, e))
+            continue
+        if got.get("state") != state or (state == "undecided" and not got.get("error")):
+            fail("resolve %s: got %r, want state %s" % (os.path.basename(path), got, state))
+
+
 def self_test(keep):
     bad = []
     for name, fn in vectors():
@@ -916,19 +953,29 @@ def self_test(keep):
             msg = "ValueError: %s" % e
         if msg:
             bad.append("vector %s: %s" % (name, msg))
-    if keep:
-        os.mkdir(keep)
-        run_stores(keep, bad.append)
-    else:
-        d = new_dir(temp_parent())
-        try:
-            run_stores(d, bad.append)
-        finally:
-            remove_tree(d)
+    d = new_dir(temp_parent())
+    try:
+        file_checks(d, bad.append)
+    finally:
+        remove_tree(d)
+    missing = fts5_missing()
+    if missing is None:
+        if keep:
+            os.mkdir(keep)
+            run_stores(keep, bad.append)
+        else:
+            d = new_dir(temp_parent())
+            try:
+                run_stores(d, bad.append)
+            finally:
+                remove_tree(d)
     for b in bad:
         print("self-test: FAIL %s" % b)
     if bad:
         return 1
+    if missing is not None:
+        print("self-test: vectors ok; stores not built: this sqlite3 has no FTS5 (%s)" % missing)
+        return NO_FTS5_EXIT
     print("self-test ok")
     return 0
 

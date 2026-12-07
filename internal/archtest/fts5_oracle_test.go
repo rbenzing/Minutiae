@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -103,25 +104,76 @@ func pythonCommand() ([]string, bool) {
 	return nil, false
 }
 
-// runFTS5Oracle runs the oracle with args, its temporary files under tmp, and returns its standard output.
+// fts5OracleNoFTS5Exit is the oracle's --self-test exit code when its vectors pass but the host's sqlite3 has no FTS5
+// to build the stores with (ruling T4b): the one outcome that skips rather than fails.
+const fts5OracleNoFTS5Exit = 3
+
+// fts5SelfTestVerdict decides the outcome of a --self-test run from its error: nil passes, exit fts5OracleNoFTS5Exit
+// skips (skip true), and any other error, another exit code or a run that never started, fails (fail non-nil).
+func fts5SelfTestVerdict(err error) (skip bool, fail error) {
+	if err == nil {
+		return false, nil
+	}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == fts5OracleNoFTS5Exit {
+		return true, nil
+	}
+	return false, err
+}
+
+// execPython runs py with args, its temporary files under tmp, and returns its standard output and error and the
+// run's error.
+func execPython(py []string, tmp string, args ...string) (stdout, stderr []byte, err error) {
+	full := append(append([]string(nil), py[1:]...), args...)
+	cmd := exec.Command(py[0], full...) //nolint:gosec // py comes from LookPath; the scripts are this repository's own
+	cmd.Env = append(os.Environ(), "TMP="+tmp, "TEMP="+tmp, "TMPDIR="+tmp)
+	var out, errOut bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &out, &errOut
+	err = cmd.Run()
+	return out.Bytes(), errOut.Bytes(), err
+}
+
+// runFTS5Oracle runs the oracle with args, its temporary files under tmp, and returns its standard output; any error
+// fails the test.
 func runFTS5Oracle(t *testing.T, py []string, tmp string, args ...string) []byte {
 	t.Helper()
-	full := append(append(append([]string(nil), py[1:]...), "-I", "-B", fts5OracleScript(t)), args...)
-	cmd := exec.Command(py[0], full...) //nolint:gosec // py comes from LookPath; the script is this repository's own
-	cmd.Env = append(os.Environ(), "TMP="+tmp, "TEMP="+tmp, "TMPDIR="+tmp)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &stdout, &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("fts5_oracle.py %s: %v\nstdout: %s\nstderr: %s", strings.Join(args, " "), err, stdout.Bytes(), stderr.Bytes())
+	out, errOut, err := execPython(py, tmp, append([]string{"-I", "-B", fts5OracleScript(t)}, args...)...)
+	if err != nil {
+		t.Fatalf("fts5_oracle.py %s: %v\nstdout: %s\nstderr: %s", strings.Join(args, " "), err, out, errOut)
 	}
-	return stdout.Bytes()
+	return out
+}
+
+// TestFTS5SelfTestVerdict (ruling T4b) pins the seam TestFTS5OracleSelfTest decides by, over real process exits: 0
+// passes, 3 skips, 1 and 2 (a failing vector, a usage error) and a run that never starts fail.
+func TestFTS5SelfTestVerdict(t *testing.T) {
+	py, ok := pythonCommand()
+	if !ok {
+		t.Skip("no usable Python 3 (python3, python or py -3)")
+	}
+	tmp := t.TempDir()
+	for _, c := range []struct {
+		code       int
+		skip, fail bool
+	}{{0, false, false}, {fts5OracleNoFTS5Exit, true, false}, {1, false, true}, {2, false, true}} {
+		_, _, err := execPython(py, tmp, "-I", "-c", fmt.Sprintf("import sys; sys.exit(%d)", c.code))
+		skip, fail := fts5SelfTestVerdict(err)
+		if skip != c.skip || (fail != nil) != c.fail {
+			t.Errorf("exit %d: skip %v, fail %v; want skip %v, fail %v", c.code, skip, fail, c.skip, c.fail)
+		}
+	}
+	_, _, err := execPython([]string{filepath.Join(tmp, "no-such-interpreter")}, tmp)
+	if skip, fail := fts5SelfTestVerdict(err); skip || fail == nil {
+		t.Errorf("a run that never starts: skip %v, fail %v; want a failure", skip, fail)
+	}
 }
 
 // TestFTS5OracleSelfTest (design 7.3 (b) and (c), plan 4I6d Task 4, preflight F6): the oracle's --self-test passes (its
 // hand-written vectors of every record kind and its stores built by plain statements: residue before an annihilating
 // merge and none after) and prints "self-test ok"; with --keep-stores it leaves its stores in the named directory, and
-// --resolve over each prints the JSON Task 6 compares against, without changing the store (skipped only without a
-// Python 3 interpreter).
+// --resolve over each prints the JSON Task 6 compares against, without changing the store. It is skipped without a
+// Python 3 interpreter, and when the oracle exits 3 (its vectors pass, but the host's sqlite3 has no FTS5 to build the
+// stores, ruling T4b); a failing vector or any other error fails it.
 func TestFTS5OracleSelfTest(t *testing.T) {
 	py, ok := pythonCommand()
 	if !ok {
@@ -129,7 +181,12 @@ func TestFTS5OracleSelfTest(t *testing.T) {
 	}
 	tmp := t.TempDir()
 	stores := filepath.Join(t.TempDir(), "stores")
-	out := runFTS5Oracle(t, py, tmp, "--self-test", "--keep-stores", stores)
+	out, errOut, err := execPython(py, tmp, "-I", "-B", fts5OracleScript(t), "--self-test", "--keep-stores", stores)
+	if skip, fail := fts5SelfTestVerdict(err); fail != nil {
+		t.Fatalf("--self-test: %v\nstdout: %s\nstderr: %s", fail, out, errOut)
+	} else if skip {
+		t.Skipf("--self-test: %s", bytes.TrimSpace(out))
+	}
 	if !strings.Contains(string(out), "self-test ok") {
 		t.Fatalf("--self-test printed %q, not \"self-test ok\"", out)
 	}
