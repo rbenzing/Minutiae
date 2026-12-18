@@ -56,15 +56,18 @@ func TestClaimsEqualClaimableTables(t *testing.T) {
 }
 
 // TestClaimedTablesMapRecoveredRows (design 13, plan P10, ruling B5; plan 4I6b Task 5, rulings A4 and F14): the typed
-// pass over tgios-deleted, the app-faithful tgios-securedelete and (plan 4I6c Task 5) tgios-indextrace gives exactly
-// the independent oracle's typed records (recover.expect.json), values only from versions the scenario wrote.
+// pass over tgios-deleted, the app-faithful tgios-securedelete, (plan 4I6c Task 5) tgios-indextrace and (plan 4I6d
+// Task 8) the text-index variants with a recover scenario, tgios-fts and tgios-fts-wal, gives exactly
+// the independent oracle's typed records (recover.expect.json), values only from versions the scenario wrote. Every
+// removal of tgios-fts was secure-deleted and checkpointed, so no page image holds an old version: its oracle is the
+// empty set, a real claim (a typed record there would be invented), and the only variant that may have an empty one.
 func TestClaimedTablesMapRecoveredRows(t *testing.T) {
-	for _, variant := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace"} {
+	for _, variant := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace", "tgios-fts", "tgios-fts-wal"} {
 		t.Run(variant, func(t *testing.T) {
 			h := parsertest.NewHarness(t)
 			want := parsertest.LoadRecoverExpect(t, "testdata", variant)
-			if len(want.Records) == 0 {
-				t.Fatal("the recover oracle lists no record: the check proves nothing")
+			if (len(want.Records) == 0) != (variant == "tgios-fts") {
+				t.Fatalf("the recover oracle lists %d records, want none for tgios-fts and some for every other variant: the check proves nothing", len(want.Records))
 			}
 			b := bundleOf(h, variantFiles(t, variant, true), appRemote, appLogical)
 			parsertest.AssertClaimedTablesMapRecoveredRows(t, h, iostelegram.Parser{}, b, want)

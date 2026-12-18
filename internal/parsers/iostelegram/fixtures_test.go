@@ -27,7 +27,10 @@ import (
 
 const factsPath = "../../../tools/fixtures/schemas/telegram-ios/facts.tsv"
 
-var engineVariants = []string{"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-hostile", "tgios-securedelete", "tgios-indextrace"}
+var engineVariants = []string{
+	"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-hostile", "tgios-securedelete", "tgios-indextrace",
+	"tgios-fts", "tgios-fts-sd", "tgios-fts-undecided", "tgios-fts-wal", "tgios-fts-hostile",
+}
 
 func gunzip(t *testing.T, path string) []byte {
 	t.Helper()
@@ -152,7 +155,8 @@ func blobRows(t *testing.T, db *sql.DB, q string) [][]byte {
 
 // TestTelegramIOSFixtureSchemas pins the stores' shapes (design 15; ruling C6: the pin's DDL; the key material of
 // design 12 sits in the two tables the parser never requests; plan 4I6b Task 10: tgios-securedelete has no t14; plan
-// 4I6c Task 5: tgios-indextrace holds t0, t2, t4, t6, t7 and t14 only).
+// 4I6c Task 5: tgios-indextrace holds t0, t2, t4, t6, t7 and t14 only; plan 4I6d Task 8: the text-index variants hold
+// every table, t4 included, but t18).
 func TestTelegramIOSFixtureSchemas(t *testing.T) {
 	forms := ddlForms(t)
 	pinned := pinnedForms(t)
@@ -168,7 +172,7 @@ func TestTelegramIOSFixtureSchemas(t *testing.T) {
 			}
 			switch v {
 			case "tgios-securedelete":
-				want["t4"] = forms[pinned["t4"]] // WITHOUT ROWID; t4 exists in this variant and tgios-indextrace only
+				want["t4"] = forms[pinned["t4"]] // WITHOUT ROWID
 				delete(want, "t14")              // plan 4I6b Task 10: no read state was stored (no-read-state-table)
 				if _, ok := masterSQL(t, db, "t14"); ok {
 					t.Error("tgios-securedelete has a t14")
@@ -183,8 +187,14 @@ func TestTelegramIOSFixtureSchemas(t *testing.T) {
 					}
 				}
 			default:
-				if _, ok := masterSQL(t, db, "t4"); ok {
-					t.Error("t4 exists outside tgios-securedelete and tgios-indextrace")
+				if slices.Contains(ftsVariants, v) {
+					want["t4"] = forms[pinned["t4"]]
+					want["ft41"] = strings.ReplaceAll(forms["fts"], "ft<id>", "ft41")
+					if _, ok := masterSQL(t, db, "t18"); ok {
+						t.Errorf("%s has a t18", v)
+					}
+				} else if _, ok := masterSQL(t, db, "t4"); ok {
+					t.Error("t4 exists outside tgios-securedelete, tgios-indextrace and the text-index variants")
 				}
 			}
 			if v == "tgios-sigmismatch" {
@@ -901,5 +911,107 @@ func TestTelegramIOSHostilePeerKeys(t *testing.T) {
 	}
 	if p, ok := got[16]; !ok || !p.Canonical || p.Namespace != 7 || p.Max {
 		t.Errorf("X16: %+v, want a canonical namespace-7 peer", p)
+	}
+}
+
+// ftsVariants are plan 4I6d Task 8's text-index variants (plan call P16): app-faithful stores whose ft41 the pinned
+// engine wrote, plus tgios-fts-hostile's hand-made items and tgios-fts-undecided's format version 6.
+var ftsVariants = []string{"tgios-fts", "tgios-fts-sd", "tgios-fts-undecided", "tgios-fts-wal", "tgios-fts-hostile"}
+
+// ftsConfigVersion is the version row of the variant's ft41_config.
+func ftsConfigVersion(t *testing.T, db *sql.DB) int {
+	t.Helper()
+	var v int
+	if err := db.QueryRow("select v from ft41_config where k = 'version'").Scan(&v); err != nil {
+		t.Fatal(err)
+	}
+	return v
+}
+
+// TestTelegramIOSStageDFixtureRows (plan 4I6d Task 8, design 7.2, the plan's "Fixture scenario additions", rulings Q8,
+// T1a and T4a): every text-index variant loads with its expectation. tgios-fts holds a live ft41_data structure row,
+// leaves of at least 2 segments, a doclist-index row (F8), F7's word as a kept delete marker, and F6's unique
+// word in no ft41_data blob, in no page of the file and in no expectation; its leaves fit their 4096-byte pages, while
+// tgios-fts-sd's 2048-byte pages make a leaf overflow (ruling T1a, C3). tgios-fts-sd's config version is 5 (a removal
+// ran with secure-delete set), its removed S1B left no word and its S1A did; tgios-fts-undecided's version is 6;
+// tgios-fts-hostile's is 4 with automerge 8 (H11). tgios-fts-wal has a -wal holding ft41_data frames: the leaf W6's
+// removal superseded exists in no page of the main file.
+func TestTelegramIOSStageDFixtureRows(t *testing.T) {
+	for _, v := range ftsVariants {
+		f := parsertest.LoadFixture(t, "testdata", v)
+		if f.Expect.Notes["ft41_present"] != "true" {
+			t.Errorf("%s: note ft41_present = %q, want true", v, f.Expect.Notes["ft41_present"])
+		}
+	}
+	leafSize := func(db *sql.DB) (largest int) {
+		for _, b := range blobRows(t, db, "select block from ft41_data where id >= (1 << 37)") {
+			largest = max(largest, len(b))
+		}
+		return largest
+	}
+	holds := func(db *sql.DB, word string) bool {
+		return slices.ContainsFunc(blobRows(t, db, "select block from ft41_data"), func(b []byte) bool { return bytes.Contains(b, []byte(word)) })
+	}
+
+	fts := openVariant(t, "tgios-fts")
+	if n := len(blobRows(t, fts, "select block from ft41_data where id = 10")); n != 1 {
+		t.Errorf("tgios-fts holds %d structure rows, want 1", n)
+	}
+	var segments, dlidx int
+	if err := fts.QueryRow("select count(distinct id >> 37), coalesce(sum((id >> 36) & 1), 0) from ft41_data where id >= (1 << 37)").Scan(&segments, &dlidx); err != nil {
+		t.Fatal(err)
+	}
+	if segments < 2 || dlidx < 1 {
+		t.Errorf("tgios-fts holds %d segments and %d doclist-index rows, want at least 2 and 1", segments, dlidx)
+	}
+	const f6, f7 = "quenched", "yonder"
+	if holds(fts, f6) {
+		t.Errorf("F6: an ft41_data blob still holds %q, merged away", f6)
+	}
+	if !holds(fts, f7) {
+		t.Errorf("F7: no ft41_data blob holds %q: its delete markers were not kept", f7)
+	}
+	if bytes.Contains(gunzip(t, filepath.Join("testdata", "tgios-fts.db.gz")), []byte(f6)) {
+		t.Errorf("F6: a page of tgios-fts still holds %q", f6)
+	}
+	outputs, err := filepath.Glob(filepath.Join("testdata", "tgios-fts*.expect.json"))
+	if err != nil || len(outputs) < len(ftsVariants) {
+		t.Fatalf("%d text-index expectations (%v), want at least %d", len(outputs), err, len(ftsVariants))
+	}
+	for _, p := range outputs {
+		raw, err := os.ReadFile(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if bytes.Contains(raw, []byte(f6)) {
+			t.Errorf("F6: %s holds %q", p, f6)
+		}
+	}
+	if n := leafSize(fts); n == 0 || n > 4061 { // 4061: the largest table-leaf payload a 4096-byte page keeps in the page
+		t.Errorf("tgios-fts: the largest leaf is %d bytes, want one that fits its page", n)
+	}
+
+	sd := openVariant(t, "tgios-fts-sd")
+	if n := leafSize(sd); n <= 2048 {
+		t.Errorf("tgios-fts-sd: the largest leaf is %d bytes, want more than its 2048-byte page", n)
+	}
+	if !holds(sd, "umbrella") || holds(sd, "zephyr") {
+		t.Errorf("tgios-fts-sd: S1A's word held %v, S1B's %v; want true and false", holds(sd, "umbrella"), holds(sd, "zephyr"))
+	}
+	for v, want := range map[string]int{"tgios-fts": 4, "tgios-fts-sd": 5, "tgios-fts-undecided": 6, "tgios-fts-wal": 4, "tgios-fts-hostile": 4} {
+		if got := ftsConfigVersion(t, openVariant(t, v)); got != want {
+			t.Errorf("%s: ft41_config version %d, want %d", v, got, want)
+		}
+	}
+	var automerge int
+	if err := openVariant(t, "tgios-fts-hostile").QueryRow("select v from ft41_config where k = 'automerge'").Scan(&automerge); err != nil || automerge != 8 {
+		t.Errorf("H11: automerge %d (%v), want 8", automerge, err)
+	}
+
+	const w6 = "kestrel"
+	main := gunzip(t, filepath.Join("testdata", "tgios-fts-wal.db.gz"))
+	wal := gunzip(t, filepath.Join("testdata", "tgios-fts-wal.db-wal.gz"))
+	if bytes.Contains(main, []byte(w6)) || !bytes.Contains(wal, []byte(w6)) || !holds(openVariant(t, "tgios-fts-wal"), w6) {
+		t.Errorf("W6: %q must be in an ft41_data blob of the -wal and nowhere in the main file", w6)
 	}
 }

@@ -4,7 +4,7 @@
     py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --check
     py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
     py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
-    py -3 -I tools/fixtures/telegram_ios.py --self-test # the generator's guards (secure_flags), prints self-test ok
+    py -3 -I tools/fixtures/telegram_ios.py --self-test # the guards (secure_flags, fts_guard), prints self-test ok
     py -3 -I tools/fixtures/telegram_ios.py \
         --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
         --out <scratch>                                # oracle self-test over the committed fixtures (plan 4I6b P5;
@@ -42,6 +42,12 @@ Plan 4I6c Task 6: the oracle's Stage C features (index-traces, field-sites, poll
 against the Stage C rows (check_stage_c, check_hostile) and, for the variants of RECOVER_SCENARIOS, against the
 recover rows (check_recover); recover_expect hands each t4 row's cells and history relation to the oracle. --check
 also requires the committed header shapes to be the generated ones (ruling T5d).
+
+Plan 4I6d Task 8 adds five text-index variants (rows F1-F10, S1, U1, W1-W6, H1-H12): tgios-fts, tgios-fts-sd,
+tgios-fts-undecided, tgios-fts-wal and tgios-fts-hostile. TextStore writes their rows with the app's statements, one
+transaction per change; check_text compares each row with the independent fts5_oracle.py and logs it. FTS5 bytes are
+reproducible from one FTS5 source check-in only, so create_db, which writes every ft41, refuses another (fts_guard,
+ruling Q8). The Stage D oracle features are named in STAGE_D, empty until the tasks that map them.
 """
 import argparse
 import gzip
@@ -58,6 +64,7 @@ import tempfile
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import fts5_oracle as F  # noqa: E402
 import telegram_postbox_encode as E  # noqa: E402
 import telegram_postbox_oracle as P  # noqa: E402
 import telephony_common as C  # noqa: E402
@@ -528,17 +535,21 @@ CACHED_ROWS = [n for n in SCENARIOS if SCENARIOS[n].get("table") == "t18"]
 STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state")
 # The plan 4I6c oracle features whose expectations are written (P5), passed beside STAGE_B; Tasks 8-11 each add theirs.
 STAGE_C = ("embedding-packed", "index-traces", "field-sites", "poll", "about")
+# The plan 4I6d oracle features whose expectations are written (P5); Tasks 10 and 11 each add theirs.
+STAGE_D = ()
+COMMITTED = STAGE_B + STAGE_C + STAGE_D  # the features of every committed expectation
 
 
 def claimed_of(features):
-    """The tables the typed recovery registry claims under the oracle features: t7 (ruling B5), and t4 once
-    index-traces maps its rows (plan 4I6c, design 6.3)."""
-    return CLAIMED + ("t4",) if "index-traces" in features else CLAIMED
+    """The tables the typed recovery registry claims under the oracle features: t7 (ruling B5), t4 once index-traces
+    maps its rows (plan 4I6c, design 6.3) and ft41_content once fts-content does (plan 4I6d, preflight F21)."""
+    return (CLAIMED + (("t4",) if "index-traces" in features else ())
+            + (("ft41_content",) if "fts-content" in features else ()))
 
 
 def entry_of(r):
     return E.message_entry(
-        r["stable_id"], flags=r["flags"], forward=_forward(r["forward"]), author=r["author"], text=r["text"],
+        r["stable_id"], flags=r["flags"], tags=r.get("tags", 0), forward=_forward(r["forward"]), author=r["author"], text=r["text"],
         attributes=[E.root(a) for a in r["attrs"]], media=[E.root(m) for m in r["media"]], media_refs=[tuple(x) for x in r["refs"]],
         thread_id=r["thread_id"], custom_tags=None if r["custom_tags"] is None else [bytes.fromhex(t) for t in r["custom_tags"]])
 
@@ -606,9 +617,29 @@ def sqllit(v):
     return hexlit(v) if isinstance(v, bytes) else "'%s'" % v.replace("'", "''")
 
 
+def fts_guard(path=os.path.join(E.SCHEMAS, "facts.tsv")):
+    """Stops the generator unless this sqlite3's FTS5 is the pin's source check-in (facts.tsv fts5.source_id; ruling Q8):
+    another FTS5 may write other bytes into an ft41."""
+    with open(path, encoding="utf-8") as f:
+        rows = [line.rstrip("\n").split("\t") for line in f]
+    pins = [r[1] for r in rows if r[0] == "fts5.source_id" and r[2] == "24638bc"]
+    if len(pins) != 1:
+        raise SystemExit("facts.tsv: %d fts5.source_id rows at the pin, want 1" % len(pins))
+    con = sqlite3.connect(":memory:")
+    try:
+        got = con.execute("select fts5_source_id()").fetchone()[0]
+    except sqlite3.OperationalError as e:
+        raise SystemExit("this Python's sqlite3 has no FTS5 (%s)" % e)
+    finally:
+        con.close()
+    if got != pins[0]:
+        raise SystemExit("this Python's FTS5 is %r; the fixtures are written by %r" % (got, pins[0]))
+
+
 def create_db(path, st):
+    fts_guard()
     con = sqlite3.connect(path, isolation_level=None)
-    con.execute("pragma page_size = 4096")
+    con.execute("pragma page_size = %d" % st.get("page_size", PAGE))
     con.execute("pragma journal_mode = wal")
     con.execute("pragma synchronous = normal")
     con.execute("pragma temp_store = memory")
@@ -616,7 +647,7 @@ def create_db(path, st):
     con.execute(ddl("int64", 0))
     con.execute(ddl("binary", 1))
     con.execute(ddl("int64", 2))
-    if "t4" in st:  # tgios-securedelete only (ruling A1: t4 is generated, never read)
+    if "t4" in st:  # tgios-securedelete and the text-index variants
         con.execute(ddl("binary.compact", 4))
     con.execute(ddl("binary", 6))
     if st["t7"] == "rowid":
@@ -714,7 +745,7 @@ class SecureDelete:
         if SECURE[table] != self.on:
             self.on = SECURE[table]
             out.append("pragma secure_delete = %d" % self.on)
-        return out + ["delete from %s where key = %s" % (table, sqllit(key))]
+        return out + ["delete from %s where %s = %s" % (table, "itemId" if table == "ft41" else "key", sqllit(key))]
 
 
 def wal_sum(data, s1, s2, big):
@@ -789,9 +820,9 @@ def exp_of(name, files):
     if verdict["verdict"] != "plaintext":
         raise SystemExit("%s: the oracle's gate gives %s" % (name, verdict))
     if name not in REFUSED:
-        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, STAGE_B + STAGE_C))
+        exp.update(P.expect(files["db"], files.get("wal"), ACCOUNT, COMMITTED))
         if name == "tgios-main":
-            check_scenario(exp, STAGE_B + STAGE_C)
+            check_scenario(exp, COMMITTED)
     return exp
 
 
@@ -810,7 +841,7 @@ def variant_main(work):
     return files, exp_of("tgios-main", files)
 
 
-def variant_deleted(work, features=STAGE_B + STAGE_C):
+def variant_deleted(work, features=COMMITTED):
     """The main rows, with M1 and U9 added/removed through committed WAL frame sets: M1's older image in the first
     frame set and its edit in the second; M2 and M5 deleted in the third, M3 in a later fourth; U9 deleted from t2."""
     base = [n for n in MSG_ROWS if n != "M1"]
@@ -895,7 +926,7 @@ def sd_index(r):
     return E.index_key(r["peer"], r["ns"], r["id"]), E.index_value(not r["out"], r["ts"])
 
 
-def variant_securedelete(work, features=STAGE_B + STAGE_C):
+def variant_securedelete(work, features=COMMITTED):
     """Deletes as the app makes them (SecureDelete: facts.tsv secure.pragma; secure.t4.1-2, secure.t6.1-4 false;
     secure.t7.1-2 true), t4 before t7 (removeMessages). Checkpointed: SD1 and SD2 deleted together (their t4 rows
     with the pragma off, so their freed t4 keys stay in the main file; their t7 rows with it on, so the main file keeps
@@ -1054,7 +1085,25 @@ def wal_frames_of(wal):
     return out
 
 
-def variant_indextrace(work, features=STAGE_B + STAGE_C):
+def spilled(statements):
+    """A transaction that spills to the WAL (a cache of one page, a 64 KiB t6 value) and never commits."""
+    return ["pragma cache_size = 1", "pragma cache_spill = 1", "begin"] + statements + [
+        "insert into t6(key, value) values (%s, zeroblob(65536))" % hexlit(E.media_key(0, 9906))]
+
+
+def warn_uncommitted(exp, frames):
+    """Adds the reader's warning about the frames after the last commit, which the oracle never applies (it reads
+    committed frames only): handed on with the reader's warnings, after the per-row t2 warnings (the calendar families'
+    precedent states it the same way). Returns the index of the last committed frame."""
+    last = max(i for i, (_, _, size) in enumerate(frames) if size)
+    at = sum(1 for w in exp["warnings"] if w["table"] == "t2" and "locator" not in w)
+    exp["warnings"].insert(at, {"table": "", "rowid": 0, "contains": (
+        "wal-frames-not-applied: frames the engine does not apply: broken 0, detached 0, stale 0, uncommitted %d "
+        "(first slot %d)" % (len(frames) - last - 1, last + 2))})
+    return last
+
+
+def variant_indextrace(work, features=COMMITTED):
     """The plan's IT1-IT17. In the main file, checkpointed: IT2-IT5, IT7-IT9, IT14, IT15 and IT17 with their t4 rows, and the
     t4 rows IT10-IT13 and IT16; IT7 is then deleted and checkpointed (its t4 cell, freed with the pragma off, stays in
     the live t4 page's free space; its t7 cell, freed with it on, is zeroed). Then in the WAL, one connection (cache
@@ -1105,9 +1154,7 @@ def variant_indextrace(work, features=STAGE_B + STAGE_C):
     for n in gone:
         stmts += app.delete("t7", it_key7(r[n]))
     stmts += ["commit"]
-    # H: a transaction that spills to the WAL (a cache of one page, a 64 KiB t6 value) and never commits
-    stmts += ["pragma cache_size = 1", "pragma cache_spill = 1", "begin", ins("t4", *IT_T4["IT6"]),
-              "insert into t6(key, value) values (%s, zeroblob(65536))" % hexlit(E.media_key(0, 9906))]
+    stmts += spilled([ins("t4", *IT_T4["IT6"])])  # H
     wal_child(path, work, stmts)
     files = {"db": read(path), "wal": wal_normalize(read(path + "-wal"))}
     frames = wal_frames_of(files["wal"])
@@ -1147,13 +1194,415 @@ def variant_indextrace(work, features=STAGE_B + STAGE_C):
         # reports it unmapped with the key reason. A store with a second table of t4's shape (t16) names no table.
         scen.want("t4", [(None, {"key": k, "value": rowid[k]}) for _n, k in t7v], label="t4")
     exp = exp_of("tgios-indextrace", files)
-    # the reader's warning about H's frames, which the oracle never applies (it reads committed frames only): handed on
-    # with the reader's warnings, after the per-row t2 warnings (the calendar families' precedent states it the same way)
-    at = sum(1 for w in exp["warnings"] if w["table"] == "t2" and "locator" not in w)
-    exp["warnings"].insert(at, {"table": "", "rowid": 0, "contains": (
-        "wal-frames-not-applied: frames the engine does not apply: broken 0, detached 0, stale 0, uncommitted %d "
-        "(first slot %d)" % (len(frames) - last - 1, last + 2))})
+    warn_uncommitted(exp, frames)  # H's frames
     return files, exp
+
+
+# ---------------------------------------------------------------- the text-index variants (plan 4I6d Task 8, design 7.2)
+# Self 1000001, user 1000007 and the secret chat 4000002 (the pin indexes secret chats only, facts.tsv fts.namespaces).
+# The rows of the plan's "Fixture scenario additions". Every word a check looks for starts with a letter no other word of
+# its variant starts with: FTS5 stores a term without the prefix it shares with the term before it, so a raw search for
+# any other word could miss one that is there. Defined after MSG_ROWS, so tgios-main holds none of them.
+
+def collection_id(peer):
+    """facts.tsv fts.collectionid: the packed peer id as the unsigned decimal of its bits."""
+    return "p%d" % (peer & 0xFFFFFFFFFFFFFFFF)
+
+
+def item_id(peer, ns, i):
+    """facts.tsv fts.itemid."""
+    return "%sa%db%d" % (collection_id(peer), ns & 0xFFFFFFFF, i & 0xFFFFFFFF)
+
+
+def text_msg(i, text, peer=IT_SECRET, ns=0, tags=1):
+    """One indexed message, in the form of a SCENARIOS t7 row; its time and stable id follow its id."""
+    return {"stable_id": 5000 + i, "peer": peer, "ns": ns, "id": i, "ts": D + 10000 + i, "out": False, "flags": 4,
+            "author": None, "text": text, "forward": None, "attrs": [], "media": [], "refs": [], "thread_id": None,
+            "custom_tags": None, "tags": tags}
+
+
+def text_row(m):
+    """The four ft41 cells of a message (facts.tsv fts.collectionid, fts.itemid, fts.tags: t<the tag's raw value>)."""
+    words = " ".join("t%d" % (1 << n) for n in range(32) if m["tags"] >> n & 1)
+    return collection_id(m["peer"]), item_id(m["peer"], m["ns"], m["id"]), m["text"], words
+
+
+class TextStore:
+    """Writes messages as the app does: one transaction per change; a remove takes the t4 row, then the ft41 row, then the
+    t7 row, each under its pinned secure_delete flag (SecureDelete), and an edit removes the ft41 row and adds it again
+    (facts.tsv fts.remove.paths) while its t7 entry is set in place. The statements go to the connection of the first
+    phase (the main file, checkpointed) or, after reopen, to a list for wal_child. It keeps every version of every row
+    under the rowid the engine gives it (the largest plus one, so the largest removed rowid is used again), for the
+    recover scenario."""
+    TABLES = ("t7", "t4", "ft41_content")
+
+    def __init__(self, work, st):
+        st = dict(st, t4=[], t6=[], t7r=[], ft41=[])
+        del st["t18"]  # no cached peer data
+        self.work, self.path = work, os.path.join(work, "store.db")
+        create_db(self.path, st)
+        self.secure, self.later = SecureDelete(), None
+        self.live = {t: {} for t in self.TABLES}  # table -> {the row's key: (rowid or None, {column: value})}
+        self.versions, self.gone = [], []  # [(table, rowid, {column: value})] in write order
+        self.con = sqlite3.connect(self.path, isolation_level=None)
+        self.con.execute("pragma wal_autocheckpoint = 0")
+        self.con.execute("pragma secure_delete = off")  # the state the app's cache holds at open
+
+    def tx(self, *changes):
+        self.run(["begin"] + [q for c in changes for q in c] + ["commit"])
+
+    def run(self, statements):
+        if self.later is not None:
+            self.later += statements
+            return
+        for q in statements:
+            self.con.execute(q)
+
+    def reopen(self):
+        """Checkpoints and closes the first phase; what follows is written to the WAL by a new connection."""
+        self.run(["pragma wal_checkpoint(truncate)"])
+        self.con.close()
+        self.secure, self.later = SecureDelete(), []
+
+    def finish(self):
+        """{role: bytes} of the finished store."""
+        if self.later is None:
+            self.reopen()
+            return {"db": read(self.path)}
+        wal_child(self.path, self.work, self.later)
+        return {"db": read(self.path), "wal": wal_normalize(read(self.path + "-wal"))}
+
+    def keep(self, table, key, row):
+        """Records a version; an in-place change (the key is live) keeps its rowid."""
+        old = self.live[table].get(key)
+        rowid = None
+        if table != "t4":
+            rowid = old[0] if old else 1 + max([r for r, _ in self.live[table].values()], default=0)
+        if old:
+            self.gone.append((table,) + old)
+        self.live[table][key] = (rowid, row)
+        self.versions.append((table, rowid, row))
+
+    def drop(self, table, key):
+        self.gone.append((table,) + self.live[table].pop(key))
+
+    def add_text(self, row):
+        self.keep("ft41_content", row[1], dict(zip(("c0", "c1", "c2", "c3"), row)))
+        return ["insert into ft41 (collectionId, itemId, contents, tags) values(%s)" % ", ".join(map(sqllit, row))]
+
+    def remove_text(self, item):
+        self.drop("ft41_content", item)
+        return self.secure.delete("ft41", item)
+
+    def add(self, m):
+        k7, v7, (k4, v4) = key_of(m), entry_of(m)[0], sd_index(m)
+        self.keep("t7", k7, {"key": k7, "value": v7})
+        self.keep("t4", k4, {"key": k4, "value": v4})
+        return [ins("t7", k7, v7), ins("t4", k4, v4)] + self.add_text(text_row(m))
+
+    def remove(self, m):
+        k4, k7 = sd_index(m)[0], key_of(m)
+        self.drop("t4", k4)
+        self.drop("t7", k7)
+        return self.secure.delete("t4", k4) + self.remove_text(text_row(m)[1]) + self.secure.delete("t7", k7)
+
+    def edit(self, old, new):
+        """The same message id with another text or other tags."""
+        k7, v7 = key_of(new), entry_of(new)[0]
+        out = self.remove_text(text_row(old)[1]) + self.add_text(text_row(new))
+        self.keep("t7", k7, {"key": k7, "value": v7})
+        return out + ["update t7 set value = %s where key = %s" % (hexlit(v7), hexlit(k7))]
+
+    def scenario(self, name, files, features):
+        """Registers the variant's recover scenario: every version stored is written, and every one not live is wanted
+        wherever a page image holds it (a removal checkpointed into the main file leaves none that a reader reaches).
+        Refuses a store whose live rows are not the ones this class followed."""
+        claimed = claimed_of(features)
+        pks = {"t4": ("key",)}
+        alias = {"ft41_content": "id"}
+        scen = RECOVER_SCENARIOS[name] = C.Scenario(claimed, alias=alias, without_rowid=pks if "t4" in claimed else None)
+        con = sqlite3.connect(write_copy(self.work, "view.db", files))
+        try:
+            for table in self.TABLES:
+                live = C.Scenario((table,), alias=alias, without_rowid=pks).snap(con, table)
+                want = [(rid, dict(d, id=rid) if table == "ft41_content" else d) for rid, d in self.live[table].values()]
+                if sorted(live, key=lambda r: sorted(r[1].items(), key=repr).__repr__()) != sorted(
+                        want, key=lambda r: sorted(r[1].items(), key=repr).__repr__()):
+                    raise SystemExit("%s: the live %s rows are not the ones written" % (name, table))
+                if table in claimed:
+                    scen.snap(con, table)
+        finally:
+            con.close()
+        for table in claimed:
+            scen.write(table, [(rid, d) for t, rid, d in self.versions if t == table])
+            scen.want(table, [(rid, d) for t, rid, d in self.gone if t == table])
+
+
+def write_copy(work, name, files):
+    """The finished store's files written as work/name, for an engine to open; the path."""
+    path = os.path.join(work, name)
+    for role, suffix in (("db", ""), ("wal", "-wal")):
+        if role in files:
+            with open(path + suffix, "wb") as f:
+                f.write(files[role])
+    return path
+
+
+def engine_instances(path):
+    """The current postings as the engine states them (fts5vocab, one row per position), in fts5_oracle's form."""
+    cols = {"collectionId": 0, "itemId": 1, "contents": 2, "tags": 3}
+    con = sqlite3.connect(path)
+    try:
+        con.execute("create virtual table temp.v using fts5vocab(main, ft41, instance)")
+        return sorted((F.MAIN_PREFIX + t.encode("utf-8"), doc, cols[col], off)
+                      for t, doc, col, off in con.execute("select term, doc, col, offset from temp.v"))
+    finally:
+        con.close()
+
+
+def check_text(work, name, files, rows, version=4):
+    """Compares the finished store with its scenario rows through the independent segment oracle, and logs each row.
+    rows: [(row, ft41 cells, residue versions of those cells, whether they are live)]; every residue version must be
+    named by a row. The oracle's current postings must be the engine's (a config version the engine refuses to read is
+    first set back to 4 on the copy). Returns (the ft41_data rows, the structure, the resolution)."""
+    path = write_copy(work, "text.db", files)
+    con = sqlite3.connect(path, isolation_level=None)
+    data = dict(con.execute("select id, block from ft41_data"))
+    content = [tuple(r) for r in con.execute("select c0, c1, c2, c3 from ft41_content")]
+    got = con.execute("select v from ft41_config where k = 'version'").fetchone()[0]
+    if got not in (4, 5):
+        con.execute("update ft41_config set v = 4 where k = 'version'")
+    con.close()
+    if got != version:
+        raise SystemExit("%s: ft41_config version %r, want %d" % (name, got, version))
+    st = F.parse_structure(data[F.STRUCTURE_ROWID])
+    res = F.resolve(data, st)
+    if res["current"] != engine_instances(path):
+        raise SystemExit("%s: the oracle's current postings are not the engine's" % name)
+    found = []  # each residue version as its four cells' words in position order
+    for v in res["residue"]:
+        cells = [{}, {}, {}, {}]
+        for e in v["entries"]:
+            for col, off in e[3]:
+                cells[col][off] = e[0][1:].decode("utf-8")
+        found.append(tuple(" ".join(c[k] for k in sorted(c)) for c in cells))
+    bad, named = [], 0
+    for row, cells, want, live in rows:
+        n = found.count(cells)  # the rows' words are lower-case ASCII, so a cell is its own words
+        named += n
+        if n != want or (cells in content) != live:
+            bad.append("%s %s: %d residue versions, live %s; want %d, %s" % (name, row, n, cells in content, want, live))
+        print("text", name, row, cells[1] or "(no item id)", "residue", n, "live" if live else "not live")
+    if named != len(found):
+        bad.append("%s: %d residue versions, %d of them named by a row" % (name, len(found), named))
+    if bad:
+        raise SystemExit("\n".join(bad))
+    return data, st, res
+
+
+def all_terms(data, st):
+    """Every term of every segment, without the index prefix."""
+    return {e[0][1:] for lv in st["levels"] for seg in lv["segments"] for e in F.postings(data, seg)}
+
+
+def poslist_split(data, st):
+    """Whether a leaf starts with the rest of a poslist: neither a first rowid nor a first term is at its start."""
+    for lv in st["levels"]:
+        for seg, first, last in lv["segments"]:
+            for pgno in range(first + 1, last + 1):
+                rowid, _, terms = F.page_layout(data[F.leaf_rowid(seg, pgno)], F.leaf_rowid(seg, pgno))
+                if 4 not in [rowid] + terms:
+                    return True
+    return False
+
+
+def need_text(name, conditions):
+    bad = [what for what, ok in conditions.items() if not ok]
+    if bad:
+        raise SystemExit("%s: not so: %s" % (name, "; ".join(bad)))
+
+
+def text_base(**more):
+    return dict(base_store([], ["U1", "IU7", "IS2"]), **more)
+
+
+LONG_TEXT = " ".join("wave" if k % 2 else "w%d" % k for k in range(3000))  # 3,000 words; 1,500 positions of one term
+
+
+def variant_fts(work, features=COMMITTED):
+    """F1-F10, checkpointed into the main file. The engine merges a level when it holds 16 segments, and each transaction
+    writes one, so the order decides what is left. The first 16 transactions (F6 added and removed, then 14 long messages)
+    become the only segment of the oldest level: that merge drops delete markers, so nothing of F6 is left, and the word
+    the 14 share has a doclist index (F8). The next 16 end with F7 added and removed; their output joins the first one on
+    level 1, so this merge keeps F7's markers while its positions are gone. F7R then takes F7's rowid, and its newer
+    entries for the terms they share supersede those markers: a marker-only version (ruling T4a). The rest stay in
+    level 0."""
+    app = TextStore(work, text_base())
+    m = {"F%d" % n: text_msg(n, t) for n, t in {
+        1: "harbor lantern out", 2: "meet at noon", 3: "pier seven", 4: "before", 5: "amber cup", 6: "quenched fire",
+        7: "yonder hill", 9: LONG_TEXT, 10: "first draft"}.items()}
+    m["F4"] = dict(m["F4"], ns=1)
+    app.tx(app.add(m["F6"]))
+    app.tx(app.remove(m["F6"]))
+    for k in range(14):
+        app.tx(app.add(text_msg(100 + k, " ".join(["so"] * 1500 + ["big%d" % k]))))
+    for n in (1, 2, 3, 4, 9, 10):
+        app.tx(app.add(m["F%d" % n]))
+    for k in range(8):
+        app.tx(app.add(text_msg(200 + k, "small%d talk" % k)))
+    app.tx(app.add(m["F7"]))
+    app.tx(app.remove(m["F7"]))
+    app.tx(app.add(text_msg(71, "next silver")))  # F7R
+    app.tx(app.remove(m["F1"]))
+    f2 = dict(m["F2"], text="meet at one")
+    app.tx(app.edit(m["F2"], f2))
+    f3 = dict(m["F3"], tags=3)
+    app.tx(app.edit(m["F3"], f3))
+    f4 = dict(m["F4"], ns=0, id=5001)
+    app.tx(app.remove(m["F4"]), app.add(f4))
+    app.tx(app.add(m["F5"]))
+    app.tx(app.remove(m["F5"]))
+    app.tx(app.add(text_msg(51, "next jade")))  # F5R, under F5's rowid
+    app.tx(app.remove(m["F9"]))
+    f10b, f10c = dict(m["F10"], text="second draft"), dict(m["F10"], text="third draft")
+    app.tx(app.edit(m["F10"], f10b))
+    app.tx(app.edit(f10b, f10c))
+    files = app.finish()
+    data, st, res = check_text(work, "tgios-fts", files, [
+        ("F1", text_row(m["F1"]), 1, False), ("F2", text_row(m["F2"]), 1, False), ("F2 edited", text_row(f2), 0, True),
+        ("F3", text_row(m["F3"]), 1, False), ("F3 tagged", text_row(f3), 0, True), ("F4", text_row(m["F4"]), 1, False),
+        ("F4 new id", text_row(f4), 0, True), ("F5", text_row(m["F5"]), 1, False), ("F6", text_row(m["F6"]), 0, False),
+        ("F7", text_row(m["F7"]), 0, False), ("F9", text_row(m["F9"]), 1, False), ("F10", text_row(m["F10"]), 1, False),
+        ("F10 edited", text_row(f10b), 1, False), ("F10 edited twice", text_row(f10c), 0, True)])
+    terms = all_terms(data, st)
+    need_text("tgios-fts", {
+        "F6's word is in no posting and no page": b"quenched" not in terms and b"quenched" not in files["db"],
+        "F7's markers are kept": b"yonder" in terms,
+        "F7's and F5's markers are superseded by the rows under their rowids": res["marker_only"] == 2,
+        "F8 has a doclist index": any(r >> 37 and r >> 36 & 1 for r in data),
+        "F9's positions run over a leaf's end": poslist_split(data, st),
+        "every leaf fits its page": max(len(b) for r, b in data.items() if r >> 37) <= PAGE - 35})
+    app.scenario("tgios-fts", files, features)
+    return files, exp_of("tgios-fts", files)
+
+
+def variant_fts_sd(work):
+    """S1: 16 messages merged into one segment, S1A removed, the index's secure-delete option set (the pin never sets it,
+    facts.tsv fts.config_commands), S1B removed: the engine rewrites the leaves that hold S1B in place and sets the config
+    version to 5. The pages are 2048 bytes, not the 4096 of the other variants, so a full leaf overflows its page (rulings
+    T1a and T4a). S1B leaves no index entry, but the file still holds its words: the engine does not zero the bytes of a
+    cell it moves when it balances a page, so a copy stays in the free space of a page, which no index entry names."""
+    app = TextStore(work, text_base(page_size=2048))
+    a, b, long = text_msg(1, "umbrella first"), text_msg(2, "zephyr second wave"), text_msg(3, LONG_TEXT)
+    for m in [a, b, long] + [text_msg(10 + k, "shared%d wave" % k) for k in range(13)]:
+        app.tx(app.add(m))
+    app.tx(app.remove(a))
+    leaves = "select id, block from ft41_data where id >= (1 << 37)"
+    before = dict(app.con.execute(leaves))
+    app.run(["insert into ft41(ft41, rank) values ('secure-delete', 1)"])
+    app.tx(app.remove(b))
+    after = dict(app.con.execute(leaves))
+    files = app.finish()
+    data, st, _ = check_text(work, "tgios-fts-sd", files, [
+        ("S1A", text_row(a), 1, False), ("S1B", text_row(b), 0, False), ("long", text_row(long), 0, True)], version=5)
+    need_text("tgios-fts-sd", {
+        "S1B's word is in no posting and no ft41_data blob":
+            b"zephyr" not in all_terms(data, st) and not any(b"zephyr" in v for v in data.values()),
+        "a leaf is rewritten in place": any(before.get(r, v) != v for r, v in after.items()),
+        "a leaf overflows its page": max(map(len, after.values())) > 2048})
+    return files, exp_of("tgios-fts-sd", files)
+
+
+def variant_fts_undecided(work):
+    """U1: a removal, then a config version the engine does not know (written by hand: the engine writes 4 or 5)."""
+    app = TextStore(work, text_base())
+    gone, kept = text_msg(1, "gone words"), text_msg(2, "kept words")
+    for m in (gone, kept):
+        app.tx(app.add(m))
+    app.tx(app.remove(gone))
+    app.run(["update ft41_config set v = 6 where k = 'version'"])
+    files = app.finish()
+    check_text(work, "tgios-fts-undecided", files,
+               [("U1", text_row(gone), 1, False), ("U1 kept", text_row(kept), 0, True)], version=6)
+    return files, exp_of("tgios-fts-undecided", files)
+
+
+def variant_fts_wal(work, features=COMMITTED):
+    """W1-W6. The main file holds two other live messages, W2, W3 and W4. In the WAL: W4 (the largest rowid) removed and
+    W4R added under its rowid; W2 edited; W3's tags changed; W1 and W6 added, then a live message (so neither holds the
+    largest rowid), then both removed; and W5's index row in a transaction that spills and never commits. Fewer than 16
+    segments are written, so nothing merges."""
+    app = TextStore(work, text_base())
+    w = {n: text_msg(n, t) for n, t in {1: "vanished note", 2: "early plan", 3: "green door", 4: "last in main",
+                                        5: "never committed", 6: "kestrel nest"}.items()}
+    for m in (text_msg(11, "stays one"), text_msg(12, "stays two"), w[2], w[3], w[4]):
+        app.tx(app.add(m))
+    app.reopen()
+    app.tx(app.remove(w[4]))
+    app.tx(app.add(text_msg(41, "takes over")))  # W4R
+    w2, w3 = dict(w[2], text="later plan"), dict(w[3], tags=3)
+    app.tx(app.edit(w[2], w2))
+    app.tx(app.edit(w[3], w3))
+    for m in (w[1], w[6], text_msg(13, "stays three")):
+        app.tx(app.add(m))
+    app.tx(app.remove(w[1]))
+    app.tx(app.remove(w[6]))
+    w5 = text_row(w[5])
+    app.run(spilled(app.add_text(w5)))
+    app.drop("ft41_content", w5[1])  # stored in a frame, never live
+    files = app.finish()
+    _, _, res = check_text(work, "tgios-fts-wal", files, [
+        ("W1", text_row(w[1]), 1, False), ("W2", text_row(w[2]), 1, False), ("W2 edited", text_row(w2), 0, True),
+        ("W3", text_row(w[3]), 1, False), ("W3 tagged", text_row(w3), 0, True), ("W4", text_row(w[4]), 1, False),
+        ("W5", w5, 0, False), ("W6", text_row(w[6]), 1, False)])
+    frames = wal_frames_of(files["wal"])
+    exp = exp_of("tgios-fts-wal", files)
+    last = warn_uncommitted(exp, frames)
+    w6 = [e[4] for v in res["residue"] for e in v["entries"] if e[0] == b"0kestrel"]  # its leaf
+    cells = C.live_cells(files, "ft41_data")
+    need_text("tgios-fts-wal", {
+        "W5's content row is only in a frame after the last commit":
+            [b"never committed" in p for _, p, _ in frames].index(True) > last,
+        "W6's superseded leaf is live in a WAL frame": len(w6) == 1 and cells[w6[0]]["file"] == "wal"})
+    app.scenario("tgios-fts-wal", files, features)
+    return files, exp
+
+
+def variant_fts_hostile(work):
+    """H1-H12, not app-faithful: H1-H10 are written as ft41 rows only, with cells the app never writes (H8 an item of a
+    user, whom the pin does not index), then removed. H11 sets automerge, a config command. H12 is a message whose ft41 row
+    is removed while its t7 and t4 rows stay. Five live messages beside them make the first 16 transactions merge into one
+    segment, and the 11 removals stay in level 0."""
+    app = TextStore(work, text_base())
+    own = collection_id(IT_SECRET)
+
+    def item(i):
+        return item_id(IT_SECRET, 0, i)
+
+    h = {"H1": (own, "p01a0b1", "leading zero", "t1"), "H2": (own, "p18446744073709551616a0b1", "too large", "t1"),
+         "H3": (own, "p4000002a0b7 p4000002a0b8", "two items", "t1"), "H4": (own, "x p4000002a0b9", "second word", "t1"),
+         "H5": (own, "", "no item", "t1"), "H6": (own, item(6), "see p4000002a0b10 there", "t1"),
+         "H7": (own, item(7), "odd tags", "t1 x"), "H8": (collection_id(U2), item_id(U2, 0, 8), "plain chat", "t1"),
+         "H9": ("p999", item(9), "other chat", "t1"), "H10": ("", item(10), "no chat", "t1")}
+    h12 = text_msg(12, "orphan words")
+    for k in range(5):
+        app.tx(app.add(text_msg(21 + k, "stays%d here" % k)))
+    for cells in h.values():
+        app.tx(app.add_text(cells))
+    app.tx(app.add(h12))
+    app.run(["insert into ft41(ft41, rank) values ('automerge', 8)"])  # H11
+    for cells in list(h.values()) + [text_row(h12)]:
+        app.tx(app.remove_text(cells[1]))
+    files = app.finish()
+    check_text(work, "tgios-fts-hostile", files, [(n, cells, 1, False) for n, cells in h.items()]
+               + [("H12", text_row(h12), 1, False)])
+    exp = exp_of("tgios-fts-hostile", files)
+    need_text("tgios-fts-hostile", {"H12's message is live": any(r["body"] == h12["text"] for r in exp["records"])})
+    return files, exp
+
+
+FTS_VARIANTS = {"tgios-fts": variant_fts, "tgios-fts-sd": variant_fts_sd, "tgios-fts-undecided": variant_fts_undecided,
+                "tgios-fts-wal": variant_fts_wal, "tgios-fts-hostile": variant_fts_hostile}
 
 
 # the hostile rows (X1-X15, X100 and its cuts X101...); each is a row of SCENARIOS with its key and value literally
@@ -1464,7 +1913,7 @@ for _name, _t, _k, _v in hostile_rows():  # the hostile rows as literals (their 
                             **({"value_null": True} if _v is None else {"value_text": _v} if isinstance(_v, str) else {"value_hex": _v.hex()}))
 
 
-def recover_expect(variant, files, features=STAGE_B + STAGE_C, log=None):
+def recover_expect(variant, files, features=COMMITTED, log=None):
     """The <variant>.recover.expect.json: every recovered row of a claimed table through the oracle with env None. A t7
     row (B5) states raw.live_key_state by its own key against the live t7 keys (P10). A t4 row (claimed under the
     feature index-traces, plan 4I6c design 6.3) is a message-index trace or a row unmapped with the oracle's reason,
@@ -1929,12 +2378,16 @@ def check_recover(name, obj, log, exp, features):
         raise SystemExit("the recover oracle disagrees with the scenario:\n" + "\n".join(bad))
 
 
-RECOVER_VARIANTS = ("tgios-deleted", "tgios-securedelete", "tgios-indextrace")  # the variants of RECOVER_SCENARIOS
+# the variants of RECOVER_SCENARIOS
+RECOVER_VARIANTS = ("tgios-deleted", "tgios-securedelete", "tgios-indextrace", "tgios-fts", "tgios-fts-wal")
+# the variants that get a <variant>.residue.expect.json once fts-residue is on (plan 4I6d Task 9); tgios-main holds an
+# ft41 no row was removed from
+RESIDUE_VARIANTS = ("tgios-main",) + tuple(FTS_VARIANTS)
 
 VARIANTS = {"tgios-main": variant_main, "tgios-deleted": variant_deleted, "tgios-v24": variant_v24,
             "tgios-noversion": variant_noversion, "tgios-nosig": variant_nosig, "tgios-sigmismatch": variant_sigmismatch,
             "tgios-walonly": variant_walonly, "tgios-hostile": variant_hostile, "tgios-securedelete": variant_securedelete,
-            "tgios-indextrace": variant_indextrace}
+            "tgios-indextrace": variant_indextrace, **FTS_VARIANTS}
 
 # ---------------------------------------------------------------- header fixtures (design 5; synthetic only)
 
@@ -2150,8 +2603,40 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
             print("self-test", name, "recover", len(obj["records"]), "records,", len(obj.get("unmapped", [])), "unmapped")
 
 
+def guard_self_test(lines, work):
+    """fts_guard accepts a facts file that pins this host's own FTS5 and refuses another check-in and a missing pin, each
+    by name. It says nothing about the committed pin, which create_db checks, so it passes on any host."""
+    con = sqlite3.connect(":memory:")
+    try:
+        own = con.execute("select fts5_source_id()").fetchone()[0]
+    except sqlite3.OperationalError:
+        own = None  # no FTS5: every pin is refused for that
+    finally:
+        con.close()
+    rest, bad = [x for x in lines if not x.startswith("fts5.source_id\t")], []
+
+    def pin(value):
+        return rest + ["\t".join(["fts5.source_id", value, "24638bc", "self-test", "self-test"])]
+
+    cases = [("this host's FTS5", pin(own or "none"), None if own else "no FTS5"),
+             ("another FTS5", pin("fts5: another check-in"), "are written by" if own else "no FTS5"),
+             ("no pinned FTS5", rest, "0 fts5.source_id rows")]
+    path = os.path.join(work, "guard.tsv")
+    for name, body, refusal in cases:
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write("\n".join(body))
+        got = None
+        try:
+            fts_guard(path)
+        except SystemExit as e:
+            got = str(e)
+        if (got is None) != (refusal is None) or (refusal and refusal not in got):
+            bad.append("fts_guard, %s: %r, want %r" % (name, got, refusal))
+    return bad
+
+
 def self_test():
-    """The guards of secure_flags (plan 4I6c Task 5, ruling T2a; Task 2's M2): the committed facts.tsv gives the pinned
+    """The guard of fts_guard (guard_self_test) and the guards of secure_flags (plan 4I6c Task 5, ruling T2a; Task 2's M2): the committed facts.tsv gives the pinned
     flags; a facts file that adds secure.fts.remove's kind of row (no remove site) still does; a secure.<table> row that
     is not secure.<table>.<n>, two remove sites of one table that disagree, another secure.pragma and a missing table
     each stop the generator. Returns the failures (empty when every case holds)."""
@@ -2192,6 +2677,7 @@ def self_test():
                 bad.append("%s: accepted (%s), want a refusal naming %r" % (name, got, refusal))
             elif got != want:
                 bad.append("%s: %s, want %s" % (name, got, want))
+        bad += guard_self_test(lines, work)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     return bad
@@ -2201,7 +2687,7 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--headers", help="write testdata/headers/<name>.bin.gz into this directory")
     ap.add_argument("--check", action="store_true")
-    ap.add_argument("--self-test", action="store_true", help="the generator's own guards (secure_flags)")
+    ap.add_argument("--self-test", action="store_true", help="the generator's own guards (secure_flags, fts_guard)")
     ap.add_argument("--features", help="comma-separated oracle features: the self-test, written to --out")
     ap.add_argument("--out", help="the scratch directory of --features")
     ap.add_argument("--testdata", default=TESTDATA, help="the committed fixtures --features reads")

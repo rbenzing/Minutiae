@@ -3893,3 +3893,25 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
 
       py -3 -I tools/fixtures/fts5_oracle.py --self-test [--keep-stores <scratch>/stores]
       py -3 -I tools/fixtures/fts5_oracle.py --resolve <db> [--wal <wal>] [--table ft41]
+
+- Telegram iOS text-index variants (plan 4I6d Task 8; design §7.2; rulings Q8, T1a, T4a; plan call P16):
+  `telegram_ios.py` writes five stores whose `ft41` the pinned FTS5 built (`TextStore`: the app's statements, one
+  transaction per change, `secure_delete` set per remove site). `create_db` refuses to run unless the running Python's
+  `fts5_source_id()` is `facts.tsv` `fts5.source_id` (`fts_guard`): FTS5 bytes are reproducible from one check-in only.
+  Each row is compared with the independent `fts5_oracle.py` and logged, and the oracle's current postings must be the
+  engine's (`fts5vocab`).
+  - `tgios-fts` (main file, checkpointed): F1-F10. Two merges of 16 segments decide what is left: the first leaves
+    nothing of F6, the second keeps F7's delete markers and drops its positions, and a later row under F7's rowid
+    supersedes those markers. F8 is a word with a doclist index, F9 a 3,000-word message whose positions run over the
+    end of a leaf. Every leaf fits its 4096-byte page.
+  - `tgios-fts-sd`: S1, one removal before and one after the index's `secure-delete` option is set (config `version` 5;
+    the pin never sets it). Its pages are 2048 bytes, so a full leaf overflows its page. That the app's own leaves
+    overflow, because its cipher reserves bytes in each page, is UNVERIFIED.
+  - `tgios-fts-undecided`: U1, a config `version` 6, which the engine refuses.
+  - `tgios-fts-wal`: W1-W6, removals, an edit, a tag change and a reused rowid in the WAL, and an index row in a frame
+    after the last commit (W5).
+  - `tgios-fts-hostile`: H1-H12, not app-faithful: item identifiers, collections and tags the app never writes, an
+    `automerge` option, and a message whose index row alone was removed.
+
+  Regenerate them with the commands of the Telegram iOS fixtures above (`--recover-oracle` for `tgios-fts` and
+  `tgios-fts-wal`).

@@ -1,0 +1,1 @@
+{"claimed":["t7","t4"],"columns":{"t4":["key","value"],"t7":["key","value"]},"digests":[],"generator":{"files":{"db":"e06221f6e3f702aace2c089d2abd8326861647fd4ab37cc1c7b10aa2ac47c8ba"},"tool":"tools/fixtures/telephony_gen.py --recover-oracle"},"records":[],"unmapped":[],"variant":"tgios-fts","written":[]}

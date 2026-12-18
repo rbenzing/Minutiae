@@ -17,10 +17,10 @@ import (
 )
 
 // variants are the committed fixtures of plan 4I6 Task 4 (and plan 4I6b Task 4's app-faithful tgios-securedelete,
-// ruling F14), each with the expectation Task 5's oracle writes.
+// ruling F14, and plan 4I6d Task 8's text-index variants), each with the expectation Task 5's oracle writes.
 var variants = []string{
 	"tgios-main", "tgios-deleted", "tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly", "tgios-hostile",
-	"tgios-securedelete", "tgios-indextrace",
+	"tgios-securedelete", "tgios-indextrace", "tgios-fts", "tgios-fts-sd", "tgios-fts-undecided", "tgios-fts-wal", "tgios-fts-hostile",
 }
 
 // headerVerdict is one entry of testdata/headers/headers.expect.json: the oracle's design-5 verdict of a header
@@ -116,7 +116,7 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 			}
 		})
 	}
-	for _, v := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace"} {
+	for _, v := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace", "tgios-fts", "tgios-fts-wal"} {
 		if _, err := os.Stat(filepath.Join("testdata", v+".recover.expect.json")); err != nil {
 			t.Errorf("%s has no typed recovery oracle: %v", v, err)
 		}
