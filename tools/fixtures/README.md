@@ -3913,5 +3913,6 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   - `tgios-fts-hostile`: H1-H12, not app-faithful: item identifiers, collections and tags the app never writes, an
     `automerge` option, and a message whose index row alone was removed.
 
-  Regenerate them with the commands of the Telegram iOS fixtures above (`--recover-oracle` for `tgios-fts` and
-  `tgios-fts-wal`).
+  Regenerate them with the Telegram iOS `--out` command above, then the recover expectations:
+
+      py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata --variant tgios-deleted tgios-securedelete tgios-indextrace tgios-fts tgios-fts-wal

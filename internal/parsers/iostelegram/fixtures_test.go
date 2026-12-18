@@ -914,8 +914,9 @@ func TestTelegramIOSHostilePeerKeys(t *testing.T) {
 	}
 }
 
-// ftsVariants are plan 4I6d Task 8's text-index variants (plan call P16): app-faithful stores whose ft41 the pinned
-// engine wrote, plus tgios-fts-hostile's hand-made items and tgios-fts-undecided's format version 6.
+// ftsVariants are plan 4I6d Task 8's text-index variants (plan call P16): stores whose ft41 the pinned engine
+// wrote. tgios-fts and tgios-fts-wal are app-faithful; tgios-fts-sd sets an index option the app never sets and has
+// 2048-byte pages, tgios-fts-undecided has format version 6 and tgios-fts-hostile hand-made items.
 var ftsVariants = []string{"tgios-fts", "tgios-fts-sd", "tgios-fts-undecided", "tgios-fts-wal", "tgios-fts-hostile"}
 
 // ftsConfigVersion is the version row of the variant's ft41_config.
@@ -930,12 +931,12 @@ func ftsConfigVersion(t *testing.T, db *sql.DB) int {
 
 // TestTelegramIOSStageDFixtureRows (plan 4I6d Task 8, design 7.2, the plan's "Fixture scenario additions", rulings Q8,
 // T1a and T4a): every text-index variant loads with its expectation. tgios-fts holds a live ft41_data structure row,
-// leaves of at least 2 segments, a doclist-index row (F8), F7's word as a kept delete marker, and F6's unique
-// word in no ft41_data blob, in no page of the file and in no expectation; its leaves fit their 4096-byte pages, while
+// leaves of at least 2 segments, a doclist-index row (F8), F7's word as a kept delete marker, and F6's unique word in
+// no ft41_data blob, in no page of the file and in no expectation; its leaves fit their 4096-byte pages, while
 // tgios-fts-sd's 2048-byte pages make a leaf overflow (ruling T1a, C3). tgios-fts-sd's config version is 5 (a removal
-// ran with secure-delete set), its removed S1B left no word and its S1A did; tgios-fts-undecided's version is 6;
-// tgios-fts-hostile's is 4 with automerge 8 (H11). tgios-fts-wal has a -wal holding ft41_data frames: the leaf W6's
-// removal superseded exists in no page of the main file.
+// ran with secure-delete set), its removed S1B left no word in an ft41_data blob and its S1A did; tgios-fts-undecided's
+// version is 6; tgios-fts-hostile's is 4 with automerge 8 (H11). tgios-fts-wal has a -wal holding ft41_data frames: the
+// leaf W6's removal superseded exists in no page of the main file.
 func TestTelegramIOSStageDFixtureRows(t *testing.T) {
 	for _, v := range ftsVariants {
 		f := parsertest.LoadFixture(t, "testdata", v)

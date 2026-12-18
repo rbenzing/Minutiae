@@ -471,8 +471,9 @@ func stageCOracleFacts(t *testing.T) {
 // TestTelegramIOSGeneratorSelfTest (plan 4I6c Task 5, ruling T2a): the generator's --self-test passes. It pins the
 // guards of secure_flags, the app's secure_delete model the app-faithful variants delete by: the committed facts.tsv
 // gives the pinned flags, a malformed secure.<table> row, two remove sites of one table that disagree, another
-// secure.pragma and a missing table stop the generator, and the text-index remove row is no remove site. Skipped only
-// without a Python 3 interpreter.
+// secure.pragma and a missing table stop the generator, and the text-index remove row is no remove site. Plan 4I6d Task 8
+// (ruling Q8) adds the guard of the text-index engine, fts_guard: a facts file that pins this Python's own FTS5 is
+// accepted, another check-in and a missing pin are refused. Skipped only without a Python 3 interpreter.
 func TestTelegramIOSGeneratorSelfTest(t *testing.T) {
 	py, ok := iostelegram.PythonCommand()
 	if !ok {

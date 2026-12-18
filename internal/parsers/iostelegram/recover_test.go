@@ -58,9 +58,11 @@ func TestClaimsEqualClaimableTables(t *testing.T) {
 // TestClaimedTablesMapRecoveredRows (design 13, plan P10, ruling B5; plan 4I6b Task 5, rulings A4 and F14): the typed
 // pass over tgios-deleted, the app-faithful tgios-securedelete, (plan 4I6c Task 5) tgios-indextrace and (plan 4I6d
 // Task 8) the text-index variants with a recover scenario, tgios-fts and tgios-fts-wal, gives exactly
-// the independent oracle's typed records (recover.expect.json), values only from versions the scenario wrote. Every
-// removal of tgios-fts was secure-deleted and checkpointed, so no page image holds an old version: its oracle is the
-// empty set, a real claim (a typed record there would be invented), and the only variant that may have an empty one.
+// the independent oracle's typed records (recover.expect.json), values only from versions the scenario wrote. The
+// oracle of tgios-fts is the empty set, and only that variant may have an empty one: its t7 and ft41 removals were
+// secure-deleted and everything was checkpointed, and a t4 removal, which the app does not secure, leaves its cell in a
+// live page's free space, which the typed recovery does not read. A typed record there carries no version the oracle
+// lists as written, so it fails the check.
 func TestClaimedTablesMapRecoveredRows(t *testing.T) {
 	for _, variant := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace", "tgios-fts", "tgios-fts-wal"} {
 		t.Run(variant, func(t *testing.T) {
