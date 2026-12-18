@@ -48,7 +48,7 @@ var claimsOf = map[string][]string{
 	"ios.calendar":              {"CalendarItem"},
 	"android.telegram":          {"messages", "messages_v2", "users"},
 	"android.googlemessages":    {"messages", "parts"},
-	"ios.telegram":              {"t7", "t4"},
+	"ios.telegram":              {"t7", "t4", "ft41_content"},
 }
 
 // 4A's registry tests ranged over an empty registry; with the Android telephony parsers in it they are real
@@ -541,7 +541,7 @@ func TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes(t *testing.T) {
 		}
 		claims = append(claims, c.Table)
 	}
-	if want := []string{"t7", "t4"}; !slices.Equal(claims, want) {
+	if want := []string{"t7", "t4", "ft41_content"}; !slices.Equal(claims, want) {
 		t.Errorf("claims %v, want %v", claims, want)
 	}
 }

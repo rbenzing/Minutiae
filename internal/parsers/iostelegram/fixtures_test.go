@@ -619,16 +619,16 @@ func TestTelegramIOSSecureDeleteFixture(t *testing.T) {
 // secureDeleteRecoverFacts (plan 4I6b Task 5, rulings A4, F9 and F20) pins the typed recovery oracle of
 // tgios-securedelete: a typed t7 record from the main file is an earlier version of a live message (raw.live_key_state
 // present), never a deletion, and SD5's earlier entry is one (a main-file cell under the WAL's newer frame, origin
-// db-under-wal); SD3 and SD4 come back from the -wal;
-// SD1 and SD2, secure-deleted and checkpointed, never come back from the main file; the claim is t7 and (plan 4I6c
-// Task 8, the stated move) t4, never t6, so the recovered t6 cells are no typed record and the t4 cells are
-// message-index traces of SD3 and SD4 only, never a message with content (PASSES ON ARRIVAL for the claim; mutation:
-// claimed t6 in the oracle's file fails it).
+// db-under-wal); SD3 and SD4 come back from the -wal; SD1 and SD2, secure-deleted and checkpointed, never come back from
+// the main file; the claim is t7, t4 (plan 4I6c Task 8, the stated move) and ft41_content (plan 4I6d Task 10; no row
+// of it is recovered here), never t6, so the recovered t6 cells are no typed record and the t4 cells are message-index
+// traces of SD3 and SD4 only, never a message with content (PASSES ON ARRIVAL for the claim; mutation: claimed t6 in
+// the oracle's file fails it).
 func secureDeleteRecoverFacts(t *testing.T) {
 	t.Helper()
 	want := parsertest.LoadRecoverExpect(t, "testdata", "tgios-securedelete")
-	if !slices.Equal(want.Claimed, []string{"t7", "t4"}) {
-		t.Errorf("the oracle claims %v, want t7 and t4 (t6 is not claimed, ruling Q8; t4 since plan 4I6c)", want.Claimed)
+	if !slices.Equal(want.Claimed, []string{"t7", "t4", "ft41_content"}) {
+		t.Errorf("the oracle claims %v, want t7, t4 and ft41_content (t6 is not claimed, ruling Q8; t4 since plan 4I6c, ft41_content since plan 4I6d)", want.Claimed)
 	}
 	traced := map[string]bool{}
 	fromWAL, fromDB := map[string]bool{}, map[string]bool{}

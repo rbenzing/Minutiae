@@ -18,25 +18,40 @@ import (
 // asserted without an env).
 //
 // The answer is computed once per input and kept with the input it was computed for (in), as are the once-per-run
-// live-key note (liveNoted) and the typed pass's t4 answer (indexReason, plan 4I6c): a row whose MapContext names another input computes the answer again and may note
-// again, never reuses a verdict about another store (final review F1, the androidtelegram band check's precedent).
+// notes of failed lookups (noted) and the typed pass's answers for t4 and ft41_content (indexReason, plan 4I6c;
+// contentReason, plan 4I6d): a row whose MapContext names another input computes the answer again and may note again,
+// never reuses a verdict about another store (final review F1, the androidtelegram band check's precedent).
 // A storeCheck serves one job and is driven from one goroutine (rowrun.Run and recrun.Run map rows in turn), so it
 // holds no lock.
 //
 // Two costs follow from the MapContext, which carries no context.Context of its own (PL3: rowrun, recrun and sqlitedb
 // stay unchanged): the typed pass's second view is opened under context.Background(), so a cancel of the job takes
 // effect only once the check has returned (its reads are bounded: page 1, the schema, the signature tables'
-// definitions, t0 key 1 and, for a schema read in part, one census); and that open charges the input's budget a
-// second time while the runner's own view is open, so under a tight budget the check fails with the budget error, a
-// fatal error of the run, never an unmapped or skipped row.
+// definitions, t0 key 1 and, for a schema read in part or one with a text index, one census); and that open charges the
+// input's budget a second time while the runner's own view is open, so under a tight budget the check fails with the
+// budget error, a fatal error of the run, never an unmapped or skipped row.
 type storeCheck struct {
 	gated        *parse.Input // the input Parse gated before it opened it; nil for the typed pass
 	in           *parse.Input // the input the kept answer is about
 	done         bool
 	err          error
 	versionReads int
-	liveNoted    bool   // the typed pass noted a failed live-key lookup on in (ruling T10e: once per run)
-	indexReason  string // the typed pass's t4 answer for in: the reason every t4 row is unmapped with, "" when none (plan 4I6c)
+	noted        map[string]bool // the keys of the undecided-lookup notes the typed pass stated about in (ruling T10e: once per run)
+	// the typed pass's answers for in: the reason every row of the table is unmapped with, "" when none
+	indexReason   string // t4 (plan 4I6c)
+	contentReason string // ft41_content (plan 4I6d)
+}
+
+// noteOnce states the note key, with text, unless this check stated it already about the same input.
+func (s *storeCheck) noteOnce(m parse.MapContext, key, text string) {
+	if s == nil || s.noted[key] {
+		return
+	}
+	if s.noted == nil {
+		s.noted = map[string]bool{}
+	}
+	s.noted[key] = true
+	m.Note(key, text)
 }
 
 // newStoreCheck is the check of one Parse call over gated (Parse gated that input's live view before it opened it)
@@ -49,7 +64,7 @@ func newStoreCheck(gated *parse.Input) *storeCheck { return &storeCheck{gated: g
 // verdict). An input other than the one the kept answer is about is checked anew.
 func (s *storeCheck) check(m parse.MapContext) error {
 	if in := m.Input(); !s.done || in != s.in {
-		s.in, s.liveNoted, s.indexReason = in, false, ""
+		s.in, s.noted, s.indexReason, s.contentReason = in, nil, "", ""
 		s.err, s.done = s.run(m, in), true
 	}
 	return s.err
@@ -78,7 +93,7 @@ func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
 		if sv.Reason != "" {
 			return rowrun.Unmappable("%s", sv.reason(app))
 		}
-		want, s.indexReason = sv.Version, sv.IndexReason
+		want, s.indexReason, s.contentReason = sv.Version, sv.IndexReason, sv.ContentReason
 	}
 	s.versionReads++
 	row, found, err := m.Get(tableMeta, 1)
@@ -107,9 +122,10 @@ func (s *storeCheck) run(m parse.MapContext, in *parse.Input) error {
 }
 
 // secondView checks the table signature and the version of a second view of in, as Parse does (plan 4I6b Task 1),
-// then, for a store that passes, t4's definition (IndexReason, plan 4I6c design 6.3.2), and releases it before
-// returning: the verdict, else the error of the open or the read (a *secondViewError worded with the parser's name,
-// ruling T1c-M3; a fact about this run, fatal to it).
+// then, for a store that passes, the definitions of t4 (IndexReason, plan 4I6c design 6.3.2) and of the text index and
+// its content table (ContentReason, plan 4I6d design 6.5), and releases it before returning: the verdict, else the error
+// of the open or the read (a *secondViewError worded with the parser's name, ruling T1c-M3; a fact about this run, fatal
+// to it).
 func secondView(in *parse.Input) (storeVerdict, error) {
 	files, err := filesOf(in)
 	if err != nil {
@@ -122,9 +138,13 @@ func secondView(in *parse.Input) (storeVerdict, error) {
 		return storeVerdict{}, &secondViewError{err: err}
 	}
 	defer db.Release() // released before the first row is mapped: check returns before the mapping decodes
-	sv, err := checkStore(ctx, db, censusPartial(ctx, files, in.Budget))
+	schema := schemaOnce(ctx, files, in.Budget)
+	sv, err := checkStore(ctx, db, schemaPartial(schema))
 	if err == nil && sv.Reason == "" {
 		sv.IndexReason, err = indexReason(ctx, db)
+	}
+	if err == nil && sv.Reason == "" {
+		sv.ContentReason, err = contentReason(ctx, db, schema)
 	}
 	if err != nil {
 		return storeVerdict{}, &secondViewError{err: err}

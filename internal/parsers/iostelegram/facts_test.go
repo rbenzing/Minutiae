@@ -33,7 +33,7 @@ func factRows(t *testing.T, key string) map[string]string {
 // the entity offset unit; Task 8: the map live period unit; Task 9: the webpage units and content forms; Task 10: t14's
 // compaction and key type, ruling F8; ruling F2; plan 4I6c Task 8: t4's compaction and its supersession basis, design
 // 4.1, 6.3.2; Task 10: the poll kind labels, the publicity values poll.public and poll.anonymous and the three poll
-// units, design 6.6, ruling T6a): each facts.go constant equals its facts.tsv value at every pin that states it; the six compactions, the
+// units, design 6.6, ruling T6a; plan 4I6d Task 10: the stored definition of the text index, P15): each facts.go constant equals its facts.tsv value at every pin that states it; the six compactions, the
 // t14 key type, the t4 supersession basis and the version are stated at all six pins.
 func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 	compact := func(b bool) string {
@@ -73,6 +73,7 @@ func TestTelegramIOSFactsMatchTheCode(t *testing.T) {
 		"table.keytype.t18":          {iostelegram.KeyTypeT18, 6},
 		"table.compact.t4":           {compact(iostelegram.CompactT4), 6},
 		"t4.supersession":            {iostelegram.T4Supersession, 6},
+		"ddl.fts.stored":             {"CREATE VIRTUAL TABLE ft<id> USING " + iostelegram.FTSModule, 1},
 		"poll.kind.0":                {iostelegram.PollKind0, 1},
 		"poll.kind.1":                {iostelegram.PollKind1, 1},
 		"poll.public":                {strconv.Itoa(iostelegram.PollPublic), 1},

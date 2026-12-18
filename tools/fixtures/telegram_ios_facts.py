@@ -2433,6 +2433,8 @@ GO_FACTS = (
     # plan 4I6c Task 8 (design 4.1, 6.3.2): t4's compaction (its store check) and a trace's supersession basis
     ("table.compact.t4", "compactT4", "compact"),
     ("t4.supersession", "t4Supersession", "string"),
+    # plan 4I6d Task 10 (design 6.4.1, P15): the text index's definition as the engine stores it
+    ("ddl.fts.stored", "ftsModule", "module"),
     # plan 4I6c Task 11 (design 4.6, 6.7): t18 is a rowid table (the about lookup's pinned definition)
     ("table.compact.t18", "compactT18", "compact"),
     ("table.keytype.t18", "keyTypeT18", "string"),
@@ -2545,6 +2547,11 @@ def go_facts(facts):
             if v not in ("rowid", "without-rowid"):
                 raise SystemExit("%s: %r" % (key, v))
             lit = "true" if v == "without-rowid" else "false"
+        elif kind == "module":  # a parser holds no SQL statement (archtest P6): the virtual table's module call only
+            head, module = v.split(" USING ")
+            if head != "CREATE VIRTUAL TABLE ft<id>":
+                raise SystemExit("%s: %r" % (key, v))
+            lit = go_string(module)
         else:
             lit = go_string(v)
         out += ["", "// %s is facts.tsv %s = %s at %s." % (name, key, v, pins), "const %s = %s" % (name, lit)]

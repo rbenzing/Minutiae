@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -74,6 +75,8 @@ func (c *fakeCtx) Column(table, col string) int {
 		return 1
 	case col == "key":
 		return 0
+	case table == "ft41_content":
+		return slices.Index([]string{"id", "c0", "c1", "c2", "c3"}, col)
 	}
 	return -1
 }

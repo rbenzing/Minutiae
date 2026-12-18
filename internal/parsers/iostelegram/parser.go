@@ -20,15 +20,16 @@ import (
 // Identity of the parser (plan P1).
 const (
 	Name    = "ios.telegram"
-	Version = "1.2.0"
+	Version = "1.3.0"
 )
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
 // tablePeers, tableMedia (plan 4I6b Task 6: by key for a media ref, and stepped over for t6_unreferenced),
-// tableMessages, tableReadState (plan 4I6b Task 10: by the packed peer, a message's read state), tableCachedPeer (plan 4I6c Task 11: by the packed
-// user, its about text) and tableContacts;
-// tableIndex is counted by Parse and read only as the recovered rows the typed pass hands its mapping (plan 4I6c);
-// tableText is only looked for. The two tables that hold key material are never named here.
+// tableMessages, tableReadState (plan 4I6b Task 10: by the packed peer, a message's read state), tableCachedPeer (plan
+// 4I6c Task 11: by the packed user, its about text) and tableContacts; tableIndex is counted by Parse and read only as
+// the recovered rows the typed pass hands its mapping (plan 4I6c); tableText is only looked for by Parse; the typed pass
+// checks its definition and reads tableTextContent, its content table (plan 4I6d). The two tables that hold key material
+// are never named here.
 const (
 	tableMeta       = "t0"
 	tablePeers      = "t2"
@@ -39,6 +40,8 @@ const (
 	tableReadState  = "t14"
 	tableCachedPeer = "t18"
 	tableText       = "ft41"
+
+	tableTextContent = tableText + "_content"
 )
 
 // The errors of Parse at the app path, wrapped with %w (plan "Parse errors").
@@ -132,12 +135,13 @@ func (Parser) Meta() parse.Meta {
 }
 
 // Mappings are the typed pass's mappings (plan P7, P8, P10, ruling B4; plan 4I6c design 6.3.2): the t7 mapping with
-// no env (a recovered row joins nothing) and the t4 mapping (message-index traces), sharing one store check, which on
-// the first row of either gates the live view, checks the table signature, the version and t4's definition on a second
-// view of it (plan 4I6b Task 1) and reads the version.
+// no env (a recovered row joins nothing), the t4 mapping (message-index traces) and the ft41_content mapping (plan 4I6d
+// design 6.5: named unmapped rows), sharing one store check, which on the first row of any gates the live view, checks
+// the table signature, the version and the definitions of t4 and the text index on a second view of it (plan 4I6b Task 1)
+// and reads the version.
 func (Parser) Mappings() []parse.TableMapping {
 	sc := newStoreCheck(nil)
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc), indexMapping(sc)}
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc), indexMapping(sc), contentMapping(sc)}
 }
 
 // refusal is a Probe answer that refuses: loud at the app path (the given status), not-applicable elsewhere.

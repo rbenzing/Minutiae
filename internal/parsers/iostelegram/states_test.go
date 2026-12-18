@@ -382,7 +382,7 @@ func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 	// and every typed record of the typed pass (plan Task 10: live_key_state, the not-joined-recovered states; plan 4I6b
 	// Task 6: tgios-securedelete's recovered refs)
 	typed, traces := 0, 0
-	for _, v := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace"} {
+	for _, v := range []string{"tgios-deleted", "tgios-securedelete", "tgios-indextrace", "tgios-fts-wal"} {
 		e := typedRun(t, v)
 		for i, r := range e.recs {
 			at := "typed " + v + " " + e.facts[i].Locator

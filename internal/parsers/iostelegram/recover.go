@@ -6,12 +6,13 @@ import (
 	"github.com/rbenzing/minutiae/internal/parse"
 )
 
-// Typed recovery (design 13, plan P7, P8, P10, rulings B4, B5, PL1; plan 4I6c design 6.3): ios.telegram claims t7 and
-// t4, so the host's typed pass, ios.telegram.recover, maps the recovered t7 rows with the same code and no env (a
-// recovered row decodes its own key and entry as a live one and joins nothing: not-joined-recovered, no account, no
-// label) and each recovered t4 row as a message-index trace or a named unmapped row (index.go). A recovered t2 row
-// stays a generic db_row. The pass is guarded twice: Probe's gate decides whether the host runs it, and the mappings'
-// store check gates the live view and reads the Postbox version before the first row is decoded.
+// Typed recovery (design 13, plan P7, P8, P10, rulings B4, B5, PL1; plan 4I6c design 6.3; plan 4I6d design 6.5):
+// ios.telegram claims t7, t4 and ft41_content, so the host's typed pass, ios.telegram.recover, maps the recovered t7
+// rows with the same code and no env (a recovered row decodes its own key and entry as a live one and joins nothing:
+// not-joined-recovered, no account, no label) and each recovered t4 row as a message-index trace or a named unmapped row
+// (index.go); a recovered ft41_content row is always a named unmapped row (content.go). A recovered t2 row stays a
+// generic db_row. The pass is guarded twice: Probe's gate decides whether the host runs it, and the mappings' store check
+// gates the live view and reads the Postbox version before the first row is decoded.
 
 // The values of raw.live_key_state (typed pass only, design 13).
 const (
@@ -20,9 +21,10 @@ const (
 	liveKeyUndecided = "undecided"
 )
 
-// ClaimableTables are the tables the typed pass maps (ruling B5; plan 4I6c): every t7 row gives one record, and every
-// t4 row one trace or one unmapped row with a named reason.
-func ClaimableTables() []string { return []string{tableMessages, tableIndex} }
+// ClaimableTables are the tables the typed pass maps (ruling B5; plans 4I6c, 4I6d): every t7 row gives one record, every
+// t4 row one trace or one unmapped row with a named reason, and every ft41_content row one unmapped row with a named
+// reason.
+func ClaimableTables() []string { return []string{tableMessages, tableIndex, tableTextContent} }
 
 // claimsOf are the claims of tables on the db role (restated from androidtelegram, F29).
 func claimsOf(tables []string) []parse.TableClaim {
@@ -51,10 +53,7 @@ func liveKeyState(m parse.MapContext, sc *storeCheck, key []byte) (string, error
 	case budgetRefused(err):
 		return "", budgetErr(fmt.Sprintf("the live %s.key lookup", tableMessages), err)
 	case err != nil:
-		if sc != nil && !sc.liveNoted {
-			sc.liveNoted = true
-			m.Note(noteLiveKeyUndecided, "the live "+tableMessages+".key lookup failed: "+err.Error())
-		}
+		sc.noteOnce(m, noteLiveKeyUndecided, "the live "+tableMessages+".key lookup failed: "+err.Error())
 		return liveKeyUndecided, nil
 	case len(rows) > 0:
 		return liveKeyPresent, nil

@@ -26,12 +26,12 @@ import (
 
 const notJoined = "not-joined-recovered" // pinned literally (plan P10)
 
-// TestClaimsEqualClaimableTables (design 13, ruling B5; plan 4I6c design 6.3.2): ios.telegram claims t7 and t4, on the
-// db role; Meta().Claims is ClaimableTables(), and Mappings() maps exactly the claimed tables.
+// TestClaimsEqualClaimableTables (design 13, ruling B5; plan 4I6c design 6.3.2; plan 4I6d design 6.5): ios.telegram
+// claims t7, t4 and ft41_content, on the db role; Meta().Claims is ClaimableTables(), and Mappings() maps exactly the claimed tables.
 func TestClaimsEqualClaimableTables(t *testing.T) {
 	p := iostelegram.Parser{}
-	if got := iostelegram.ClaimableTables(); !slices.Equal(got, []string{"t7", "t4"}) {
-		t.Fatalf("ClaimableTables() = %v, want [t7 t4]", got)
+	if got := iostelegram.ClaimableTables(); !slices.Equal(got, []string{"t7", "t4", "ft41_content"}) {
+		t.Fatalf("ClaimableTables() = %v, want [t7 t4 ft41_content]", got)
 	}
 	var claimed []string
 	for _, c := range p.Meta().Claims {
@@ -100,7 +100,7 @@ var labelKeys = []string{"account", "app", "app_basis", "app_state", "container_
 // tgios-deleted): every row a mapping is handed is a t7 row, and no contact is typed; plan 4I6c Task 5 adds
 // tgios-indextrace (IT14, a recovered secret-chat message, joins nothing), where Task 8 hands its t4 rows to the t4
 // mapping too: every row handed there is a t7 or t4 row, every typed record a message of one of them, and a trace
-// joins nothing either.
+// joins nothing either; plan 4I6d Task 10 adds tgios-fts-wal, whose ft41_content rows reach their mapping too.
 func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
 	e := typedRun(t, "tgios-deleted")
 	for _, c := range []struct {
@@ -144,7 +144,7 @@ func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
 			return inner(m, row)
 		}
 	}
-	for v, allowed := range map[string][]string{"tgios-deleted": {"t7"}, "tgios-indextrace": {"t7", "t4"}} {
+	for v, allowed := range map[string][]string{"tgios-deleted": {"t7"}, "tgios-indextrace": {"t7", "t4"}, "tgios-fts-wal": {"t7", "t4", "ft41_content"}} {
 		tables = nil
 		h := parsertest.NewHarness(t)
 		te := &typedEmitter{notes: map[string]string{}}
@@ -160,8 +160,10 @@ func TestTelegramIOSRecoveredRowsJoinNothing(t *testing.T) {
 				t.Errorf("%s: a recovered %s row reached a mapping", v, tb)
 			}
 		}
-		if v == "tgios-indextrace" && !slices.Contains(tables, "t4") {
-			t.Errorf("%s: no t4 row reached a mapping", v)
+		for _, tb := range allowed {
+			if !slices.Contains(tables, tb) {
+				t.Errorf("%s: no %s row reached a mapping", v, tb)
+			}
 		}
 	}
 	// plan 4I6c Task 5: over tgios-indextrace every typed record is a message of t7 (Task 8: or a t4 trace), and IT14, a

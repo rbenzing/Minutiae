@@ -348,8 +348,9 @@ func TestTelegramIOSSealedIsAGeneratedConstantSet(t *testing.T) {
 // check), tablePeers (the peer join), tableReadState (a peer's read states) or tableCachedPeer (a user's about, plan 4I6c Task 11), every Match tableMessages (the live key, an embedding message) or tableMedia
 // (a media ref), nothing else; and t4 never reaches a Get, a Match or a Step: tableIndex is named only by its
 // declaration, the two count lists (countedTables, rowNoteTables) and, plan 4I6c Task 8, the claim (ClaimableTables),
-// the store check's pinned definition (indexTable) and index.go, whose mapping reads t4 only as the recovered rows the
-// typed pass hands it.
+// the store check's pinned definition (indexTable), index.go, whose mapping reads t4 only as the recovered rows the
+// typed pass hands it, and content.go, which names it in a reason and a note only (plan 4I6d Task 10); and the one Match
+// in the text index is content.go's, by the item of a recovered ft41_content row.
 func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 	if got := readTables(); !slices.Equal(got, []string{"t0", "t2", "t6", "t7", "t14", "t16", "t18"}) {
 		t.Errorf("rows read from %v", got)
@@ -388,7 +389,7 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 		// tableIndex (t4) is named only where it is declared, in the two count lists, the claim, the pinned definition
 		// and index.go (ruling A1: no live t4 reader; plan 4I6c: the typed pass maps its recovered rows)
 		for _, d := range f.Decls {
-			if name == "index.go" {
+			if name == "index.go" || name == "content.go" {
 				break
 			}
 			fn, isFunc := d.(*ast.FuncDecl)
@@ -400,7 +401,7 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 					return false // its declaration
 				}
 				if id, ok := nd.(*ast.Ident); ok && id.Name == "tableIndex" {
-					t.Errorf("%s: tableIndex is named outside its declaration, the count lists, the claim, the pinned definition and index.go", name)
+					t.Errorf("%s: tableIndex is named outside its declaration, the count lists, the claim, the pinned definition, index.go and content.go", name)
 				}
 				return true
 			})
@@ -426,8 +427,8 @@ func TestTelegramIOSTablesAllowlisted(t *testing.T) {
 				// a MapContext Match is Match(table, col, key)
 				if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "Match" && len(call.Args) == 3 {
 					matches++
-					if id, ok := call.Args[0].(*ast.Ident); !ok || (id.Name != "tableMessages" && id.Name != "tableMedia") {
-						t.Errorf("%s: a Match reads %s, neither tableMessages nor tableMedia", name, types.ExprString(call.Args[0]))
+					if id, ok := call.Args[0].(*ast.Ident); !ok || (id.Name != "tableMessages" && id.Name != "tableMedia" && (name != "content.go" || id.Name != "tableTextContent")) {
+						t.Errorf("%s: a Match reads %s, none of tableMessages, tableMedia and (content.go) tableTextContent", name, types.ExprString(call.Args[0]))
 					}
 				}
 			}

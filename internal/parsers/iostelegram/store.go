@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -27,11 +28,53 @@ const (
 
 // pinnedTable is the definition a Postbox table has at the pin (design 4.3, facts.tsv ddl.* and table.compact.*):
 // (key INTEGER PRIMARY KEY, value BLOB) for an int64-keyed table, (key BLOB PRIMARY KEY, value BLOB) for a binary one,
-// WITHOUT ROWID exactly when the pin compacts it.
+// WITHOUT ROWID exactly when the pin compacts it. A table of other columns (plan 4I6d: the text index's content table)
+// states them in cols, its key first; textIndex words its reasons as the text index's.
 type pinnedTable struct {
-	name    string
-	intKey  bool
-	compact bool
+	name      string
+	intKey    bool
+	compact   bool
+	cols      []pinnedColumn // nil: the Postbox (key, value)
+	textIndex bool
+}
+
+// pinnedColumn is a column of a pinned definition; decl "" is a column with no declared type.
+type pinnedColumn struct{ name, decl string }
+
+// columns are the columns of p, the key first.
+func (p pinnedTable) columns() []pinnedColumn {
+	switch {
+	case p.cols != nil:
+		return p.cols
+	case p.intKey:
+		return []pinnedColumn{{name: "key", decl: "INTEGER"}, {name: "value", decl: "BLOB"}}
+	}
+	return []pinnedColumn{{name: "key", decl: "BLOB"}, {name: "value", decl: "BLOB"}}
+}
+
+// columnNames is "(a, b)" of the columns of p.
+func (p pinnedTable) columnNames() string {
+	cols := p.columns()
+	names := make([]string, len(cols))
+	for i, c := range cols {
+		names[i] = c.name
+	}
+	return "(" + strings.Join(names, ", ") + ")"
+}
+
+// reasonDiffers and reasonUnreadable are the reasons of p: the Postbox table's, or the text index's.
+func (p pinnedTable) reasonDiffers(why string) string {
+	if p.textIndex {
+		return reasonTextDiffers + ": " + p.name + ": " + why
+	}
+	return reasonDiffers(p.name, why)
+}
+
+func (p pinnedTable) reasonUnreadable() string {
+	if p.textIndex {
+		return reasonTextUnreadable + ": " + p.name
+	}
+	return reasonUnreadable(p.name)
 }
 
 // signatureTables are the tables of the signature, the message table first (its absence is "not this store").
@@ -50,31 +93,31 @@ func contactsTable() pinnedTable { return pinnedTable{name: tableContacts, compa
 // recovered images alone, so a definition other than the pin's refuses them, never the store.
 func indexTable() pinnedTable { return pinnedTable{name: tableIndex, compact: compactT4} }
 
-// differs says how table t departs from p ("" when it does not). Only what the reader exposes is compared: the two
+// differs says how table t departs from p ("" when it does not). Only what the reader exposes is compared: the
 // columns in order, their declared types, the rowid alias of an int64 key and the compaction; a primary key on a BLOB
 // column is not visible to it.
 func (p pinnedTable) differs(t *sqlitedb.Table) string {
-	cols := t.Cols()
+	cols, want := t.Cols(), p.columns()
+	names := make([]string, len(cols))
+	for i, c := range cols {
+		names[i] = c.Name
+	}
+	if !slices.EqualFunc(names, want, func(n string, w pinnedColumn) bool { return strings.EqualFold(n, w.name) }) {
+		return "columns (" + strings.Join(names, ", ") + "), the pin creates " + p.columnNames()
+	}
 	var why []string
-	if len(cols) != 2 || !strings.EqualFold(cols[0].Name, "key") || !strings.EqualFold(cols[1].Name, "value") {
-		names := make([]string, len(cols))
-		for i, c := range cols {
-			names[i] = c.Name
+	for i, w := range want {
+		if strings.EqualFold(cols[i].DeclType, w.decl) {
+			continue
 		}
-		return "columns (" + strings.Join(names, ", ") + "), the pin creates (key, value)"
-	}
-	wantKey := "BLOB"
-	if p.intKey {
-		wantKey = "INTEGER"
-	}
-	if !strings.EqualFold(cols[0].DeclType, wantKey) {
-		why = append(why, "key is declared "+strconv.Quote(cols[0].DeclType)+", the pin declares "+wantKey)
-	}
-	if !strings.EqualFold(cols[1].DeclType, "BLOB") {
-		why = append(why, "value is declared "+strconv.Quote(cols[1].DeclType)+", the pin declares BLOB")
+		pin := w.decl
+		if pin == "" {
+			pin = "no type"
+		}
+		why = append(why, w.name+" is declared "+strconv.Quote(cols[i].DeclType)+", the pin declares "+pin)
 	}
 	if p.intKey && !cols[0].RowidAlias {
-		why = append(why, "key is not the rowid alias")
+		why = append(why, want[0].name+" is not the rowid alias")
 	}
 	if got := t.WithoutRowid(); got != p.compact {
 		if got {
@@ -136,14 +179,14 @@ func tableState(ctx context.Context, db *sqlitedb.DB, p pinnedTable) (sigState, 
 	case errors.Is(err, sqlitedb.ErrNoSuchTable):
 		return sigAbsent, "", nil
 	case errors.As(err, &us) && (us.Virtual || len(us.Missing) > 0):
-		return sigMismatch, reasonDiffers(p.name, "not a table of (key, value)"), nil
+		return sigMismatch, p.reasonDiffers("not a table of " + p.columnNames()), nil
 	case err != nil && dataDamage(err):
-		return sigUndecided, reasonUnreadable(p.name), nil
+		return sigUndecided, p.reasonUnreadable(), nil
 	case err != nil:
 		return sigUndecided, "", err
 	}
 	if why := p.differs(t); why != "" {
-		return sigMismatch, reasonDiffers(p.name, why), nil
+		return sigMismatch, p.reasonDiffers(why), nil
 	}
 	return sigPresent, "", nil
 }
@@ -195,16 +238,18 @@ func readVersion(ctx context.Context, db *sqlitedb.DB) (v int32, ok bool, err er
 }
 
 // storeVerdict is what checkStore decided: Reason "" when the store passes; else the Probe reason and the Parse error
-// of the app path (Err wraps one of the sentinels). Version is the version read when one was. IndexReason, set by the
-// typed pass's secondView only and only for a store that passes, is the reason every recovered t4 row is unmapped with
-// ("" when t4 is as pinned or absent; plan 4I6c, design 6.3.2).
+// of the app path (Err wraps one of the sentinels). Version is the version read when one was. IndexReason and
+// ContentReason, set by the typed pass's secondView only and only for a store that passes, are the reasons every
+// recovered t4 row and every recovered ft41_content row is unmapped with ("" when the table is as pinned or absent; plan
+// 4I6c, design 6.3.2; plan 4I6d, design 6.5).
 type storeVerdict struct {
-	Version     int32
-	HasVer      bool
-	Reason      string
-	Err         error
-	OtherKind   bool // the store is of another kind (no message table): elsewhere the reason is reasonNotTelegram
-	IndexReason string
+	Version       int32
+	HasVer        bool
+	Reason        string
+	Err           error
+	OtherKind     bool // the store is of another kind (no message table): elsewhere the reason is reasonNotTelegram
+	IndexReason   string
+	ContentReason string
 }
 
 // checkStore runs the signature, then the version (I1: signature first) on an opened store. An error is a fact about
@@ -246,17 +291,29 @@ func (s storeVerdict) reason(app bool) string {
 // censusPartial is the lazy answer to "was the schema read only in part": one census of files, taken when first
 // asked and kept (restated from androidtelegram/band.go for the typed pass's second view, plan 4I6b Task 1).
 func censusPartial(ctx context.Context, files sqlitedb.Files, budget sqlitedb.Budget) func() (bool, error) {
-	var part *bool
+	return schemaPartial(schemaOnce(ctx, files, budget))
+}
+
+// schemaPartial is whether the schema that schema reads was read only in part.
+func schemaPartial(schema func() (census.Report, error)) func() (bool, error) {
 	return func() (bool, error) {
-		if part == nil {
+		rep, err := schema()
+		return rep.SchemaSkipped > 0, err
+	}
+}
+
+// schemaOnce is the schema of files: one census that counts no table, taken when first asked and kept.
+func schemaOnce(ctx context.Context, files sqlitedb.Files, budget sqlitedb.Budget) func() (census.Report, error) {
+	var kept *census.Report
+	return func() (census.Report, error) {
+		if kept == nil {
 			rep, err := census.Take(ctx, files, budget, nil)
 			if err != nil {
-				return false, err
+				return census.Report{}, err
 			}
-			p := rep.SchemaSkipped > 0
-			part = &p
+			kept = &rep
 		}
-		return *part, nil
+		return *kept, nil
 	}
 }
 

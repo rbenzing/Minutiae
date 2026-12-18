@@ -48,7 +48,7 @@ Plan 4I6d Task 8 adds five text-index variants (rows F1-F10, S1, U1, W1-W6, H1-H
 tgios-fts-undecided, tgios-fts-wal and tgios-fts-hostile. TextStore writes their rows with the app's statements, one
 transaction per change; check_text compares each row with the independent fts5_oracle.py and logs it. FTS5 bytes are
 reproducible from one FTS5 source check-in only, so create_db, which writes every ft41, refuses another (fts_guard,
-ruling Q8). The Stage D oracle features are named in STAGE_D, empty until the tasks that map them.
+ruling Q8). The Stage D oracle features are named in STAGE_D as the parser maps them.
 """
 import argparse
 import gzip
@@ -537,7 +537,7 @@ STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "r
 # The plan 4I6c oracle features whose expectations are written (P5), passed beside STAGE_B; Tasks 8-11 each add theirs.
 STAGE_C = ("embedding-packed", "index-traces", "field-sites", "poll", "about")
 # The plan 4I6d oracle features whose expectations are written (P5); Tasks 10 and 11 each add theirs.
-STAGE_D = ()
+STAGE_D = ("fts-content",)
 COMMITTED = STAGE_B + STAGE_C + STAGE_D  # the features of every committed expectation
 
 

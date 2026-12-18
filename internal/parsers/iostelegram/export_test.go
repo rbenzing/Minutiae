@@ -7,6 +7,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/sqlitefile"
@@ -50,6 +51,7 @@ const (
 	KeyTypeT18              = keyTypeT18
 	CompactT4               = compactT4
 	T4Supersession          = t4Supersession
+	FTSModule               = ftsModule
 	PollKind0               = pollKind0
 	PollKind1               = pollKind1
 	PollPublic              = pollPublic
@@ -351,7 +353,7 @@ func MapRecoveredRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Re
 // reads of t0 key 1 so far (plan 4I6b Task 1, ruling F16: asserted without an env).
 func TypedMappings() (ms []parse.TableMapping, versionReads func() int) {
 	sc := newStoreCheck(nil)
-	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc), indexMapping(sc)}, func() int { return sc.versionReads }
+	return []parse.TableMapping{messageMapping(nil, newTypeTable(), newSiteTable(), sc), indexMapping(sc), contentMapping(sc)}, func() int { return sc.versionReads }
 }
 
 // MapTypedRows maps rows as the typed pass does (no env, a store check with gated nil, which gates the input of m and
@@ -398,6 +400,21 @@ func MapIndexRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record
 	}
 	return recs, errs
 }
+
+// MapContentRows maps rows with one ft41_content mapping and one store check over the input of m taken as gated, as
+// MapIndexRows does for t4 (plan 4I6d Task 10): each row's records and error.
+func MapContentRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Record, errs []error) {
+	mp := contentMapping(newStoreCheck(m.Input()))
+	for _, r := range rows {
+		got, err := mp.Map(m, r)
+		recs, errs = append(recs, got), append(errs, err)
+	}
+	return recs, errs
+}
+
+// TextSQLReason and ParseItemID are textSQLReason and parseItemID (plan 4I6d Task 10).
+func TextSQLReason(rep census.Report) (why string, present bool) { return textSQLReason(rep) }
+func ParseItemID(b []byte) (postbox.IndexKey, bool)              { return parseItemID(b) }
 
 // FieldSiteOf reads the field key of the root object stored in root at the site (container, key) through siteField
 // (the generated site table, or an empty one when noSites), naming it name: the entry's keys (<name>_state,

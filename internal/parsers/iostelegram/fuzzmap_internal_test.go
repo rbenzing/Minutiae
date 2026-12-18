@@ -133,6 +133,24 @@ func (r fuzzRow) Range() (records.Range, parse.FileRole) {
 }
 func (fuzzRow) Locator() (string, bool) { return "sqlite:table=t7;rowid=1", true }
 
+// fuzzTextRow is an ft41_content row (plan 4I6d Task 10): its item identifier and contents as TEXT (nil: NULL).
+type fuzzTextRow struct{ item, contents []byte }
+
+func (fuzzTextRow) Table() string             { return tableTextContent }
+func (fuzzTextRow) Rowid() (int64, bool)      { return 1, true }
+func (r fuzzTextRow) IsNull(c int) bool       { return fuzzRow{r.item, r.contents}.cell(c) == nil }
+func (fuzzTextRow) Int(int) (int64, bool)     { return 0, false }
+func (fuzzTextRow) Float(int) (float64, bool) { return 0, false }
+func (fuzzTextRow) Blob(int) ([]byte, bool)   { return nil, false }
+func (r fuzzTextRow) Text(c int) ([]byte, bool) {
+	b := fuzzRow{r.item, r.contents}.cell(c)
+	return b, b != nil
+}
+
+func (fuzzTextRow) Range() (records.Range, parse.FileRole) {
+	return records.Range{Offset: 0, Length: 1}, parse.FileRole("db")
+}
+
 // fuzzCtx is a MapContext over one input: every t2 Get answers a row holding peer (or none when peer is nil), every
 // t14 Get answers by rmode (plan 4I6b Task 10: a row holding reads, a clean miss, a missing table or a damaged table),
 // every t18 Get by amode the same way (plan 4I6c Task 11: a row holding about),
@@ -155,6 +173,10 @@ func (c *fuzzCtx) Input() *parse.Input { return c.in }
 func (c *fuzzCtx) Note(string, string) {}
 func (c *fuzzCtx) Column(_, col string) int {
 	switch col {
+	case contentItem:
+		return 0
+	case contentText:
+		return 1
 	case "key":
 		return 0
 	case "value":
@@ -194,8 +216,11 @@ func (c *fuzzCtx) Get(table string, _ int64) (parse.Row, bool, error) {
 
 func (c *fuzzCtx) Match(table, _ string, k parse.JoinKey) ([]parse.Row, error) {
 	mode, hit := c.mode&0xf, parse.Row(fuzzRow{key: c.key, value: c.value})
-	if table == tableMedia {
+	switch table {
+	case tableMedia:
 		mode, hit = c.mode>>4, fuzzRow{key: []byte(k.S), value: c.media}
+	case tableTextContent:
+		hit = fuzzTextRow{item: []byte(k.S), contents: c.media}
 	}
 	switch mode % 6 {
 	case 0:
@@ -220,7 +245,7 @@ func (c *fuzzCtx) Match(table, _ string, k parse.JoinKey) ([]parse.Row, error) {
 // is a BLOB, and, in the typed pass only, live_key_state; every media ref of a message has a state; a message's read
 // or read_by_peer stands only beside read_basis, and a message of the typed pass states read_state
 // not-joined-recovered; every charge of the decode is given back (the budget holds nothing once the mapping returned
-// and the env's caches were released).
+// and the env's caches were released). Plan 4I6d Task 10: an ft41_content row gives one named row error and no record.
 func FuzzMapIOSTelegramRows(f *testing.F) {
 	key := binary.BigEndian.AppendUint64(nil, 1000002)
 	key = binary.BigEndian.AppendUint32(key, 0)
@@ -279,6 +304,13 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 		pd := binary.LittleEndian.AppendUint32([]byte{0}, uint32(len(poll))) //nolint:gosec // G115: a short seed
 		f.Add(key, refs, []byte(nil), binary.LittleEndian.AppendUint32(append(pd, poll...), 1), true, byte(0x00), st0, byte(0), k4, v4, []byte(nil), byte(0))
 	}
+	// plan 4I6d Task 10: text-index content rows (the cells k4, v4 as TEXT), the live item's contents given by media: equal,
+	// other contents, no row, a failed lookup; and identifiers that are not the pinned form
+	for _, mode := range []byte{0, 1, 2, 4, 5} {
+		f.Add(key, entry, []byte(nil), []byte("harbor lantern"), false, mode, []byte(nil), byte(1), []byte("p12888901890a0b7"), []byte("harbor lantern"), []byte(nil), byte(0))
+		f.Add(key, entry, []byte(nil), []byte("other"), false, mode, []byte(nil), byte(1), []byte("p18446744073709551615a4294967295b0"), []byte("harbor"), []byte(nil), byte(0))
+	}
+	f.Add(key, entry, []byte(nil), []byte(nil), false, byte(0), []byte(nil), byte(1), []byte("p01a0b7"), []byte(nil), []byte(nil), byte(0))
 	// plan 4I6c Task 11: a TelegramUser t2 row and the t18 roots its about is read from (a string a, a Nil a, a root of
 	// another class, a root cut short)
 	user := slices.Concat([]byte{1, '_', byte(postbox.TObject)}, fuzzObj(classUser, fuzzField("fn", postbox.TString, slices.Concat(fuzzLen(1), []byte("A")))))
@@ -307,6 +339,21 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 		}
 		if used := b.Used(); used != 0 {
 			t.Fatalf("the budget holds %d bytes after the t4 mapping", used)
+		}
+		// the ft41_content mapping over the same cells as TEXT (plan 4I6d Task 10): one named row error, never a record, and
+		// equal only when the live row holds the same contents
+		recsF, errF := contentMapping(&storeCheck{in: in, done: true}).Map(c, fuzzTextRow{item: k4, contents: v4})
+		var reF *rowrun.RowError
+		if len(recsF) != 0 || !errors.As(errF, &reF) || !slices.Contains([]string{
+			reasonContentNotText, reasonContentForm, reasonContentEqual, reasonContentRelation, reasonContentNoItem,
+		}, reF.Reason) {
+			t.Fatalf("ft41_content row: %d records, error %v", len(recsF), errF)
+		}
+		if reF.Reason == reasonContentEqual && !bytes.Equal(v4, media) {
+			t.Fatalf("contents %q are called equal to the live %q", v4, media)
+		}
+		if used := b.Used(); used != 0 {
+			t.Fatalf("the budget holds %d bytes after the ft41_content mapping", used)
 		}
 		// the t2 row as a contact with its about text (plan 4I6c Task 11): a TelegramUser root of the peer cell, whose
 		// about is looked up in t18 by amode (a row holding about, a clean miss, a missing table, a damaged table); every
