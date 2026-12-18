@@ -2,6 +2,7 @@ package iostelegram_test
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -483,7 +484,7 @@ var stageDFeatures = []string{"fts-content", "fts-residue"}
 
 // stageDResidue is, per variant with a residue expectation (plan 4I6d Task 9, design 6.4), what the oracle must state:
 // its records as "guid Body relation supersession" (F9's 3,000-word Body by its first word), its unmapped versions by
-// reason and its ft41_residue_state.
+// reason, in the order of their places, and its ft41_residue_state.
 var stageDResidue = map[string]struct {
 	records  []string
 	unmapped []string
@@ -507,11 +508,11 @@ var stageDResidue = map[string]struct {
 		"0:6 see p4000002a0b10 there absent-from-live not-excluded", "0:7 odd tags absent-from-live not-excluded",
 		"0:8 plain chat absent-from-live not-excluded", "0:9 other chat absent-from-live not-excluded",
 	}, unmapped: []string{
-		"text-index residue: no item identifier in column 1",
+		"text-index residue: no item identifier in column 1",                         // H5
+		"text-index residue: the item identifier in column 1 is not unique",          // H3
+		"text-index residue: the item identifier in column 1 is not the pinned form", // H1, H2 and H4
 		"text-index residue: the item identifier in column 1 is not the pinned form",
 		"text-index residue: the item identifier in column 1 is not the pinned form",
-		"text-index residue: the item identifier in column 1 is not the pinned form",
-		"text-index residue: the item identifier in column 1 is not unique",
 	}, state: "read"},
 }
 
@@ -557,11 +558,13 @@ func stageDOracleFacts(t *testing.T) {
 				t.Errorf("%s: residue record %+v, want an index-token message of base 50 that claims no time, direction or participant", variant, r)
 			}
 		}
+		slices.SortFunc(exp.Unmapped, func(a, b parsertest.ResidueExpectUnmapped) int {
+			return cmp.Or(cmp.Compare(a.Rowid, b.Rowid), cmp.Compare(a.BlobOffset, b.BlobOffset))
+		})
 		for _, u := range exp.Unmapped {
 			unmapped = append(unmapped, u.Contains)
 		}
 		slices.Sort(recs)
-		slices.Sort(unmapped)
 		if !slices.Equal(recs, want.records) {
 			t.Errorf("%s: residue records %q, want %q", variant, recs, want.records)
 		}

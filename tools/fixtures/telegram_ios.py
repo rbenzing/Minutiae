@@ -4,7 +4,8 @@
     py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --check
     py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
     py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
-    py -3 -I tools/fixtures/telegram_ios.py --self-test # the guards (secure_flags, fts_guard), prints self-test ok
+    py -3 -I tools/fixtures/telegram_ios.py --self-test # the oracle's self-test, then the guards (secure_flags,
+                                                        # fts_guard); prints ok, then self-test ok
     py -3 -I tools/fixtures/telegram_ios.py \
         --features media-refs,site-elements,media-detail-1,media-detail-2,read-state \
         --out <scratch>                                # oracle self-test over the committed fixtures (plan 4I6b P5;
@@ -2444,9 +2445,10 @@ RESIDUE_ROWS = {
                           "H12": ("0:12", "orphan words", "absent-from-live", "undecided", "live-message-unindexed", "present")},
 }
 RESIDUE_UNMAPPED = {"tgios-fts": ["equal"], "tgios-fts-wal": ["equal"],  # F3, W3
-                    "tgios-fts-hostile": ["form", "form", "form", "none", "unique"]}  # H1, H2, H4; H5; H3
+                    "tgios-fts-hostile": ["none", "unique", "form", "form", "form"]}  # H5, H3, then H1, H2 and H4
 # recovered ft41_content rows of tgios-fts-wal: itemId number -> (contents, reason, relation)
-CONTENT_ROWS = {1: ("vanished note", "live", "absent-from-live"), 2: ("early plan", "live", None), 3: ("green door", "equal", None),
+CONTENT_ROWS = {1: ("vanished note", "live", "absent-from-live"), 2: ("early plan", "live", "absent-from-live"),
+                3: ("green door", "equal", "absent-from-live"),
                 4: ("last in main", "live", "superseded-version"), 5: ("never committed", "relation", "uncommitted"),
                 6: ("kestrel nest", "live", "absent-from-live")}
 
@@ -2470,7 +2472,7 @@ def check_stage_d(name, features, log, residue):
         need("the content rows of W1-W6", set(rows) == {item_id(IT_SECRET, 0, i) for i in CONTENT_ROWS})
         for i, (text, why, relation) in CONTENT_ROWS.items():
             got = rows.get(item_id(IT_SECRET, 0, i), set())
-            need("W%d unmapped: %s" % (i, why), got and all(t == text and g == P.CONTENT_REASONS[why] and relation in (None, r)
+            need("W%d unmapped: %s" % (i, why), got and all(t == text and g == P.CONTENT_REASONS[why] and r == relation
                                                             for t, r, g in got))
     if name not in residue_variants(features):
         need("no residue expectation", residue is None)
@@ -2507,8 +2509,8 @@ def check_residue(name, residue, need):
              and r["summary"].startswith("telegram secret " if secret else "telegram unknown"))
         need("%s: secure delete" % row, raw.get("index_secure_delete") == ("used" if name == "tgios-fts-sd" else None))
     need("every residue row has its record", set(by) == set(RESIDUE_ROWS[name]))
-    need("the unmapped versions", sorted(x["contains"] for x in residue["unmapped"])
-         == sorted(P.RESIDUE_REASONS[k] for k in RESIDUE_UNMAPPED.get(name, [])))
+    need("the unmapped versions, in place order", [x["contains"] for x in sorted(
+        residue["unmapped"], key=lambda x: (x["rowid"], x["blob_offset"]))] == [P.RESIDUE_REASONS[k] for k in RESIDUE_UNMAPPED.get(name, [])])
     if name == "tgios-fts-undecided":
         need("U1 undecided by its version", notes == {"ft41_residue_state": "undecided"} and residue["warnings"] == [
             {"locator": "sqlite:table=ft41_config", "contains": "text index format version 6 is not 4 or 5"}])

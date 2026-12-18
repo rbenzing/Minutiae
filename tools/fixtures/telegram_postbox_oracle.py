@@ -1,11 +1,13 @@
 """Independent Postbox oracle for the Telegram iOS fixtures of plan 4I6 (Task 5; design 4.4-4.7, 5, 10, 15).
 
-    py -3 -I tools/fixtures/telegram_postbox_oracle.py --self-test      prints "ok"
+Its self-test runs first in the generator's --self-test: run by itself under -I, this file does not find its sibling
+fts5_oracle (plan 4I6d ruling T9f).
 
 A second reader of the app's Postbox store, written from the design (4.4 keys and PeerId, 4.5 PostboxEncoder values,
 4.6 type hashes, 4.7 the message entry, 5 the header gate) and the pinned rows of schemas/telegram-ios (typehashes.tsv,
-facts.tsv), read here as data. It imports only standard modules and nothing of the fixture encoder, the generator, the
-shared telephony helpers or the Go decoder (TestPostboxOracleIsIndependent): the generator hands it the committed
+facts.tsv), read here as data. It imports only standard modules and the independent segment oracle fts5_oracle (plan
+4I6d), and nothing of the fixture encoder, the generator, the shared telephony helpers or the Go decoder
+(TestPostboxOracleIsIndependent): the generator hands it the committed
 bytes and it states what the parser must make of them. Its only shared input with the encoder is the facts.
 
 What it computes:
@@ -3112,9 +3114,6 @@ def stage_c_self_test():
     assert field_object(poll_o, "TelegramMediaPoll", "os", item, "kind", keys) is None and item == {"kind_state": "no-site"}
 
 
-# ---------------------------------------------------------------- the expect.json of a variant
-
-
 # ---------------------------------------------------------------- plan 4I6d Stage D (design 6.4, 6.5, 7.4)
 # Written from the design, the plan's calls P1, P6-P11 and P15, ruling T1a (preflight F1) and the rows of facts.tsv (plan
 # 4I6d Task 9); no Go code was read. Each mapping applies only when its feature is named (P5): fts-content (the recovered
@@ -3204,14 +3203,22 @@ def supersession(item, message):
 
 
 def content_check(db, wal):
-    """The store check of ft41_content on the live view (design 6.5, P15): None (as pinned; an absent ft41 or
-    ft41_content delivers no row) or the reason every recovered content row is unmapped with."""
+    """The store check of ft41_content on the live view (design 6.5, P15): None (as pinned; or absent, when no row of it is
+    delivered) or the reason every recovered content row is unmapped with. The table is checked first, then the ft41
+    definition that names its columns: an ft41 gone from the schema beside its content table differs (ruling T9g)."""
     con = open_image(live_image(db, wal))
     try:
-        v = text_sql_state(con) or shadow_state(con, "content")
+        return content_reason(con)
     finally:
         con.close()
-    return None if v is None or v == "absent" else CONTENT_REASONS[v]
+
+
+def content_reason(con):
+    v = shadow_state(con, "content")
+    if v == "absent":
+        return None
+    v = v or text_sql_state(con)
+    return None if v is None else CONTENT_REASONS["differs" if v == "absent" else v]
 
 
 def live_content(db, wal):
@@ -3321,7 +3328,8 @@ def residue(db, wal, features):
     """(findings, notes, warnings) of the residue run over a store the parser reads (design 6.4). A finding is {"table",
     "rowid", "blob_offset", "relation", "method", "notes", "record"}: its place is the version's first entry in term order
     (the leaf row and the entry's offset in it), its record the expected record or the reason it is unmapped (a string). A
-    warning is a store-level failure: the run then finds nothing and notes ft41_residue_state undecided."""
+    warning is a store-level failure: the run then finds nothing and notes ft41_residue_state undecided. This oracle has
+    no step or entry limit, so it never states limit-reached: that state is the parser's alone (design 6.7)."""
     if "fts-residue" not in check_features(features):
         raise SystemExit("the oracle reads no text-index residue without the feature fts-residue")
     con = open_image(live_image(db, wal))
@@ -3351,7 +3359,9 @@ def text_residue(con):
     options = dict(config)
     version = options.pop("version", None)
     if version not in (int(fact("fts5.version")), int(fact("fts5.version.securedelete"))):
-        return undecided("ft41_config", "text index format version %s is not 4 or 5" % version)
+        return undecided("ft41_config", "text index format version is absent" if version is None
+                         else "text index format version %d is not 4 or 5" % version if isinstance(version, int)
+                         else "text index format version is not an integer")
     data = dict(con.execute("select id, block from ft41_data"))
     try:
         if F.STRUCTURE_ROWID not in data:
@@ -3425,6 +3435,27 @@ def stage_d_self_test():
         ("superseded-version", "earlier-version", "item-live-in-index")] * 2 + [
         ("absent-from-live", "not-excluded", "id-change-unjoinable"), ("absent-from-live", "undecided", "live-message-unindexed"),
         ("unknown", "not-excluded", "id-change-unjoinable")]
+    # the store checks on small schemas (P15, rulings T9g, T9h)
+    content = fact("ddl.fts5.content").replace("<id>", "41")
+
+    def schema(*stmts):
+        con = sqlite3.connect(":memory:")
+        for s in stmts:
+            con.execute(s)
+        return con
+
+    for stmts, want in (((), None), ((stored,), None), ((stored.replace("tags)", "tags, tokenize='porter')"),), "differs"),
+                        ((content,), "differs"), ((content.replace("c2", "c2 TEXT"),), "differs")):
+        con = schema(*stmts)
+        assert content_reason(con) == (CONTENT_REASONS[want] if want else None), stmts
+        con.close()
+    for change, want in (("delete from ft41_config where k = 'version'", "is absent"),
+                         ("update ft41_config set v = '4' where k = 'version'", "is not an integer"),
+                         ("update ft41_config set v = 6 where k = 'version'", "6 is not 4 or 5")):
+        con = schema(stored, change)
+        assert text_residue(con) == ([], {"ft41_residue_state": "undecided"}, [
+            {"locator": "sqlite:table=ft41_config", "contains": "text index format version " + want}]), change
+        con.close()
     one, two = "p5a0b1", "p5a0b2"
     for words, want in (([], (None, "none")), ([(0, one)], (one, None)), ([(1, one)], (None, "form")), ([(0, "x"), (1, one)], (None, "form")),
                         ([(0, one), (1, "x")], (None, "form")), ([(0, one), (1, two)], (None, "unique")), ([(0, one), (1, one)], (None, "unique")),
@@ -3441,6 +3472,9 @@ def stage_d_self_test():
             (("p5", one, b"text", ""), "absent-from-live", None, R["live"]), (("p5", two, "text", ""), "superseded-version", None, R["live"]),
             (("p5", two, "text", ""), "uncommitted", None, R["relation"]), (("p5", two, "text", ""), "unknown", None, R["relation"])):
         assert recovered_content(cells, rel, live, reason, on) == want, (cells, rel)
+
+
+# ---------------------------------------------------------------- the expect.json of a variant
 
 
 def expect(db, wal, account, features=()):
