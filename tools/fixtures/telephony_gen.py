@@ -88,7 +88,7 @@ def main(argv):
         write_pins(a.pins_go, a.pins_package, pins)
         print("wrote", a.pins_go)
     if a.check:
-        recover_oracles(fam, out, [n for n in names if n in recover_scenarios(fam)], check=True)
+        recover_oracles(fam, out, [n for n in names if n in recover_scenarios(fam) or n in residue_variants(fam)], check=True)
         shutil.rmtree(out, ignore_errors=True)
 
 
@@ -108,15 +108,22 @@ def recover_scenarios(fam):
     return getattr(fam, "RECOVER_SCENARIOS", getattr(fam, "SCENARIOS", {}))
 
 
+def residue_variants(fam):
+    """The variants whose live-row residue the family states (plan 4I6d: telegram-ios only)."""
+    return fam.residue_variants() if hasattr(fam, "residue_variants") else ()
+
+
 def recover_oracles(fam, out, names, check=False):
-    """Writes (or, with check, only builds) the recover oracle of every named variant that has a scenario."""
+    """Writes (or, with check, only builds) the recover oracle of every named variant that has a scenario, and the residue
+    oracle of every one the family states residue for."""
     for name in names:
         work = tempfile.mkdtemp(prefix="telephony-gen-")
         try:
             fam.VARIANTS[name](work)  # only for the variant's recover scenario: what it wrote and deleted
         finally:
             shutil.rmtree(work, ignore_errors=True)
-        if name not in recover_scenarios(fam):
+        residue = name in residue_variants(fam)
+        if name not in recover_scenarios(fam) and not residue:
             continue
         files = read_files(out, name)
         with open(os.path.join(out, name + ".expect.json"), encoding="utf-8") as f:
@@ -124,6 +131,12 @@ def recover_oracles(fam, out, names, check=False):
         got = {role: hashlib.sha256(data).hexdigest() for role, data in files.items()}
         if got != want:
             raise SystemExit("%s: the committed files do not match %s.expect.json (%s != %s)" % (name, name, got, want))
+        if residue:
+            obj = fam.residue_expect(name, files)
+            where = "residue oracle %s" % name if check else "wrote %s" % C.write_residue_expect(out, name, obj)
+            print(where, len(obj["records"]), "records,", len(obj["unmapped"]), "unmapped")
+        if name not in recover_scenarios(fam):
+            continue
         obj = fam.recover_expect(name, files)
         n = len(obj["records"])
         if check:

@@ -123,6 +123,7 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 	}
 	t.Run("stage-b-self-test", stageBOracleFacts)
 	t.Run("stage-c-self-test", stageCOracleFacts)
+	t.Run("stage-d-self-test", stageDOracleFacts)
 	raw, err := os.ReadFile(filepath.Join("testdata", "headers", "headers.expect.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -162,6 +163,56 @@ func TestTelegramIOSOracleFacts(t *testing.T) {
 	}
 }
 
+// runOracleFeatures runs the generator's --features self-test (the oracle over the committed fixtures with the named
+// features on, checked against the plans' scenario rows) and returns the directory its expectations are in. Skips the
+// test only without a Python 3 interpreter.
+func runOracleFeatures(t *testing.T, features []string, extra ...string) string {
+	t.Helper()
+	py, ok := iostelegram.PythonCommand()
+	if !ok {
+		t.Skip("no usable Python 3 (python3, python or py -3)")
+	}
+	dir := t.TempDir()
+	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")
+	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--features", strings.Join(features, ","), "--out", dir)
+	if out, err := exec.Command(py[0], append(args, extra...)...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
+		t.Fatalf("the oracle self-test: %v: %s", err, out)
+	}
+	return dir
+}
+
+// loadOracle decodes dir/name into v, numbers kept as written.
+func loadOracle(t *testing.T, dir, name string, v any) {
+	t.Helper()
+	raw, err := os.ReadFile(filepath.Join(dir, name))
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := json.NewDecoder(bytes.NewReader(raw))
+	d.UseNumber()
+	if err := d.Decode(v); err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+}
+
+// ranFeatures checks that the self-test in dir wrote the expectation of every variant the parser reads with exactly the
+// named features.
+func ranFeatures(t *testing.T, dir string, features []string) {
+	t.Helper()
+	for _, v := range variants {
+		if slices.Contains([]string{"tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly"}, v) {
+			continue
+		}
+		var exp struct {
+			Features []string `json:"oracle_features"`
+		}
+		loadOracle(t, dir, v+".expect.json", &exp)
+		if !slices.Equal(exp.Features, features) {
+			t.Errorf("%s: the self-test ran features %v, want %v", v, exp.Features, features)
+		}
+	}
+}
+
 // stageBFeatures are the plan 4I6b oracle features (P5), in the order Tasks 6-10 switch them on.
 var stageBFeatures = []string{"media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state"}
 
@@ -185,17 +236,7 @@ func stageBOracleFacts(t *testing.T) {
 			t.Errorf("facts.tsv %s is %q, want the entry kind %s", key, got, prefix)
 		}
 	}
-	py, ok := iostelegram.PythonCommand()
-	if !ok {
-		t.Skip("no usable Python 3 (python3, python or py -3)")
-	}
-	dir := t.TempDir()
-	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")
-	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--features", strings.Join(stageBFeatures, ","), "--out", dir,
-		"--variant", "tgios-main")
-	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
-		t.Fatalf("the oracle self-test: %v: %s", err, out)
-	}
+	dir := runOracleFeatures(t, stageBFeatures, "--variant", "tgios-main")
 	raw, err := os.ReadFile(filepath.Join(dir, "tgios-main.expect.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -334,17 +375,8 @@ func stageCLiterals(t *testing.T) {
 // kind and publicity from facts.tsv; CU1's about text. Skipped only without a Python 3 interpreter.
 func stageCOracleFacts(t *testing.T) {
 	stageCLiterals(t)
-	py, ok := iostelegram.PythonCommand()
-	if !ok {
-		t.Skip("no usable Python 3 (python3, python or py -3)")
-	}
-	dir := t.TempDir()
-	features := append(append([]string(nil), stageBFeatures...), stageCFeatures...)
-	script := filepath.Join("..", "..", "..", "tools", "fixtures", "telegram_ios.py")
-	args := append(append([]string(nil), py[1:]...), "-I", "-B", script, "--features", strings.Join(features, ","), "--out", dir)
-	if out, err := exec.Command(py[0], args...).CombinedOutput(); err != nil { //nolint:gosec // py comes from LookPath; the script is this repository's own
-		t.Fatalf("the oracle self-test: %v: %s", err, out)
-	}
+	features := slices.Concat(stageBFeatures, stageCFeatures)
+	dir := runOracleFeatures(t, features)
 	type record struct {
 		Type    string         `json:"type"`
 		Table   string         `json:"table"`
@@ -352,29 +384,7 @@ func stageCOracleFacts(t *testing.T) {
 		Body    *string        `json:"body"`
 		Payload map[string]any `json:"payload"`
 	}
-	load := func(name string, v any) {
-		raw, err := os.ReadFile(filepath.Join(dir, name))
-		if err != nil {
-			t.Fatal(err)
-		}
-		d := json.NewDecoder(bytes.NewReader(raw))
-		d.UseNumber()
-		if err := d.Decode(v); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-	}
-	for _, v := range variants {
-		if slices.Contains([]string{"tgios-v24", "tgios-noversion", "tgios-nosig", "tgios-sigmismatch", "tgios-walonly"}, v) {
-			continue
-		}
-		var exp struct {
-			Features []string `json:"oracle_features"`
-		}
-		load(v+".expect.json", &exp)
-		if !slices.Equal(exp.Features, features) {
-			t.Errorf("%s: the self-test ran features %v, want %v", v, exp.Features, features)
-		}
-	}
+	ranFeatures(t, dir, features)
 	var rec struct {
 		Claimed []string `json:"claimed"`
 		Records []struct {
@@ -389,7 +399,7 @@ func stageCOracleFacts(t *testing.T) {
 			Contains string `json:"contains"`
 		} `json:"unmapped"`
 	}
-	load("tgios-indextrace.recover.expect.json", &rec)
+	loadOracle(t, dir, "tgios-indextrace.recover.expect.json", &rec)
 	if !slices.Contains(rec.Claimed, "t4") {
 		t.Errorf("tgios-indextrace claims %v with index-traces on, want t4 among them", rec.Claimed)
 	}
@@ -440,7 +450,7 @@ func stageCOracleFacts(t *testing.T) {
 	var main struct {
 		Records []record `json:"records"`
 	}
-	load("tgios-main.expect.json", &main)
+	loadOracle(t, dir, "tgios-main.expect.json", &main)
 	polls := map[string]map[string]any{}
 	about := map[string]any{}
 	for _, r := range main.Records {
@@ -468,12 +478,141 @@ func stageCOracleFacts(t *testing.T) {
 	}
 }
 
+// stageDFeatures are the plan 4I6d oracle features (P5), in the order Tasks 10 and 11 switch them on.
+var stageDFeatures = []string{"fts-content", "fts-residue"}
+
+// stageDResidue is, per variant with a residue expectation (plan 4I6d Task 9, design 6.4), what the oracle must state:
+// its records as "guid Body relation supersession" (F9's 3,000-word Body by its first word), its unmapped versions by
+// reason and its ft41_residue_state.
+var stageDResidue = map[string]struct {
+	records  []string
+	unmapped []string
+	state    string
+}{
+	"tgios-main": {state: "read"},
+	"tgios-fts": {records: []string{
+		"0:1 harbor lantern out absent-from-live not-excluded", "0:10 first draft superseded-version earlier-version",
+		"0:10 second draft superseded-version earlier-version", "0:2 meet at noon superseded-version earlier-version",
+		"0:5 amber cup absent-from-live not-excluded", "0:9 w0... absent-from-live not-excluded",
+		"1:4 before absent-from-live not-excluded",
+	}, unmapped: []string{"text-index residue equal to the live item's indexed text (a tag or re-index change)"}, state: "read"},
+	"tgios-fts-sd":        {records: []string{"0:1 umbrella first absent-from-live not-excluded"}, state: "read"},
+	"tgios-fts-undecided": {state: "undecided"},
+	"tgios-fts-wal": {records: []string{
+		"0:1 vanished note absent-from-live not-excluded", "0:2 early plan superseded-version earlier-version",
+		"0:4 last in main absent-from-live not-excluded", "0:6 kestrel nest absent-from-live not-excluded",
+	}, unmapped: []string{"text-index residue equal to the live item's indexed text (a tag or re-index change)"}, state: "read"},
+	"tgios-fts-hostile": {records: []string{
+		"0:10 no chat absent-from-live not-excluded", "0:12 orphan words absent-from-live undecided",
+		"0:6 see p4000002a0b10 there absent-from-live not-excluded", "0:7 odd tags absent-from-live not-excluded",
+		"0:8 plain chat absent-from-live not-excluded", "0:9 other chat absent-from-live not-excluded",
+	}, unmapped: []string{
+		"text-index residue: no item identifier in column 1",
+		"text-index residue: the item identifier in column 1 is not the pinned form",
+		"text-index residue: the item identifier in column 1 is not the pinned form",
+		"text-index residue: the item identifier in column 1 is not the pinned form",
+		"text-index residue: the item identifier in column 1 is not unique",
+	}, state: "read"},
+}
+
+// stageDOracleFacts (plan 4I6d Task 9, design 6.4, 6.5, 7.4, P1, P6-P11, rulings T1a and Q3): the oracle's self-test with
+// every Stage B, C and D feature on runs over every variant and checks every scenario row of the plan (check_stage_d).
+// Here: the literal facts it reads; every residue version as stageDResidue states it, by the method fts5-segment-residue
+// at base 50, a message that claims no time, direction or participant; and every recovered ft41_content row of
+// tgios-fts-wal unmapped with a named reason, none of them a record (T1a: the typed pass cannot decide the live state of
+// its message). Skipped only without a Python 3 interpreter.
+func stageDOracleFacts(t *testing.T) {
+	for key, want := range map[string]string{
+		"ddl.fts.stored": "CREATE VIRTUAL TABLE ft<id> USING fts5(collectionId, itemId, contents, tags)",
+		"fts5.version":   "4", "fts5.version.securedelete": "5",
+	} {
+		if got := factRows(t, key)["24638bc"]; got != want {
+			t.Errorf("facts.tsv %s at the pin is %q, want %q", key, got, want)
+		}
+	}
+	features := slices.Concat(stageBFeatures, stageCFeatures, stageDFeatures)
+	dir := runOracleFeatures(t, features)
+	ranFeatures(t, dir, features)
+	for variant, want := range stageDResidue {
+		var exp parsertest.ResidueExpect
+		loadOracle(t, dir, variant+".residue.expect.json", &exp)
+		var recs, unmapped []string
+		for _, r := range exp.Records {
+			if r.Record == nil {
+				t.Fatalf("%s: a residue record without its expected record: %+v", variant, r)
+			}
+			p := r.Record.Payload
+			raw, _ := p["raw"].(map[string]any)
+			body := ""
+			if r.Record.Body != nil {
+				body = *r.Record.Body
+			}
+			if w := strings.Fields(body); len(w) == 3000 {
+				body = w[0] + "..."
+			}
+			recs = append(recs, fmt.Sprintf("%v %s %s %v", p["guid"], body, r.Relation, raw["supersession"]))
+			if r.Method != "fts5-segment-residue" || r.Confidence != 50 || r.Record.Type != "message" || r.Record.Time != nil ||
+				p["direction"] != "unknown" || p["participants_unknown"] != true || raw["trace"] != "text-index" ||
+				raw["body_form"] != "fts5-index-tokens" || raw["time_state"] != "not-in-index" {
+				t.Errorf("%s: residue record %+v, want an index-token message of base 50 that claims no time, direction or participant", variant, r)
+			}
+		}
+		for _, u := range exp.Unmapped {
+			unmapped = append(unmapped, u.Contains)
+		}
+		slices.Sort(recs)
+		slices.Sort(unmapped)
+		if !slices.Equal(recs, want.records) {
+			t.Errorf("%s: residue records %q, want %q", variant, recs, want.records)
+		}
+		if !slices.Equal(unmapped, want.unmapped) {
+			t.Errorf("%s: unmapped residue %q, want %q", variant, unmapped, want.unmapped)
+		}
+		if got := exp.Notes["ft41_residue_state"]; got != want.state || (len(exp.Warnings) > 0) != (want.state == "undecided") {
+			t.Errorf("%s: ft41_residue_state %q with %d warnings, want %s", variant, got, len(exp.Warnings), want.state)
+		}
+	}
+	var rec struct {
+		Claimed []string `json:"claimed"`
+		Records []struct {
+			Table string `json:"table"`
+		} `json:"records"`
+		Unmapped []struct {
+			Table    string `json:"table"`
+			Contains string `json:"contains"`
+		} `json:"unmapped"`
+	}
+	loadOracle(t, dir, "tgios-fts-wal.recover.expect.json", &rec)
+	if !slices.Contains(rec.Claimed, "ft41_content") {
+		t.Errorf("tgios-fts-wal claims %v with fts-content on, want ft41_content among them", rec.Claimed)
+	}
+	for _, r := range rec.Records {
+		if r.Table == "ft41_content" {
+			t.Error("tgios-fts-wal: a recovered ft41_content row is a record, want every one unmapped (T1a)")
+		}
+	}
+	reasons := map[string]bool{}
+	for _, u := range rec.Unmapped {
+		if u.Table == "ft41_content" {
+			reasons[u.Contains] = true
+		}
+	}
+	if want := map[string]bool{
+		"text-index content row: live-undecided (t4.key)":            true, // W1, W2, W4, W6
+		"text-index content equal to the live item's (a tag change)": true, // W3
+		"text-index content row: relation undecided":                 true, // W5
+	}; !maps.Equal(reasons, want) {
+		t.Errorf("tgios-fts-wal: ft41_content rows unmapped with %v, want %v", reasons, want)
+	}
+}
+
 // TestTelegramIOSGeneratorSelfTest (plan 4I6c Task 5, ruling T2a): the generator's --self-test passes. It pins the
 // guards of secure_flags, the app's secure_delete model the app-faithful variants delete by: the committed facts.tsv
 // gives the pinned flags, a malformed secure.<table> row, two remove sites of one table that disagree, another
 // secure.pragma and a missing table stop the generator, and the text-index remove row is no remove site. Plan 4I6d Task 8
 // (ruling Q8) adds the guard of the text-index engine, fts_guard: a facts file that pins this Python's own FTS5 is
-// accepted, another check-in and a missing pin are refused. Skipped only without a Python 3 interpreter.
+// accepted, another check-in and a missing pin are refused. Plan 4I6d Task 9: it runs the Postbox oracle's own self-test
+// first. Skipped only without a Python 3 interpreter.
 func TestTelegramIOSGeneratorSelfTest(t *testing.T) {
 	py, ok := iostelegram.PythonCommand()
 	if !ok {

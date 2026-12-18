@@ -3785,7 +3785,7 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
       py -3 -I tools/fixtures/telegram_ios.py --headers internal/parsers/iostelegram/testdata/headers
       py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --check
       py -3 -I tools/fixtures/telegram_ios.py --check     # every variant and header generated twice, byte-compared
-      py -3 -I tools/fixtures/telegram_postbox_oracle.py --self-test   # prints ok
+      py -3 -I tools/fixtures/telegram_ios.py --self-test   # the oracle's self-test, then the generator's guards
 
 - Telegram iOS Stage B fixtures (plan 4I6b Task 4; design §7.2; rulings Q2, A1, A4, B4, F7, F9, F23, F25, PL2, T2a,
   T2b, T2d): the encoder adds the `t6` Direct and Reference entries, the `t14` read states of both kinds, the `t4` key
@@ -3814,8 +3814,8 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
 
 - Telegram iOS oracle (plan 4I6 Task 5; design §4.4-§4.7, §5, §10, §15; rulings B5, F8, F13): `telegram_postbox_oracle.py`
   is a second Postbox reader written from the design and the facts (`typehashes.tsv`, `facts.tsv` at the pin), not from
-  the encoder or the Go decoder; it imports only `argparse`, `hashlib`, `json`, `math`, `os`, `sqlite3`, `struct` and
-  `sys` (`TestPostboxOracleIsIndependent`). It applies the WAL's committed frames itself (checksums and salts checked)
+  the encoder or the Go decoder; it imports only `argparse`, `hashlib`, `json`, `math`, `os`, `sqlite3`, `struct`,
+  `sys` and (plan 4I6d) `fts5_oracle` (`TestPostboxOracleIsIndependent`). It applies the WAL's committed frames itself (checksums and salts checked)
   and reads the live image through the engine in memory (`deserialize`, bytes 18-19 set to the rollback form on its copy
   only), decodes every `t7` entry and `t2` value, gates every page-1 image by the eleven rules of §5, and maps the
   records by §10 and the plan's vocabularies; its docstring states the raw shapes Tasks 7-10 implement. The generator

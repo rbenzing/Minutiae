@@ -94,6 +94,12 @@ value reader; a recovered t4 row whose history relation is absent-from-live and 
 message-index trace, any other row is unmapped with its reason, rulings C1, C2 and C6), field-sites (a field read at a
 sites.tsv field row is read as its site's class), poll (the TelegramMediaPoll detail and raw.poll_options,
 raw.poll_recent_voters; needs field-sites) and about (t18, the CachedUserData about of each canonical user contact).
+
+Plan 4I6d (Task 9; design 6.4, 6.5, 7.4; the plan's P1, P6-P11 and P15, ruling T1a) adds the features fts-content
+(recovered_content: why each recovered ft41_content row is unmapped; none is a record, because the typed pass cannot
+decide its message's live state) and fts-residue (residue: the versions the live ft41 segments hold but no longer list as
+current, read by the independent segment oracle fts5_oracle, each a record or unmapped with its reason, and the run's notes
+and store-level warnings). The generator's STAGE_D names the ones whose expectations are committed.
 """
 import argparse
 import hashlib
@@ -103,6 +109,8 @@ import os
 import sqlite3
 import struct
 import sys
+
+import fts5_oracle as F
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 SCHEMAS = os.path.join(HERE, "schemas", "telegram-ios")
@@ -1061,13 +1069,16 @@ def item_list(raw, key, items, out_states):
 def key_raw(raw, k):
     """The raw a message key (peer, namespace, timestamp, id) gives (design 10.2, 10.5): the key parts, namespace_label,
     time_basis, peer {namespace, id} or peer_state, peer_namespace_label, timestamp_status. A t7 key and a t4 trace's key
-    with its index timestamp (plan 4I6c P4) give the same."""
+    with its index timestamp (plan 4I6c P4) give the same; a text-index itemId has no timestamp (ts None, plan 4I6d) and
+    gives neither it nor what is said of it."""
     peer, ns, ts, mid = k
-    raw["peer_packed"], raw["namespace"], raw["timestamp"], raw["id"] = peer, ns, ts, mid
+    raw["peer_packed"], raw["namespace"], raw["id"] = peer, ns, mid
+    if ts is not None:
+        raw["timestamp"] = ts
     label = FACTS.get("namespace.message.%d" % ns)
     if label:
         raw["namespace_label"] = label
-    if ns in (3, 4):
+    if ns in (3, 4) and ts is not None:
         raw["time_basis"] = "scheduled"
     pns, pid, mx, canon = split_peer(peer)
     if mx:
@@ -1082,7 +1093,7 @@ def key_raw(raw, k):
                 raw["peer_namespace_label"] = plabel
             else:
                 raw["peer_state"] = "unknown-namespace"
-    st = time_status(ts)
+    st = time_status(ts) if ts is not None else None
     if st:
         raw["timestamp_status"] = st
 
@@ -1665,7 +1676,8 @@ def map_t2(key, peer, env, file="any", features=()):
 
 FEATURES = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "read-state",
             "embedding-packed",  # plan 4I6c Task 2 (ruling Q13)
-            "index-traces", "field-sites", "poll", "about")  # plan 4I6c Task 6 (design 7.4)
+            "index-traces", "field-sites", "poll", "about",  # plan 4I6c Task 6 (design 7.4)
+            "fts-content", "fts-residue")  # plan 4I6d Task 9 (design 7.4)
 MAX_ENTITIES = 256
 MAX_TEXT = 4 << 10  # descriptions, titles (C4)
 T6_DIRECT, T6_REFERENCE = 0, 1  # facts.tsv layout.t6.direct type:int8=0, layout.t6.reference type:int8=1
@@ -2604,33 +2616,42 @@ TRACE_REASONS = {
 
 
 def table_check(con, name):
-    """None when the live table name is as pinned (its facts.tsv ddl form, from table.keytype.<name> and
-    table.compact.<name>: the same columns, types and keys as that form creates, and its rowid form), else "absent",
-    ("differs", why) or ("unreadable", why) (a read of the schema, of its definition or of any row fails: a damaged
-    page)."""
+    """shape_check of the Postbox table name against its facts.tsv ddl form, from table.keytype.<name> and
+    table.compact.<name>."""
+    compact = fact("table.compact." + name) == "without-rowid"
+    return shape_check(con, name, fact("ddl.%s%s" % (fact("table.keytype." + name), ".compact" if compact else "")).replace(
+        "<id>", name[1:]))
+
+
+def shape_check(con, name, form):
+    """None when the live table name has the columns, types and keys the statement form creates, and its rowid form, else
+    "absent", ("differs", why) or ("unreadable", why) (a read of the schema, of its definition or of any row fails: a
+    damaged page)."""
     try:
         if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is None:
             return "absent"
     except sqlite3.DatabaseError as e:
         return ("unreadable", str(e))
-    compact = fact("table.compact." + name) == "without-rowid"
-    form = fact("ddl.%s%s" % (fact("table.keytype." + name), ".compact" if compact else "")).replace("<id>", name[1:])
+
+    def has_rowid(c):
+        try:
+            c.execute("select rowid from %s limit 0" % name)
+            return True
+        except sqlite3.OperationalError:
+            return False
+
     ref = sqlite3.connect(":memory:")
     try:
         ref.execute(form)
-        want = list(ref.execute("pragma table_xinfo(%s)" % name))
+        want, want_rowid = list(ref.execute("pragma table_xinfo(%s)" % name)), has_rowid(ref)
     finally:
         ref.close()
     try:
         got = list(con.execute("pragma table_xinfo(%s)" % name))
         if got != want:
             return ("differs", "columns %s, pinned %s" % (got, want))
-        try:
-            con.execute("select rowid from %s limit 0" % name)
-            rowid = True
-        except sqlite3.OperationalError:
-            rowid = False
-        if rowid == compact:
+        rowid = has_rowid(con)
+        if rowid != want_rowid:
             return ("differs", "a rowid table" if rowid else "a WITHOUT ROWID table")
         for _ in con.execute("select * from %s" % name):
             pass
@@ -3094,6 +3115,334 @@ def stage_c_self_test():
 # ---------------------------------------------------------------- the expect.json of a variant
 
 
+# ---------------------------------------------------------------- plan 4I6d Stage D (design 6.4, 6.5, 7.4)
+# Written from the design, the plan's calls P1, P6-P11 and P15, ruling T1a (preflight F1) and the rows of facts.tsv (plan
+# 4I6d Task 9); no Go code was read. Each mapping applies only when its feature is named (P5): fts-content (the recovered
+# ft41_content rows), fts-residue (the superseded versions the live ft41 segments still hold, read by fts5_oracle).
+
+ID_COLUMN, TEXT_COLUMN, TAG_COLUMN = 1, 2, 3  # facts.tsv ddl.fts: collectionId, itemId, contents, tags
+MAX_CONFIG_ROWS = 64
+RESIDUE_METHOD = "fts5-segment-residue"
+DIFFERS, UNREADABLE = "text index differs from the pinned definition", "text index could not be read"
+CONTENT_REASONS = {
+    "not-text": "text-index content row: the item identifier is not text",
+    "form": "text-index content row: the item identifier is not the pinned form",
+    "equal": "text-index content equal to the live item's (a tag change)",
+    "relation": "text-index content row: relation undecided",
+    "live": "text-index content row: live-undecided (t4.key)",
+    "differs": DIFFERS, "unreadable": UNREADABLE,
+}
+RESIDUE_REASONS = {
+    "none": "text-index residue: no item identifier in column 1",
+    "unique": "text-index residue: the item identifier in column 1 is not unique",
+    "form": "text-index residue: the item identifier in column 1 is not the pinned form",
+    "equal": "text-index residue equal to the live item's indexed text (a tag or re-index change)",
+}
+SQL_FOLD = dict([(ord(c), " ") for c in "\t\n\r\f\v"] + [(c, c + 32) for c in range(ord("A"), ord("Z") + 1)])
+
+
+def normalize_fts_sql(s):
+    """P15: every run of ASCII whitespace one space, none next to ( ) or a comma, ASCII lower case, no IF NOT EXISTS."""
+    out = " ".join(w for w in s.translate(SQL_FOLD).split(" ") if w)
+    for p in "(),":
+        out = out.replace(" " + p, p).replace(p + " ", p)
+    head, optional = "create virtual table ", "if not exists "
+    return head + out[len(head + optional):] if out.startswith(head + optional) else out
+
+
+def text_sql_state(con):
+    """None when the live ft41 is defined as pinned (facts.tsv ddl.fts.stored, under P15), else "absent" | "differs" |
+    "unreadable"."""
+    try:
+        row = con.execute("select sql from sqlite_master where name = 'ft41'").fetchone()
+    except sqlite3.DatabaseError:
+        return "unreadable"
+    if row is None:
+        return "absent"
+    same = isinstance(row[0], str) and normalize_fts_sql(row[0]) == normalize_fts_sql(fact("ddl.fts.stored").replace("<id>", "41"))
+    return None if same else "differs"
+
+
+def shadow_state(con, post):
+    """None when the shadow table ft41_<post> is as facts.tsv ddl.fts5.<post> creates it, else as text_sql_state."""
+    v = shape_check(con, "ft41_" + post, fact("ddl.fts5." + post).replace("<id>", "41"))
+    return v[0] if isinstance(v, tuple) else v
+
+
+def unsigned(s, bits):
+    """The number of a canonical unsigned decimal (ASCII digits, no leading zero but 0 itself) below 2^bits, else
+    None."""
+    if not s or any(c not in "0123456789" for c in s) or (s[0] == "0" and s != "0") or len(s) > 20:
+        return None
+    n = int(s)
+    return n if n < 1 << bits else None
+
+
+def signed(n, bits):
+    return n - (1 << bits) if n >> (bits - 1) else n
+
+
+def item_key(s):
+    """(peer, namespace, id) of a canonical itemId (facts.tsv fts.itemid; P10): each number's bits as the signed integer
+    of the t4 key. Else None."""
+    if s[:1] != "p" or s.count("a") != 1 or s.count("b") != 1 or s.index("b") < s.index("a"):
+        return None
+    peer, rest = s[1:].split("a")
+    ns, mid = rest.split("b")
+    n = [unsigned(peer, 64), unsigned(ns, 32), unsigned(mid, 32)]
+    return None if None in n else (signed(n[0], 64), signed(n[1], 32), signed(n[2], 32))
+
+
+def supersession(item, message):
+    """(relation, supersession, basis) of a text-index version (P7): whether its itemId is in the live index, and whether
+    its message is in the live t4 (present | absent | undecided)."""
+    if item == "present":
+        return "superseded-version", "earlier-version", "item-live-in-index"
+    if message == "present":
+        return "absent-from-live", "undecided", "live-message-unindexed"
+    return "unknown" if message == "undecided" else "absent-from-live", "not-excluded", "id-change-unjoinable"
+
+
+def content_check(db, wal):
+    """The store check of ft41_content on the live view (design 6.5, P15): None (as pinned; an absent ft41 or
+    ft41_content delivers no row) or the reason every recovered content row is unmapped with."""
+    con = open_image(live_image(db, wal))
+    try:
+        v = text_sql_state(con) or shadow_state(con, "content")
+    finally:
+        con.close()
+    return None if v is None or v == "absent" else CONTENT_REASONS[v]
+
+
+def live_content(db, wal):
+    """{itemId: [contents]} of the live ft41_content rows; a store without the table has none."""
+    con = open_image(live_image(db, wal))
+    out = {}
+    try:
+        if con.execute("select 1 from sqlite_master where name = 'ft41_content'").fetchone():
+            for c1, c2 in con.execute("select c1, c2 from ft41_content order by id"):
+                out.setdefault(c1, []).append(c2)
+    finally:
+        con.close()
+    return out
+
+
+def recovered_content(cells, relation, live, reason, features):
+    """Why a recovered ft41_content row (its cells c0-c3, a TEXT as str) is unmapped (design 6.5, P11, ruling T1a). No
+    content row is a record: its message's live state needs t4, whose key the typed pass cannot look up (P1), so a row no
+    earlier reason names is live-undecided and its text stays in its db_row. In order: the store check's reason, the
+    itemId, the contents of a live row of the same itemId, the relation, the live state."""
+    if "fts-content" not in features:
+        raise SystemExit("the oracle maps no recovered ft41_content row without the feature fts-content")
+    if reason:
+        return reason
+    _, c1, c2, _ = cells
+    if not isinstance(c1, str):
+        return CONTENT_REASONS["not-text"]
+    if item_key(c1) is None:
+        return CONTENT_REASONS["form"]
+    if any(type(v) is type(c2) and v == c2 for v in live.get(c1, [])):
+        return CONTENT_REASONS["equal"]
+    return CONTENT_REASONS["live" if relation in ("absent-from-live", "superseded-version") else "relation"]
+
+
+def columns_of(entries):
+    """{column: [(offset, word)] in position order} of a version's entries; a word is the term without its index prefix."""
+    out = {}
+    for term, _, _, pos, _, _ in entries:
+        for col, off in pos:
+            out.setdefault(col, []).append((off, term[1:].decode("utf-8")))
+    return {c: sorted(ws) for c, ws in out.items()}
+
+
+def version_item(words):
+    """(itemId, None) of a version's column 1, or (None, reason key): the column must be one canonical itemId at position
+    0 (ruling Q3); two of them, or one twice, are not unique, anything else is not the pinned form."""
+    if not words:
+        return None, "none"
+    if sum(item_key(w) is not None for _, w in words) > 1:
+        return None, "unique"
+    if len(words) != 1 or words[0][0] != 0 or item_key(words[0][1]) is None:
+        return None, "form"
+    return words[0][1], None
+
+
+def token_text(words):
+    """(the words joined by single spaces with one "\u2026" for each run of missing positions, the number of runs)."""
+    out, at, gaps = [], 0, 0
+    for off, w in words:
+        if off > at:
+            out.append("\u2026")
+            gaps += 1
+        out.append(w)
+        at = off + 1
+    return " ".join(out), gaps
+
+
+def residue_record(v, cols, key, item_rowids, message, secure):
+    """The record of one superseded version (design 6.4.3, P8, P9): a message with no time, direction, status or
+    participant, its thread and peer keys as a t7 key of that peer gives them with no join, its Body the words of the
+    contents column."""
+    relation, sup, basis = supersession("present" if item_rowids else "absent", message)
+    peer, ns, mid = key
+    raw = {}
+    key_raw(raw, (peer, ns, None, mid))
+    _, _, thread, secret = participants(raw, (peer, ns, None, mid), {}, None, "unknown")
+    words = cols.get(TEXT_COLUMN, [])
+    text, gaps = token_text(words)
+    raw.update({"trace": "text-index", "body_form": "fts5-index-tokens", "content_tokens_total": len(words),
+                "token_coverage": "gaps" if gaps else "no-gap-seen", "time_state": "not-in-index",
+                "counterparty_state": NOT_JOINED, "live_item_state": "present" if item_rowids else "absent",
+                "live_message_state": message, "supersession": sup, "supersession_basis": basis, "fts_rowid": v["rowid"],
+                "segment": v["segment"], "level": v["level"], "segment_age_rank": v["age_rank"]})
+    if gaps:
+        raw["content_gaps"] = gaps
+    if item_rowids:
+        raw["live_item_rowids_total"] = len(item_rowids)
+    if secure:
+        raw["index_secure_delete"] = secure
+    chat = cols.get(0, [])
+    raw["collection_state"] = "absent" if not chat else (
+        "match" if chat == [(0, "p%d" % (peer & 0xFFFFFFFFFFFFFFFF))] else "mismatch")
+    tags = [unsigned(w[1:], 32) if w[:1] == "t" else None for _, w in cols.get(TAG_COLUMN, [])]
+    raw["tags"] = [t for t in tags if t is not None]
+    if None in tags:
+        raw["tags_state"], raw["tags_unexpected_total"] = "unexpected-term", tags.count(None)
+    if FACTS.get("namespace.peer.%d" % split_peer(peer)[0]) != fact("fts.namespaces"):
+        raw["peer_namespace_state"] = "not-in-pinned-seed"
+    body = clean(text.encode("utf-8"), MAX_BODY) or None
+    p = {"channel": "telegram", "direction": "unknown", "kind": "unknown", "status": "unknown", "participants": [],
+         "participants_unknown": True, "thread": thread, "guid": "%d:%d" % (ns, mid), "raw": raw}
+    summary = message_summary("telegram secret" if secret else "telegram", "unknown", "", body or "")
+    return relation, record("ft41_data", v["entries"][0][4], "message", None, None, {}, body, summary, p)
+
+
+def residue(db, wal, features):
+    """(findings, notes, warnings) of the residue run over a store the parser reads (design 6.4). A finding is {"table",
+    "rowid", "blob_offset", "relation", "method", "notes", "record"}: its place is the version's first entry in term order
+    (the leaf row and the entry's offset in it), its record the expected record or the reason it is unmapped (a string). A
+    warning is a store-level failure: the run then finds nothing and notes ft41_residue_state undecided."""
+    if "fts-residue" not in check_features(features):
+        raise SystemExit("the oracle reads no text-index residue without the feature fts-residue")
+    con = open_image(live_image(db, wal))
+    try:
+        return text_residue(con)
+    finally:
+        con.close()
+
+
+def text_residue(con):
+    def undecided(table, why, rowid=None):
+        at = "sqlite:table=%s" % table + ("" if rowid is None else ";rowid=%d" % rowid)
+        return [], {"ft41_residue_state": "undecided"}, [{"locator": at, "contains": why}]
+
+    v = text_sql_state(con)
+    if v == "absent":
+        return [], {"ft41_residue_state": "no-text-index"}, []
+    if v is not None:
+        return undecided("ft41", DIFFERS if v == "differs" else UNREADABLE)
+    for post in ("config", "content", "data"):
+        v = shadow_state(con, post)
+        if v is not None:
+            return undecided("ft41_" + post, DIFFERS if v == "differs" else UNREADABLE)
+    config = list(con.execute("select k, v from ft41_config order by k"))
+    if len(config) > MAX_CONFIG_ROWS or any(not isinstance(k, str) for k, _ in config):
+        return undecided("ft41_config", UNREADABLE)
+    options = dict(config)
+    version = options.pop("version", None)
+    if version not in (int(fact("fts5.version")), int(fact("fts5.version.securedelete"))):
+        return undecided("ft41_config", "text index format version %s is not 4 or 5" % version)
+    data = dict(con.execute("select id, block from ft41_data"))
+    try:
+        if F.STRUCTURE_ROWID not in data:
+            raise ValueError("no structure record")
+        st = F.parse_structure(data[F.STRUCTURE_ROWID])
+    except ValueError:
+        return undecided("ft41_data", "text index structure: ", F.STRUCTURE_ROWID)
+    try:
+        res = F.resolve(data, st)
+    except ValueError as e:  # "leaf rowid <n>[:] ..."
+        return undecided("ft41_data", "text index segments could not be resolved: ", int(str(e).split()[2].rstrip(":")))
+    segments = [s for lv in st["levels"] for s in lv["segments"]]
+    # a listed segment's rows: its leaves first..last (none when both are 0) and its doclist-index rows (bit 36)
+    listed = {F.leaf_rowid(seg, pgno) for seg, first, last in segments if first for pgno in range(first, last + 1)}
+    dlidx = [r for r in data if r >> 36 & 1 and r >> 37 in {s[0] for s in segments}]
+    notes = {"ft41_residue_state": "read", "ft41_segments": str(len(segments)), "ft41_levels": str(len(st["levels"])),
+             "ft41_marker_only_versions": str(res["marker_only"]), "ft41_dlidx_rows": str(len(dlidx)),
+             "ft41_data_rows_unreferenced": str(len(set(data) - listed - set(dlidx) - {F.STRUCTURE_ROWID, F.AVERAGES_ROWID}))}
+    if options:
+        notes["ft41_config_options"] = ",".join("%s=%s" % kv for kv in options.items())
+    secure = "used" if version == int(fact("fts5.version.securedelete")) else "set" if "secure-delete" in options else None
+    live, items = {}, {}  # rowid -> its current (term, column, offset); itemId -> the live rowids it is column 1 of
+    for term, rowid, col, off in res["current"]:
+        live.setdefault(rowid, set()).add((term, col, off))
+        if (col, off) == (ID_COLUMN, 0):
+            items.setdefault(term[1:].decode("utf-8"), []).append(rowid)
+    t4 = table_check(con, "t4")
+    messages = {bytes(k) for k, in con.execute("select key from t4")} if t4 is None else None
+    findings = []
+    for v in res["residue"]:
+        cols = columns_of(v["entries"])
+        item, why = version_item(cols.get(ID_COLUMN, []))
+        relation = "unknown"
+        if why is None:
+            rowids = items.get(item, [])
+            words = {(e[0], col, off) for e in v["entries"] for col, off in e[3] if col != TAG_COLUMN}
+            if any(words == {w for w in live[r] if w[1] != TAG_COLUMN} for r in rowids):
+                why, relation = "equal", "superseded-version"
+        if why is None:
+            key = item_key(item)
+            message = "undecided" if messages is None else "present" if struct.pack(">qii", *key) in messages else "absent"
+            relation, rec = residue_record(v, cols, key, rowids, message, secure)
+            if message == "undecided":
+                notes["live_key_undecided.t4.key"] = "Postbox table t4 %s" % (t4 if isinstance(t4, str) else t4[0])
+        first = v["entries"][0]
+        findings.append({"table": "ft41_data", "rowid": first[4], "blob_offset": first[5], "relation": relation,
+                         "method": RESIDUE_METHOD, "notes": [], "record": rec if why is None else RESIDUE_REASONS[why]})
+    return findings, notes, []
+
+
+def stage_d_self_test():
+    """The plan 4I6d readers against the facts they restate and on hand-made values."""
+    if (fact("fts.itemid"), fact("fts.collectionid"), fact("fts.tags"), fact("fts.namespaces"), fact("table.id.ft41")) != (
+            "p<peer:uint64>a<namespace:uint32>b<id:uint32>", "p<peer:uint64>", "t<tag>,space-joined", "secret-chat", "41"):
+        raise SystemExit("facts.tsv: the text index cells are not the ones the oracle reads")
+    if (fact("fts5.version"), fact("fts5.version.securedelete"), fact("fts5.term.prefix")) != ("4", "5", "0"):
+        raise SystemExit("facts.tsv: the FTS5 versions or the term prefix are not the ones the oracle reads")
+    stored = fact("ddl.fts.stored").replace("<id>", "41")
+    for s in (stored, fact("ddl.fts").replace("<id>", "41"), stored.upper(), stored.replace(" ", "\n  ").replace(",", " ,")):
+        assert normalize_fts_sql(s) == normalize_fts_sql(stored), s
+    for s in (stored.replace("tags)", "tags, tokenize='porter')"), stored.replace("ft41", '"ft41"'),
+              stored.replace("itemId, contents", "contents, itemId")):
+        assert normalize_fts_sql(s) != normalize_fts_sql(stored), s
+    assert item_key("p12888901890a0b7") == (12888901890, 0, 7) and item_key("p0a0b0") == (0, 0, 0)
+    assert item_key("p18446744073709551615a4294967295b4294967295") == (-1, -1, -1)
+    for s in ("", "p1", "p1a0", "p01a0b1", "p1a00b1", "p1a0b01", "p+1a0b1", "p-1a0b1", "p1a0b", "pa0b1", "p1b0a1", "x1a0b1", "P1a0b1",
+              "p1a0b1 ", "p1a0b1b2", "p18446744073709551616a0b1", "p1a4294967296b1", "p1a0b4294967296", "p\u0661a0b1"):
+        assert item_key(s) is None, s
+    assert [supersession(i, m) for i, m in (("present", "absent"), ("present", "undecided"), ("absent", "absent"),
+                                            ("absent", "present"), ("absent", "undecided"))] == [
+        ("superseded-version", "earlier-version", "item-live-in-index")] * 2 + [
+        ("absent-from-live", "not-excluded", "id-change-unjoinable"), ("absent-from-live", "undecided", "live-message-unindexed"),
+        ("unknown", "not-excluded", "id-change-unjoinable")]
+    one, two = "p5a0b1", "p5a0b2"
+    for words, want in (([], (None, "none")), ([(0, one)], (one, None)), ([(1, one)], (None, "form")), ([(0, "x"), (1, one)], (None, "form")),
+                        ([(0, one), (1, "x")], (None, "form")), ([(0, one), (1, two)], (None, "unique")), ([(0, one), (1, one)], (None, "unique")),
+                        ([(0, "p01a0b1")], (None, "form"))):
+        assert version_item(words) == want, words
+    assert token_text([(0, "a"), (1, "b")]) == ("a b", 0) and token_text([]) == ("", 0)
+    assert token_text([(2, "a"), (3, "b"), (7, "c")]) == ("\u2026 a b \u2026 c", 2)
+    R, on = CONTENT_REASONS, ("fts-content",)
+    live = {one: ["text", None]}
+    for cells, rel, reason, want in (
+            (("p5", one, "old", "t1"), "absent-from-live", "stated", "stated"), (("p5", b"p5a0b1", "old", "t1"), "absent-from-live", None, R["not-text"]),
+            (("p5", None, "old", ""), "absent-from-live", None, R["not-text"]), (("p5", "x", "old", ""), "absent-from-live", None, R["form"]),
+            (("p5", one, "text", "t2"), "superseded-version", None, R["equal"]), (("p5", one, None, "t2"), "absent-from-live", None, R["equal"]),
+            (("p5", one, b"text", ""), "absent-from-live", None, R["live"]), (("p5", two, "text", ""), "superseded-version", None, R["live"]),
+            (("p5", two, "text", ""), "uncommitted", None, R["relation"]), (("p5", two, "text", ""), "unknown", None, R["relation"])):
+        assert recovered_content(cells, rel, live, reason, on) == want, (cells, rel)
+
+
 def expect(db, wal, account, features=()):
     """{notes, records, warnings} of a variant the parser reads (gate plaintext, version 25); features: the plan 4I6b
     mappings to apply, each only when named (P5)."""
@@ -3253,6 +3602,7 @@ def self_test():
     assert not warn and rec["payload"]["raw"]["given_name_state"] == "undecided" and "names" not in rec["payload"]
     stage_b_self_test()
     stage_c_self_test()
+    stage_d_self_test()
     print("ok")
 
 

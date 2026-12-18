@@ -547,6 +547,14 @@ def claimed_of(features):
             + (("ft41_content",) if "fts-content" in features else ()))
 
 
+def claim_text(scen):
+    """scen with the columns of ft41_content when it claims that table: a base store holds one live row of it."""
+    if "ft41_content" in scen.claimed:
+        scen.alias = {"ft41_content": "id"}
+        scen.columns["ft41_content"] = ["id", "c0", "c1", "c2", "c3"]
+    return scen
+
+
 def entry_of(r):
     return E.message_entry(
         r["stable_id"], flags=r["flags"], tags=r.get("tags", 0), forward=_forward(r["forward"]), author=r["author"],
@@ -863,7 +871,7 @@ def variant_deleted(work, features=COMMITTED):
     live = {bytes(k): r for r, k, _ in P.view(files["db"], files["wal"])["t7"]}
     if any(live.get(key_of(SCENARIOS[n])) not in (None, rowid[n]) for n in rowid) or live.get(k1) != rowid["M1"]:
         raise SystemExit("tgios-deleted: the live t7 rowids are not the insert order")
-    scen = RECOVER_SCENARIOS["tgios-deleted"] = C.Scenario(claimed_of(features))  # no t4 table: t4 claims no row
+    scen = RECOVER_SCENARIOS["tgios-deleted"] = claim_text(C.Scenario(claimed_of(features)))  # no t4 table: t4 claims no row
     scen.columns["t7"] = ["key", "value"]
     scen.write("t7", [(rowid[n], {"key": key_of(SCENARIOS[n]), "value": entry_of(SCENARIOS[n])[0]}) for n in base])
     scen.write("t7", [(rowid["M1"], {"key": k1, "value": older}), (rowid["M1"], {"key": k1, "value": edited})])
@@ -956,7 +964,7 @@ def variant_securedelete(work, features=COMMITTED):
     path = os.path.join(work, "store.db")
     create_db(path, st)
     claimed = claimed_of(features)
-    scen = C.Scenario(claimed, without_rowid={"t4": ("key",)} if "t4" in claimed else None)
+    scen = claim_text(C.Scenario(claimed, without_rowid={"t4": ("key",)} if "t4" in claimed else None))
     if "t4" in claimed:
         con = sqlite3.connect(path)
         scen.snap(con, "t4")
@@ -1121,7 +1129,7 @@ def variant_indextrace(work, features=COMMITTED):
     t2 = [(SCENARIOS[n]["key"], value_of(SCENARIOS[n])) for n in ("U1", "IU7", "IS2")]
     path = os.path.join(work, "store.db")
     create_indextrace_db(path, t2, t4main, t7main)
-    scen = RECOVER_SCENARIOS["tgios-indextrace"] = C.Scenario(claimed_of(features), without_rowid={"t4": ("key",)})
+    scen = RECOVER_SCENARIOS["tgios-indextrace"] = claim_text(C.Scenario(claimed_of(features), without_rowid={"t4": ("key",)}))
     con = sqlite3.connect(path, isolation_level=None)
     rowid = {bytes(d["key"]): rid for rid, d in scen.snap(con, "t7")}
     scen.snap(con, "t4")
@@ -1930,9 +1938,16 @@ def recover_expect(variant, files, features=COMMITTED, log=None):
     row (B5) states raw.live_key_state by its own key against the live t7 keys (P10). A t4 row (claimed under the
     feature index-traces, plan 4I6c design 6.3) is a message-index trace or a row unmapped with the oracle's reason,
     from its cells (a TEXT cell handed on as text), the history row's relation (plan 4I6c Task 4) and the store check
-    of the live t4. log, a list: each mapped row as (table, key, value, relation, the record or the reason)."""
+    of the live t4. An ft41_content row (claimed under fts-content, plan 4I6d design 6.5) is unmapped with the oracle's
+    reason, from its cells, its relation, the live rows and the store check of the text index. log, a list: each mapped t4
+    or ft41_content row as (table, key, value, relation, the record or the reason), an ft41_content row by its itemId and
+    contents."""
     live = P.live_t7_keys(files["db"], files.get("wal"))
     reason = P.index_check(files["db"], files.get("wal")) if "index-traces" in features else None
+    content = "ft41_content" in claimed_of(features) and "ft41_content" in RECOVER_SCENARIOS[variant].claimed
+    if content:
+        text_reason = P.content_check(files["db"], files.get("wal"))
+        items = {} if text_reason else P.live_content(files["db"], files.get("wal"))
 
     def cell(v):  # recover_oracle hands a TEXT cell on as bytes and a BLOB as C.Blob
         return bytes(v) if isinstance(v, C.Blob) else v.decode("utf-8", errors="surrogateescape") if isinstance(v, bytes) else v
@@ -1944,11 +1959,30 @@ def recover_expect(variant, files, features=COMMITTED, log=None):
             if log is not None:
                 log.append((table, key, value, relation, got))
             return C.Unmapped(got) if isinstance(got, str) else got
+        if table == "ft41_content":
+            cells = [cell(d[c]) for c in ("c0", "c1", "c2", "c3")]
+            got = P.recovered_content(cells, relation, items, text_reason, features)
+            if log is not None:
+                log.append((table, cells[1], cells[2], relation, got))
+            return C.Unmapped(got)
         if table != "t7":
             raise SystemExit("%s: the oracle maps no recovered %s row" % (variant, table))
         return P.recovered(d["rowid"], d["key"], d["value"], live, file, features)
 
     return C.recover_oracle(variant, files, RECOVER_SCENARIOS[variant], lambda f: None, expect_fn, with_relation=True)
+
+
+def residue_variants(features=COMMITTED):
+    """The variants that get a <variant>.residue.expect.json: none until the features name fts-residue."""
+    return RESIDUE_VARIANTS if "fts-residue" in features else ()
+
+
+def residue_expect(variant, files, features=COMMITTED):
+    """The <variant>.residue.expect.json of the one residue mapping, ft41 (plan 4I6d design 6.4): the oracle's findings, each
+    placed in its live ft41_data cell by the independent page walker."""
+    found, notes, warnings = P.residue(files["db"], files.get("wal"), features)
+    findings = [dict(f, record=C.Unmapped(f["record"])) if isinstance(f["record"], str) else f for f in found]
+    return C.residue_expect(variant, files, ("ft41",), findings, notes, warnings)
 
 
 def check_scenario(exp, features=()):
@@ -2302,8 +2336,9 @@ def check_hostile(exp, features):
 def check_recover(name, obj, log, exp, features):
     """The plan 4I6c recover rows (PF-F3): tgios-indextrace's IT1-IT16, tgios-securedelete's t4 rows and tgios-deleted
     (no t4 table) against the recover oracle's records and the reason of each t4 row (log, from recover_expect). With
-    index-traces off, t4 is not claimed and no t4 row is mapped."""
+    index-traces off, t4 is not claimed and no t4 row is mapped. The ft41_content rows are check_stage_d's."""
     bad = []
+    log = [x for x in log if x[0] == "t4"]
 
     def need(what, cond):
         if not cond:
@@ -2388,6 +2423,111 @@ def check_recover(name, obj, log, exp, features):
     need("no key material", K16.hex() not in json.dumps(obj))
     if bad:
         raise SystemExit("the recover oracle disagrees with the scenario:\n" + "\n".join(bad))
+
+
+# The plan 4I6d scenario rows as their oracle must state them ("Fixture scenario additions", as ruling T1a amends W1, W2
+# and W4). A residue record: row -> (guid, Body, relation, supersession, basis, live message state). Every record of a
+# variant must be one of these, and every unmapped version one of RESIDUE_UNMAPPED.
+GONE = ("absent-from-live", "not-excluded", "id-change-unjoinable", "absent")
+EARLIER = ("superseded-version", "earlier-version", "item-live-in-index", "present")
+RESIDUE_ROWS = {
+    "tgios-main": {},
+    "tgios-fts": {"F1": ("0:1", "harbor lantern out") + GONE, "F2": ("0:2", "meet at noon") + EARLIER, "F4": ("1:4", "before") + GONE,
+                  "F5": ("0:5", "amber cup") + GONE, "F9": ("0:9", LONG_TEXT) + GONE, "F10 first": ("0:10", "first draft") + EARLIER,
+                  "F10 second": ("0:10", "second draft") + EARLIER},
+    "tgios-fts-sd": {"S1A": ("0:1", "umbrella first") + GONE},
+    "tgios-fts-undecided": {},
+    "tgios-fts-wal": {"W1": ("0:1", "vanished note") + GONE, "W2": ("0:2", "early plan") + EARLIER, "W4": ("0:4", "last in main") + GONE,
+                      "W6": ("0:6", "kestrel nest") + GONE},
+    "tgios-fts-hostile": {"H6": ("0:6", "see p4000002a0b10 there") + GONE, "H7": ("0:7", "odd tags") + GONE,
+                          "H8": ("0:8", "plain chat") + GONE, "H9": ("0:9", "other chat") + GONE, "H10": ("0:10", "no chat") + GONE,
+                          "H12": ("0:12", "orphan words", "absent-from-live", "undecided", "live-message-unindexed", "present")},
+}
+RESIDUE_UNMAPPED = {"tgios-fts": ["equal"], "tgios-fts-wal": ["equal"],  # F3, W3
+                    "tgios-fts-hostile": ["form", "form", "form", "none", "unique"]}  # H1, H2, H4; H5; H3
+# recovered ft41_content rows of tgios-fts-wal: itemId number -> (contents, reason, relation)
+CONTENT_ROWS = {1: ("vanished note", "live", "absent-from-live"), 2: ("early plan", "live", None), 3: ("green door", "equal", None),
+                4: ("last in main", "live", "superseded-version"), 5: ("never committed", "relation", "uncommitted"),
+                6: ("kestrel nest", "live", "absent-from-live")}
+
+
+def check_stage_d(name, features, log, residue):
+    """The plan 4I6d rows of one variant: its recovered ft41_content rows (log, from recover_expect) under fts-content and
+    its residue expectation under fts-residue; a feature not named leaves no row and no expectation."""
+    bad = []
+
+    def need(what, cond):
+        if not cond:
+            bad.append("%s: %s" % (name, what))
+
+    content = [x[1:] for x in log if x[0] == "ft41_content"]
+    if "fts-content" not in features or name != "tgios-fts-wal":
+        need("no recovered content row (F1-F10: checkpointed under secure delete)", not content)
+    else:
+        rows = {}
+        for item, text, relation, got in content:
+            rows.setdefault(item, set()).add((text, relation, got))
+        need("the content rows of W1-W6", set(rows) == {item_id(IT_SECRET, 0, i) for i in CONTENT_ROWS})
+        for i, (text, why, relation) in CONTENT_ROWS.items():
+            got = rows.get(item_id(IT_SECRET, 0, i), set())
+            need("W%d unmapped: %s" % (i, why), got and all(t == text and g == P.CONTENT_REASONS[why] and relation in (None, r)
+                                                            for t, r, g in got))
+    if name not in residue_variants(features):
+        need("no residue expectation", residue is None)
+    else:
+        check_residue(name, residue, need)
+    if bad:
+        raise SystemExit("the oracle disagrees with the plan 4I6d scenario:\n" + "\n".join(bad))
+
+
+def check_residue(name, residue, need):
+    """The residue records, unmapped versions, notes and warnings of one variant."""
+    notes, recs = residue["notes"], residue["records"]
+    by = {}
+    for x in recs:
+        r, raw = x["record"], x["record"]["payload"]["raw"]
+        row = next((n for n, w in RESIDUE_ROWS[name].items() if w == (
+            r["payload"]["guid"], r["body"], x["relation"], raw["supersession"], raw["supersession_basis"], raw["live_message_state"])), "?")
+        need("one record for %s" % row, row not in by and row != "?")
+        by[row] = x
+        need("%s: an index-token message that claims no time, text source or deletion" % row,
+             (raw["trace"], raw["body_form"], raw["time_state"], raw["counterparty_state"], raw["token_coverage"])
+             == ("text-index", "fts5-index-tokens", "not-in-index", "not-joined-recovered", "no-gap-seen")
+             and [r["payload"][k] for k in ("channel", "kind", "direction", "status")] == ["telegram", "unknown", "unknown", "unknown"]
+             and r["time"] is None and not r["deleted"] and "text_source" not in r["payload"]
+             and (x["method"], x["confidence"], x["origin"], x["table"]) == ("fts5-segment-residue", 50, "live-structure", "ft41_data"))
+        need("%s: every word counted" % row, raw["content_tokens_total"] == len(r["body"].split()))
+        present = x["relation"] == "superseded-version"
+        need("%s: the live item" % row, (raw["live_item_state"], raw.get("live_item_rowids_total")) == (("present", 1) if present else ("absent", None)))
+        special = {"H7": ([1], "unexpected-term", 1)}.get(row, ([1], None, None))
+        need("%s: tags" % row, (raw["tags"], raw.get("tags_state"), raw.get("tags_unexpected_total")) == special)
+        need("%s: collection" % row, raw["collection_state"] == {"H9": "mismatch", "H10": "absent"}.get(row, "match"))
+        secret = row != "H8"
+        need("%s: the dialog" % row, (raw["peer_packed"], raw.get("peer_namespace_state")) == ((IT_SECRET, None) if secret else (U2, "not-in-pinned-seed"))
+             and r["summary"].startswith("telegram secret " if secret else "telegram unknown"))
+        need("%s: secure delete" % row, raw.get("index_secure_delete") == ("used" if name == "tgios-fts-sd" else None))
+    need("every residue row has its record", set(by) == set(RESIDUE_ROWS[name]))
+    need("the unmapped versions", sorted(x["contains"] for x in residue["unmapped"])
+         == sorted(P.RESIDUE_REASONS[k] for k in RESIDUE_UNMAPPED.get(name, [])))
+    if name == "tgios-fts-undecided":
+        need("U1 undecided by its version", notes == {"ft41_residue_state": "undecided"} and residue["warnings"] == [
+            {"locator": "sqlite:table=ft41_config", "contains": "text index format version 6 is not 4 or 5"}])
+        return
+    need("the index was read whole", notes["ft41_residue_state"] == "read" and notes["ft41_data_rows_unreferenced"] == "0"
+         and not residue["warnings"] and "live_key_undecided.t4.key" not in notes)
+    need("the config options (H11)", notes.get("ft41_config_options")
+         == {"tgios-fts-hostile": "automerge=8", "tgios-fts-sd": "secure-delete=1"}.get(name))
+    if set(by) != set(RESIDUE_ROWS[name]):
+        return  # stated above; the checks below read the rows
+    if name == "tgios-fts":
+        need("F7 and F5: versions of markers only", notes["ft41_marker_only_versions"] == "2")
+        need("F8: a doclist index", int(notes["ft41_dlidx_rows"]) >= 1)
+        need("F6 and F7: merged away", not any(w in json.dumps(residue) for w in ("quenched", "yonder")))
+        need("F9: 3,000 words", by["F9"]["record"]["payload"]["raw"]["content_tokens_total"] == 3000)
+        need("F10: one record per version", by["F10 first"]["record"]["payload"]["raw"]["segment"]
+             != by["F10 second"]["record"]["payload"]["raw"]["segment"])
+    if name == "tgios-fts-wal":
+        need("W6: its leaf is live in a WAL frame", by["W6"]["file"] == "wal" and by["W6"]["frame"] > 0)
 
 
 # the variants of RECOVER_SCENARIOS
@@ -2576,7 +2716,8 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
     for those features (check_scenario), tgios-hostile against its rows (check_hostile). The refused variants and
     tgios-walonly state no record and are skipped. Each variant with a recover scenario (plan 4I6c Task 6, PF-F3) is
     generated again with the features (its claimed tables follow them), and its <variant>.recover.expect.json is
-    computed from the committed files and checked (check_recover)."""
+    computed from the committed files and checked (check_recover). With fts-residue on, each of RESIDUE_VARIANTS gets its
+    <variant>.residue.expect.json; the plan 4I6d rows are checked over all of them (check_stage_d)."""
     features = P.check_features(features)
     os.makedirs(out, exist_ok=True)
     for name in names or [n for n in VARIANTS if n not in REFUSED and n != "tgios-walonly"]:
@@ -2600,6 +2741,7 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
             json.dump(exp, f, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
             f.write("\n")
         print("self-test", name, len(exp["records"]), "records, features", ",".join(features) or "-")
+        log, residue = [], None
         if name in RECOVER_VARIANTS:
             work = tempfile.mkdtemp(prefix="telegram-ios-selftest-")
             try:
@@ -2608,11 +2750,15 @@ def features_self_test(features, out, testdata=TESTDATA, names=None):
                 shutil.rmtree(work, ignore_errors=True)
             if again != files:  # the scenario is the committed files' only when they are the bytes generated again
                 raise SystemExit("%s: the files generated again are not the committed ones" % name)
-            log = []
             obj = recover_expect(name, files, features, log)
             check_recover(name, obj, log, exp, features)
             C.write_recover_expect(out, name, obj)
             print("self-test", name, "recover", len(obj["records"]), "records,", len(obj.get("unmapped", [])), "unmapped")
+        if name in residue_variants(features):
+            residue = residue_expect(name, files, features)
+            C.write_residue_expect(out, name, residue)
+            print("self-test", name, "residue", len(residue["records"]), "records,", len(residue["unmapped"]), "unmapped")
+        check_stage_d(name, features, log, residue)
 
 
 def guard_self_test(lines, work):
@@ -2700,7 +2846,7 @@ def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("--headers", help="write testdata/headers/<name>.bin.gz into this directory")
     ap.add_argument("--check", action="store_true")
-    ap.add_argument("--self-test", action="store_true", help="the generator's own guards (secure_flags, fts_guard)")
+    ap.add_argument("--self-test", action="store_true", help="the oracle's self-test and the generator's guards (secure_flags, fts_guard)")
     ap.add_argument("--features", help="comma-separated oracle features: the self-test, written to --out")
     ap.add_argument("--out", help="the scratch directory of --features")
     ap.add_argument("--testdata", default=TESTDATA, help="the committed fixtures --features reads")
@@ -2715,6 +2861,7 @@ def main(argv):
     if a.check:
         check()
     if a.self_test:
+        P.self_test()  # here too: the oracle run by itself under -I does not find its sibling fts5_oracle
         bad = self_test()
         for b in bad:
             sys.stderr.write("self-test: %s\n" % b)
