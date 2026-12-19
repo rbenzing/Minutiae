@@ -38,7 +38,7 @@ var residueWarningPrefixes = []string{
 var residueVariants = []string{"tgios-main", "tgios-fts", "tgios-fts-sd", "tgios-fts-undecided", "tgios-fts-wal", "tgios-fts-hostile"}
 
 // residueRunWith runs the residue mappings ms over files at the app path through the host's runner. Of the warnings it
-// keeps those of the mapping: the runner adds the reader's own about the files, each at sqlite:file=.
+// keeps those of the mapping (mappingWarnings).
 func residueRunWith(t *testing.T, files map[string][]byte, ms []parse.ResidueMapping) (*typedEmitter, resrun.Report, error) {
 	t.Helper()
 	h := parsertest.NewHarness(t)
@@ -52,14 +52,18 @@ func residueRunWith(t *testing.T, files map[string][]byte, ms []parse.ResidueMap
 	if e.live != 0 || rep.Skipped != 0 {
 		t.Errorf("%d live records, %d skipped findings, want none", e.live, rep.Skipped)
 	}
-	var own []string
-	for i := 0; i < len(e.warnings); i += 2 {
-		if !strings.HasPrefix(e.warnings[i], "sqlite:file=") {
-			own = append(own, e.warnings[i:i+2]...)
+	e.warnings = mappingWarnings(e.warnings)
+	return e, rep, err
+}
+
+// mappingWarnings are the warnings (a place, then a reason, for each) that are not the reader's own about the files.
+func mappingWarnings(all []string) (own []string) {
+	for i := 0; i < len(all); i += 2 {
+		if !strings.HasPrefix(all[i], "sqlite:file=") {
+			own = append(own, all[i:i+2]...)
 		}
 	}
-	e.warnings = own
-	return e, rep, err
+	return own
 }
 
 func residueRun(t *testing.T, files map[string][]byte) *typedEmitter {
@@ -542,7 +546,8 @@ func TestTelegramIOSResidueItemLiveElsewhereInItsColumn(t *testing.T) {
 }
 
 // TestTelegramIOSResidueRunFailureIsFatal: a failure that is no fact about the stored data (a read of the file that
-// failed, a broken promise of the resolver) ends the run; it is never stated as an index that is undecided.
+// failed, a broken promise of the resolver) ends the run; it is never stated as an index that is undecided. The calls are
+// direct: no store is known that reaches the leaves with a payload over the cap, for the structure record stops it first.
 func TestTelegramIOSResidueRunFailureIsFatal(t *testing.T) {
 	boom := errors.New("the device went away")
 	m, out := &fakeCtx{}, &residueSink{}
