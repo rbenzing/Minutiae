@@ -213,7 +213,7 @@ func (tr *typedResult) decide() []dbrecover.ExcludedTable {
 			}
 			continue
 		}
-		if j.Outcome == artparse.OutcomeSkipped && !strings.HasPrefix(j.Reason, "bundle-differs") {
+		if j.Outcome == artparse.OutcomeSkipped && !strings.HasPrefix(j.Reason, artparse.ReasonBundleDiffers) {
 			// the parser does not apply to this database (or its table is absent): there is no claim to
 			// honor or to lose, the generic run records whatever the database holds
 			continue

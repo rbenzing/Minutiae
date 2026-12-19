@@ -244,55 +244,74 @@ func TestPagesHoldTheCountedNumber(t *testing.T) {
 	}
 }
 
-// In a line of right-to-left script a browser would show +1555 as 1555+ and turn the groups of a number around, so a
-// number and a code stand in a part of their own that reads left to right.
+// In right-to-left text a browser would show +1555 as 1555+, turn the groups of a phone number around and tear 5th apart,
+// so these stand in a part that reads left to right; what it shows right is left alone. Every line here was measured in a
+// browser, in a right-to-left and in a left-to-right paragraph.
 func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
-	show := func(s string) string {
-		var b strings.Builder
-		if err := templates.ExecuteTemplate(&b, "value", s); err != nil {
-			t.Fatal(err)
-		}
-		return b.String()
-	}
-	for in, want := range map[string]string{
-		"to: +15550100":           "to: &#43;15550100", // left to right already
-		"דני: +15550000001":       `דני: <bdo dir="ltr">&#43;15550000001</bdo>`,
-		"דני 055 123-4567 (בית)":  `דני <bdo dir="ltr">055 123-4567</bdo> (בית)`,
-		"דני (055) 123-4567.":     `דני <bdo dir="ltr">(055) 123-4567</bdo>.`,
-		"דני (+1 (555) 010-0001)": `דני (<bdo dir="ltr">&#43;1 (555) 010-0001</bdo>)`,
-		"محمد +٢٠١٢ <b>":          `محمد <bdo dir="ltr">&#43;٢٠١٢</bdo> &lt;b&gt;`,
-		"*100# קוד":               `<bdo dir="ltr">*100#</bdo> קוד`,
-		"":                        "",
-		// what belongs to a number stays with it
-		"מחיר 1,234 שח":         `מחיר <bdo dir="ltr">1,234</bdo> שח`,
-		"1,5 מיליון":            `<bdo dir="ltr">1,5</bdo> מיליון`,
-		"السعر ٣٫٥ فقط":         `السعر <bdo dir="ltr">٣٫٥</bdo> فقط`,
-		"السعر ١٬٢٣٤":           `السعر <bdo dir="ltr">١٬٢٣٤</bdo>`,
-		"הנחה 50% היום":         `הנחה <bdo dir="ltr">50%</bdo> היום`,
-		"עולה $5, לא ₪7!":       `עולה <bdo dir="ltr">$5</bdo>, לא <bdo dir="ltr">₪7</bdo>!`,
-		"חום -5 או ב-7":         `חום <bdo dir="ltr">-5</bdo> או ב-<bdo dir="ltr">7</bdo>`,
-		"קובץ 20260102-WA1.jpg": `קובץ <bdo dir="ltr">20260102-WA1.jpg</bdo>`,
-		// separate numbers are read in the order of the script, and a bracket of the text stays in the text
-		"בין 10:00 - 12:00":        `בין <bdo dir="ltr">10:00</bdo> - <bdo dir="ltr">12:00</bdo>`,
-		"2026-01-02 2026-01-03 חג": `<bdo dir="ltr">2026-01-02</bdo> <bdo dir="ltr">2026-01-03</bdo> חג`,
-		"סעיף 5. 3":                `סעיף <bdo dir="ltr">5</bdo>. <bdo dir="ltr">3</bdo>`,
-		"(2 ילדים)":                `(<bdo dir="ltr">2</bdo> ילדים)`,
-		// Latin text carries what follows it
-		"שלום dani83":               "שלום dani83",
-		"שלי iPhone 12 Pro":         "שלי iPhone 12 Pro",
-		"שלום https://x.test/p/123": "שלום https://x.test/p/123",
-		"dani 5 שלום 6":             `dani 5 שלום <bdo dir="ltr">6</bdo>`,
-		"Ali ٠١٢-٣٤":                `Ali <bdo dir="ltr">٠١٢-٣٤</bdo>`,
-		"محمد ٠٥٥ ١٢٣-٤٥٦٧":         `محمد <bdo dir="ltr">٠٥٥ ١٢٣-٤٥٦٧</bdo>`,
-		"ߊ ߁߂-5":                    `ߊ ߁߂-<bdo dir="ltr">5</bdo>`, // digits that are written right to left are left to the browser
-		"dani\n+5 שלום":             "dani\n" + `<bdo dir="ltr">&#43;5</bdo> שלום`,
-		// a code of safetext stays whole
-		"محمد \u202eevil": `محمد <bdo dir="ltr">\u202eevil</bdo>`,
-		"محمد\u202e":      `محمد<bdo dir="ltr">\u202e</bdo>`,
+	for in, want := range map[string]string{ // [a part], [a part after right-to-left text>
+		"":              "",
+		"to: +15550100": "to: +15550100", // left to right already
+		// signs, phone numbers, dates
+		"דני: +15550000001":             "דני: [+15550000001>",
+		"*100# קוד":                     "[*100#] קוד",
+		"מ +500, מ +900":                "מ [+500>, מ [+900>",
+		"חום -5 או ב-7":                 "חום [-5> או ב-7",
+		"יתרה -₪50 (-5 מעלות)":          "יתרה [-₪50> ([-5> מעלות)",
+		"דני 055 123-4567 (בית)":        "דני [055 123-4567> (בית)",
+		"דני (055) 123-4567.":           "דני [(055) 123-4567>.",
+		"דני (+1 (555) 010-0001)":       "דני ([+1 (555) 010-0001>)",
+		"דני 055 123 4567 10:30":        "דני [055 123 4567> 10:30",
+		"דני 055 123 4567, 24/7":        "דני [055 123 4567>, 24/7",
+		"דני 055 123 4567 2026-01-02":   "דני [055 123 4567> 2026-01-02",
+		"א 055 123 4567 055 765 4321":   "א [055 123 4567> [055 765 4321>",
+		"א +1 555 010 0001 +1 555 0100": "א [+1 555 010 0001> [+1 555 0100>",
+		"محمد 2026-01-02":               "محمد [2026-01-02>",
+		"محمد +٢٠١٢ <b>":                "محمد [+٢٠١٢> <b>",
+		"محمد ٠٥٥ ١٢٣-٤٥٦٧":             "محمد [٠٥٥ ١٢٣-٤٥٦٧>",
+		"Ali ٠١٢-٣٤ محمد":               "Ali [٠١٢-٣٤] محمد",
+		// digits with Latin letters, and the Latin text after them
+		"כתובת 221B Baker Street 5, דני": "כתובת [221B Baker Street 5>, דני",
+		"ב 10:00AM - 11:00AM":            "ב [10:00AM - 11:00AM>",
+		"קובץ 20260102-WA1.jpg כאן":      "קובץ [20260102-WA1.jpg> כאן",
+		// a code of safetext
+		"محمد \u202eevil one": `محمد [\u202eevil one>`,
+		"محمد\u202e 5":        `محمد[\u202e> 5`,
+		// a browser shows these right
+		"דני 500, יוסי 900":               "דני 500, יוסי 900",
+		"מחיר 1,234 או 50% או $5 או ₪7!":  "מחיר 1,234 או 50% או $5 או ₪7!",
+		"דני ±5 או 5‰":                    "דני ±5 או 5‰",
+		"בין 10:00 - 12:00 (2 ילדים)":     "בין 10:00 - 12:00 (2 ילדים)",
+		"חג 2026-01-02 2026-01-03":        "חג 2026-01-02 2026-01-03",
+		"السعر ٣٫٥ او ٣،٥ او 3،5":         "السعر ٣٫٥ او ٣،٥ او 3،5",
+		"السعر ١٬٢٣٤ او ١، ٢":             "السعر ١٬٢٣٤ او ١، ٢",
+		"שלום dani83 +5":                  "שלום dani83 +5",
+		"שלי iPhone 12 Pro":               "שלי iPhone 12 Pro",
+		"שלום https://x.test/p/123":       "שלום https://x.test/p/123",
+		"+5 to דני 6":                     "+5 to דני 6",
+		"5th Avenue, דני":                 "5th Avenue, דני",
+		"dani\n+5 שלום":                   "dani\n[+5] שלום",
+		"ߊ ߁߂-5":                          "ߊ ߁߂-5",                          // digits written right to left
+		"א 1 2 3 4 5 6 7 8 9 10 11 12 13": "א 1 2 3 4 5 6 7 8 9 10 11 12 13", // a list
 	} {
-		if got := show(in); got != want {
+		var b strings.Builder
+		for _, r := range runs(in) {
+			switch {
+			case r.AfterRTL:
+				b.WriteString("[" + r.Text + ">")
+			case r.LTR:
+				b.WriteString("[" + r.Text + "]")
+			default:
+				b.WriteString(r.Text)
+			}
+		}
+		if got := b.String(); got != want {
 			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
 		}
+	}
+	var b strings.Builder
+	want := `<bdo dir="ltr">&#43;5</bdo> א <span class="rtl"><bdo dir="ltr">&#43;6</bdo></span>&lt;`
+	if err := templates.ExecuteTemplate(&b, "value", "+5 א +6<"); err != nil || b.String() != want {
+		t.Errorf("%v\n got %s\nwant %s", err, b.String(), want)
 	}
 }
 
