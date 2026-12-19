@@ -31,6 +31,8 @@ const (
 // The state of the residue run and the starts of its warnings (plan 4I6d "State vocabularies").
 const (
 	noteResidueState = "ft41_residue_state"
+	// the run's own key: the typed rows of the same job note their t4 lookup too, and the host keeps a key's first note
+	noteResidueKeyUndecided = "live_key_undecided.residue." + tableIndex + ".key"
 
 	residueRead      = "read"
 	residueNoIndex   = "no-text-index"
@@ -294,6 +296,8 @@ func (v *residueView) readData(ctx context.Context) (*residueStop, error) {
 	switch {
 	case err != nil:
 		return nil, err
+	case errors.Is(perr, fts5.ErrInternal):
+		return nil, perr // a recovered panic says nothing about the index
 	case why == "" && !found:
 		why = "no structure record"
 	case why == "" && !isBlob:
@@ -355,7 +359,7 @@ func (v *residueView) openIndex(ctx context.Context) (*residueStop, error) {
 // undecided, noted once per run with the cause. A refused budget and a cancelled context are returned.
 func (v *residueView) messageState(ctx context.Context, m parse.MapContext, sc *storeCheck, key postbox.IndexKey) (string, error) {
 	if v.t4 == nil {
-		sc.noteOnce(m, noteIndexKeyUndecided, v.t4Why)
+		sc.noteOnce(m, noteResidueKeyUndecided, v.t4Why)
 		return liveKeyUndecided, nil
 	}
 	row, found, err := v.t4.GetByKey(ctx, parse.JoinKey{Kind: parse.JoinBlob, S: string(key.Bytes())})
@@ -365,7 +369,7 @@ func (v *residueView) messageState(ctx context.Context, m parse.MapContext, sc *
 	case err != nil && ctx.Err() != nil:
 		return "", err
 	case err != nil:
-		sc.noteOnce(m, noteIndexKeyUndecided, "the live "+tableIndex+".key lookup failed: "+err.Error())
+		sc.noteOnce(m, noteResidueKeyUndecided, "the live "+tableIndex+".key lookup failed: "+err.Error())
 		return liveKeyUndecided, nil
 	case !found:
 		return liveKeyAbsent, nil

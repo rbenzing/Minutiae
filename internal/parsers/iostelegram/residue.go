@@ -125,12 +125,13 @@ func resolveResidue(ctx context.Context, m parse.MapContext, out parse.ResidueSi
 }
 
 // segmentsFailed states why the segments gave nothing, at the row of ft41_data it is about where there is one. A failure
-// that is no fact about the stored data (a payload over the reader's cap is one) is returned, fatal to the run.
+// that is no fact about the stored data (a payload over the reader's cap is one; a recovered panic is none) is returned,
+// fatal to the run.
 func segmentsFailed(ctx context.Context, m parse.MapContext, out parse.ResidueSink, err error) error {
 	switch {
 	case budgetRefused(err):
 		return budgetErr("the segments of the text index", err)
-	case ctx.Err() != nil:
+	case ctx.Err() != nil, errors.Is(err, fts5.ErrInternal):
 		return err
 	}
 	var fe *fts5.Error

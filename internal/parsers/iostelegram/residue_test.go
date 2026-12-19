@@ -12,6 +12,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/fts5"
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/recrun"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/resrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
@@ -209,8 +210,8 @@ func TestTelegramIOSResidueStates(t *testing.T) {
 			t.Errorf("tgios-fts: note %s = %q, want at least %d", k, e.notes[k], atLeast)
 		}
 	}
-	if v, ok := e.notes["live_key_undecided.t4.key"]; ok {
-		t.Errorf("tgios-fts: note live_key_undecided.t4.key = %q: t4 answers every key", v)
+	if v, ok := e.notes["live_key_undecided.residue.t4.key"]; ok {
+		t.Errorf("tgios-fts: note live_key_undecided.residue.t4.key = %q: t4 answers every key", v)
 	}
 
 	e = residueRun(t, variantFiles(t, "tgios-fts-sd", true))
@@ -444,8 +445,8 @@ func TestTelegramIOSResidueIndexUnanswered(t *testing.T) {
 			t.Errorf("%s: live_message_state %v, relation %s, supersession %v; want undecided, %s and %s", r.Body, raw["live_message_state"], e.facts[i].Relation, raw["supersession"], rel, sup)
 		}
 	}
-	if got := e.notes["live_key_undecided.t4.key"]; got != "Postbox table t4 absent" {
-		t.Errorf("note live_key_undecided.t4.key = %q, want the table's absence", got)
+	if got := e.notes["live_key_undecided.residue.t4.key"]; got != "Postbox table t4 absent" {
+		t.Errorf("note live_key_undecided.residue.t4.key = %q, want the table's absence", got)
 	}
 
 	m := &fakeCtx{}
@@ -453,7 +454,7 @@ func TestTelegramIOSResidueIndexUnanswered(t *testing.T) {
 	if st, err := iostelegram.MessageStateFrom(t.Context(), m, boom); st != "undecided" || err != nil { // two failed lookups
 		t.Errorf("a failed lookup: %q, %v; want undecided", st, err)
 	}
-	if len(m.notes) != 1 || m.notes[0][0] != "live_key_undecided.t4.key" || !strings.Contains(m.notes[0][1], boom.Error()) {
+	if len(m.notes) != 1 || m.notes[0][0] != "live_key_undecided.residue.t4.key" || !strings.Contains(m.notes[0][1], boom.Error()) {
 		t.Errorf("notes %q, want the cause stated once", m.notes)
 	}
 	for _, refused := range []error{parse.ErrBudget, sqlitedb.ErrNoBudget} {
@@ -534,6 +535,49 @@ func TestTelegramIOSResidueUnreferencedRows(t *testing.T) {
 	}
 }
 
+// TestTelegramIOSRunsStateTheirOwnUndecidedLookup (4I6d final review I1): the typed rows and the residue run of one job
+// write to one emitter, which keeps the first value of a note, and each states why its own t4 lookup is undecided. The
+// content rows never have a key lookup; the residue run has one, so it states a cause only when the lookup failed.
+func TestTelegramIOSRunsStateTheirOwnUndecidedLookup(t *testing.T) {
+	noT4 := indexStoreWith(t, append(slices.Clone(signatureDDL), storedFTS), func(exec func(string, ...any)) {
+		exec("INSERT INTO t0 VALUES (1, X'19000000')")
+		exec("INSERT INTO ft41 VALUES ('p5', 'p5a0b1', 'gone', 't1')")
+		exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		exec("DELETE FROM ft41 WHERE rowid = 1")
+	})
+	for _, c := range []struct {
+		name, residue, state string
+		files                map[string][]byte
+	}{
+		{"t4 absent", "Postbox table t4 absent", "undecided", noT4},
+		{"t4 whole", "", "", variantFiles(t, "tgios-fts-wal", true)},
+	} {
+		h, p := parsertest.NewHarness(t), iostelegram.Parser{}
+		in, e := bundleOf(h, c.files, appRemote, appLogical).Input(h, p, false), &typedEmitter{notes: map[string]string{}}
+		if _, err := recrun.Run(t.Context(), in, e, p.Mappings(), p.Meta().Claims); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		typed := len(e.recs)
+		if _, err := resrun.Run(t.Context(), in, e, p.Residues()); err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		if len(e.recs) == typed {
+			t.Fatalf("%s: no residue record", c.name)
+		}
+		for _, r := range e.recs[typed:] {
+			if got := rawOf(r)["live_message_state"]; (got == "undecided") != (c.state == "undecided") {
+				t.Errorf("%s: %s: live_message_state %v", c.name, r.Body, got)
+			}
+		}
+		if got := e.notes[noteContentT4]; got != textContentT4 {
+			t.Errorf("%s: note %s = %q, want the content rows' cause %q", c.name, noteContentT4, got, textContentT4)
+		}
+		if got := e.notes["live_key_undecided.residue.t4.key"]; got != c.residue {
+			t.Errorf("%s: note live_key_undecided.residue.t4.key = %q, want %q", c.name, got, c.residue)
+		}
+	}
+}
+
 // TestTelegramIOSResidueItemLiveElsewhereInItsColumn (design 6.4.2 step 3): an identifier the live index holds in column 1
 // is live there whatever its position; such a row is no identity of its own, and never equals a version.
 func TestTelegramIOSResidueItemLiveElsewhereInItsColumn(t *testing.T) {
@@ -546,8 +590,9 @@ func TestTelegramIOSResidueItemLiveElsewhereInItsColumn(t *testing.T) {
 }
 
 // TestTelegramIOSResidueRunFailureIsFatal: a failure that is no fact about the stored data (a read of the file that
-// failed, a broken promise of the resolver) ends the run; it is never stated as an index that is undecided. The calls are
-// direct: no store is known that reaches the leaves with a payload over the cap, for the structure record stops it first.
+// failed, a recovered panic of the reader or of the decoder, a broken promise of the resolver) ends the run; it is never
+// stated as an index that is undecided. The calls are direct: no store is known that makes a decoder panic, and a row
+// lookup gives a payload over the cap as a damaged page, so a bare ErrLimit is held only against a change of the reader.
 func TestTelegramIOSResidueRunFailureIsFatal(t *testing.T) {
 	boom := errors.New("the device went away")
 	m, out := &fakeCtx{}, &residueSink{}
@@ -557,8 +602,11 @@ func TestTelegramIOSResidueRunFailureIsFatal(t *testing.T) {
 	if len(out.warnings)+len(m.notes) != 0 {
 		t.Errorf("a failed read is stated as a fact of the index: warnings %q, notes %q", out.warnings, m.notes)
 	}
-	if err := iostelegram.SegmentsFailed(t.Context(), m, out, sqlitedb.ErrInternal); !errors.Is(err, sqlitedb.ErrInternal) {
-		t.Errorf("a panic of the reader: %v, want it returned", err)
+	for _, fault := range []error{sqlitedb.ErrInternal, &fts5.Error{Err: fts5.ErrInternal, Rowid: 7}} { // a panic of the reader, of the decoder
+		out := &residueSink{}
+		if err := iostelegram.SegmentsFailed(t.Context(), m, out, fault); !errors.Is(err, fault) || len(out.warnings) != 0 {
+			t.Errorf("%v: %v, warnings %q; want it returned and nothing stated", fault, err, out.warnings)
+		}
 	}
 	for _, data := range []error{sqlitedb.ErrCorrupt, sqlitefile.ErrLimit} { // a damaged page, a payload over the reader's cap
 		out := &residueSink{}

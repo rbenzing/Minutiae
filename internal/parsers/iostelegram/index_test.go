@@ -26,6 +26,8 @@ import (
 const (
 	reasonIndexKey        = "message-index row: the key is not a 16-byte BLOB; it names no message"
 	reasonIndexValue      = "message-index row: the value is not a 5-byte index entry"
+	reasonIndexKeyUnread  = "message-index row: the key could not be read"
+	reasonIndexValUnread  = "message-index row: the value could not be read"
 	reasonIndexType1      = "message-index entry type 1 is not a message entry of the pinned writer"
 	reasonIndexSuperseded = "message-index trace of a live message: its key is in the live t4 (an earlier version freed by a timestamp update or a re-insert)"
 	reasonIndexUndecided  = "message-index row: live index state undecided"
@@ -37,7 +39,7 @@ const (
 // indexReasonPrefixes are the fixed prefixes every unmapped t4 reason starts with (the entry type's prefix ends before
 // its number).
 var indexReasonPrefixes = []string{
-	reasonIndexKey, reasonIndexValue, "message-index entry type ", reasonIndexSuperseded, reasonIndexUndecided,
+	reasonIndexKey, reasonIndexValue, reasonIndexKeyUnread, reasonIndexValUnread, "message-index entry type ", reasonIndexSuperseded, reasonIndexUndecided,
 	reasonIndexT7Live, reasonIndexDiffers, reasonIndexUnreadable,
 }
 
@@ -618,6 +620,43 @@ func TestTelegramIOSIndexTableUnreadable(t *testing.T) {
 	recs, err := ms[0].Map(c, locRow{fakeRow{table: "t7", cells: [][]byte{key, {0}}}})
 	if ms[0].Table != "t7" || err != nil || len(recs) != 1 {
 		t.Errorf("t7 mapping %s: %d records, error %v", ms[0].Table, len(recs), err)
+	}
+}
+
+// TestTelegramIOSIndexCellUnread (4I6d final review; Go-only, stated in the limitation item): a recovered t4 row whose key
+// or value lies in a broken overflow chain is unmapped as a cell that could not be read, never as one of another form.
+func TestTelegramIOSIndexCellUnread(t *testing.T) {
+	long := bytes.Repeat([]byte{'x'}, 9000)
+	for _, c := range []struct {
+		name, want string
+		key, value []byte
+	}{
+		{"key", reasonIndexKeyUnread, long, indexValue(0, 1700000001)},
+		{"value", reasonIndexValUnread, indexKey(itUser, 0, 1), long},
+	} {
+		files := indexStoreWith(t, append(slices.Clone(signatureDDL), "CREATE TABLE t4 (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID"), func(exec func(string, ...any)) {
+			exec("INSERT INTO t0 VALUES (1, X'19000000')")
+			exec("INSERT INTO t4 VALUES (?, ?)", c.key, c.value)
+			exec("PRAGMA wal_checkpoint(TRUNCATE)")
+			exec("DELETE FROM t4")
+		})
+		files["db"] = breakOverflow(t, files["db"], 'x')
+		e, err := typedRunFiles(t, files)
+		if err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for i, r := range e.reasons {
+			if e.utables[i] != "t4" {
+				continue
+			}
+			if n++; r != c.want {
+				t.Errorf("%s: reason %q, want %q", c.name, r, c.want)
+			}
+		}
+		if n == 0 || len(e.recs) != 0 {
+			t.Errorf("%s: %d unmapped t4 rows, %d records; want some and none", c.name, n, len(e.recs))
+		}
 	}
 }
 

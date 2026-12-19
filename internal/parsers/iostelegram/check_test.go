@@ -168,7 +168,13 @@ func (e *typedEmitter) Warn(_ context.Context, locator, reason string) error {
 	e.warnings = append(e.warnings, locator, reason)
 	return nil
 }
-func (e *typedEmitter) Note(k, v string)      { e.notes[k] = v }
+
+// Note keeps the first value of a key, as the host's emitter does.
+func (e *typedEmitter) Note(k, v string) {
+	if _, ok := e.notes[k]; !ok {
+		e.notes[k] = v
+	}
+}
 func (e *typedEmitter) Progress(int64, int64) {}
 
 // typedRunFiles is the typed recovery pass of ios.telegram over files at the app path, as the host runs it (restated

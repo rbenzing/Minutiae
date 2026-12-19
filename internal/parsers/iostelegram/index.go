@@ -33,6 +33,8 @@ const (
 // The reasons a recovered t4 row maps nothing with (fixed prefixes, plan 4I6c "State vocabularies").
 const (
 	reasonIndexKey        = "message-index row: the key is not a 16-byte BLOB; it names no message"
+	reasonIndexKeyUnread  = "message-index row: the key could not be read"
+	reasonIndexValUnread  = "message-index row: the value could not be read"
 	reasonIndexValue      = "message-index row: the value is not a 5-byte index entry"
 	reasonIndexSuperseded = "message-index trace of a live message: its key is in the live t4 (an earlier version freed by a timestamp update or a re-insert)"
 	reasonIndexUndecided  = "message-index row: live index state undecided"
@@ -99,7 +101,7 @@ func traceRead(k postbox.MessageKey) entryRead {
 }
 
 // mapIndexTrace maps one recovered t4 row (design 6.3.2, 6.3.3; rulings C1, C2, PL2): the store check's answer first,
-// then the t4 definition's; then the key (a 16-byte BLOB), the value (a BLOB of at least 5 bytes), the entry type
+// then the t4 definition's; then the key (read, a 16-byte BLOB), the value (read, a BLOB of at least 5 bytes), the entry type
 // (bit 0 clear), the live index state (only absent emits, C2) and the trace's own t7 key against live t7 (live is no
 // trace; a failed lookup is live_message_state undecided, noted once on sc). Each refusal is a *rowrun.RowError with
 // its named reason. A trace is one message record: kind and status unknown, no Body; the guid, thread, raw key parts
@@ -114,11 +116,17 @@ func mapIndexTrace(m parse.MapContext, row parse.Row, sc *storeCheck) ([]records
 		return nil, rowrun.Unmappable("%s", sc.indexReason)
 	}
 	kb, kst := blobCell(row, m.Column(tableIndex, "key"))
+	if kst == fieldUndecided {
+		return nil, rowrun.Unmappable("%s", reasonIndexKeyUnread)
+	}
 	ik, err := postbox.ParseIndexKey(kb)
 	if kst != "" || err != nil {
 		return nil, rowrun.Unmappable("%s", reasonIndexKey)
 	}
 	vb, vst := blobCell(row, m.Column(tableIndex, "value"))
+	if vst == fieldUndecided {
+		return nil, rowrun.Unmappable("%s", reasonIndexValUnread)
+	}
 	en, err := postbox.ReadIndexEntry(vb)
 	if vst != "" || err != nil {
 		return nil, rowrun.Unmappable("%s", reasonIndexValue)

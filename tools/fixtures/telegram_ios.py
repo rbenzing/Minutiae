@@ -2516,7 +2516,7 @@ def check_residue(name, residue, need):
             {"locator": "sqlite:table=ft41_config", "contains": "text index format version 6 is not 4 or 5"}])
         return
     need("the index was read whole", notes["ft41_residue_state"] == "read" and notes["ft41_data_rows_unreferenced"] == "0"
-         and not residue["warnings"] and "live_key_undecided.t4.key" not in notes)
+         and not residue["warnings"] and "live_key_undecided.residue.t4.key" not in notes)
     need("the config options (H11)", notes.get("ft41_config_options")
          == {"tgios-fts-hostile": "automerge=8", "tgios-fts-sd": "secure-delete=1"}.get(name))
     if set(by) != set(RESIDUE_ROWS[name]):

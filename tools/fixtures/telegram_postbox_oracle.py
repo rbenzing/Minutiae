@@ -3407,7 +3407,7 @@ def text_residue(con):
             message = "undecided" if messages is None else "present" if struct.pack(">qii", *key) in messages else "absent"
             relation, rec = residue_record(v, cols, key, rowids, message, secure)
             if message == "undecided":
-                notes["live_key_undecided.t4.key"] = "Postbox table t4 %s" % (t4 if isinstance(t4, str) else t4[0])
+                notes["live_key_undecided.residue.t4.key"] = "Postbox table t4 %s" % (t4 if isinstance(t4, str) else t4[0])
         first = v["entries"][0]
         findings.append({"table": "ft41_data", "rowid": first[4], "blob_offset": first[5], "relation": relation,
                          "method": RESIDUE_METHOD, "notes": [], "record": rec if why is None else RESIDUE_REASONS[why]})
