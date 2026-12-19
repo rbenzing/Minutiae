@@ -125,7 +125,7 @@ func resolveResidue(ctx context.Context, m parse.MapContext, out parse.ResidueSi
 }
 
 // segmentsFailed states why the segments gave nothing, at the row of ft41_data it is about where there is one. A failure
-// that is no fact about the stored data is returned, fatal to the run.
+// that is no fact about the stored data (a payload over the reader's cap is one) is returned, fatal to the run.
 func segmentsFailed(ctx context.Context, m parse.MapContext, out parse.ResidueSink, err error) error {
 	switch {
 	case budgetRefused(err):
@@ -135,7 +135,7 @@ func segmentsFailed(ctx context.Context, m parse.MapContext, out parse.ResidueSi
 	}
 	var fe *fts5.Error
 	var le *leafError
-	if !errors.As(err, &fe) && !errors.Is(err, errLeafValue) && !dataDamage(err) {
+	if !errors.As(err, &fe) && !errors.Is(err, errLeafValue) && !errors.Is(err, sqlitefile.ErrLimit) && !dataDamage(err) {
 		return err
 	}
 	stop := undecidedAt(tableTextData, reasonTextSegments+err.Error())

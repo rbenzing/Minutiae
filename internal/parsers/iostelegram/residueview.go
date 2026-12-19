@@ -242,7 +242,7 @@ func configText(b []byte) string {
 	if len(b) <= maxConfigText {
 		return strconv.Quote(string(b))
 	}
-	return strconv.Quote(string(b[:maxConfigText])) + " (cut, " + strconv.Itoa(len(b)) + " bytes)"
+	return strconv.Quote(string(b[:maxConfigText])) + " (cut at " + strconv.Itoa(maxConfigText) + " of " + strconv.Itoa(len(b)) + " bytes)"
 }
 
 // configKey is a key for the same note: as stored where it reads back as one, else as configText.
@@ -254,7 +254,6 @@ func configKey(b []byte) string {
 }
 
 // configValue is the value of an option: a text quoted, so it is never read as one of the other forms.
-
 func configValue(r sqlitedb.Row, col int) string {
 	if b, ok := r.Text(col); ok {
 		return configText(b)

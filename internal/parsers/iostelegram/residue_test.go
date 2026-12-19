@@ -17,6 +17,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/sqlitefile"
 )
 
 // residueReasonPrefixes are the per-version reasons and store-level warnings of the residue run (plan 4I6d "State
@@ -481,8 +482,8 @@ func TestTelegramIOSResidueOptions(t *testing.T) {
 	for _, c := range []struct{ name, change, note, secure string }{
 		{"an option of the engine", "INSERT INTO ft41(ft41, rank) VALUES ('secure-delete', 1)", "secure-delete=1", "set"},
 		{"the option at 0", "INSERT INTO ft41(ft41, rank) VALUES ('secure-delete', 0)", "secure-delete=0", "set"},
-		{"a long value", "INSERT INTO ft41_config VALUES ('x', '" + long + "')", `x="` + long[:256] + `" (cut, 300 bytes)`, ""},
-		{"a long key", "INSERT INTO ft41_config VALUES ('" + long + "', 1)", `"` + long[:256] + `" (cut, 300 bytes)=1`, ""},
+		{"a long value", "INSERT INTO ft41_config VALUES ('x', '" + long + "')", `x="` + long[:256] + `" (cut at 256 of 300 bytes)`, ""},
+		{"a long key", "INSERT INTO ft41_config VALUES ('" + long + "', 1)", `"` + long[:256] + `" (cut at 256 of 300 bytes)=1`, ""},
 		{"a key that reads as two options", "INSERT INTO ft41_config VALUES ('a=1,b', 2)", `"a=1,b"=2`, ""},
 		{"a key of no valid text", "INSERT INTO ft41_config VALUES (CAST(X'61FF00' AS TEXT), 2)", `"a\xff\x00"=2`, ""},
 		{"a text that looks like a number", "INSERT INTO ft41_config VALUES ('x', '8')", `x="8"`, ""},
@@ -551,8 +552,14 @@ func TestTelegramIOSResidueRunFailureIsFatal(t *testing.T) {
 	if len(out.warnings)+len(m.notes) != 0 {
 		t.Errorf("a failed read is stated as a fact of the index: warnings %q, notes %q", out.warnings, m.notes)
 	}
-	if err := iostelegram.SegmentsFailed(t.Context(), m, out, sqlitedb.ErrCorrupt); err != nil || len(out.warnings) != 2 {
-		t.Errorf("a damaged page: %v, warnings %q; want one warning", err, out.warnings)
+	if err := iostelegram.SegmentsFailed(t.Context(), m, out, sqlitedb.ErrInternal); !errors.Is(err, sqlitedb.ErrInternal) {
+		t.Errorf("a panic of the reader: %v, want it returned", err)
+	}
+	for _, data := range []error{sqlitedb.ErrCorrupt, sqlitefile.ErrLimit} { // a damaged page, a payload over the reader's cap
+		out := &residueSink{}
+		if err := iostelegram.SegmentsFailed(t.Context(), m, out, data); err != nil || len(out.warnings) != 2 {
+			t.Errorf("%v: %v, warnings %q; want one warning", data, err, out.warnings)
+		}
 	}
 }
 

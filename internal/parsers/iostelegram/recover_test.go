@@ -568,7 +568,7 @@ func indexStore(t *testing.T, steps func(exec func(q string, args ...any))) map[
 
 // indexStoreWith is indexStore with the tables of ddl in place of t7 and t4 (plan 4I6c Task 8: a whole Postbox
 // signature beside a t4 of another definition, or none).
-func indexStoreWith(t *testing.T, ddl []string, steps func(exec func(q string, args ...any))) map[string][]byte {
+func indexStoreWith(t testing.TB, ddl []string, steps func(exec func(q string, args ...any))) map[string][]byte {
 	t.Helper()
 	p := filepath.Join(t.TempDir(), "store.db")
 	db, err := sql.Open("sqlite", p)
