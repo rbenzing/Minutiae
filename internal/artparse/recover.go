@@ -41,6 +41,9 @@ type residueRunner func(ctx context.Context, in *parse.Input, out parse.Recovery
 // recoverMode is the state a typed recovery run adds to run.
 type recoverMode struct{ opt RecoverOptions }
 
+// ReasonBundleDiffers starts the skip reason of a job that was not done because its files are not the expected ones.
+const ReasonBundleDiffers = "bundle-differs"
+
 // bundleDiffers is non-empty (the skip reason) when the job's bundle is not the one the caller expects.
 func (m *recoverMode) bundleDiffers(j Job) string {
 	if m.opt.ExpectCompanions == nil {
@@ -63,7 +66,7 @@ func (m *recoverMode) bundleDiffers(j Job) string {
 	}
 	for _, role := range roles {
 		if got, want := byRole[role], m.opt.ExpectCompanions[role]; got != want {
-			return fmt.Sprintf("bundle-differs: %s %s vs %s", role, none(got), none(want))
+			return fmt.Sprintf(ReasonBundleDiffers+": %s %s vs %s", role, none(got), none(want))
 		}
 	}
 	return ""

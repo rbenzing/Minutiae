@@ -7,7 +7,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/rbenzing/minutiae/internal/artparse"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/version"
 )
@@ -127,13 +126,7 @@ func (w *writer) incomplete(ov *overview) []field {
 		}
 	}
 	out = append(out, ov.jobs.stopped...)
-	n := 0
-	for k, v := range ov.jobs.outcomes {
-		if k != artparse.OutcomeComplete && k != artparse.OutcomeSkipped { // skipped: read before by the same parser
-			n += v
-		}
-	}
-	if n > 0 {
+	if n := ov.jobs.undone; n > 0 {
 		out = append(out, field{"Parse jobs", fmt.Sprintf("%d did not end complete: their reasons are in the list of parse jobs", n)})
 	}
 	if len(out) > maxFindings {

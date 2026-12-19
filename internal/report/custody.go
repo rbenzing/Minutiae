@@ -100,6 +100,7 @@ const notFinished = "never finished"
 type parsing struct {
 	rows     [][]string     // every job that started, as a row of jobCols
 	outcomes map[string]int // how many jobs ended in each way
+	undone   int            // how many of them left data unread
 	stopped  []field        // the runs that did not get to their last job
 }
 
@@ -178,6 +179,10 @@ func parseJobs(entries []evidence.AuditEntry) (parsing, error) {
 	p.outcomes = map[string]int{}
 	for _, r := range p.rows {
 		p.outcomes[r[3]]++
+		// a skipped job has nothing to read (read before, or no file of this parser) unless its files were not the expected ones
+		if r[3] != artparse.OutcomeComplete && (r[3] != artparse.OutcomeSkipped || strings.HasPrefix(r[4], artparse.ReasonBundleDiffers)) {
+			p.undone++
+		}
 	}
 	for _, id := range runs {
 		if how := ended[id]; how != "" {

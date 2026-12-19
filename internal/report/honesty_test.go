@@ -68,13 +68,17 @@ func TestStateWithoutARun(t *testing.T) {
 func TestAlterations(t *testing.T) {
 	for in, want := range map[string][]string{
 		`{}`: nil,
-		`{"body_truncated":true,"body_total_bytes":4194304,"body_flags":["truncated"]}`:                             {"body cut: 4194304 bytes in the source"},
-		`{"body_truncated":false,"attendees_total":3}`:                                                              nil,
-		`{"body_flags":["invalid_utf8","truncated"]}`:                                                               {"body altered or cut"},
-		`{"attendees_truncated":true,"attendees_total":900}`:                                                        {"attendees cut: 900 in the source"},
-		`{"truncated_fields":["location","title"],"raw":{"text_flags":"note,title"}}`:                               {"location cut", "title cut", "note altered or cut"},
-		`{"raw":{"text_flags":["title","url"],"url_truncated":true,"url_total_bytes":70000,"title_total_bytes":9}}`: {"title cut: 9 bytes in the source", "url cut: 70000 bytes in the source"},
-		`{"raw":{"total_bytes":5,"list":[{"name_total_bytes":7}]}}`:                                                 {"list[0].name cut: 7 bytes in the source"},
+		`{"body_truncated":true,"body_total_bytes":4194304,"body_flags":["truncated"]}`:                                       {"body cut: 4194304 bytes in the source"},
+		`{"body_truncated":false,"attendees_total":3}`:                                                                        nil,
+		`{"body_flags":["invalid_utf8","truncated"]}`:                                                                         {"body cut and altered"},
+		`{"attendees_truncated":true,"attendees_total":900}`:                                                                  {"attendees cut: 900 in the source"},
+		`{"truncated_fields":["location","title"],"raw":{"text_flags":"note,title"}}`:                                         {"location cut", "note altered or cut", "title cut, perhaps also altered"},
+		`{"raw":{"text_flags":["title","url"],"url_truncated":true,"url_total_bytes":70000,"title_total_bytes":9}}`:           {"title cut, perhaps also altered: 9 bytes in the source", "url cut, perhaps also altered: 70000 bytes in the source"},
+		`{"body_truncated":true,"body_total_bytes":9,"body_flags":["nul","truncated"]}`:                                       {"body cut and altered: 9 bytes in the source"},
+		`{"raw":{"members_cut":true,"members_total":1001}}`:                                                                   {"members cut: 1001 in the source"},
+		`{"raw":{"number_flags":["invalid_utf8"],"attach_path_flags":"truncated","parts":[{"value_flags":"nul,truncated"}]}}`: {"attach_path cut", "number altered", "parts[0].value cut and altered"},
+		`{"raw":{"row_flags":["bad_serial"],"value_flags":"trailing-bytes","data_flags":3,"blob_flags":"","x_flags":[]}}`:     nil,
+		`{"raw":{"total_bytes":5,"list":[{"name_total_bytes":7}]}}`:                                                           {"list[0].name cut: 7 bytes in the source"},
 	} {
 		if got := alterations([]byte(in)); !slices.Equal(got, want) {
 			t.Errorf("%s:\n got %q\nwant %q", in, got, want)
@@ -170,6 +174,12 @@ func TestReportParseRuns(t *testing.T) {
 		t.Error("a fully parsed case is said to be incomplete")
 	}
 
+	job("again", 2, artparse.JobEnd{Outcome: artparse.OutcomeSkipped, Reason: artparse.ReasonBundleDiffers + ": wal (none) vs art9"})
+	dir, _ = mustCreate(t, c, Options{})
+	if first := read(t, dir, "report.html"); !strings.Contains(first, "1 did not end complete") {
+		t.Error("a recovery that was not done because the files differ is not named")
+	}
+
 	start("cut")
 	job("cut", 1, artparse.JobEnd{Outcome: artparse.OutcomeIncomplete, Rejected: 4, TimedOut: true, Abandoned: true, ArtifactIncomplete: []string{"art7"}})
 	appendAudit(t, c, artparse.ActionAnalysisError, artparse.AnalysisError{AnalysisID: "cut", Error: "the run stopped: cancelled", NotRun: 3}.Details())
@@ -177,13 +187,13 @@ func TestReportParseRuns(t *testing.T) {
 	dir, _ = mustCreate(t, c, Options{})
 	first := read(t, dir, "report.html")
 	for _, want := range []string{
-		"1 did not end complete", "Parse run cut", "the run stopped: cancelled; 3 job(s) never started", "Parse run crashed", "never finished",
+		"2 did not end complete", "Parse run cut", "the run stopped: cancelled; 3 job(s) never started", "Parse run crashed", "never finished",
 	} {
 		if !strings.Contains(first, want) {
 			t.Errorf("the first page lacks %q", want)
 		}
 	}
-	row := rowsOf(t, dir, "csv/jobs.csv")[1]
+	row := rowsOf(t, dir, "csv/jobs.csv")[2]
 	if row["rejected"] != "4" || row["reason"] != "timed out\nabandoned\ninput is an incomplete artifact: art7" {
 		t.Errorf("job row %v", row)
 	}
@@ -245,13 +255,40 @@ func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
 		return b.String()
 	}
 	for in, want := range map[string]string{
-		"to: +15550100":          "to: &#43;15550100", // left to right already
-		"דני: +15550000001":      `דני: <bdi dir="ltr">&#43;15550000001</bdi>`,
-		"דני 055 123-4567 (בית)": `דני <bdi dir="ltr">055 123-4567</bdi> (בית)`,
-		"محمد \u202eevil":        `محمد <bdi dir="ltr">\u202e</bdi>evil`,
-		"محمد +٢٠١٢ <b>":         `محمد <bdi dir="ltr">&#43;٢٠١٢</bdi> &lt;b&gt;`,
-		"*100# קוד":              `<bdi dir="ltr">*100#</bdi> קוד`,
-		"":                       "",
+		"to: +15550100":           "to: &#43;15550100", // left to right already
+		"דני: +15550000001":       `דני: <bdo dir="ltr">&#43;15550000001</bdo>`,
+		"דני 055 123-4567 (בית)":  `דני <bdo dir="ltr">055 123-4567</bdo> (בית)`,
+		"דני (055) 123-4567.":     `דני <bdo dir="ltr">(055) 123-4567</bdo>.`,
+		"דני (+1 (555) 010-0001)": `דני (<bdo dir="ltr">&#43;1 (555) 010-0001</bdo>)`,
+		"محمد +٢٠١٢ <b>":          `محمد <bdo dir="ltr">&#43;٢٠١٢</bdo> &lt;b&gt;`,
+		"*100# קוד":               `<bdo dir="ltr">*100#</bdo> קוד`,
+		"":                        "",
+		// what belongs to a number stays with it
+		"מחיר 1,234 שח":         `מחיר <bdo dir="ltr">1,234</bdo> שח`,
+		"1,5 מיליון":            `<bdo dir="ltr">1,5</bdo> מיליון`,
+		"السعر ٣٫٥ فقط":         `السعر <bdo dir="ltr">٣٫٥</bdo> فقط`,
+		"السعر ١٬٢٣٤":           `السعر <bdo dir="ltr">١٬٢٣٤</bdo>`,
+		"הנחה 50% היום":         `הנחה <bdo dir="ltr">50%</bdo> היום`,
+		"עולה $5, לא ₪7!":       `עולה <bdo dir="ltr">$5</bdo>, לא <bdo dir="ltr">₪7</bdo>!`,
+		"חום -5 או ב-7":         `חום <bdo dir="ltr">-5</bdo> או ב-<bdo dir="ltr">7</bdo>`,
+		"קובץ 20260102-WA1.jpg": `קובץ <bdo dir="ltr">20260102-WA1.jpg</bdo>`,
+		// separate numbers are read in the order of the script, and a bracket of the text stays in the text
+		"בין 10:00 - 12:00":        `בין <bdo dir="ltr">10:00</bdo> - <bdo dir="ltr">12:00</bdo>`,
+		"2026-01-02 2026-01-03 חג": `<bdo dir="ltr">2026-01-02</bdo> <bdo dir="ltr">2026-01-03</bdo> חג`,
+		"סעיף 5. 3":                `סעיף <bdo dir="ltr">5</bdo>. <bdo dir="ltr">3</bdo>`,
+		"(2 ילדים)":                `(<bdo dir="ltr">2</bdo> ילדים)`,
+		// Latin text carries what follows it
+		"שלום dani83":               "שלום dani83",
+		"שלי iPhone 12 Pro":         "שלי iPhone 12 Pro",
+		"שלום https://x.test/p/123": "שלום https://x.test/p/123",
+		"dani 5 שלום 6":             `dani 5 שלום <bdo dir="ltr">6</bdo>`,
+		"Ali ٠١٢-٣٤":                `Ali <bdo dir="ltr">٠١٢-٣٤</bdo>`,
+		"محمد ٠٥٥ ١٢٣-٤٥٦٧":         `محمد <bdo dir="ltr">٠٥٥ ١٢٣-٤٥٦٧</bdo>`,
+		"ߊ ߁߂-5":                    `ߊ ߁߂-<bdo dir="ltr">5</bdo>`, // digits that are written right to left are left to the browser
+		"dani\n+5 שלום":             "dani\n" + `<bdo dir="ltr">&#43;5</bdo> שלום`,
+		// a code of safetext stays whole
+		"محمد \u202eevil": `محمد <bdo dir="ltr">\u202eevil</bdo>`,
+		"محمد\u202e":      `محمد<bdo dir="ltr">\u202e</bdo>`,
 	} {
 		if got := show(in); got != want {
 			t.Errorf("%q:\n got %s\nwant %s", in, got, want)

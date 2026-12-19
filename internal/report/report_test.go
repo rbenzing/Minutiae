@@ -417,8 +417,15 @@ func TestReportStates(t *testing.T) {
 	}
 	dir, _ := mustCreate(t, c, Options{Filter: records.Filter{IncludeSuperseded: true}, FilterText: []string{"--all-runs true"}})
 	states := map[string]string{}
+	newRun := ""
 	for _, r := range rowsOf(t, dir, "csv/other-01-note.csv") {
 		states[r["summary"]] = r["state"]
+		if r["summary"] == "new run" {
+			newRun = r["ingest"]
+		}
+		if r["payload version"] != "1" {
+			t.Errorf("payload version %q", r["payload version"])
+		}
 	}
 	for s, want := range map[string]string{
 		"old run": "superseded by a later run", "new run": "live", "snap": "from a snapshot", "partial": "from an incomplete artifact",
@@ -426,6 +433,15 @@ func TestReportStates(t *testing.T) {
 	} {
 		if states[s] != want {
 			t.Errorf("state of %q is %q, want %q", s, states[s], want)
+		}
+	}
+	for _, r := range rowsOf(t, dir, "csv/other-01-note.csv") {
+		want := noneRecorded
+		if r["summary"] == "old run" {
+			want = newRun
+		}
+		if r["superseded by"] != want || r["ingest outcome"] != "complete" {
+			t.Errorf("%q: superseded by %q, want %q; ingest outcome %q", r["summary"], r["superseded by"], want, r["ingest outcome"])
 		}
 	}
 	jobs := rowsOf(t, dir, "csv/jobs.csv")

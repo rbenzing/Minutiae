@@ -15,7 +15,7 @@ dl{display:grid;grid-template-columns:11rem 1fr;gap:.15rem .8rem;margin:.6rem 0}
 details::details-content{content-visibility:visible;block-size:auto}}
 </style>{{end}}
 
-{{define "value"}}{{range runs .}}{{if .LTR}}<bdi dir="ltr">{{.Text}}</bdi>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+{{define "value"}}{{range runs .}}{{if .LTR}}<bdo dir="ltr">{{.Text}}</bdo>{{else}}{{.Text}}{{end}}{{end}}{{end}}
 
 {{define "meta"}}<meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
