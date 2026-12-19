@@ -119,34 +119,14 @@ func openRecords(casePath string) (*evidence.Case, *records.Reader, error) {
 	return c, r, nil
 }
 
-// timeLayout has no zone: the suffix says what is known about it.
-const timeLayout = "2006-01-02T15:04:05.999999"
-
-// recordTime renders a record time. A UTC time ends in Z; a local time whose
-// zone is unknown (T is the wall clock) ends in ~local; a local time with a known
-// offset is shown as that wall clock and ends in ~local+HH:MM.
-func recordTime(t time.Time, basis string, offsetMin int) string {
-	switch basis {
-	case "local-unknown":
-		return t.UTC().Format(timeLayout) + "~local"
-	case "local-offset":
-		sign, o := "+", offsetMin
-		if o < 0 {
-			sign, o = "-", -o
-		}
-		return t.In(time.FixedZone("", offsetMin*60)).Format(timeLayout) + fmt.Sprintf("~local%s%02d:%02d", sign, o/60, o%60)
-	}
-	return t.UTC().Format(timeLayout) + "Z"
-}
-
 func rowTime(t *records.Time) string {
 	if t == nil {
 		return "-"
 	}
-	return recordTime(t.T, string(t.Basis), t.OffsetMin)
+	return t.Display()
 }
 
-func micros(us int64) string { return recordTime(time.UnixMicro(us), "utc", 0) }
+func micros(us int64) string { return records.Time{T: time.UnixMicro(us)}.Display() }
 
 func markers(r records.Row, artifactIncomplete bool) string {
 	var m []string
@@ -391,7 +371,7 @@ func namedTimes(ts []evidence.RecordTime) []namedTimeJSON {
 		}
 		out = append(out, namedTimeJSON{
 			Kind: t.Kind, UnixMicro: t.TS, Basis: t.Basis, OffsetMin: t.TZOffsetMin,
-			Display: recordTime(time.UnixMicro(t.TS), t.Basis, off),
+			Display: records.Time{T: time.UnixMicro(t.TS), Basis: records.Basis(t.Basis), OffsetMin: off}.Display(),
 		})
 	}
 	return out

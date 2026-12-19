@@ -15,7 +15,7 @@ import (
 func TestBatchAuditSeqNeverReadsAnUndecodableEntryAsAbsent(t *testing.T) {
 	good := evidence.BatchCommit{IngestID: "ing", BatchNo: 1, FirstID: 1, Count: 1}.Details()
 	b := BatchInfo{IngestID: "ing", BatchNo: 1}
-	if seq, err := batchAuditSeq([]evidence.AuditEntry{{Seq: 7, Action: evidence.ActionBatch, Details: good}}, b); err != nil || seq != 7 {
+	if seq, err := indexBatches([]evidence.AuditEntry{{Seq: 7, Action: evidence.ActionBatch, Details: good}}).seq(b); err != nil || seq != 7 {
 		t.Fatalf("good entry: seq %d, err %v", seq, err)
 	}
 	for name, mut := range map[string]func(map[string]any){
@@ -28,10 +28,10 @@ func TestBatchAuditSeqNeverReadsAnUndecodableEntryAsAbsent(t *testing.T) {
 			bad := evidence.BatchCommit{IngestID: "other", BatchNo: 9, FirstID: 1, Count: 1}.Details()
 			mut(bad)
 			// the undecodable entry comes first, the matching good one after it
-			seq, err := batchAuditSeq([]evidence.AuditEntry{
+			seq, err := indexBatches([]evidence.AuditEntry{
 				{Seq: 3, Action: evidence.ActionBatch, Details: bad},
 				{Seq: 7, Action: evidence.ActionBatch, Details: good},
-			}, b)
+			}).seq(b)
 			if !errors.Is(err, evidence.ErrIntegrity) || seq != 0 {
 				t.Errorf("seq %d, err %v; want 0 and an integrity-class error", seq, err)
 			}

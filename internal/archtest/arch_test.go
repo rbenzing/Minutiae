@@ -21,6 +21,7 @@ const module = "github.com/rbenzing/minutiae/"
 var allowed = map[string][]string{
 	"cmd/minutiae":                         {"internal/cli"},
 	"internal/version":                     {},
+	"internal/safetext":                    {},
 	"internal/image":                       {"internal/image/ewf"},
 	"internal/image/ewf":                   {},
 	"internal/image/ewf/ewftest":           {},
@@ -108,6 +109,7 @@ var allowed = map[string][]string{
 	"internal/parsers/iossms":              {"internal/decode/plist", "internal/decode/sqlitedb", "internal/decode/sqlitedb/cellx", "internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/decode/typedstream", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/message"},
 	"internal/parsers/safari":              {"internal/decode/sqlitedb", "internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/web", "internal/sqlitefile"},
 	"internal/artparse":                    {"internal/dbrecover", "internal/decode/iosbackup", "internal/decode/sqlitedb", "internal/decode/sqlitedb/recrun", "internal/decode/sqlitedb/resrun", "internal/evidence", "internal/version", "internal/records", "internal/parse", "internal/recordtypes/all"},
+	"internal/report":                      {"internal/artparse", "internal/evidence", "internal/records", "internal/recordtypes/calendar", "internal/recordtypes/call", "internal/recordtypes/common", "internal/recordtypes/contact", "internal/recordtypes/message", "internal/recordtypes/web", "internal/safetext", "internal/version"},
 	"tools/check":                          {},
 	"tools/fuzzcampaign":                   {},
 	"tools/recoveryaccept":                 {},

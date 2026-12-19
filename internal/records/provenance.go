@@ -161,12 +161,22 @@ func (s *problemSet) add(kind ProblemKind, hop int, detail string) {
 // audit log (Bind is a consistency check only); duplicate manifest ids, which
 // Bind does not see, are found here through the id -> positions map.
 func resolveChain(man []evidence.ManifestRecord, audit *evidence.AuditIndex, artifactID string) Provenance {
-	if audit == nil {
-		audit = evidence.NewAuditIndex(nil)
-	}
+	return resolveChainAt(man, positions(man), audit, artifactID)
+}
+
+// positions is the id -> positions map of a manifest.
+func positions(man []evidence.ManifestRecord) map[string][]int {
 	pos := make(map[string][]int, len(man))
 	for i := range man {
 		pos[man[i].ID] = append(pos[man[i].ID], i)
+	}
+	return pos
+}
+
+// resolveChainAt is resolveChain with the positions of man at hand.
+func resolveChainAt(man []evidence.ManifestRecord, pos map[string][]int, audit *evidence.AuditIndex, artifactID string) Provenance {
+	if audit == nil {
+		audit = evidence.NewAuditIndex(nil)
 	}
 	ps := &problemSet{perKind: map[ProblemKind]int{}}
 	var p Provenance
