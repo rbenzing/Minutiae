@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 
+	"github.com/rbenzing/minutiae/internal/decode/fts5"
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
@@ -125,7 +126,7 @@ const (
 // the run-wide t6_unreferenced note left undecided by a refused named-key charge (refSet), a note, not a record value.
 func budgetRefused(err error) bool {
 	return errors.Is(err, postbox.ErrNoBudget) || errors.Is(err, parse.ErrBudget) ||
-		errors.Is(err, sqlitefile.ErrBudget) || errors.Is(err, sqlitedb.ErrNoBudget)
+		errors.Is(err, sqlitefile.ErrBudget) || errors.Is(err, sqlitedb.ErrNoBudget) || errors.Is(err, fts5.ErrNoBudget)
 }
 
 // budgetErr is the fatal error of a refused budget at site (plan 4I6c rulings T11b, T11c): it wraps parse.ErrBudget, so

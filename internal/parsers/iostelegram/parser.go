@@ -42,6 +42,8 @@ const (
 	tableText       = "ft41"
 
 	tableTextContent = tableText + "_content"
+	tableTextData    = tableText + "_data"
+	tableTextConfig  = tableText + "_config"
 )
 
 // The errors of Parse at the app path, wrapped with %w (plan "Parse errors").

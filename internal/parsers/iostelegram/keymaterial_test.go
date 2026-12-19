@@ -412,6 +412,12 @@ func TestTelegramIOSKeyMaterialNeverEmitted(t *testing.T) {
 			}
 		}
 	}
+	// and the residue run (plan 4I6d Task 11) over tgios-main, whose files hold the patterns beside a text index
+	for _, s := range typedTexts(t, residueRun(t, variantFiles(t, "tgios-main", true))) {
+		if label, form, ok := f.find(s); ok {
+			t.Errorf("tgios-main: the residue output holds %s (form %q)", label, form)
+		}
+	}
 	held = f.labels(string(wal["wal"]))
 	for _, want := range []string{"key:1", "key:2", "key:3"} {
 		if !held[want] {

@@ -211,6 +211,7 @@ type recoverUnmapped struct {
 type recoverRecorder struct {
 	t        testing.TB
 	validate func(records.Record) error
+	arts     map[string]parse.Artifact // of a residue run only: the bundle the host stamps a record's artifact from, by role
 	cur      *recoveredCapture
 	recs     []recoverEmitted
 	unmapped []recoverUnmapped
@@ -236,6 +237,9 @@ func (e *recoverRecorder) EmitRecovered(_ context.Context, r records.Record, f p
 	}
 	s := copyRecord(r) // the stamps the host's recovery emitter applies, for the validator only
 	s.Deleted, s.Recovery, s.Locator = true, f.Method, f.Locator
+	if a, ok := e.arts[string(f.Role)]; ok {
+		s.ArtifactID = a.ID
+	}
 	conf := f.Confidence
 	s.Confidence = &conf
 	if err := e.validate(s); err != nil {

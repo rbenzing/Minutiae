@@ -110,7 +110,8 @@ func LoadResidueExpect(t testing.TB, dir, variant string) ResidueExpect {
 
 // AssertResidueMapsLiveRows runs the host's residue runner (resrun.Run) with the parser's Residues over the bundle,
 // with the kit's strict recovery emitter (every record validated by the writer's rules after the host's stamps, no
-// live Emit, no Recovery or Confidence set by the mapping), and reports every residueProblems line.
+// live Emit, no Recovery or Confidence set by the mapping), and reports every residueProblems line. A residue mapping may
+// leave a record's artifact to the host, so the stamps include it; a row mapping names it itself.
 func AssertResidueMapsLiveRows(t testing.TB, h *Harness, p parse.ResidueMapper, b Bundle, want ResidueExpect) {
 	t.Helper()
 	in := b.Input(h, p, false)
@@ -118,6 +119,7 @@ func AssertResidueMapsLiveRows(t testing.TB, h *Harness, p parse.ResidueMapper, 
 	if e == nil {
 		return
 	}
+	e.arts = b.ByRole
 	rep, err := resrun.Run(context.Background(), in, e, p.Residues())
 	if err != nil {
 		t.Errorf("parsertest: the residue runner failed: %v", err)

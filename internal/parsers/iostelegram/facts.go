@@ -240,6 +240,15 @@ const t4Supersession = "id-change-unjoinable"
 // ftsModule is facts.tsv ddl.fts.stored = CREATE VIRTUAL TABLE ft<id> USING fts5(collectionId, itemId, contents, tags) at 24638bc (submodules/sqlcipher/Sources/sqlite3.c:168402).
 const ftsModule = "fts5(collectionId, itemId, contents, tags)"
 
+// ftsVersion is facts.tsv fts5.version = 4 at 24638bc (submodules/sqlcipher/Sources/sqlite3.c:248463).
+const ftsVersion = 4
+
+// ftsVersionSecureDelete is facts.tsv fts5.version.securedelete = 5 at 24638bc (submodules/sqlcipher/Sources/sqlite3.c:248464).
+const ftsVersionSecureDelete = 5
+
+// ftsNamespaces is facts.tsv fts.namespaces = secret-chat at 24638bc (submodules/TelegramCore/Sources/SyncCore/SyncCore_StandaloneAccountTransaction.swift:51).
+const ftsNamespaces = "secret-chat"
+
 // compactT18 is facts.tsv table.compact.t18 = rowid at 24638bc (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-5.11 (submodules/Postbox/Postbox/CachedPeerDataTable.swift:5), release-7.3.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-9.4.1 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-11.5 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5), release-12.6 (submodules/Postbox/Sources/CachedPeerDataTable.swift:5).
 const compactT18 = false
 

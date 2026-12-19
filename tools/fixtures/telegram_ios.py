@@ -537,7 +537,7 @@ STAGE_B = ("media-refs", "site-elements", "media-detail-1", "media-detail-2", "r
 # The plan 4I6c oracle features whose expectations are written (P5), passed beside STAGE_B; Tasks 8-11 each add theirs.
 STAGE_C = ("embedding-packed", "index-traces", "field-sites", "poll", "about")
 # The plan 4I6d oracle features whose expectations are written (P5); Tasks 10 and 11 each add theirs.
-STAGE_D = ("fts-content",)
+STAGE_D = ("fts-content", "fts-residue")
 COMMITTED = STAGE_B + STAGE_C + STAGE_D  # the features of every committed expectation
 
 

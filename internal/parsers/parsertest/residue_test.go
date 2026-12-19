@@ -277,6 +277,13 @@ func TestResidueKitRunsTheHostRunner(t *testing.T) {
 	if rec.Failed() {
 		t.Errorf("a run equal to its oracle was refused: %q", rec.errs)
 	}
+	p.artifact = "" // a residue mapping may leave the place to the host, which stamps it from the facts
+	rec = &recorder{TB: t}
+	AssertResidueMapsLiveRows(rec, h, p, b, want)
+	if rec.Failed() {
+		t.Errorf("a record that names no artifact, which the host stamps, was refused: %q", rec.errs)
+	}
+	p.artifact = b.Primary.ID
 	wrong := want
 	wrong.Records = slices.Clone(want.Records)
 	wrong.Records[0].Relation = "superseded-version"

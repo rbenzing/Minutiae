@@ -1,7 +1,9 @@
 package postbox
 
 import (
+	"bytes"
 	"errors"
+	"math"
 	"testing"
 )
 
@@ -11,6 +13,26 @@ func indexKeyBytes(peer byte, ns, id byte) []byte {
 	k[11] = ns
 	k[15] = id
 	return k
+}
+
+// TestPostboxIndexKeyBytesRoundTrip (plan 4I6d Task 11): Bytes is ParseIndexKey's inverse, extremes and negative parts
+// included, and gives the literal bytes of a key whose parts are all multi-byte.
+func TestPostboxIndexKeyBytesRoundTrip(t *testing.T) {
+	for _, k := range []IndexKey{
+		{},
+		{PeerID: 1, Namespace: 2, ID: 3},
+		{PeerID: math.MinInt64, Namespace: math.MinInt32, ID: math.MinInt32},
+		{PeerID: math.MaxInt64, Namespace: math.MaxInt32, ID: math.MaxInt32},
+		{PeerID: -1, Namespace: -1, ID: -1},
+	} {
+		if back, err := ParseIndexKey(k.Bytes()); err != nil || back != k {
+			t.Errorf("%+v: %+v, %v", k, back, err)
+		}
+	}
+	lit := []byte{0xfe, 0xdc, 0xba, 0x98, 0x76, 0x54, 0x32, 0x10, 0x01, 0x02, 0x03, 0x04, 0x7f, 0x6e, 0x5d, 0x4c}
+	if got := (IndexKey{PeerID: -81985529216486896, Namespace: 16909060, ID: 2137939276}).Bytes(); !bytes.Equal(got, lit) {
+		t.Errorf("bytes %x, want %x", got, lit)
+	}
 }
 
 func TestPostboxIndexEntryLayout(t *testing.T) {

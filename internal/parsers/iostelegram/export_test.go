@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 
+	"github.com/rbenzing/minutiae/internal/decode/fts5"
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
@@ -52,6 +53,9 @@ const (
 	CompactT4               = compactT4
 	T4Supersession          = t4Supersession
 	FTSModule               = ftsModule
+	FTSVersion              = ftsVersion
+	FTSVersionSecureDelete  = ftsVersionSecureDelete
+	FTSNamespaces           = ftsNamespaces
 	PollKind0               = pollKind0
 	PollKind1               = pollKind1
 	PollPublic              = pollPublic
@@ -415,6 +419,60 @@ func MapContentRows(m parse.MapContext, rows []parse.Row) (recs [][]records.Reco
 // TextSQLReason and ParseItemID are textSQLReason and parseItemID (plan 4I6d Task 10).
 func TextSQLReason(rep census.Report) (why string, present bool) { return textSQLReason(rep) }
 func ParseItemID(b []byte) (postbox.IndexKey, bool)              { return parseItemID(b) }
+
+// ResiduesWith is Residues with the resolver's limits o (plan 4I6d Task 11).
+func ResiduesWith(o fts5.Opts) []parse.ResidueMapping {
+	ms := Parser{}.Residues()
+	ms[0].Run = func(ctx context.Context, m parse.MapContext, out parse.ResidueSink) error {
+		return resolveResidue(ctx, m, out, o)
+	}
+	return ms
+}
+
+// failedLookup is a t4 whose every lookup fails.
+type failedLookup struct{ err error }
+
+func (f failedLookup) GetByKey(context.Context, ...parse.JoinKey) (sqlitedb.Row, bool, error) {
+	return sqlitedb.Row{}, false, f.err
+}
+
+// MessageStateFrom is messageState asked twice under one store check, with a t4 whose lookups fail with err: the second
+// answer.
+func MessageStateFrom(ctx context.Context, m parse.MapContext, err error) (string, error) {
+	v, sc := &residueView{t4: failedLookup{err}}, newStoreCheck(nil)
+	_, _ = v.messageState(ctx, m, sc, postbox.IndexKey{PeerID: 5, ID: 1})
+	return v.messageState(ctx, m, sc, postbox.IndexKey{PeerID: 5, ID: 2})
+}
+
+// SegmentsFailed is segmentsFailed.
+func SegmentsFailed(ctx context.Context, m parse.MapContext, out parse.ResidueSink, err error) error {
+	return segmentsFailed(ctx, m, out, err)
+}
+
+// VersionItem is the key versionItem reads and why it reads none.
+func VersionItem(v fts5.Version) (postbox.IndexKey, string) {
+	_, key, why := versionItem(v)
+	return key, why
+}
+
+// TokenText is tokenText of one word at each of offs: term, or the letters a, b, c, ... in turn when it is empty.
+func TokenText(offs []int, term string) (string, int) {
+	ws := make([]word, len(offs))
+	for i, o := range offs {
+		ws[i] = word{off: o, term: []byte(term)}
+		if term == "" {
+			ws[i].term = []byte{byte('a' + i)}
+		}
+	}
+	text, gaps := tokenText(ws)
+	return string(text), gaps
+}
+
+// SupersessionOf is supersessionOf.
+func SupersessionOf(itemLive bool, msg string) (relation, supersession, basis string) {
+	rel, supersession, basis := supersessionOf(itemLive, msg)
+	return string(rel), supersession, basis
+}
 
 // FieldSiteOf reads the field key of the root object stored in root at the site (container, key) through siteField
 // (the generated site table, or an empty one when noSites), naming it name: the entry's keys (<name>_state,

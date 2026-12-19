@@ -2435,6 +2435,10 @@ GO_FACTS = (
     ("t4.supersession", "t4Supersession", "string"),
     # plan 4I6d Task 10 (design 6.4.1, P15): the text index's definition as the engine stores it
     ("ddl.fts.stored", "ftsModule", "module"),
+    # plan 4I6d Task 11 (design 6.4.1, 6.4.3): the index's two format versions and the peer namespace the app indexes
+    ("fts5.version", "ftsVersion", "int"),
+    ("fts5.version.securedelete", "ftsVersionSecureDelete", "int"),
+    ("fts.namespaces", "ftsNamespaces", "string"),
     # plan 4I6c Task 11 (design 4.6, 6.7): t18 is a rowid table (the about lookup's pinned definition)
     ("table.compact.t18", "compactT18", "compact"),
     ("table.keytype.t18", "keyTypeT18", "string"),

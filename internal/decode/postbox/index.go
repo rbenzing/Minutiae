@@ -30,6 +30,14 @@ func ParseIndexKey(k []byte) (IndexKey, error) {
 	}, nil
 }
 
+// Bytes is the key as stored: ParseIndexKey's inverse.
+func (k IndexKey) Bytes() []byte {
+	be := binary.BigEndian
+	b := be.AppendUint64(make([]byte, 0, indexKeySize), uint64(k.PeerID)) //nolint:gosec // G115: the bits are stored
+	b = be.AppendUint32(b, uint32(k.Namespace))                           //nolint:gosec // G115: the bits are stored
+	return be.AppendUint32(b, uint32(k.ID))                               //nolint:gosec // G115: the bits are stored
+}
+
 // MessageKey is the t7 message key of the indexed message at the given timestamp.
 func (k IndexKey) MessageKey(timestamp int32) MessageKey {
 	return MessageKey{PeerID: k.PeerID, Namespace: k.Namespace, Timestamp: timestamp, ID: k.ID}

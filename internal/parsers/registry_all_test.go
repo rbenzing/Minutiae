@@ -545,3 +545,19 @@ func TestTelegramIOSParserReadsCompanionRolesAndEmitsItsTypes(t *testing.T) {
 		t.Errorf("claims %v, want %v", claims, want)
 	}
 }
+
+// TestOnlyTelegramIOSReadsResidue (plan 4I6d Task 11): ios.telegram alone declares residue mappings, one, of its text
+// index, by the host's method.
+func TestOnlyTelegramIOSReadsResidue(t *testing.T) {
+	var got []string
+	for _, p := range All() {
+		if rm, ok := p.(parse.ResidueMapper); ok {
+			for _, m := range rm.Residues() {
+				got = append(got, p.Meta().Name+" "+m.Name+" "+m.Method)
+			}
+		}
+	}
+	if want := []string{"ios.telegram ft41 fts5-segment-residue"}; !slices.Equal(got, want) {
+		t.Errorf("residue mappings %q, want %q", got, want)
+	}
+}

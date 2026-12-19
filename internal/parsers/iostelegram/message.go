@@ -206,15 +206,22 @@ func keyRaw(raw map[string]any, b []byte, cellState string) (postbox.MessageKey,
 		raw["key_state"] = keyMalformed
 		return postbox.MessageKey{}, false
 	}
+	raw["timestamp"] = int64(k.Timestamp)
+	if k.Namespace == 3 || k.Namespace == 4 {
+		raw["time_basis"] = timeBasisSched
+	}
+	keyParts(raw, postbox.IndexKey{PeerID: k.PeerID, Namespace: k.Namespace, ID: k.ID})
+	return k, true
+}
+
+// keyParts states the parts of a message's identity that need no timestamp: the peer, the namespace with its label and
+// the id, as keyRaw words them.
+func keyParts(raw map[string]any, k postbox.IndexKey) {
 	raw["peer_packed"] = k.PeerID
 	raw["namespace"] = int64(k.Namespace)
-	raw["timestamp"] = int64(k.Timestamp)
 	raw["id"] = int64(k.ID)
 	if l := namespaceLabel(k.Namespace); l != "" {
 		raw["namespace_label"] = l
-	}
-	if k.Namespace == 3 || k.Namespace == 4 {
-		raw["time_basis"] = timeBasisSched
 	}
 	p := postbox.SplitPeerID(k.PeerID)
 	switch {
@@ -232,7 +239,6 @@ func keyRaw(raw map[string]any, b []byte, cellState string) (postbox.MessageKey,
 			}
 		}
 	}
-	return k, true
 }
 
 // keyTime is Record.Time from the key timestamp (design 10.1, 10.5, P12): Unix seconds while unitKeyTimestamp is

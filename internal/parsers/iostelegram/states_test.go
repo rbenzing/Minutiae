@@ -223,7 +223,13 @@ var stateVocabulary = map[string][]string{
 	"content_state":              {"pending", "loaded", "not-in-index"},  // a webpage's form (facts.tsv webpage.content.<ct>), not a state of a value; a t4 trace's: not-in-index (plan 4I6c Task 8)
 	"content_state_state":        {"conflict", "undecided"},              // ct absent is undecided: never guessed as pending
 	"live_index_state":           {"absent"},                             // plan 4I6c Task 8 (design 6.3.2, ruling C2): a trace is emitted only when absent
-	"live_message_state":         {"absent", "undecided"},                // a trace's own t7 key against live t7 (4I6b Q7, ruling PL2)
+	"live_message_state":         {"present", "absent", "undecided"},     // a trace's own t7 key against live t7, never present (4I6b Q7, ruling PL2; checkTrace); a residue version's in live t4
+	// plan 4I6d Task 11 (design 6.4.3): a superseded version of the text index
+	"live_item_state":      {"present", "absent"},
+	"collection_state":     {"match", "mismatch", "absent"},
+	"tags_state":           {"unexpected-term"},
+	"peer_namespace_state": {"not-in-pinned-seed"},
+	"time_state":           {"not-in-index"},
 	"read_state": {
 		"no-read-state-table", "no-read-state-row", "no-namespace-state", "unknown-kind", "conflict", "undecided",
 		"not-joined-recovered",
@@ -394,8 +400,17 @@ func TestTelegramIOSStateVocabularyIsPinned(t *testing.T) {
 			}
 		}
 	}
-	if n == 0 || typed == 0 || traces == 0 {
-		t.Fatalf("%d live, %d typed and %d trace records checked", n, typed, traces)
+	// and every record of the residue run (plan 4I6d Task 11)
+	residue := 0
+	for _, v := range residueVariants {
+		e := residueRun(t, variantFiles(t, v, true))
+		for i, r := range e.recs {
+			checkStates(t, "residue "+v+" "+e.facts[i].Locator, rawOf(r))
+			residue++
+		}
+	}
+	if n == 0 || typed == 0 || traces == 0 || residue == 0 {
+		t.Fatalf("%d live, %d typed, %d trace and %d residue records checked", n, typed, traces, residue)
 	}
 }
 
