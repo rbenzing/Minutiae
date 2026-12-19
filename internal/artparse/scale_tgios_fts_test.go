@@ -162,12 +162,13 @@ func runGenTelegramIOSText(t *testing.T, e scaleEnv, messages int) {
 }
 
 // tgiosTextWriter counts the text-index records of the run and checks each against the store's own rule: the message of
-// its itemId was removed or edited, its relation follows from which, and the words of a version that shows no gap are
-// the first words of the text that was written.
+// its itemId was removed or edited and gives one record at most, its item and message states follow from which, and the
+// words of a version that shows no gap are the first words of the text that was written.
 type tgiosTextWriter struct {
 	countWriter
 	texts             map[string]string // itemId -> the first text of a removed or edited message
 	edited            map[string]bool
+	seen              map[string]bool // itemIds that gave a record
 	residue, whole    int64
 	undecided, budget int64
 	bad               []string
@@ -205,16 +206,19 @@ func (w *tgiosTextWriter) Add(ctx context.Context, r records.Record) error {
 		if whole {
 			w.whole++
 		}
-		if !ok || raw["live_item_state"] != state || whole && !strings.HasPrefix(text+" ", r.Body+" ") {
+		again := w.seen[item]
+		w.seen[item] = true
+		if !ok || again || raw["live_item_state"] != state || raw["live_message_state"] != state || whole && !strings.HasPrefix(text+" ", r.Body+" ") {
 			if len(w.bad) < 5 {
-				w.bad = append(w.bad, fmt.Sprintf("%s: live_item_state %v, Body %q; written %q", item, raw["live_item_state"], r.Body, text))
+				w.bad = append(w.bad, fmt.Sprintf("%s: live_item_state %v, live_message_state %v, seen before %t, Body %q; written %q", item, raw["live_item_state"], raw["live_message_state"], again, r.Body, text))
 			}
 		}
 	}
 	return w.countWriter.Add(ctx, r)
 }
 
-// residuePeaks are what the residue run held at most, sampled: the budget's charge and the live heap; before is the live
+// residuePeaks are what the residue run held at most, sampled: the budget's charge and the live heap, which is what the last
+// finished collection kept, so a peak between two collections is not seen; before is the live
 // heap after a forced collection when the run began (the input held in memory, which MemInputMax bounds and the budget does
 // not charge, and the test's own texts).
 type residuePeaks struct{ used, live, before int64 }
@@ -261,7 +265,7 @@ func telegramIOSTextRecoverRun(t *testing.T, e scaleEnv) {
 	if err := json.Unmarshal(b, &g); err != nil {
 		t.Fatal(err)
 	}
-	w := &tgiosTextWriter{texts: map[string]string{}, edited: map[string]bool{}}
+	w := &tgiosTextWriter{texts: map[string]string{}, edited: map[string]bool{}, seen: map[string]bool{}}
 	pool := bodyPool()
 	for i := range int(g.Rows["messages"]) {
 		if i%10 == 0 || i%20 == 5 {

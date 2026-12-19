@@ -1083,7 +1083,7 @@ Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro (not the machine of 
 
 The yield is the figure to keep: of the 15,000 versions the store superseded, the live segments still hold 405 (2.7%), all with no gap seen; the engine's automatic merges dropped the others. The index has 18 segments on 7 levels, no version of markers only and no unreferenced `ft41_data` row. Each of the 405 records agrees with the generator: its message was removed or edited, its item state follows from which, and its words are the first words of the text that was written. No row or version was unmapped and no state is `undecided` or `budget`; the job's one warning is the reader's `schema-sql-unparsed` for the virtual table `ft41`, which every store with a text index gives. How many versions a real store keeps depends on how it was written; this store is one even mix.
 
-Memory of the residue run (sampled every 5 ms; live heap is `/gc/heap/live:bytes`, the budget's charge is its `Used`):
+Memory of the residue run (sampled every 5 ms; live heap is `/gc/heap/live:bytes`, what the last finished collection kept, so a peak between two collections is not seen and the true peak may be higher; the budget's charge is its `Used`, 0 before each run):
 
 | Run | Peak charge | Live heap before the run | Peak live heap | Growth / charge |
 |---|---|---|---|---|
@@ -1091,4 +1091,4 @@ Memory of the residue run (sampled every 5 ms; live heap is `/gc/heap/live:bytes
 | 2 | 25,422,466 B | 43,172,912 B | 70,078,712 B | 1.06 |
 | 3 | 25,505,801 B | 43,105,984 B | 69,455,744 B | 1.03 |
 
-The live heap before the run is mostly the input: 37 MiB held in memory, which `MemInputMax` bounds and the budget does not charge. The growth stays within 1.25 times the charge, the bound `TestFTS5ChargeCoversLiveHeap` holds the decoder to, so `EntryOverhead` is unchanged.
+The live heap before the run is mostly the input: 37 MiB held in memory, which `MemInputMax` bounds and the budget does not charge. The observed growth is 0.93 to 1.06 times the charge, which also covers the run's view of the live rows. It is an observation, not a bound: the evidence for the decoder's `EntryOverhead`, left unchanged, is `TestFTS5ChargeCoversLiveHeap`, which holds the decoder to 1.25 times its charge.
