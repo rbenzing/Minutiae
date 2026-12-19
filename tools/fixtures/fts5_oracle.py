@@ -213,7 +213,7 @@ def page_layout(b, rowid):
 def decode_poslist(p, where, columns):
     """The positions of one poslist body (sqlite3.c:257075-257091): [(col, off)]."""
     out = []
-    col, prev, need, marked = 0, 0, False, False
+    col, prev, need = 0, 0, False
     j = 0
     while j < len(p):
         v, j = varint(p, j, len(p))
@@ -221,11 +221,11 @@ def decode_poslist(p, where, columns):
             if need:
                 raise ValueError("%s: column %d has no position" % (where, col))
             c, j = varint(p, j, len(p))
-            if c <= col and (out or marked or c == 0):
+            if c <= col and (out or c == 0):
                 raise ValueError("%s: column %d does not follow column %d" % (where, c, col))
             if c >= columns:
                 raise ValueError("%s: column %d, the table has %d" % (where, c, columns))
-            col, prev, need, marked = c, 0, True, True
+            col, prev, need = c, 0, True
             continue
         if v == 0:
             raise ValueError("%s: a zero position varint" % where)
@@ -696,7 +696,7 @@ def vectors():
         # a column marker with no position before the next marker: column 2 empty, then column 3
         ("an empty column before the next column", page(0, bytes.fromhex("02") + b"0x" + bytes.fromhex(
             "01" "0a" "01" "02" "01" "03" "02"), [4])),
-        # column 2 empty, then column 1: the columns go backwards before any position
+        # column 2 empty, then column 1: refused at the second marker, because column 2 has no position
         ("a column going backwards after an empty one", page(0, bytes.fromhex("02") + b"0x" + bytes.fromhex(
             "01" "0a" "01" "02" "01" "01" "02"), [4])),
         ("a term with no doclist before the next term", page(0, bytes.fromhex("02") + b"0x" + bytes.fromhex("0101")

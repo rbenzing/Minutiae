@@ -1172,7 +1172,7 @@ Fetched files (path at this pin, SHA-256):
 | fact | fts5.poslist.layout | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:257075-257091 | size:varint(2n+del),collist0,(0x01,column:varint,collist)*;collist:offset+2,(delta+2)* |
 | fact | fts5.poslist.split | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:262687 | continues-on-next-leaf |
 | fact | fts5.rowid.averages | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:257193 | 1 |
-| fact | fts5.rowid.leaf | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:257207-257221 | segid<<37|dlidx<<36|height<<31|pgno |
+| fact | fts5.rowid.leaf | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:257207-257221 | segid<<37\|dlidx<<36\|height<<31\|pgno |
 | fact | fts5.rowid.structure | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:257194 | 10 |
 | fact | fts5.rowid.tombstone | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:257221 | segid+65536 |
 | fact | fts5.segment.age | MANUAL, read by hand at submodules/sqlcipher/Sources/sqlite3.c:260921-260922 | level0-newest,last-listed-newest |

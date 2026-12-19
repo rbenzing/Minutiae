@@ -2032,7 +2032,7 @@ def check(schemas, pin, srcdir):
                 out.append("| fact | %s | MISMATCH: %s |  |" % (key, why))
                 bad += 1
             else:
-                out.append("| fact | %s | MANUAL, read by hand at %s | %s |" % (key, source, val))
+                out.append("| fact | %s | MANUAL, read by hand at %s | %s |" % (key, source, val.replace("|", "\\|")))
         else:
             out.append("| fact | %s | MISMATCH: not recomputable at this pin |  |" % key)
             bad += 1
