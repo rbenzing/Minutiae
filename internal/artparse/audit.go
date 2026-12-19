@@ -92,8 +92,11 @@ type AnalysisStart struct {
 	*RecoverStart                 // op "parse-recover" only (4G-R20)
 }
 
-// OpParseRecover is the analysis.start op of a typed recovery run.
-const OpParseRecover = "parse-recover"
+// The analysis.start ops of a parse run and of a typed recovery run.
+const (
+	OpParse        = "parse"
+	OpParseRecover = "parse-recover"
+)
 
 // RecoverStart holds what analysis.start adds for a typed recovery run.
 type RecoverStart struct {

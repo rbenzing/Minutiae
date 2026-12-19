@@ -91,7 +91,11 @@ func Create(ctx context.Context, c *evidence.Case, dir string, o Options) (Resul
 		"dir": dir, "records": res.Records, "files": res.Files, "bytes": res.Bytes, "sums_sha256": res.SumsSHA256,
 	})
 	if err != nil {
-		return Result{}, fmt.Errorf("report: the files are written, but the audit log does not say so: %w", err)
+		return Result{}, fmt.Errorf("report: the files are written, but stay marked as unfinished, because the audit log took no closing entry: %w", err)
+	}
+	if err := w.f.unmark(); err != nil {
+		_, aerr := c.Audit.Append(ActionFailed, "", map[string]any{"dir": dir, "error": err.Error()})
+		return Result{}, errors.Join(err, aerr)
 	}
 	return res, nil
 }
@@ -159,7 +163,7 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 	if err := errors.Join(templates.ExecuteTemplate(out, "overview", ov), out.Close()); err != nil {
 		return Result{}, err
 	}
-	sums, err := f.finish()
+	sums, err := f.sums()
 	if err != nil {
 		return Result{}, err
 	}
@@ -172,14 +176,14 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 
 var (
 	recordCols    = []string{"id", "type", "time", "time end", "state", "summary", "body"}
-	recordEndCols = []string{"provenance problems", "stored data"}
+	recordEndCols = []string{"cut or altered", "provenance problems", "stored data"}
 )
 
 // writeType writes the records of one type as pages and as a table.
 func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l listed, err error) {
 	lay := layoutOf(t.Key)
 	name := fileName(no, t.Key)
-	l = listed{Title: lay.title, Count: t.Count, Table: "csv/" + name + ".csv", First: microsText(t.TSMin), Last: microsText(t.TSMax)}
+	l = listed{Title: lay.title, Count: t.Count, Table: "csv/" + name + ".csv"}
 	csv, err := newTable(w.f, l.Table, slices.Concat(recordCols, lay.fields, sourceNames, recordEndCols))
 	if err != nil {
 		return l, err
@@ -192,7 +196,16 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 	l.Page = p.first()
 	flt := w.o.Filter
 	flt.Types = []string{t.Key}
+	var from, to *records.Time // as the records give them, with their basis
 	err = w.r.EachFull(ctx, flt, func(full records.Full) error {
+		if ts := full.TS; ts != nil {
+			if from == nil || ts.T.Before(from.T) {
+				from = ts
+			}
+			if to == nil || ts.T.After(to.T) {
+				to = ts
+			}
+		}
 		it := itemOf(full)
 		if err := p.add(it); err != nil {
 			return err
@@ -202,6 +215,7 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 	if err != nil {
 		return l, err
 	}
+	l.First, l.Last = timeText(from), timeText(to)
 	return l, p.Close()
 }
 
@@ -218,7 +232,7 @@ func (it item) row() []string {
 	if it.Unreadable != "" {
 		problems = append([]string{it.Unreadable}, problems...)
 	}
-	return append(out, strings.Join(problems, "\n"), it.Payload)
+	return append(out, strings.Join(it.Altered, "\n"), strings.Join(problems, "\n"), it.Payload)
 }
 
 // fileName is a file name for a record type. A type name can come from a hostile database, so anything but plain
@@ -236,13 +250,6 @@ func fileName(no int, typ string) string {
 	return fmt.Sprintf("other-%02d-%s", no+1, safe[:min(len(safe), 40)])
 }
 
-func microsText(us *int64) string {
-	if us == nil {
-		return "no time"
-	}
-	return records.Time{T: time.UnixMicro(*us)}.Display()
-}
-
 func (w *writer) writeCustody(ov *overview) error {
 	man, err := w.c.Manifest()
 	if err != nil {
@@ -256,11 +263,11 @@ func (w *writer) writeCustody(ov *overview) error {
 	if err != nil {
 		return err
 	}
-	jobs, outcomes, err := jobRows(entries)
+	jobs, err := parseJobs(entries)
 	if err != nil {
 		return err
 	}
-	ov.artifacts, ov.outcomes = man, outcomes
+	ov.artifacts, ov.jobs = man, jobs
 	last := entries[len(entries)-1] // never empty: this report's own entry is in it
 	ov.auditSeq, ov.auditHash = last.Seq, last.Hash
 	for _, x := range []struct {
@@ -269,7 +276,7 @@ func (w *writer) writeCustody(ov *overview) error {
 		rows              [][]string
 	}{
 		{"Artifacts", "artifacts", "artifacts", artifactCols, artifactRows(man)},
-		{"Parse jobs", "jobs", "jobs", jobCols, jobs},
+		{"Parse jobs", "jobs", "jobs", jobCols, jobs.rows},
 		{"Audit log", "entries", "audit", auditCols, audit},
 	} {
 		l, err := writeList(w.f, w.head(x.title, x.what), x.name, x.cols, x.rows)

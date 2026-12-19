@@ -9,6 +9,7 @@ import (
 func TestEscapes(t *testing.T) {
 	for _, c := range []struct{ name, in, line, multi string }{
 		{"hostile", "a\x1b[2J\u202eb\xff\n\x00\U000e0041", `a\x1b[2J\u202eb\xff\x0a\x00\U000e0041`, `a\x1b[2J\u202eb\xff` + "\n" + `\x00\U000e0041`},
+		{"letters that show nothing", "a\u3164b\u115f\u034f", `a\u3164b\u115f\u034f`, `a\u3164b\u115f\u034f`},
 		{"printable", "مرحبا 你好 😀 <b>&", "مرحبا 你好 😀 <b>&", "مرحبا 你好 😀 <b>&"},
 		{"empty", "", "", ""},
 		{"replacement rune is text", "\ufffd", "\ufffd", "\ufffd"},

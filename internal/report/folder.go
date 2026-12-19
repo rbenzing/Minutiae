@@ -37,8 +37,17 @@ type folder struct {
 	open func(name string) (io.WriteCloser, error)
 }
 
+// diskFile is on the disk when it is closed, so the mark cannot be gone while a power cut still loses a file.
+type diskFile struct{ *os.File }
+
+func (f diskFile) Close() error { return errors.Join(f.Sync(), f.File.Close()) }
+
 func createExclusive(name string) (io.WriteCloser, error) {
-	return os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the examiner's output folder
+	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) //nolint:gosec // the examiner's output folder
+	if err != nil {
+		return nil, err
+	}
+	return diskFile{f}, nil
 }
 
 // newFolder makes dir, which must not exist (its parent must), and marks it incomplete.
@@ -105,9 +114,8 @@ func (o *outFile) Close() error {
 	return nil
 }
 
-// finish writes the hash list of every file and then removes the mark. It returns the hash of the list, which covers
-// every other file.
-func (f *folder) finish() (sums string, err error) {
+// sums writes the hash list of every file. It returns the hash of the list, which covers every other file.
+func (f *folder) sums() (string, error) {
 	list := slices.SortedFunc(slices.Values(f.files), func(a, b file) int { return strings.Compare(a.Path, b.Path) })
 	o, err := f.create(sumsName)
 	if err != nil {
@@ -121,8 +129,13 @@ func (f *folder) finish() (sums string, err error) {
 	if err := o.Close(); err != nil {
 		return "", err
 	}
-	if err := os.Remove(filepath.Join(f.dir, markName)); err != nil {
-		return "", fmt.Errorf("report: %w", err)
-	}
 	return f.files[len(f.files)-1].SHA256, nil
+}
+
+// unmark says that the report is whole. It comes last, after the audit log took the closing entry.
+func (f *folder) unmark() error {
+	if err := os.Remove(filepath.Join(f.dir, markName)); err != nil {
+		return fmt.Errorf("report: %w", err)
+	}
+	return nil
 }

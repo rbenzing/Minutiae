@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"context"
 	"encoding/csv"
 	"encoding/json"
 	"os"
@@ -96,7 +97,7 @@ func TestReportEndToEnd(t *testing.T) {
 		}
 		for _, r := range table {
 			rows++
-			for _, col := range strings.Fields(r["escaped_columns"]) {
+			for _, col := range strings.Split(r["escaped_columns"], ";") {
 				r[col] = strings.TrimPrefix(r[col], "'")
 			}
 			summaries[r["summary"]]--
@@ -172,4 +173,29 @@ func TestReportVerifyFailureExits4(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "INCOMPLETE.txt")); err == nil {
 		t.Error("the report was written whole, but is marked incomplete")
 	}
+}
+
+// When the check fails and the report cannot be written either, the exit code is still 4 and the problems are printed.
+func TestReportVerifyFailureIsNotMasked(t *testing.T) {
+	rc := recDataset(t, false)
+	recordstest.SetArtifactFileBytes(t, rc.dir, rc.art2.ID, []byte("altered"))
+	check := func(name string, ctx context.Context, out string) {
+		t.Helper()
+		code, _, errOut := runSplit(ctx, t, Deps{}, "report", "create", "--case", rc.dir, "--out", out, "--verify")
+		if code != 4 || !strings.Contains(errOut, "PROBLEM:") || !strings.Contains(errOut, rc.art2.ID) {
+			t.Errorf("%s: exit %d, want 4 with the problem named: %s", name, code, errOut)
+		}
+	}
+	check("the folder exists", context.Background(), t.TempDir())
+	check("inside the case", context.Background(), filepath.Join(rc.dir, "r"))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	verify := runVerify
+	t.Cleanup(func() { runVerify = verify })
+	runVerify = func(c context.Context, d Deps, cs *evidence.Case, o evidence.VerifyOptions) (evidence.VerifyReport, error) {
+		defer cancel()
+		return verify(c, d, cs, o)
+	}
+	check("cancelled after the check", ctx, filepath.Join(t.TempDir(), "r"))
 }

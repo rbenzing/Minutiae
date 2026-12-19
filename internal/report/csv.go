@@ -9,10 +9,11 @@ import (
 )
 
 // escapedColumn is the last column of every table: it names the cells of the row that do not hold the stored text
-// exactly, so no value is changed silently.
+// exactly, with ; between them, so no value is changed silently.
 const escapedColumn = "escaped_columns"
 
-// table writes one CSV file.
+// table writes one CSV file. Lines end in a newline alone: with UseCRLF the writer would also change the newlines inside
+// a cell.
 type table struct {
 	out  *outFile
 	w    *csv.Writer
@@ -25,7 +26,6 @@ func newTable(f *folder, rel string, cols []string) (*table, error) {
 		return nil, err
 	}
 	t := &table{out: out, w: csv.NewWriter(out), cols: cols}
-	t.w.UseCRLF = true // RFC 4180
 	if err := t.w.Write(append(append([]string{}, cols...), escapedColumn)); err != nil {
 		return nil, errors.Join(err, out.Close())
 	}
@@ -43,7 +43,7 @@ func (t *table) add(values []string) error {
 		}
 		row = append(row, c)
 	}
-	return t.w.Write(append(row, strings.Join(changed, " ")))
+	return t.w.Write(append(row, strings.Join(changed, ";")))
 }
 
 func (t *table) Close() error {
@@ -55,7 +55,7 @@ func (t *table) Close() error {
 // formula gets a leading apostrophe. A plain number is not a formula and stays one.
 func cell(v string) string {
 	v = safetext.Document(v)
-	if v == "" || !strings.ContainsRune("=+-@\t\r＝＋－＠", []rune(v)[0]) || plainNumber(v) {
+	if v == "" || !strings.ContainsRune("=+-@\t\r\n＝＋－＠", []rune(v)[0]) || plainNumber(v) {
 		return v
 	}
 	return "'" + v

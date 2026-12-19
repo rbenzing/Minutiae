@@ -232,7 +232,7 @@ func (r *run) jobEnd(j Job, st *jobState) JobEnd {
 func (r *run) analysisStart(parsers []Registered, jobs []Job, backups []BackupResolution) AnalysisStart {
 	lim := r.h.limits
 	as := AnalysisStart{
-		AnalysisID: r.parseID, Op: "parse", Parsers: []AuditParser{},
+		AnalysisID: r.parseID, Op: OpParse, Parsers: []AuditParser{},
 		Filters: AuditFilters{Parsers: []string{}, Artifacts: append([]string{}, r.opt.Artifacts...), IncludeSnapshots: r.opt.IncludeSnapshots},
 		Backups: auditBackups(backups),
 		Reparse: r.opt.Reparse, MinutiaeVersion: version.Version, Commit: version.Commit, GoVersion: runtime.Version(),

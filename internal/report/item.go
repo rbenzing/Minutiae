@@ -20,9 +20,10 @@ type item struct {
 	ID                       int64
 	Type, Time, Ended, State string
 	Summary, Body            string
-	Fields                   []field // the layout's fields, "" where the source says nothing
-	Unreadable               string  // why the payload could not be laid out; "" when it was
-	Source                   []field // where the record came from and how it can be checked
+	Fields                   []field  // the layout's fields, "" where the source says nothing
+	Unreadable               string   // why the payload could not be laid out; "" when it was
+	Source                   []field  // where the record came from and how it can be checked
+	Altered                  []string // the values the parser cut or altered
 	Problems                 []string
 	Payload                  string // the stored payload, canonical JSON
 }
@@ -32,7 +33,8 @@ type item struct {
 func itemOf(f records.Full) item {
 	l := layoutOf(f.Type)
 	it := item{
-		ID: f.ID, Type: f.Type, Time: timeText(f.TS), State: stateOf(f), Summary: f.Summary, Body: f.Body, Payload: string(f.Payload),
+		ID: f.ID, Type: f.Type, Time: timeText(f.TS), State: stateOf(f), Summary: f.Summary, Body: f.Body,
+		Altered: alterations(f.Payload), Payload: string(f.Payload),
 	}
 	if f.TSEnd != nil {
 		it.Ended = timeText(f.TSEnd)
@@ -62,7 +64,8 @@ func itemOf(f records.Full) item {
 // The names of the source fields, in order; they are columns of every record table.
 var sourceNames = []string{
 	"artifact", "artifact path", "artifact sha256", "source path", "locator", "offset", "length", "image offsets",
-	"parser", "parser version", "parser hash", "ingest", "batch", "batch digest", "batch audit entry", "other times",
+	"parser", "parser version", "parser hash", "payload version", "ingest", "ingest outcome", "superseded by", "batch", "batch digest",
+	"batch audit entry", "other times", "notes",
 }
 
 func sourceOf(f records.Full) []field {
@@ -77,6 +80,10 @@ func sourceOf(f records.Full) []field {
 	if f.Batch.AuditSeq != 0 {
 		seq = strconv.FormatInt(f.Batch.AuditSeq, 10)
 	}
+	outcome := ""
+	if f.Run != nil {
+		outcome = f.Run.Outcome
+	}
 	times := make([]string, len(f.Times))
 	for i, t := range f.Times {
 		rt := records.Time{T: time.UnixMicro(t.TS), Basis: records.Basis(t.Basis)}
@@ -87,7 +94,8 @@ func sourceOf(f records.Full) []field {
 	}
 	values := []string{
 		f.Artifact.ID, f.Artifact.Path, f.Artifact.SHA256, f.SourcePath, f.Locator, offset, length, imageOffsets(f.Provenance.Offset),
-		f.Parser.Name, f.Parser.Version, f.Parser.Hash, f.IngestID, batch, f.Batch.Digest, seq, strings.Join(times, "\n"),
+		f.Parser.Name, f.Parser.Version, f.Parser.Hash, strconv.Itoa(f.PayloadV), f.IngestID, outcome, f.SupersededBy, batch, f.Batch.Digest, seq,
+		strings.Join(times, "\n"), strings.Join(f.Provenance.Notes, "\n"),
 	}
 	out := make([]field, len(values))
 	for i, v := range values {
@@ -111,6 +119,9 @@ func imageOffsets(o records.OffsetInfo) string {
 			continue
 		}
 		parts[i] = fmt.Sprintf("%d+%d", x.ImageOffset, x.Length)
+	}
+	if h := o.Hops; len(h) > 0 && h[len(h)-1].Truncated {
+		parts = append(parts, fmt.Sprintf("%d in all, only the first %d are listed", h[len(h)-1].Total, len(o.Image)))
 	}
 	return strings.Join(parts, "\n")
 }

@@ -236,6 +236,9 @@ func checkInert(t *testing.T, name, html string) {
 		if m == nil || !slices.Contains(tags, m[1]) {
 			t.Fatalf("%s: a tag no template writes: %q", name, tag)
 		}
+		if strings.Contains(attrRE.ReplaceAllString(tag, ""), "=") {
+			t.Fatalf("%s: an attribute without quotes: %q", name, tag)
+		}
 		for _, a := range attrRE.FindAllStringSubmatch(tag, -1) {
 			if !slices.Contains(attrs, a[1]) || a[1] == "href" && !linkRE.MatchString(a[2]) {
 				t.Fatalf("%s: an attribute no template writes: %q", name, tag)
@@ -284,7 +287,7 @@ func TestReportHostileText(t *testing.T) {
 	if row["summary"] != "'=1+1" || row["body"] != "'+15550100" || row["stored data"] == "" {
 		t.Errorf("formula cells: %q %q", row["summary"], row["body"])
 	}
-	if got := strings.Fields(row[escapedColumn]); !slices.Contains(got, "summary") || !slices.Contains(got, "body") {
+	if got := strings.Split(row[escapedColumn], ";"); !slices.Contains(got, "summary") || !slices.Contains(got, "body") {
 		t.Errorf("%s = %q", escapedColumn, got)
 	}
 }
@@ -301,10 +304,10 @@ func TestLayoutValues(t *testing.T) {
 			Channel: "sms", Direction: "in", Kind: "text", Subject: "S", Status: "received", Read: &yes,
 			Participants: []message.Participant{{Role: "from", Address: "+15550100", Name: "Ann"}, {Role: "to", Address: "+15550101"}},
 			Thread:       &message.Thread{ID: "7", Title: "Family"},
-			Attachments:  []message.Attachment{{Name: "a.jpg", Mime: "image/jpeg", ArtifactID: "art1"}, {SourceRef: "content://x"}},
+			Attachments:  []message.Attachment{{Name: "a.jpg", Mime: "image/jpeg", ArtifactID: "art1", ArtifactSHA256: strings.Repeat("ab12", 16)}, {SourceRef: "content://x"}},
 		}.Payload(), []string{
 			"sms", "in", "text", "from: Ann <+15550100>\nto: +15550101", "Family", "S",
-			"a.jpg (image/jpeg), artifact art1\ncontent://x, file not found for this source", "received", "yes",
+			"a.jpg (image/jpeg), artifact art1, sha256 ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12\ncontent://x, no file linked (see the stored data)", "received", "yes",
 		}},
 		call.Type: {call.Call{
 			Direction: "in", Outcome: "answered", Address: "+15550100", NameCached: "Ann", DurationS: &dur, Service: "gsm", Kind: "voice", Read: &yes,
@@ -354,15 +357,15 @@ func TestLayoutValues(t *testing.T) {
 }
 
 func FuzzCell(f *testing.F) {
-	for _, s := range []string{"", "=1", "-5", "-5+1", "+1", "@x", "\t=1", "\r=1", "a\x00", "＝1", hostile} {
+	for _, s := range []string{"", "=1", "-5", "-5+1", "+1", "@x", "\t=1", "\r=1", "a\x00", "＝1", "\n=1", "\u3164", hostile} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		c := cell(s)
-		if c != "" && strings.ContainsRune("=+@\t\r", rune(c[0])) || strings.HasPrefix(c, "-") && strings.Trim(c[1:], "0123456789") != "" {
+		if c != "" && strings.ContainsRune("=+@\t\r\n", rune(c[0])) || strings.HasPrefix(c, "-") && strings.Trim(c[1:], "0123456789") != "" {
 			t.Errorf("cell(%q) = %q can run as a formula", s, c)
 		}
-		if strings.ContainsAny(c, "\x00\x1b\u202e") {
+		if strings.ContainsAny(c, "\x00\x1b\u202e\u3164") {
 			t.Errorf("cell(%q) = %q holds a hidden character", s, c)
 		}
 	})
@@ -374,7 +377,7 @@ func FuzzRecordPage(f *testing.F) {
 	f.Fuzz(func(t *testing.T, a, b string) {
 		var sb strings.Builder
 		it := item{
-			State: a, Summary: a, Body: b, Unreadable: b, Problems: []string{a}, Payload: b, Fields: []field{{"f", a}}, Source: []field{{"s", b}},
+			State: a, Summary: a, Body: b, Unreadable: b, Problems: []string{a}, Altered: []string{b}, Payload: b, Fields: []field{{"f", a}}, Source: []field{{"s", b}},
 		}
 		if err := templates.ExecuteTemplate(&sb, "record", it); err != nil {
 			t.Fatal(err)
@@ -476,7 +479,7 @@ func TestReportEmpty(t *testing.T) {
 	dir, res := mustCreate(t, c, Options{})
 	h := read(t, dir, "report.html")
 	checkInert(t, "report.html", h)
-	if res.Records != 0 || !strings.Contains(h, "it does not say the device held none") || !strings.Contains(h, "no parser was run on this case") {
+	if res.Records != 0 || !strings.Contains(h, "it does not say the device held none") || !strings.Contains(h, "the audit log holds no parse job") {
 		t.Error("the empty report does not say what it means")
 	}
 }

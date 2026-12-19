@@ -29,7 +29,7 @@ type overview struct {
 	Reading           []string
 
 	artifacts []evidence.ManifestRecord
-	outcomes  map[string]int
+	jobs      parsing
 	auditSeq  int64
 	auditHash string
 }
@@ -72,29 +72,35 @@ func (w *writer) describe(ov *overview) {
 		{"Deleted", count(w.over.Deleted) + " (recovered ones included)"},
 		{"Recovered", count(w.over.Recovered)},
 		{"Without a time", count(w.over.Untimed)},
-		{"From superseded runs", count(w.over.SupersededRecords) + " selected by the filter; they are left out unless all runs were asked for"},
+		{"From superseded runs", count(w.over.SupersededRecords) + " match the filter; without --all-runs or --ingest they are left out"},
 	}
-	if len(ov.outcomes) > 0 {
-		parts := make([]string, 0, len(ov.outcomes))
-		for _, k := range slices.Sorted(maps.Keys(ov.outcomes)) {
-			parts = append(parts, fmt.Sprintf("%s: %d", k, ov.outcomes[k]))
-		}
-		ov.Scope = append(ov.Scope, field{"Parse jobs by outcome", strings.Join(parts, "\n")})
-	} else {
-		ov.Scope = append(ov.Scope, field{"Parse jobs by outcome", "no parser was run on this case"})
-	}
+	ov.Scope = append(ov.Scope,
+		field{"Ingest runs by outcome", byOutcome(w.over.Runs, "the database holds no ended run")},
+		field{"Parse jobs by outcome", byOutcome(ov.jobs.outcomes, "the audit log holds no parse job")})
 
 	ov.Incomplete = w.incomplete(ov)
 	ov.Reading = []string{
-		"Times end in Z when they are UTC, in ~local when the source gives a local time of an unknown zone, and in ~local with an offset when the zone is known.",
+		"Times end in Z when they are UTC, in ~local when the source gives a local time of an unknown zone, and in ~local with an offset when the zone is known. Earliest and latest compare a local time of an unknown zone as if it were UTC.",
 		"live means present in the source as an ordinary entry. deleted, recovered, superseded and incomplete are always written out next to the record.",
 		"A recovered record was rebuilt from leftover data. Its confidence is an estimate of the method, not a probability that the event took place.",
 		`"` + noneRecorded + `" means the case holds no value. An empty or absent field means the source says nothing, not that the answer is no.`,
 		"Control and invisible characters in text from a device are shown as codes such as \\u202e, so hidden text cannot mislead.",
-		"In the CSV tables the column " + escapedColumn + " names the cells that were changed to be safe in a spreadsheet: a leading apostrophe, or such a code.",
+		"In the CSV tables the column " + escapedColumn + " names, with ; between them, the cells that were changed to be safe in a spreadsheet: a leading apostrophe, or such a code.",
 		"Links and pictures from the device are never opened or loaded: addresses are printed as text.",
 		"Image offsets are byte offset + length in the acquired image.",
 	}
+}
+
+// byOutcome is one line for each outcome, or none when there is no outcome.
+func byOutcome[N int | int64](m map[string]N, none string) string {
+	if len(m) == 0 {
+		return none
+	}
+	parts := make([]string, 0, len(m))
+	for _, k := range slices.Sorted(maps.Keys(m)) {
+		parts = append(parts, fmt.Sprintf("%s: %d", k, m[k]))
+	}
+	return strings.Join(parts, "\n")
 }
 
 // incomplete lists what the case holds only in part.
@@ -115,9 +121,15 @@ func (w *writer) incomplete(ov *overview) []field {
 		}
 		out = append(out, field{"Ingest " + g.IngestID + " (" + g.Parser + " " + g.ParserVersion + ")", s})
 	}
+	for _, k := range slices.Sorted(maps.Keys(w.over.Runs)) {
+		if k != runComplete {
+			out = append(out, field{"Ingest runs", fmt.Sprintf("%d ended %s: the records they stored say so in their state", w.over.Runs[k], k)})
+		}
+	}
+	out = append(out, ov.jobs.stopped...)
 	n := 0
-	for k, v := range ov.outcomes {
-		if k != artparse.OutcomeComplete {
+	for k, v := range ov.jobs.outcomes {
+		if k != artparse.OutcomeComplete && k != artparse.OutcomeSkipped { // skipped: read before by the same parser
 			n += v
 		}
 	}

@@ -56,6 +56,7 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 				o.FilterText = append(o.FilterText, "--"+name+" "+fl.Value.String())
 			}
 		}
+		var verr error // the result of the check: no later error may hide it
 		if *verify {
 			rep, err := runVerify(cmd.Context(), d, c, evidence.VerifyOptions{})
 			if err != nil {
@@ -65,13 +66,19 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 				return fmt.Errorf("verify cancelled, no report written: %w", context.Canceled)
 			}
 			o.Verify = &rep
+			if !rep.OK() {
+				verr = fmt.Errorf("%w: %d problem(s)", evidence.ErrIntegrity, len(rep.Problems))
+			}
 		}
 		res, err := report.Create(cmd.Context(), c, *out, o)
 		if errors.Is(err, report.ErrInsideCase) {
-			return usageErrorf("--out %s: %v", printable(*out), err)
+			err = usageErrorf("--out %s: %v", printable(*out), err)
 		}
 		if err != nil {
-			return err
+			if verr != nil { // no report says what the check found
+				printVerifyText(d.Err, *o.Verify)
+			}
+			return errors.Join(verr, err)
 		}
 		var jerr error
 		if opts.json {
@@ -82,11 +89,6 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			if o.Verify == nil {
 				fmt.Fprintln(d.Out, "integrity was not checked for this report (use --verify)")
 			}
-		}
-		// the report is written and says so itself; the exit code must not hide it
-		var verr error
-		if o.Verify != nil && !o.Verify.OK() {
-			verr = fmt.Errorf("%w: %d problem(s), printed on the first page of the report", evidence.ErrIntegrity, len(o.Verify.Problems))
 		}
 		return joinJSON(verr, jerr)
 	}

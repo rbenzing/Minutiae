@@ -11,15 +11,17 @@ import (
 )
 
 // Line makes s safe as one line: every rune that is not printable (control characters, escape sequences, bidi and
-// other format characters, newlines included) and every invalid UTF-8 byte is replaced by a \xNN, \uNNNN or
-// \UNNNNNNNN escape.
+// other format characters, newlines included), every letter that shows nothing (such as the Hangul fillers) and every
+// invalid UTF-8 byte is replaced by a \xNN, \uNNNN or \UNNNNNNNN escape.
 func Line(s string) string { return escape(s, false) }
 
 // Multiline is Line but keeps newlines.
 func Multiline(s string) string { return escape(s, true) }
 
 func escape(s string, keepNewline bool) string {
-	clean := func(r rune) bool { return (keepNewline && r == '\n') || unicode.IsPrint(r) }
+	clean := func(r rune) bool {
+		return (keepNewline && r == '\n') || unicode.IsPrint(r) && !unicode.Is(unicode.Other_Default_Ignorable_Code_Point, r)
+	}
 	if utf8.ValidString(s) && !strings.ContainsFunc(s, func(r rune) bool { return !clean(r) }) {
 		return s
 	}

@@ -41,6 +41,8 @@ details::details-content{content-visibility:visible;block-size:auto}}
 {{define "record"}}<article id="r{{.ID}}"><h3><span>{{.Time}}</span>{{if .Ended}} to <span>{{.Ended}}</span>{{end}} <span class="state">[{{text .State}}]</span> <span class="note">record {{.ID}}</span></h3>
 {{if .Unreadable}}<div class="warn">{{text .Unreadable}}</div>{{end}}
 {{range .Problems}}<div class="warn">{{text .}}</div>{{end}}
+{{if .Altered}}<div class="warn">{{range .Altered}}{{text .}}
+{{end}}</div>{{end}}
 {{if .Fields}}<dl>{{range .Fields}}{{if .Value}}<dt>{{.Name}}</dt><dd dir="auto">{{text .Value}}</dd>{{end}}{{end}}</dl>{{end}}
 {{if .Body}}<div class="body" dir="auto">{{text .Body}}</div>{{else if .Summary}}<div class="body" dir="auto">{{text .Summary}}</div>{{end}}
 <dl class="source">{{range .Source}}<dt>{{.Name}}</dt><dd>{{text .Value}}</dd>{{end}}</dl>

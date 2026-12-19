@@ -77,10 +77,14 @@ func messageValues(v int, p []byte) ([]string, error) {
 		if x.Mime != "" {
 			s += " (" + x.Mime + ")"
 		}
-		if x.ArtifactID == "" {
-			return s + ", file not found for this source"
+		if x.ArtifactID == "" { // not looked up, not found or not decided: the typed data does not say which
+			return s + ", no file linked (see the stored data)"
 		}
-		return s + ", artifact " + x.ArtifactID
+		s += ", artifact " + x.ArtifactID
+		if x.ArtifactSHA256 != "" {
+			s += ", sha256 " + x.ArtifactSHA256
+		}
+		return s
 	})
 	return []string{m.Channel, m.Direction, m.Kind, people, thread, m.Subject, files, m.Status, yesNo(m.Read)}, nil
 }
@@ -230,6 +234,9 @@ func seconds(s *float64) string {
 	return strconv.FormatFloat(*s, 'f', -1, 64) + " s"
 }
 
+// runComplete is the outcome of an ingest that stored everything it read.
+const runComplete = "complete"
+
 // stateOf says in words what kind of record f is. "live" is said only of a record nothing qualifies.
 func stateOf(f records.Full) string {
 	var s []string
@@ -251,8 +258,13 @@ func stateOf(f records.Full) string {
 	if f.ArtifactIncomplete {
 		s = append(s, "from an incomplete artifact")
 	}
-	if f.Gap != nil {
+	switch {
+	case f.Gap != nil:
 		s = append(s, "from an ingest that is not complete")
+	case f.Run == nil:
+		s = append(s, "the end of its ingest is not known")
+	case f.Run.Outcome != runComplete:
+		s = append(s, "from an ingest that ended "+f.Run.Outcome)
 	}
 	if n := len(f.Provenance.Problems) + f.Provenance.ProblemsSuppressed; n > 0 {
 		s = append(s, fmt.Sprintf("%d provenance problem(s)", n))

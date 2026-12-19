@@ -165,7 +165,7 @@ func (pj *jobsCheck) entry(e evidence.AuditEntry) {
 // analysisStart registers an analysis of op parse or parse-recover; every other analysis is out of scope (PJ5).
 func (pj *jobsCheck) analysisStart(e evidence.AuditEntry) {
 	op := str(e.Details, "op")
-	if op != "parse" && op != OpParseRecover {
+	if op != OpParse && op != OpParseRecover {
 		return
 	}
 	id := str(e.Details, "analysis_id")

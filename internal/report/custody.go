@@ -91,14 +91,25 @@ func auditRows(entries []evidence.AuditEntry) ([][]string, error) {
 	return out, nil
 }
 
-var jobCols = []string{"started by entry", "parser", "version", "outcome", "reason", "records", "warnings", "ingest", "inputs"}
+var jobCols = []string{"started by entry", "parser", "version", "outcome", "reason", "records", "rejected", "warnings", "ingest", "inputs"}
 
 // notFinished is the outcome of a parse job the audit log starts and never ends.
 const notFinished = "never finished"
 
-// jobRows lists every parse job of the audit log with its outcome, and counts the outcomes. A job that is not complete
-// is data the case does not hold, so it is listed, also when a later run read the same file.
-func jobRows(entries []evidence.AuditEntry) (rows [][]string, outcomes map[string]int, err error) {
+// parsing is what the audit log says about the parsers of the case.
+type parsing struct {
+	rows     [][]string     // every job that started, as a row of jobCols
+	outcomes map[string]int // how many jobs ended in each way
+	stopped  []field        // the runs that did not get to their last job
+}
+
+// parseJobs lists every parse job of the audit log with its outcome. A job that is not complete is data the case does not
+// hold, so it is listed, also when a later run read the same file. A job that never started has no entry of its own: the
+// run it belongs to says how many there are.
+func parseJobs(entries []evidence.AuditEntry) (parsing, error) {
+	var p parsing
+	var runs []string            // the parse runs in order
+	ended := map[string]string{} // a run by its id: how it stopped, "" when it ended as it should
 	type key struct {
 		analysis string
 		job      int
@@ -106,42 +117,74 @@ func jobRows(entries []evidence.AuditEntry) (rows [][]string, outcomes map[strin
 	at := map[key]int{}
 	for _, e := range entries {
 		switch e.Action {
+		case artparse.ActionAnalysisStart:
+			if op := e.Details["op"]; op == artparse.OpParse || op == artparse.OpParseRecover {
+				id, _ := e.Details["analysis_id"].(string)
+				runs, ended[id] = append(runs, id), notFinished+"; the jobs it did not start are in no list"
+			}
+		case artparse.ActionAnalysisEnd, artparse.ActionAnalysisError:
+			id, _ := e.Details["analysis_id"].(string)
+			if _, parse := ended[id]; !parse {
+				continue // another kind of analysis
+			}
+			if ended[id] = ""; e.Action == artparse.ActionAnalysisError {
+				d, err := evidence.DecodeDetails[artparse.AnalysisError](e.Details)
+				if err != nil {
+					return parsing{}, fmt.Errorf("report: audit entry %d: %w", e.Seq, err)
+				}
+				ended[id] = fmt.Sprintf("%s; %d job(s) never started", d.Error, d.NotRun)
+			}
 		case artparse.ActionParseJobStart:
 			d, err := evidence.DecodeDetails[artparse.JobStart](e.Details)
 			if err != nil {
-				return nil, nil, fmt.Errorf("report: audit entry %d: %w", e.Seq, err)
+				return parsing{}, fmt.Errorf("report: audit entry %d: %w", e.Seq, err)
 			}
 			inputs := make([]string, 0, len(d.Bundle))
 			for _, role := range slices.Sorted(maps.Keys(d.Bundle)) {
 				m := d.Bundle[role]
 				inputs = append(inputs, role+": "+m.LogicalPath+" (artifact "+m.ArtifactID+")")
 			}
-			at[key{d.AnalysisID, d.Job}] = len(rows)
-			rows = append(rows, []string{strconv.FormatInt(e.Seq, 10), d.Parser.Name, d.Parser.Version, notFinished, "", "", "", "", strings.Join(inputs, "\n")})
+			at[key{d.AnalysisID, d.Job}] = len(p.rows)
+			p.rows = append(p.rows, []string{strconv.FormatInt(e.Seq, 10), d.Parser.Name, d.Parser.Version, notFinished, "", "", "", "", "", strings.Join(inputs, "\n")})
 		case artparse.ActionParseJobEnd:
 			d, err := evidence.DecodeDetails[artparse.JobEnd](e.Details)
 			if err != nil {
-				return nil, nil, fmt.Errorf("report: audit entry %d: %w", e.Seq, err)
+				return parsing{}, fmt.Errorf("report: audit entry %d: %w", e.Seq, err)
 			}
 			i, ok := at[key{d.AnalysisID, d.Job}]
 			if !ok {
-				i = len(rows)
-				rows = append(rows, []string{"", "start not in the log", "", "", "", "", "", "", ""})
+				i = len(p.rows)
+				p.rows = append(p.rows, []string{"", "start not in the log", "", "", "", "", "", "", "", ""})
 			}
-			reason := d.Reason
-			if d.Error != "" && d.Error != d.Reason {
-				reason = strings.TrimPrefix(reason+"\n"+d.Error, "\n")
+			reason := []string{d.Reason}
+			if d.Error != d.Reason {
+				reason = append(reason, d.Error)
 			}
-			r := rows[i]
-			r[3], r[4], r[5] = d.Outcome, reason, strconv.FormatInt(d.Records, 10)
-			r[6], r[7] = strconv.Itoa(d.Warnings+d.WarningsSuppressed), d.IngestID
+			if d.TimedOut {
+				reason = append(reason, "timed out")
+			}
+			if d.Abandoned {
+				reason = append(reason, "abandoned")
+			}
+			for _, id := range d.ArtifactIncomplete {
+				reason = append(reason, "input is an incomplete artifact: "+id)
+			}
+			reason = slices.DeleteFunc(reason, func(s string) bool { return s == "" })
+			r := p.rows[i]
+			r[3], r[4], r[5] = d.Outcome, strings.Join(reason, "\n"), strconv.FormatInt(d.Records, 10)
+			r[6], r[7], r[8] = strconv.Itoa(d.Rejected), strconv.Itoa(d.Warnings+d.WarningsSuppressed), d.IngestID
 		}
 	}
-	outcomes = map[string]int{}
-	for _, r := range rows {
-		outcomes[r[3]]++
+	p.outcomes = map[string]int{}
+	for _, r := range p.rows {
+		p.outcomes[r[3]]++
 	}
-	return rows, outcomes, nil
+	for _, id := range runs {
+		if how := ended[id]; how != "" {
+			p.stopped = append(p.stopped, field{"Parse run " + id, how})
+		}
+	}
+	return p, nil
 }
 
 func orNone(s string) string {

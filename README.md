@@ -323,7 +323,7 @@ network: `report.html` (start there), a page and a CSV table for each record typ
 the artifacts with their hashes, the parse jobs, the audit log, and `SHA256SUMS`
 over every file. The filters are those of `records list`, and the report prints
 them. With `--verify` the full `case verify` runs first and its result opens the
-report (a problem exits 4; the report is still written); without it the report says
+report (a problem exits 4, whether or not the report can be written); without it the report says
 that integrity was not checked. A folder that holds `INCOMPLETE.txt` is a report
 that did not finish. The folder must not exist and must be outside the case.
 
