@@ -28,6 +28,7 @@ whole set. The rules a change must keep are in [invariants.md](invariants.md).
 | [sqlite](limitations/sqlite.md) | The SQLite file library, the table decoder, typed and `db_row` record recovery |
 | [records](limitations/records.md) | The records database, full-text search, JSON output, scale and performance |
 | [parsers](limitations/parsers.md) | The parse host, parser isolation, the decoders (including the TL decoder `decode/tl`), the decoder `decode/postbox`, the Android (telephony, WhatsApp, calendar, Telegram and Google Messages), browser and iOS (telephony, WhatsApp, calendar and Telegram, "Telegram iOS parser": Stage B of plan 4I6b in items 2, 4, 6, 11, 13 and 14-23, Stage C of plan 4I6c in items 6, 13 and 24-29, Stage D of plan 4I6d in items 30 and 31) parsers, real-data runs |
+| [reporting](limitations/reporting.md) | `report create`: what a report does not show or check |
 
 ## Formats written from memory
 
