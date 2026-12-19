@@ -377,7 +377,7 @@ func TestTelegramIOSResidueStoreCheck(t *testing.T) {
 		{"two format versions", twice, "undecided", "sqlite:table=ft41_config", "text index could not be read: ft41_config: "},
 		{"a key in a lost page", lostKey, "undecided", "sqlite:table=ft41_config", "text index could not be read: ft41_config: a key that cannot be read"},
 		{"a config with a lost page", lostPage, "undecided", "sqlite:table=ft41_config", "text index could not be read: ft41_config: "},
-		{"a leaf that is text", edit("INSERT INTO ft41 VALUES ('p5', 'p5a0b1', 'gone', 't1')", "UPDATE ft41_data SET block = 'x' WHERE id > 1000"), "undecided", "sqlite:table=ft41_data", "text index segments could not be resolved: fts5: leaf rowid 137438953473: the block is not a readable BLOB"},
+		{"a leaf that is text", edit("INSERT INTO ft41 VALUES ('p5', 'p5a0b1', 'gone', 't1')", "UPDATE ft41_data SET block = 'x' WHERE id > 1000"), "undecided", "sqlite:table=ft41_data;rowid=137438953473", "text index segments could not be resolved: fts5: leaf rowid 137438953473: the block is not a readable BLOB"},
 		{"no text index", indexStoreWith(t, signatureDDL, version), "no-text-index", "", ""},
 		{"Postbox version 24", variantFiles(t, "tgios-v24", true), "undecided", "sqlite:table=t7", "Postbox version 24; only 25 is read"},
 		{"format version 6", variantFiles(t, "tgios-fts-undecided", true), "undecided", "sqlite:table=ft41_config", "text index format version 6 is not 4 or 5"},
@@ -455,6 +455,104 @@ func TestTelegramIOSResidueIndexUnanswered(t *testing.T) {
 		if st, err := iostelegram.MessageStateFrom(t.Context(), &fakeCtx{}, refused); st != "" || !errors.Is(err, parse.ErrBudget) {
 			t.Errorf("a budget refused with %v: %q, %v; want a fatal error wrapping parse.ErrBudget", refused, st, err)
 		}
+	}
+}
+
+// editedIndex is a store the engine wrote, with one superseded version of p5a0b1 ("gone") in ft41 and nothing live, then
+// changed by stmts and checkpointed.
+func editedIndex(t *testing.T, stmts ...string) map[string][]byte {
+	t.Helper()
+	return indexStoreWith(t, append(slices.Clone(signatureDDL), storedFTS), func(exec func(string, ...any)) {
+		exec("INSERT INTO t0 VALUES (1, X'19000000')")
+		exec("INSERT INTO ft41 VALUES ('p5', 'p5a0b1', 'gone', 't1')")
+		exec("DELETE FROM ft41")
+		for _, q := range stmts {
+			exec(q)
+		}
+		exec("PRAGMA wal_checkpoint(TRUNCATE)")
+	})
+}
+
+// TestTelegramIOSResidueOptions (design 6.4.1; Go-only, stated in the limitation item): the options of the index are
+// noted as stored. A text value is quoted, a key only where it would not read back, a cut states the whole length, and
+// the secure-delete option alone is "set", also at 0, with the format version still 4.
+func TestTelegramIOSResidueOptions(t *testing.T) {
+	long := strings.Repeat("q", 300)
+	for _, c := range []struct{ name, change, note, secure string }{
+		{"an option of the engine", "INSERT INTO ft41(ft41, rank) VALUES ('secure-delete', 1)", "secure-delete=1", "set"},
+		{"the option at 0", "INSERT INTO ft41(ft41, rank) VALUES ('secure-delete', 0)", "secure-delete=0", "set"},
+		{"a long value", "INSERT INTO ft41_config VALUES ('x', '" + long + "')", `x="` + long[:256] + `" (cut, 300 bytes)`, ""},
+		{"a long key", "INSERT INTO ft41_config VALUES ('" + long + "', 1)", `"` + long[:256] + `" (cut, 300 bytes)=1`, ""},
+		{"a key that reads as two options", "INSERT INTO ft41_config VALUES ('a=1,b', 2)", `"a=1,b"=2`, ""},
+		{"a key of no valid text", "INSERT INTO ft41_config VALUES (CAST(X'61FF00' AS TEXT), 2)", `"a\xff\x00"=2`, ""},
+		{"a text that looks like a number", "INSERT INTO ft41_config VALUES ('x', '8')", `x="8"`, ""},
+		{"other values", "INSERT INTO ft41_config VALUES ('w', NULL), ('x', 0.5), ('y', X'0102'), ('z', 'NULL')", `w=NULL,x=0.5,y=a BLOB of 2 bytes,z="NULL"`, ""},
+	} {
+		e := residueRun(t, editedIndex(t, c.change))
+		if got := e.notes["ft41_config_options"]; got != c.note {
+			t.Errorf("%s: note ft41_config_options = %q, want %q", c.name, got, c.note)
+		}
+		r, _ := residueOf(t, e, "0:1", "gone")
+		if got, _ := rawOf(r)["index_secure_delete"].(string); got != c.secure {
+			t.Errorf("%s: index_secure_delete %q, want %q", c.name, got, c.secure)
+		}
+	}
+}
+
+// TestTelegramIOSResidueUnreferencedRows (design 6.4.4, Q9; Go-only, stated in the limitation item): the rows of ft41_data
+// no live segment names are counted and never decoded; when the table cannot be read whole the counts are undecided, not
+// a number, and the versions of the leaves that were read are still given.
+func TestTelegramIOSResidueUnreferencedRows(t *testing.T) {
+	const orphans = "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 60) INSERT INTO ft41_data SELECT (900 << 37) + i, CAST(printf('orphan%03d%.*c', i, 500, 'q') AS BLOB) FROM n"
+	files := editedIndex(t, orphans)
+	e := residueRun(t, files)
+	residueOf(t, e, "0:1", "gone")
+	if got := e.notes["ft41_data_rows_unreferenced"]; got != "60" {
+		t.Errorf("ft41_data_rows_unreferenced = %q, want 60", got)
+	}
+
+	const page = 4096
+	at := bytes.Index(files["db"], []byte("orphan030"))
+	if at < 0 {
+		t.Fatal("no row to wipe")
+	}
+	clear(files["db"][at/page*page : (at/page+1)*page])
+	e = residueRun(t, files)
+	residueOf(t, e, "0:1", "gone")
+	for _, k := range []string{"ft41_data_rows_unreferenced", "ft41_dlidx_rows"} {
+		if got := e.notes[k]; !strings.HasPrefix(got, "undecided: ") {
+			t.Errorf("a lost page: note %s = %q, want undecided", k, got)
+		}
+	}
+	if got := e.notes["ft41_residue_state"]; got != "read" {
+		t.Errorf("a lost page no segment names: state %q, want read", got)
+	}
+}
+
+// TestTelegramIOSResidueItemLiveElsewhereInItsColumn (design 6.4.2 step 3): an identifier the live index holds in column 1
+// is live there whatever its position; such a row is no identity of its own, and never equals a version.
+func TestTelegramIOSResidueItemLiveElsewhereInItsColumn(t *testing.T) {
+	e := residueRun(t, editedIndex(t, "INSERT INTO ft41 VALUES ('p5', 'x p5a0b1', 'gone', 't1')"))
+	r, f := residueOf(t, e, "0:1", "gone")
+	raw := rawOf(r)
+	if n, _ := asInt(raw["live_item_rowids_total"]); raw["live_item_state"] != "present" || n != 1 || f.Relation != "superseded-version" {
+		t.Errorf("live_item_state %v, %v rowids, relation %s; want present, 1, superseded-version", raw["live_item_state"], raw["live_item_rowids_total"], f.Relation)
+	}
+}
+
+// TestTelegramIOSResidueRunFailureIsFatal: a failure that is no fact about the stored data (a read of the file that
+// failed, a broken promise of the resolver) ends the run; it is never stated as an index that is undecided.
+func TestTelegramIOSResidueRunFailureIsFatal(t *testing.T) {
+	boom := errors.New("the device went away")
+	m, out := &fakeCtx{}, &residueSink{}
+	if err := iostelegram.SegmentsFailed(t.Context(), m, out, fmt.Errorf("fts5: leaf rowid 7: %w", boom)); !errors.Is(err, boom) {
+		t.Errorf("a failed read: %v, want it returned", err)
+	}
+	if len(out.warnings)+len(m.notes) != 0 {
+		t.Errorf("a failed read is stated as a fact of the index: warnings %q, notes %q", out.warnings, m.notes)
+	}
+	if err := iostelegram.SegmentsFailed(t.Context(), m, out, sqlitedb.ErrCorrupt); err != nil || len(out.warnings) != 2 {
+		t.Errorf("a damaged page: %v, warnings %q; want one warning", err, out.warnings)
 	}
 }
 

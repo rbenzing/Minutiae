@@ -3388,8 +3388,8 @@ def text_residue(con):
     live, items = {}, {}  # rowid -> its current (term, column, offset); itemId -> the live rowids it is column 1 of
     for term, rowid, col, off in res["current"]:
         live.setdefault(rowid, set()).add((term, col, off))
-        if (col, off) == (ID_COLUMN, 0):
-            items.setdefault(term[1:].decode("utf-8"), []).append(rowid)
+        if col == ID_COLUMN:
+            items.setdefault(term[1:].decode("utf-8"), set()).add(rowid)
     t4 = table_check(con, "t4")
     messages = {bytes(k) for k, in con.execute("select key from t4")} if t4 is None else None
     findings = []
@@ -3398,7 +3398,7 @@ def text_residue(con):
         item, why = version_item(cols.get(ID_COLUMN, []))
         relation = "unknown"
         if why is None:
-            rowids = items.get(item, [])
+            rowids = items.get(item, ())
             words = {(e[0], col, off) for e in v["entries"] for col, off in e[3] if col != TAG_COLUMN}
             if any(words == {w for w in live[r] if w[1] != TAG_COLUMN} for r in rowids):
                 why, relation = "equal", "superseded-version"

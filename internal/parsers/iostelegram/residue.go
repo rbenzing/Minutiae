@@ -106,13 +106,14 @@ func resolveResidue(ctx context.Context, m parse.MapContext, out parse.ResidueSi
 		return segmentsFailed(ctx, m, out, err)
 	}
 	defer res.Release(in.Budget)
-	live, err := liveItemsOf(ctx, v.st, pages, o, res)
+	texts, err := liveTextsOf(ctx, v.st, pages, o, res)
 	if err != nil {
 		return segmentsFailed(ctx, m, out, err)
 	}
+	defer texts.Release()
 	v.notes(m, res)
 	for _, ver := range res.Residue {
-		f, err := v.finding(ctx, m, sc, ver, live)
+		f, err := v.finding(ctx, m, sc, ver, res, texts)
 		if err != nil {
 			return err
 		}
@@ -123,7 +124,8 @@ func resolveResidue(ctx context.Context, m parse.MapContext, out parse.ResidueSi
 	return nil
 }
 
-// segmentsFailed states why the segments gave nothing.
+// segmentsFailed states why the segments gave nothing, at the row of ft41_data it is about where there is one. A failure
+// that is no fact about the stored data is returned, fatal to the run.
 func segmentsFailed(ctx context.Context, m parse.MapContext, out parse.ResidueSink, err error) error {
 	switch {
 	case budgetRefused(err):
@@ -131,47 +133,83 @@ func segmentsFailed(ctx context.Context, m parse.MapContext, out parse.ResidueSi
 	case ctx.Err() != nil:
 		return err
 	}
+	var fe *fts5.Error
+	var le *leafError
+	if !errors.As(err, &fe) && !errors.Is(err, errLeafValue) && !dataDamage(err) {
+		return err
+	}
 	stop := undecidedAt(tableTextData, reasonTextSegments+err.Error())
 	if errors.Is(err, fts5.ErrSteps) || errors.Is(err, fts5.ErrLimit) {
 		stop.state, stop.reason = residueLimit, reasonTextLimit+err.Error()
 	}
-	var fe *fts5.Error
-	if errors.As(err, &fe) {
+	switch {
+	case fe != nil:
 		stop.locator += ";rowid=" + strconv.FormatInt(fe.Rowid, 10)
+	case errors.As(err, &le):
+		stop.locator += ";rowid=" + strconv.FormatInt(le.rowid, 10)
 	}
 	return stop.report(ctx, m, out)
 }
 
-// liveItem is what the live index holds of one item identifier: the rowids it is column 1 of (at position 0), and the
-// digests of their indexed text.
-type liveItem struct {
-	rowids int
-	texts  map[[sha256.Size]byte]bool
+// textSet is the digests of the indexed texts of live rows, each charged to b before it is kept.
+type textSet struct {
+	b       fts5.Budget
+	seen    map[[sha256.Size]byte]struct{}
+	charged int64
 }
 
-// liveItemsOf are the live items of every canonical identifier the superseded versions name, by one more pass over the
-// segments for the live entries of their rowids. Each live rowid's text is digested once, so many versions of one item
-// over many live rows cost no more than their entries. The entries are freed on return.
-func liveItemsOf(ctx context.Context, st fts5.Structure, pages fts5.Pages, o fts5.Opts, res fts5.Result) (map[string]liveItem, error) {
-	items := map[string]liveItem{}
-	var rowids []int64
-	for _, ver := range res.Residue {
-		term, _, why := versionItem(ver)
-		if why != "" {
-			continue
-		}
-		if _, ok := items[string(term)]; ok {
-			continue
-		}
-		cur, ok := res.Current[string(term)]
-		if !ok { // never: the resolver keys every term a superseded entry holds in column 1
-			return nil, errNoCurrent
-		}
-		items[string(term)] = liveItem{}
-		rowids = append(rowids, cur...)
+// textCost is what one digest charges: a map slot at the load a map has after it grew. rowidCost is one rowid of the
+// list asked for.
+const (
+	textCost  = 96
+	rowidCost = 8
+)
+
+func (s *textSet) add(sum [sha256.Size]byte) error {
+	if _, ok := s.seen[sum]; ok {
+		return nil
 	}
-	if len(rowids) == 0 {
-		return items, nil
+	if err := s.b.Alloc(textCost); err != nil {
+		return err
+	}
+	s.charged += textCost
+	if s.seen == nil {
+		s.seen = map[[sha256.Size]byte]struct{}{}
+	}
+	s.seen[sum] = struct{}{}
+	return nil
+}
+
+// Release frees the set and its charge.
+func (s *textSet) Release() {
+	s.b.Free(s.charged)
+	s.seen, s.charged = nil, 0
+}
+
+// liveTextsOf are the indexed texts of every live row that holds, in column 1, an identifier a superseded version holds
+// there, by one more pass over the segments. A text includes its column 1 (textDigest), so a version equals one of them
+// only if that row is of the same item. Each row is digested once, so many versions of one item over many live rows cost
+// no more than their entries. The entries are freed on return, the set by the caller.
+func liveTextsOf(ctx context.Context, st fts5.Structure, pages fts5.Pages, o fts5.Opts, res fts5.Result) (*textSet, error) {
+	texts, n := &textSet{b: o.Budget}, 0
+	for term, cur := range res.Current {
+		if _, ok := parseItemID([]byte(term)); ok {
+			n += len(cur)
+		}
+	}
+	if n == 0 {
+		return texts, nil
+	}
+	charge := int64(n) * rowidCost
+	if err := o.Budget.Alloc(charge); err != nil {
+		return nil, err
+	}
+	defer o.Budget.Free(charge)
+	rowids := make([]int64, 0, n)
+	for term, cur := range res.Current {
+		if _, ok := parseItemID([]byte(term)); ok {
+			rowids = append(rowids, cur...)
+		}
 	}
 	live, err := fts5.CurrentEntries(ctx, st, pages, rowids, o)
 	if err != nil {
@@ -179,25 +217,12 @@ func liveItemsOf(ctx context.Context, st fts5.Structure, pages fts5.Pages, o fts
 	}
 	defer fts5.ReleaseEntries(o.Budget, live)
 	for _, es := range live {
-		var sum [sha256.Size]byte
-		digested := false
-		for _, e := range es {
-			it, ok := items[string(e.Term)]
-			if !ok || !slices.Contains(e.Pos, fts5.Pos{Col: ftsItem, Off: 0}) {
-				continue
-			}
-			if !digested {
-				sum, digested = textDigest(es), true
-			}
-			if it.texts == nil {
-				it.texts = map[[sha256.Size]byte]bool{}
-			}
-			it.rowids++
-			it.texts[sum] = true
-			items[string(e.Term)] = it
+		if err := texts.add(textDigest(es)); err != nil {
+			texts.Release()
+			return nil, err
 		}
 	}
-	return items, nil
+	return texts, nil
 }
 
 var errNoCurrent = errors.New("the resolver gave no live answer for an item identifier")
@@ -271,7 +296,7 @@ func supersessionOf(itemLive bool, msg string) (relation sqlitefile.Relation, su
 }
 
 // finding is one version: its record, or why it is none.
-func (v *residueView) finding(ctx context.Context, m parse.MapContext, sc *storeCheck, ver fts5.Version, live map[string]liveItem) (parse.Residue, error) {
+func (v *residueView) finding(ctx context.Context, m parse.MapContext, sc *storeCheck, ver fts5.Version, res fts5.Result, texts *textSet) (parse.Residue, error) {
 	first := ver.Entries[0]
 	f := parse.Residue{
 		Table: tableTextData, Column: ftsBlock, Rowid: first.Leaf, Offset: int64(first.Offset), Relation: string(sqlitefile.RelUnknown),
@@ -281,8 +306,11 @@ func (v *residueView) finding(ctx context.Context, m parse.MapContext, sc *store
 		f.Reason = why
 		return f, nil
 	}
-	it := live[string(term)]
-	if it.texts[textDigest(ver.Entries)] {
+	live, ok := res.Current[string(term)]
+	if !ok { // never: the resolver keys every term a superseded entry holds in column 1
+		return f, errNoCurrent
+	}
+	if _, equal := texts.seen[textDigest(ver.Entries)]; equal {
 		f.Relation, f.Reason = string(sqlitefile.RelSupersededVersion), reasonResidueEqual
 		return f, nil
 	}
@@ -290,14 +318,14 @@ func (v *residueView) finding(ctx context.Context, m parse.MapContext, sc *store
 	if err != nil {
 		return f, err
 	}
-	rel, supersession, basis := supersessionOf(it.rowids > 0, msg)
+	rel, supersession, basis := supersessionOf(len(live) > 0, msg)
 	f.Relation = string(rel)
 	raw := map[string]any{
 		"live_message_state": msg, "supersession": supersession, "supersession_basis": basis, "live_item_state": liveKeyAbsent,
 	}
-	if it.rowids > 0 {
+	if len(live) > 0 {
 		raw["live_item_state"] = liveKeyPresent
-		raw["live_item_rowids_total"] = int64(it.rowids)
+		raw["live_item_rowids_total"] = int64(len(live))
 	}
 	if v.cfg.SecureDelete != "" {
 		raw["index_secure_delete"] = v.cfg.SecureDelete

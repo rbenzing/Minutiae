@@ -1,6 +1,7 @@
 package iostelegram
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
 	"runtime"
 	"runtime/metrics"
@@ -201,4 +202,47 @@ func TestTelegramIOSRefSetChargeCoversLiveHeap(t *testing.T) {
 	}
 	checkCharge(t, "named-key set", n, live, s.charged)
 	runtime.KeepAlive(s)
+}
+
+// TestTelegramIOSLiveTextsCharge (plan 4I6d Task 11 review): the digests of the live texts stay within chargeLiveFactor of
+// their charge at every size, one digest charges once, a refused budget keeps nothing it did not charge, and Release frees
+// it all.
+func TestTelegramIOSLiveTextsCharge(t *testing.T) {
+	heap := func() int64 {
+		runtime.GC()
+		s := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+		metrics.Read(s)
+		return int64(s[0].Value.Uint64()) //nolint:gosec // G115: a heap size
+	}
+	for _, n := range []int{100_000, 115_000, 150_000, 200_000} {
+		b := parse.NewBudget(1 << 30).View()
+		before := heap()
+		s := &textSet{b: b}
+		for i := range n {
+			for range 2 {
+				if err := s.add(sha256.Sum256(binary.AppendUvarint(nil, uint64(i)))); err != nil { //nolint:gosec // G115: a loop index
+					t.Fatal(err)
+				}
+			}
+		}
+		live := heap() - before
+		if got := b.Used(); got != int64(n)*textCost || s.charged != got {
+			t.Errorf("%d digests charge %d, the set holds %d; want %d", n, got, s.charged, int64(n)*textCost)
+		}
+		if float64(live) > chargeLiveFactor*float64(s.charged) {
+			t.Errorf("%d digests: live heap %d bytes > %.2f x charge %d", n, live, chargeLiveFactor, s.charged)
+		}
+		t.Logf("%d digests: live %d bytes, charged %d", n, live, s.charged)
+		s.Release()
+		if b.Used() != 0 || len(s.seen) != 0 {
+			t.Errorf("after Release the budget holds %d bytes, the set %d digests", b.Used(), len(s.seen))
+		}
+	}
+	s := &textSet{b: parse.NewBudget(textCost).View()}
+	if err := s.add([32]byte{1}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.add([32]byte{2}); !budgetRefused(err) || len(s.seen) != 1 || s.charged != textCost {
+		t.Errorf("past the budget: %v, %d digests, %d charged; want a refusal and the first digest", err, len(s.seen), s.charged)
+	}
 }

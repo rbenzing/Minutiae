@@ -1,6 +1,7 @@
 package iostelegram
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -11,7 +12,6 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/postbox"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
-	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 )
 
 // The residue view (plan 4I6d, plan call P6): what the residue run reads besides the segment leaves, in a view of its own
@@ -25,7 +25,7 @@ const (
 	ftsConfigValue = "v"
 
 	maxConfigRows = 64
-	maxConfigText = 256 // bytes of a key or a value in the note ft41_config_options
+	maxConfigText = 256 // bytes of a key or a text value in the note ft41_config_options
 )
 
 // The state of the residue run and the starts of its warnings (plan 4I6d "State vocabularies").
@@ -207,7 +207,7 @@ func (v *residueView) readConfig(ctx context.Context) (*residueStop, error) {
 				return nil
 			}
 			option = option || string(k) == configSecureDelete
-			v.cfg.Options = append(v.cfg.Options, configText(k)+"="+configValue(r, vc))
+			v.cfg.Options = append(v.cfg.Options, configKey(k)+"="+configValue(r, vc))
 			return nil
 		})
 	})
@@ -236,8 +236,24 @@ func (v *residueView) readConfig(ctx context.Context) (*residueStop, error) {
 	return nil, nil
 }
 
-// configText is a text of ft41_config for a note.
-func configText(b []byte) string { return common.CleanText(b, maxConfigText).Text }
+// configText is a text of ft41_config for a note: quoted, with every byte that is no printable text escaped, and the whole
+// length stated when it is cut.
+func configText(b []byte) string {
+	if len(b) <= maxConfigText {
+		return strconv.Quote(string(b))
+	}
+	return strconv.Quote(string(b[:maxConfigText])) + " (cut, " + strconv.Itoa(len(b)) + " bytes)"
+}
+
+// configKey is a key for the same note: as stored where it reads back as one, else as configText.
+func configKey(b []byte) string {
+	if q := configText(b); q != `"`+string(b)+`"` || bytes.ContainsAny(b, "=,") {
+		return q
+	}
+	return string(b)
+}
+
+// configValue is the value of an option: a text quoted, so it is never read as one of the other forms.
 
 func configValue(r sqlitedb.Row, col int) string {
 	if b, ok := r.Text(col); ok {
@@ -389,15 +405,27 @@ type dataPages struct {
 
 var errLeafValue = errors.New("the block is not a readable BLOB")
 
+// leafError is a leaf that could not be read, with its row.
+type leafError struct {
+	rowid int64
+	err   error
+}
+
+func (e *leafError) Error() string { return e.err.Error() }
+func (e *leafError) Unwrap() error { return e.err }
+
 // Leaf is the block of row rowid. A block that is not a BLOB, or cannot be read whole, is an error, never an empty leaf.
 func (p dataPages) Leaf(_ context.Context, rowid int64) ([]byte, bool, error) {
 	row, found, err := p.m.Get(tableTextData, rowid)
-	if err != nil || !found {
-		return nil, false, err
+	if err != nil {
+		return nil, false, &leafError{rowid, err}
+	}
+	if !found {
+		return nil, false, nil
 	}
 	b, ok := row.Blob(p.col)
 	if !ok {
-		return nil, false, errLeafValue
+		return nil, false, &leafError{rowid, errLeafValue}
 	}
 	return b, true, nil
 }
