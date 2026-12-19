@@ -16,6 +16,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
+	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
 func appendAudit(t *testing.T, c *evidence.Case, action string, details map[string]any) {
@@ -231,4 +232,45 @@ func TestPagesHoldTheCountedNumber(t *testing.T) {
 	if err := many.end(); err != nil {
 		t.Fatal(err)
 	}
+}
+
+// In a line of right-to-left script a browser would show +1555 as 1555+ and turn the groups of a number around, so a
+// number and a code stand in a part of their own that reads left to right.
+func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
+	show := func(s string) string {
+		var b strings.Builder
+		if err := templates.ExecuteTemplate(&b, "value", s); err != nil {
+			t.Fatal(err)
+		}
+		return b.String()
+	}
+	for in, want := range map[string]string{
+		"to: +15550100":          "to: &#43;15550100", // left to right already
+		"דני: +15550000001":      `דני: <bdi dir="ltr">&#43;15550000001</bdi>`,
+		"דני 055 123-4567 (בית)": `דני <bdi dir="ltr">055 123-4567</bdi> (בית)`,
+		"محمد \u202eevil":        `محمد <bdi dir="ltr">\u202e</bdi>evil`,
+		"محمد +٢٠١٢ <b>":         `محمد <bdi dir="ltr">&#43;٢٠١٢</bdi> &lt;b&gt;`,
+		"*100# קוד":              `<bdi dir="ltr">*100#</bdi> קוד`,
+		"":                       "",
+	} {
+		if got := show(in); got != want {
+			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
+		}
+	}
+}
+
+// Splitting a text for display loses and changes nothing.
+func FuzzRuns(f *testing.F) {
+	for _, s := range []string{"", "דני +1 (2) 3", "م\x00م 5", hostile} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, s string) {
+		var b strings.Builder
+		for _, r := range runs(s) {
+			b.WriteString(r.Text)
+		}
+		if b.String() != safetext.Document(s) {
+			t.Errorf("runs(%q) joined are %q", s, b.String())
+		}
+	})
 }

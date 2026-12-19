@@ -18,7 +18,8 @@ import (
 var templateFiles embed.FS
 
 var templates = template.Must(template.New("").Funcs(template.FuncMap{
-	"text":  safetext.Document, // every value that can come from a device
+	"text":  safetext.Document, // a value in a title, which holds no markup
+	"runs":  runs,              // every other value that can come from a device, through the template "value"
 	"count": count,
 }).ParseFS(templateFiles, "templates/*.html"))
 

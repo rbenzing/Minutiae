@@ -16,8 +16,8 @@ import (
 )
 
 // TestScaleReport writes the report of a case with 100,000 records of about 1 KiB and logs its time, its size and the
-// heap it needed. It is manual (docs/testing.md): set MINUTIAE_SCALE_DIR, with TMP, TEMP and TMPDIR under it, and run it alone. It
-// asserts only that the report is whole.
+// heap it needed. It is manual (docs/testing.md): set MINUTIAE_SCALE_DIR, with TMP, TEMP and TMPDIR under it, and run it
+// alone. It asserts only that the report is whole.
 func TestScaleReport(t *testing.T) {
 	if os.Getenv("MINUTIAE_SCALE_DIR") == "" {
 		t.Skip("set MINUTIAE_SCALE_DIR to run the report scale test; it is manual (see docs/testing.md)")
