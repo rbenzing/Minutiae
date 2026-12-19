@@ -1067,3 +1067,28 @@ Against the charges (live heap only, BC5; the charges of the caches from `charge
 | named-key set (64 bytes a key) | 100,000 | 3.6 MiB | 6.1 MiB | 0.59 (unit test at 1,000,000 keys 1.12) |
 
 The `t7` key index is the one undercount: about 152 bytes of live heap per entry against a charge of 96 (`indexEntryCost` 64 plus 32 for the key). It is in `decode/sqlitedb`, which this plan does not change (PL3); it is recorded for the sub-project 3 backlog (`docs/limitations/parsers.md`, item 16 of the Telegram iOS parser). The rows the `sqlitedb` Context holds (93 MiB) are not one of the four candidates of design 6.8; they are attributed by allocation site only, and whether the `t18` cell-pointer arrays are held by those rows or by a page cache of `sqlitefile` was not established. The 4I6b gap to the streamed Android Telegram runs (live heap more than ten times larger) is so attributed: about 145 MiB of it is the `t7` key index the References need, about 93 MiB the held rows and about 75 MiB the media cache; the live heap (481 MiB) is about half of the heap objects figure (870 MiB) 4I6b reported, the rest being garbage the collector had not yet taken under the twice-the-budget memory limit.
+
+## Telegram iOS text-index residue at 100,000 indexed messages (plan 4I6d)
+
+Plan 4I6d (design 6.10, 12, ruling Q13) asked for one measurement of the typed recovery of `ios.telegram` 1.3.0 on a store whose full-text index `ft41` holds 100,000 secret-chat messages, at MemBudget 1 GiB, the residue run timed apart and its peak live heap set beside its peak charge. The phases `tgios-fts-gen` and `tgios-fts-recover` of `TestScaleParse` (one phase per process, `internal/artparse/scale_tgios_fts_test.go`) write and recover it. The store is written by the engine: one transaction per message (its `t7`, `t4` and `ft41` rows), and 500 messages later, in a transaction of its own, the removal of every tenth message and the edit of every twentieth, each statement under the `secure_delete` setting the app gives it. Two departures from the app: the journal and the syncs are off for the build, and the `ft41` row to remove is named by its rowid, where the app names it by `itemId` (a scan of the whole table that writes the same index entries).
+
+Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro (not the machine of the sections above), go1.26.8, `CGO_ENABLED=0`, `GOMAXPROCS=2`, `-p=2`, at below-normal priority, `MINUTIAE_SCALE_MACHINE=dev-workstation`, run on 2026-12-19 at commit 5762d86d (the parser code measured; this section's commit adds only the phases, which were in the working tree of the run, and these notes), with `TMP`, `TEMP` and `TMPDIR` under `MINUTIAE_SCALE_DIR` and `GOTMPDIR` outside it. Host load, read once before the recovery runs: 39% CPU from other programs, 1.9 GiB of RAM free; the times are therefore upper values. The generator ran once, the recovery three times on the same store.
+
+| Phase | MemBudget | Input bytes | Rows | Records | Seconds | Residue run | Peak RSS | Outcome |
+|---|---|---|---|---|---|---|---|---|
+| `tgios-fts-gen` | | 38,756,352 | 100,000 messages written, 10,000 removed, 5,000 edited, 90,000 `t7` rows left | | 21.1 | | | generated |
+| `tgios-fts-recover`, run 1 | 1 GiB | 38,756,352 | 90,000 | 405 | 0.51 | 345 ms | 147,873,792 B | complete |
+| `tgios-fts-recover`, run 2 | 1 GiB | 38,756,352 | 90,000 | 405 | 0.62 | 437 ms | 147,488,768 B | complete |
+| `tgios-fts-recover`, run 3 | 1 GiB | 38,756,352 | 90,000 | 405 | 0.59 | 420 ms | 147,353,600 B | complete |
+
+The yield is the figure to keep: of the 15,000 versions the store superseded, the live segments still hold 405 (2.7%), all with no gap seen; the engine's automatic merges dropped the others. The index has 18 segments on 7 levels, no version of markers only and no unreferenced `ft41_data` row. Each of the 405 records agrees with the generator: its message was removed or edited, its item state follows from which, and its words are the first words of the text that was written. No row or version was unmapped and no state is `undecided` or `budget`; the job's one warning is the reader's `schema-sql-unparsed` for the virtual table `ft41`, which every store with a text index gives. How many versions a real store keeps depends on how it was written; this store is one even mix.
+
+Memory of the residue run (sampled every 5 ms; live heap is `/gc/heap/live:bytes`, the budget's charge is its `Used`):
+
+| Run | Peak charge | Live heap before the run | Peak live heap | Growth / charge |
+|---|---|---|---|---|
+| 1 | 25,419,660 B | 43,145,824 B | 66,761,152 B | 0.93 |
+| 2 | 25,422,466 B | 43,172,912 B | 70,078,712 B | 1.06 |
+| 3 | 25,505,801 B | 43,105,984 B | 69,455,744 B | 1.03 |
+
+The live heap before the run is mostly the input: 37 MiB held in memory, which `MemInputMax` bounds and the budget does not charge. The growth stays within 1.25 times the charge, the bound `TestFTS5ChargeCoversLiveHeap` holds the decoder to, so `EntryOverhead` is unchanged.

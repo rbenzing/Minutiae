@@ -22,7 +22,9 @@ package artparse_test
 // db_sqlite of 1,000,000 t7 messages over 1,000 dialogs with t4, t6, t14 and 10,000 t2 users, written by the engine
 // with values from scale_tgios_test.go's own Postbox writer, then parsed with MemBudget 1 GiB; no undecided or budget
 // state, every media ref resolved, the attachments, entities, reactions and read states counted; the same 2 GiB bound;
-// both skip under -short). Environment:
+// both skip under -short), and for plan 4I6d tgios-fts-gen and tgios-fts-recover (scale_tgios_fts_test.go: a Postbox
+// db_sqlite whose text index holds 100,000 secret-chat messages, 10% removed and 5% edited, then its typed recovery with
+// MemBudget 1 GiB; the residue run timed and its peak live heap logged beside its peak charge). Environment:
 // MINUTIAE_SCALE_DIR (the work directory; about 4 GiB), MINUTIAE_SCALE_LABEL, MINUTIAE_SCALE_MACHINE,
 // MINUTIAE_SCALE_PHASE, and for gen only MINUTIAE_SCALE_GEN (a comma list of 200m, 1g; both by default).
 //
@@ -88,7 +90,7 @@ func scaleEnvOf(t *testing.T) scaleEnv {
 	t.Helper()
 	e := scaleEnv{phase: os.Getenv("MINUTIAE_SCALE_PHASE")}
 	if e.phase == "" {
-		t.Skip("set MINUTIAE_SCALE_PHASE (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode, tgios-gen, tgios-decode) to run the parse scale test; it is manual (see docs/testing.md)")
+		t.Skip("set MINUTIAE_SCALE_PHASE (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode, tgios-gen, tgios-decode, tgios-fts-gen, tgios-fts-recover) to run the parse scale test; it is manual (see docs/testing.md)")
 	}
 	if e.label = os.Getenv("MINUTIAE_SCALE_LABEL"); e.label == "" {
 		t.Fatal("set MINUTIAE_SCALE_LABEL (a name for this run, such as 4h)")
@@ -694,8 +696,12 @@ func TestScaleParse(t *testing.T) {
 		runGenTelegramIOS(t, e)
 	case "tgios-decode":
 		telegramIOSDecode(t, e)
+	case "tgios-fts-gen":
+		runGenTelegramIOSText(t, e, tgiosIndexed)
+	case "tgios-fts-recover":
+		telegramIOSTextRecoverRun(t, e)
 	default:
-		t.Fatalf("unknown MINUTIAE_SCALE_PHASE %q (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode, tgios-gen, tgios-decode)", e.phase)
+		t.Fatalf("unknown MINUTIAE_SCALE_PHASE %q (gen, decode-200m, decode-1g, ingest-200m, jobs-500, whatsapp-gen, whatsapp-decode-1m, waios-gen, waios-decode-1m, calendar-gen, calendar-decode, telegram-gen, telegram-decode, gmessages-gen, gmessages-decode, tgios-gen, tgios-decode, tgios-fts-gen, tgios-fts-recover)", e.phase)
 	}
 }
 
@@ -1363,6 +1369,9 @@ func TestScaleParseSmoke(t *testing.T) {
 		t.Fatal(err)
 	}
 	telegramIOSDecodeRun(t, e)
+	// the text-index phases on 2,000 indexed messages (plan 4I6d Task 13)
+	runGenTelegramIOSText(t, e, 2000)
+	telegramIOSTextRecoverRun(t, e)
 }
 
 // ---- Android Telegram (plan 4I4 task 13, 4I4-P14) ----
