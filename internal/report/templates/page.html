@@ -1,0 +1,49 @@
+{{define "style"}}<style>
+body{font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:75rem;padding:1.5rem;color:#1b1f24;background:#fff}
+h1{font-size:1.6rem;margin:.2rem 0 1rem}h2{font-size:1.15rem;margin:2rem 0 .6rem;border-bottom:1px solid #d0d5db;padding-bottom:.2rem}
+nav{margin:1rem 0}nav a{margin-right:1.2rem}.note{color:#4b5563}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.3rem .6rem;border-bottom:1px solid #e3e6ea;overflow-wrap:anywhere}
+th{font-weight:600}thead th{background:#f3f5f7}.keys th{width:14rem}td,dd,.body{white-space:pre-wrap}
+article{border:1px solid #cfd5db;border-radius:4px;padding:.8rem 1rem;margin:0 0 1rem}article h3{font-size:1rem;margin:0}
+.state{font-weight:600}.warn{border-left:6px solid #b42318;background:#fef3f2;padding:.7rem 1rem;margin:1rem 0;white-space:pre-wrap}
+.ok{border-left:6px solid #157347;background:#f0f9f4;padding:.7rem 1rem;margin:1rem 0}
+.body{margin:.6rem 0;padding:.6rem .8rem;background:#f6f7f9;overflow-wrap:anywhere}
+dl{display:grid;grid-template-columns:11rem 1fr;gap:.15rem .8rem;margin:.6rem 0}dt{color:#4b5563}dd{margin:0;overflow-wrap:anywhere}
+.source{font-size:.82rem}.mono,.source dd,.payload{font-family:ui-monospace,Consolas,monospace;font-size:.8rem}
+.payload{white-space:pre-wrap;overflow-wrap:anywhere}summary{cursor:pointer}
+@media print{body{max-width:none;padding:0;font-size:10pt}nav{display:none}article,tr{break-inside:avoid-page}thead{display:table-header-group}
+details::details-content{content-visibility:visible;block-size:auto}}
+</style>{{end}}
+
+{{define "meta"}}<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">{{end}}
+
+{{define "head"}}<!DOCTYPE html>
+<html lang="en"><head>{{template "meta"}}
+<title>{{text .Title}}: {{text .Report}}</title>{{template "style"}}</head><body>
+<header><p class="note">{{text .Report}}, case {{text .Case}}</p><h1>{{text .Title}}</h1>
+<p>{{.What}} {{count .From}} to {{count .To}} of {{count .Total}}</p></header>
+{{template "turn" .}}
+{{if .Cols}}<table><thead><tr>{{range .Cols}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>
+{{end}}{{end}}
+
+{{define "turn"}}<nav><a href="{{.Root}}report.html">Overview</a>{{if .Prev}}<a href="{{.Prev}}">Previous page</a>{{end}}{{if .Next}}<a href="{{.Next}}">Next page</a>{{end}}</nav>{{end}}
+
+{{define "foot"}}{{if .Cols}}</tbody></table>
+{{end}}{{template "turn" .}}</body></html>
+{{end}}
+
+{{define "row"}}<tr>{{range .}}<td dir="auto">{{text .}}</td>{{end}}</tr>
+{{end}}
+
+{{define "record"}}<article id="r{{.ID}}"><h3><span>{{.Time}}</span>{{if .Ended}} to <span>{{.Ended}}</span>{{end}} <span class="state">[{{text .State}}]</span> <span class="note">record {{.ID}}</span></h3>
+{{if .Unreadable}}<div class="warn">{{text .Unreadable}}</div>{{end}}
+{{range .Problems}}<div class="warn">{{text .}}</div>{{end}}
+{{if .Fields}}<dl>{{range .Fields}}{{if .Value}}<dt>{{.Name}}</dt><dd dir="auto">{{text .Value}}</dd>{{end}}{{end}}</dl>{{end}}
+{{if .Body}}<div class="body" dir="auto">{{text .Body}}</div>{{else if .Summary}}<div class="body" dir="auto">{{text .Summary}}</div>{{end}}
+<dl class="source">{{range .Source}}<dt>{{.Name}}</dt><dd>{{text .Value}}</dd>{{end}}</dl>
+<details><summary>All stored data</summary>{{if and .Body .Summary}}<p dir="auto">Summary: {{text .Summary}}</p>{{end}}<div class="payload">{{text .Payload}}</div></details>
+</article>
+{{end}}

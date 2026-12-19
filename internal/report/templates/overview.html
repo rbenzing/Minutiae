@@ -1,0 +1,23 @@
+{{define "overview"}}<!DOCTYPE html>
+<html lang="en"><head>{{template "meta"}}
+<title>{{text .Title}}</title>{{template "style"}}</head><body>
+<h1>{{text .Title}}</h1>
+<div class="{{if .Verified}}ok{{else}}warn{{end}}">{{text .Integrity}}</div>
+{{range .Findings}}<div class="warn">{{text .}}</div>
+{{end}}{{if .Notices}}<h2>Notices of the integrity check</h2><ul>{{range .Notices}}<li>{{text .}}</li>{{end}}</ul>
+{{end}}<h2>Case</h2><table class="keys"><tbody>{{range .Case}}<tr><th scope="row">{{.Name}}</th><td dir="auto">{{text .Value}}</td></tr>{{end}}</tbody></table>
+<h2>What this report holds</h2><table class="keys"><tbody>{{range .Scope}}<tr><th scope="row">{{.Name}}</th><td dir="auto">{{text .Value}}</td></tr>{{end}}</tbody></table>
+{{if .Records}}<table><thead><tr><th scope="col">Records</th><th scope="col">Number</th><th scope="col">Earliest</th><th scope="col">Latest</th><th scope="col">Table</th></tr></thead><tbody>
+{{range .Records}}<tr><td><a href="{{.Page}}">{{text .Title}}</a></td><td>{{count .Count}}</td><td>{{.First}}</td><td>{{.Last}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
+{{end}}</tbody></table>{{else}}<p>No record of the case matches. That says only that none is stored: it does not say the device held none.</p>{{end}}
+<h2>Chain of custody</h2>
+<table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
+{{range .Custody}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
+{{end}}</tbody></table>
+<p>SHA256SUMS lists the SHA-256 of every other file of this folder. The audit log of the case holds the SHA-256 of SHA256SUMS itself, in the entry that closes this report.</p>
+{{if .Incomplete}}<h2>What is not complete</h2><table><thead><tr><th scope="col">What</th><th scope="col">State</th></tr></thead><tbody>
+{{range .Incomplete}}<tr><td>{{text .Name}}</td><td>{{text .Value}}</td></tr>
+{{end}}</tbody></table>{{end}}
+<h2>How to read it</h2><ul>{{range .Reading}}<li>{{.}}</li>{{end}}</ul>
+</body></html>
+{{end}}
