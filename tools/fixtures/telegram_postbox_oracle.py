@@ -2630,7 +2630,7 @@ def shape_check(con, name, form):
     "absent", ("differs", why) or ("unreadable", why) (a read of the schema, of its definition or of any row fails: a
     damaged page)."""
     try:
-        if con.execute("select 1 from sqlite_master where type = 'table' and name = ?", (name,)).fetchone() is None:
+        if con.execute("select 1 from sqlite_master where type = 'table' and name = ? collate nocase", (name,)).fetchone() is None:
             return "absent"
     except sqlite3.DatabaseError as e:
         return ("unreadable", str(e))
@@ -3153,11 +3153,13 @@ def text_sql_state(con):
     """None when the live ft41 is defined as pinned (facts.tsv ddl.fts.stored, under P15), else "absent" | "differs" |
     "unreadable"."""
     try:
-        row = con.execute("select sql from sqlite_master where name = 'ft41'").fetchone()
+        row = con.execute("select sql from sqlite_master where type <> 'trigger' and name = 'ft41' collate nocase").fetchone()
     except sqlite3.DatabaseError:
         return "unreadable"
     if row is None:
         return "absent"
+    if not row[0]:
+        return "unreadable"
     same = isinstance(row[0], str) and normalize_fts_sql(row[0]) == normalize_fts_sql(fact("ddl.fts.stored").replace("<id>", "41"))
     return None if same else "differs"
 
@@ -3444,7 +3446,9 @@ def stage_d_self_test():
             con.execute(s)
         return con
 
-    for stmts, want in (((), None), ((stored,), None), ((stored.replace("tags)", "tags, tokenize='porter')"),), "differs"),
+    trigger = ("create table x(a)", "create trigger ft41 after insert on x begin select 1; end")
+    for stmts, want in (((), None), ((stored,), None), ((stored.replace("ft41", "FT41"),), None), (trigger + (stored,), None),
+                        (trigger + (content,), "differs"), ((stored.replace("tags)", "tags, tokenize='porter')"),), "differs"),
                         ((content,), "differs"), ((content.replace("c2", "c2 TEXT"),), "differs")):
         con = schema(*stmts)
         assert content_reason(con) == (CONTENT_REASONS[want] if want else None), stmts

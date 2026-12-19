@@ -17,6 +17,7 @@ import (
 
 // The reasons of a recovered ft41_content row (plan 4I6d "State vocabularies").
 const (
+	reasonContentUnread   = "text-index content row: the item identifier could not be read"
 	reasonContentNotText  = "text-index content row: the item identifier is not text"
 	reasonContentForm     = "text-index content row: the item identifier is not the pinned form"
 	reasonContentEqual    = "text-index content equal to the live item's (a tag change)"
@@ -52,8 +53,8 @@ func contentMapping(sc *storeCheck) parse.TableMapping {
 }
 
 // refuseContent is why one recovered ft41_content row is unmapped (design 6.5, P11, rulings T1a, T9c), a
-// *rowrun.RowError, in this order: the store check's answer; the text index's; the item identifier (c1, a TEXT of the
-// pinned form); the contents of a live row of the same item (equal: the row was rewritten for its tags); the row's
+// *rowrun.RowError, in this order: the store check's answer; the text index's; the item identifier (c1: a cell
+// the database vouches for, a TEXT, of the pinned form); the contents of a live row of the same item (equal: the row was rewritten for its tags); the row's
 // relation to the live table; the live state of its message. A lookup by item that fails leaves the row live-undecided
 // and is noted once; a refused budget is returned, fatal to the run.
 func refuseContent(m parse.MapContext, row parse.Row, sc *storeCheck) error {
@@ -63,7 +64,11 @@ func refuseContent(m parse.MapContext, row parse.Row, sc *storeCheck) error {
 	if sc.contentReason != "" {
 		return rowrun.Unmappable("%s", sc.contentReason)
 	}
-	item, ok := row.Text(m.Column(tableTextContent, contentItem))
+	col := m.Column(tableTextContent, contentItem)
+	if col < 0 || !rowrun.StateOf(row, col).Known() {
+		return rowrun.Unmappable("%s", reasonContentUnread)
+	}
+	item, ok := row.Text(col)
 	if !ok {
 		return rowrun.Unmappable("%s", reasonContentNotText)
 	}
@@ -78,7 +83,7 @@ func refuseContent(m parse.MapContext, row parse.Row, sc *storeCheck) error {
 		sc.noteOnce(m, noteContentItemUndecided, "the live "+tableTextContent+"."+contentItem+" lookup failed: "+err.Error())
 		return rowrun.Unmappable("%s", reasonContentNoItem)
 	}
-	col := m.Column(tableTextContent, contentText)
+	col = m.Column(tableTextContent, contentText)
 	for _, l := range live {
 		if sameCell(row, l, col) {
 			return rowrun.Unmappable("%s", reasonContentEqual)

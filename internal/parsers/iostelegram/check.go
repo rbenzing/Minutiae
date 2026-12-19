@@ -27,9 +27,10 @@ import (
 // Two costs follow from the MapContext, which carries no context.Context of its own (PL3: rowrun, recrun and sqlitedb
 // stay unchanged): the typed pass's second view is opened under context.Background(), so a cancel of the job takes
 // effect only once the check has returned (its reads are bounded: page 1, the schema, the signature tables'
-// definitions, t0 key 1 and, for a schema read in part or one with a text index, one census); and that open charges the
-// input's budget a second time while the runner's own view is open, so under a tight budget the check fails with the
-// budget error, a fatal error of the run, never an unmapped or skipped row.
+// definitions, t0 key 1 and, for a schema read in part or one with ft41_content, one census); and that open charges the
+// input's budget a second time while the runner's own view is open, and the census, which opens the files itself, a third
+// time while both are, so under a tight budget the check fails with the budget error, a fatal error of the run, never an
+// unmapped or skipped row.
 type storeCheck struct {
 	gated        *parse.Input // the input Parse gated before it opened it; nil for the typed pass
 	in           *parse.Input // the input the kept answer is about

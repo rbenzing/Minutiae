@@ -345,7 +345,7 @@ func FuzzMapIOSTelegramRows(f *testing.F) {
 		recsF, errF := contentMapping(&storeCheck{in: in, done: true}).Map(c, fuzzTextRow{item: k4, contents: v4})
 		var reF *rowrun.RowError
 		if len(recsF) != 0 || !errors.As(errF, &reF) || !slices.Contains([]string{
-			reasonContentNotText, reasonContentForm, reasonContentEqual, reasonContentRelation, reasonContentNoItem,
+			reasonContentUnread, reasonContentNotText, reasonContentForm, reasonContentEqual, reasonContentRelation, reasonContentNoItem,
 		}, reF.Reason) {
 			t.Fatalf("ft41_content row: %d records, error %v", len(recsF), errF)
 		}

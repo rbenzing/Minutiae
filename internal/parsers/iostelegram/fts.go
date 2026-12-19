@@ -65,14 +65,17 @@ func asciiLower(s string) string {
 }
 
 // textSQLReason is why the stored definition of ft41 in rep is not the pinned one (isTextIndexSQL), or cannot be decided (a
-// statement the census cut, or an ft41 not seen in a schema read in part); "" when it is as pinned or the schema, read
-// whole, holds no ft41. present says rep holds an object of that name.
+// statement the census cut or the reader could not read, or an ft41 not seen in a schema read in part); "" when it is as
+// pinned or the schema, read whole, holds no ft41. present says rep holds an object of that name; a trigger is none, since
+// it may share a table's name.
 func textSQLReason(rep census.Report) (why string, present bool) {
 	for _, o := range rep.Objects {
-		if !asciiEqualFold(o.Name, tableText) {
+		if o.Type == "trigger" || !asciiEqualFold(o.Name, tableText) {
 			continue
 		}
 		switch {
+		case o.SQL == "": // the reader keeps an object whose statement it could not read, with none
+			return reasonTextUnreadable + ": " + tableText + ": its stored statement could not be read", true
 		case o.SQLTruncated:
 			return reasonTextUnreadable + ": " + tableText + ": its stored statement is longer than is read", true
 		case !isTextIndexSQL(o.SQL):

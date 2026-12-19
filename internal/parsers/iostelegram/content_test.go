@@ -1,8 +1,11 @@
 package iostelegram_test
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -18,6 +21,7 @@ import (
 
 // The reasons of a recovered ft41_content row (plan 4I6d "State vocabularies", ruling T1a), pinned literally.
 const (
+	reasonContentUnread   = "text-index content row: the item identifier could not be read"
 	reasonContentNotText  = "text-index content row: the item identifier is not text"
 	reasonContentForm     = "text-index content row: the item identifier is not the pinned form"
 	reasonContentEqual    = "text-index content equal to the live item's (a tag change)"
@@ -27,7 +31,7 @@ const (
 )
 
 var contentReasonPrefixes = []string{
-	reasonContentNotText, reasonContentForm, reasonContentEqual, reasonContentRelation, reasonContentT4, reasonContentItem,
+	reasonContentUnread, reasonContentNotText, reasonContentForm, reasonContentEqual, reasonContentRelation, reasonContentT4, reasonContentItem,
 	reasonTextDiffers, reasonTextUnreadable,
 }
 
@@ -335,5 +339,80 @@ func TestTelegramIOSContentTableUnreadable(t *testing.T) {
 	}
 	if mapped != 2 {
 		t.Errorf("%d of the t7 and ft41_content mappings found", mapped)
+	}
+}
+
+// breakOverflow breaks the one overflow chain of db whose payload is a run of fill: the pointer at the end of the run in
+// the b-tree page, to a page that starts with more of it, then names a page past the file.
+func breakOverflow(t *testing.T, db []byte, fill byte) []byte {
+	t.Helper()
+	const page = 4096
+	run := bytes.Repeat([]byte{fill}, 16)
+	out, broken := bytes.Clone(db), 0
+	for o := len(run); o+4 <= len(db); o++ {
+		n := int(binary.BigEndian.Uint32(db[o:]))
+		if n < 2 || n > len(db)/page || !bytes.Equal(db[o-len(run):o], run) || !bytes.HasPrefix(db[(n-1)*page+4:], run) {
+			continue
+		}
+		binary.BigEndian.PutUint32(out[o:], 1<<31)
+		broken++
+	}
+	if broken != 1 {
+		t.Fatalf("%d overflow pointers found, want 1", broken)
+	}
+	return out
+}
+
+// TestTelegramIOSContentItemUnread (plan 4I6d Task 10 review, the rule that unknown is never stated as a fact; Go-only,
+// stated in the limitation item): a recovered content row whose identifier lies in a broken overflow chain is unmapped as
+// an identifier that could not be read, never as one that is not text.
+func TestTelegramIOSContentItemUnread(t *testing.T) {
+	files := indexStoreWith(t, append(slices.Clone(signatureDDL), storedFTS), func(exec func(string, ...any)) {
+		exec("INSERT INTO t0 VALUES (1, X'19000000')")
+		exec("INSERT INTO ft41_content VALUES (1, ?, 'p5a0b1', 'gone', 't1')", strings.Repeat("x", 9000))
+		exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		exec("DELETE FROM ft41_content")
+	})
+	files["db"] = breakOverflow(t, files["db"], 'x')
+	_, got := contentRun(t, files)
+	if len(got) == 0 {
+		t.Fatal("no ft41_content row was delivered")
+	}
+	for _, g := range got {
+		if reasonOf(g.err) != reasonContentUnread || len(g.recs) != 0 {
+			t.Errorf("%d records, error %v; want the row error %q", len(g.recs), g.err, reasonContentUnread)
+		}
+	}
+}
+
+// TestTelegramIOSContentTextIndexUnread (plan 4I6d Task 10 review; Go-only, stated in the limitation item): a store whose
+// ft41 statement lies in a broken overflow chain maps no content row because the text index could not be read, never
+// because it differs; the same store unbroken is as pinned.
+func TestTelegramIOSContentTextIndexUnread(t *testing.T) {
+	files := indexStoreWith(t, append(slices.Clone(signatureDDL), "CREATE TABLE t4 (key BLOB PRIMARY KEY, value BLOB) WITHOUT ROWID", strings.Replace(storedFTS, "tags)", "tags"+strings.Repeat(" ", 9000)+")", 1)), func(exec func(string, ...any)) {
+		exec("INSERT INTO t0 VALUES (1, X'19000000')")
+		exec("INSERT INTO ft41_content VALUES (1, 'p5', 'p5a0b1', 'gone', 't1')")
+		exec("PRAGMA wal_checkpoint(TRUNCATE)")
+		exec("DELETE FROM ft41_content")
+	})
+	broken := maps.Clone(files)
+	broken["db"] = breakOverflow(t, files["db"], ' ')
+	for _, c := range []struct {
+		name  string
+		files map[string][]byte
+		want  string
+	}{
+		{"whole", files, reasonContentT4},
+		{"broken", broken, reasonTextUnreadable + "ft41: its stored statement could not be read"},
+	} {
+		_, got := contentRun(t, c.files)
+		if len(got) == 0 {
+			t.Fatalf("%s: no ft41_content row was delivered", c.name)
+		}
+		for _, g := range got {
+			if reasonOf(g.err) != c.want {
+				t.Errorf("%s: error %v, want the row error %q", c.name, g.err, c.want)
+			}
+		}
 	}
 }

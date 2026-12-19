@@ -20,7 +20,8 @@ const (
 
 // TestTelegramIOSTextIndexSQLNormalisation (plan 4I6d P15, design 6.4.1): the stored definition of ft41 passes as the
 // engine stores it, with IF NOT EXISTS, with other ASCII whitespace and in upper case; an option, another column order, a
-// quoted name, a missing column or another kind of object differs. A statement the census cut, or an ft41 not seen in a
+// quoted name, a missing column or another kind of object differs; a trigger of that name is no table of it. A statement the
+// census cut or the reader could not read (it is then empty), or an ft41 not seen in a
 // schema read in part, is unreadable, never absent and never different; an ft41 missing from a schema read whole is no
 // reason (the host then delivers no row of it).
 func TestTelegramIOSTextIndexSQLNormalisation(t *testing.T) {
@@ -45,7 +46,9 @@ func TestTelegramIOSTextIndexSQLNormalisation(t *testing.T) {
 		{"another module", reasonTextDiffers, object("table", strings.Replace(storedFTS, "fts5", "fts4", 1), false)},
 		{"IF EXISTS", reasonTextDiffers, object("table", strings.Replace(storedFTS, "TABLE ", "TABLE IF EXISTS ", 1), false)},
 		{"not a virtual table", reasonTextDiffers, object("table", strings.Replace(storedFTS, "VIRTUAL ", "", 1), false)},
-		{"no statement", reasonTextDiffers, object("table", "", false)},
+		{"no statement read", reasonTextUnreadable, object("table", "", false)},
+		{"a trigger of that name first", "", census.Report{Objects: append([]census.Object{{Type: "trigger", Name: "ft41", TblName: "t7", SQL: "CREATE TRIGGER ft41 AFTER INSERT ON t7 BEGIN SELECT 1; END"}}, object("table", storedFTS, false).Objects...)}},
+		{"absent beside a trigger of that name", "", census.Report{Objects: []census.Object{{Type: "trigger", Name: "ft41", TblName: "t7"}}}},
 		{"a missing column", reasonTextDiffers, object("table", strings.Replace(storedFTS, ", tags", "", 1), false)},
 		{"a view", reasonTextDiffers, object("view", "CREATE VIEW ft41 AS SELECT 1", false)},
 		{"cut", reasonTextUnreadable, object("table", storedFTS, true)},
