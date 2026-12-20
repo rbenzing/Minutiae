@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strconv"
 	"strings"
 	"testing"
@@ -23,11 +24,14 @@ type fakePrinter struct {
 	n       int
 }
 
-func (p *fakePrinter) Print(_ context.Context, page, out string) error {
+func (p *fakePrinter) Print(_ context.Context, page, out, mark string) error {
 	p.n++
 	b, err := os.ReadFile(page) //nolint:gosec // the test's own folder
 	if err != nil {
 		return err
+	}
+	if title, _, _ := strings.Cut(string(b), "</title>"); len(mark) != 64 || !strings.HasSuffix(title, " (HTML page SHA-256 "+mark+")") {
+		return errors.New("the title of the page does not hold the mark")
 	}
 	if p.fail != "" && bytes.Contains(b, []byte(p.fail)) {
 		return errors.New("printer on fire")
@@ -61,6 +65,9 @@ func TestReportPDF(t *testing.T) {
 		pdf := "pdf/" + stem + ".pdf"
 		if files[pdf] == "" || !strings.Contains(sums, files[pdf]+"  "+pdf+"\n") {
 			t.Fatalf("%s has no PDF in the hash list", rel)
+		}
+		if !strings.Contains(read(t, dir, pdf), "(HTML page SHA-256 "+files[rel]+")</title>") {
+			t.Errorf("%s: the PDF does not name its page by the hash", rel)
 		}
 		got, page := read(t, dir, pdf), read(t, dir, rel)
 		if strings.Contains(got, "href") || strings.Contains(got, "<details>") {
@@ -141,12 +148,24 @@ type cancelling struct {
 	cancel func()
 }
 
-func (p cancelling) Print(ctx context.Context, page, out string) error {
+func (p cancelling) Print(ctx context.Context, page, out, mark string) error {
 	defer p.cancel()
-	return p.fakePrinter.Print(ctx, page, out)
+	return p.fakePrinter.Print(ctx, page, out, mark)
 }
 
-// The browser of the computer prints a report: short records share sheets, and no PDF holds a link or the folder.
+// sheets is the size of the largest page tree of a PDF: the root.
+func sheets(pdf string) int {
+	n := 0
+	for _, m := range regexp.MustCompile(`/Type /Pages\s+/Count (\d+)`).FindAllStringSubmatch(pdf, -1) {
+		k, _ := strconv.Atoi(m[1])
+		n = max(n, k)
+	}
+	return n
+}
+
+// The browser of the computer prints a report: short records share sheets, the data stored with a record is on paper
+// though the page shows it closed, and no link carries the folder. That each PDF is of its own page is checked by the
+// browser package, by the mark in the title.
 func TestRealBrowserPrints(t *testing.T) {
 	b, err := browserpdf.Find("")
 	if errors.Is(err, browserpdf.ErrNoBrowser) {
@@ -160,7 +179,7 @@ func TestRealBrowserPrints(t *testing.T) {
 	}
 	const n = 80
 	dir, _ := mustCreate(t, pdfCase(t, n), Options{PDF: b, PDFBy: b.String()})
-	sheets, printed := 0, 0
+	onRecords, printed := 0, 0
 	for rel := range tree(t, dir) {
 		if !strings.HasPrefix(rel, "pdf/") {
 			continue
@@ -171,14 +190,33 @@ func TestRealBrowserPrints(t *testing.T) {
 			t.Errorf("%s holds a link", rel)
 		}
 		if strings.HasPrefix(rel, "pdf/records/") {
-			for _, m := range regexp.MustCompile(`/Type /Pages\s+/Count (\d+)`).FindAllStringSubmatch(pdf, 1) {
-				k, _ := strconv.Atoi(m[1])
-				sheets += k
-			}
+			onRecords += sheets(pdf)
 		}
 	}
-	t.Logf("%s: %d files, %d records on %d sheets", b, printed, n, sheets)
-	if printed < 4 || sheets == 0 || sheets > n*2/3 {
-		t.Errorf("%d files, %d records on %d sheets", printed, n, sheets)
+	t.Logf("%s: %d files, %d records on %d sheets", b, printed, n, onRecords)
+	if printed < 4 || onRecords == 0 || onRecords > n*2/3 {
+		t.Errorf("%d files, %d records on %d sheets", printed, n, onRecords)
+	}
+
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 1<<20))
+	recs := recordstest.Records(art.ID, 1, 1)
+	recs[0].Payload["only_stored"] = strings.Repeat("stored data ", 8000)
+	recordstest.Ingest(t, c, parser, []string{art.ID}, recs)
+	dir = filepath.Join(t.TempDir(), "report")
+	if runtime.GOOS == "windows" {
+		dir = `\\?\` + dir // the long form of a path
+	}
+	if _, err := Create(ctx, c, dir, Options{Created: created, PDF: b, PDFBy: b.String()}); err != nil {
+		t.Fatal(err)
+	}
+	stored := 0
+	for rel := range tree(t, dir) {
+		if strings.HasPrefix(rel, "pdf/records/") {
+			stored += sheets(read(t, dir, rel))
+		}
+	}
+	if stored < 6 {
+		t.Errorf("96,000 letters of stored data are on %d sheets", stored)
 	}
 }

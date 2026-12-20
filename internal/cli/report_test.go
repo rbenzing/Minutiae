@@ -218,6 +218,7 @@ func TestReportPDFNeedsABrowser(t *testing.T) {
 		"no such browser":        {"--pdf", "--browser", filepath.Join(rc.dir, "none")},
 		"a folder":               {"--pdf", "--browser", rc.dir},
 		"--browser and no --pdf": {"--browser", "x"},
+		"an empty --browser":     {"--pdf", "--browser", ""},
 	} {
 		code, out := run(t, Deps{}, append([]string{"report", "create", "--case", rc.dir, "--out", dir}, args...)...)
 		if code != 2 || !strings.Contains(out, "--pdf") {

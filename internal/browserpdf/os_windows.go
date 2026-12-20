@@ -3,9 +3,11 @@
 package browserpdf
 
 import (
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -47,7 +49,10 @@ func fileVersion(path string) string {
 // tree holds a started browser and the processes it starts: they end when the job is closed.
 type tree struct{ job windows.Handle }
 
-func prepare(*exec.Cmd) {}
+// prepare has the browser wait before its first instruction: a process it starts before it is in the job would never be.
+func prepare(cmd *exec.Cmd) {
+	cmd.SysProcAttr = &syscall.SysProcAttr{CreationFlags: windows.CREATE_SUSPENDED}
+}
 
 func hold(cmd *exec.Cmd) (*tree, error) {
 	job, err := windows.CreateJobObject(nil, nil)
@@ -72,7 +77,43 @@ func hold(cmd *exec.Cmd) (*tree, error) {
 		t.end()
 		return nil, fmt.Errorf("job object: %w", err)
 	}
+	if err := resume(uint32(cmd.Process.Pid)); err != nil { //nolint:gosec // a process id fits
+		t.end()
+		return nil, fmt.Errorf("start the browser: %w", err)
+	}
 	return t, nil
+}
+
+// resume lets a process that was started suspended run.
+func resume(pid uint32) error {
+	snap, err := windows.CreateToolhelp32Snapshot(windows.TH32CS_SNAPTHREAD, 0)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = windows.CloseHandle(snap) }()
+	e, found := windows.ThreadEntry32{}, false
+	e.Size = uint32(unsafe.Sizeof(e))
+	for err = windows.Thread32First(snap, &e); err == nil; err = windows.Thread32Next(snap, &e) {
+		if e.OwnerProcessID != pid {
+			continue
+		}
+		th, err := windows.OpenThread(windows.THREAD_SUSPEND_RESUME, false, e.ThreadID)
+		if err != nil {
+			return err
+		}
+		_, err = windows.ResumeThread(th)
+		if err = errors.Join(err, windows.CloseHandle(th)); err != nil {
+			return err
+		}
+		found = true
+	}
+	if !errors.Is(err, windows.ERROR_NO_MORE_FILES) {
+		return err
+	}
+	if !found {
+		return errors.New("it has no thread")
+	}
+	return nil
 }
 
 func (t *tree) end() { _ = windows.CloseHandle(t.job) }

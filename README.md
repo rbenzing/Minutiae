@@ -329,7 +329,7 @@ that integrity was not checked. A folder that holds `INCOMPLETE.txt` is a report
 that did not finish. The folder must not exist and must be outside the case.
 
 `--pdf` also writes every page as a PDF into `pdf/`. The Chrome, Edge or Chromium browser
-installed on the computer prints them, without a window and without a network; `--browser`
+installed on the computer prints them, without a window and told to use no network; `--browser`
 names another one. The report says which program printed them, and `SHA256SUMS` covers them.
 
 Every command accepts `--json` for machine-readable output.

@@ -25,11 +25,13 @@ func places() []string {
 	}
 }
 
-// fileVersion is what the program says of itself.
+// fileVersion is what the program says of itself: it is started for that, before a report is audited.
 func fileVersion(path string) string {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	out, err := exec.CommandContext(ctx, path, "--version").Output() //nolint:gosec // the program the examiner named or an installer put there
+	cmd := exec.CommandContext(ctx, path, "--version") //nolint:gosec // the program the examiner named or an installer put there
+	cmd.WaitDelay = time.Second                        // a child that keeps the output open does not hold it for ever
+	out, err := cmd.Output()
 	if err != nil {
 		return ""
 	}

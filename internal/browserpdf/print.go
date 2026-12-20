@@ -27,14 +27,19 @@ var ErrPageLimit = errors.New("the browser did not finish the page in time")
 // maxOutput is how much of what the browser printed an error repeats.
 const maxOutput = 4 << 10
 
-// Print writes the local HTML file page as a PDF to out, which must not exist; both paths are absolute. The browser runs
-// without a window, with a new profile beside out, without extensions and without a network. When Print returns, its
-// processes and its profile are gone, and out exists only if it is a whole PDF.
-func (b Browser) Print(ctx context.Context, page, out string) error {
-	return b.print(ctx, page, out, PageLimit)
+// Print writes the local HTML file page as a PDF to out, which must not exist; both paths are absolute. The title of the
+// page holds mark, ASCII letters and digits that no other page has: a browser that cannot open an address prints a page
+// of its own and reports no error. The browser is started without a window, with a new profile beside out, and told to
+// use no extensions and no network; a policy of the computer can overrule that. When Print returns, its processes and its
+// profile are gone, and out exists only if it is a whole PDF of page.
+func (b Browser) Print(ctx context.Context, page, out, mark string) error {
+	return b.print(ctx, page, out, mark, PageLimit)
 }
 
-func (b Browser) print(ctx context.Context, page, out string, limit time.Duration) (err error) {
+func (b Browser) print(ctx context.Context, page, out, mark string, limit time.Duration) (err error) {
+	if !aMark.MatchString(mark) {
+		return fmt.Errorf("print %q: %q is no mark", page, mark)
+	}
 	if !filepath.IsAbs(page) || !filepath.IsAbs(out) {
 		return fmt.Errorf("print %q to %q: both paths must be absolute", page, out)
 	}
@@ -56,25 +61,31 @@ func (b Browser) print(ctx context.Context, page, out string, limit time.Duratio
 
 	ctx, cancel := context.WithTimeoutCause(ctx, limit, ErrPageLimit)
 	defer cancel()
-	var said tail
+	// a file, not a pipe: a child that holds it does not keep Wait from returning
+	said, err := os.OpenFile(filepath.Join(profile, "said.txt"), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
+	if err != nil {
+		return fmt.Errorf("browser profile: %w", err)
+	}
+	defer func() { err = errors.Join(err, said.Close()) }()
 	cmd := exec.Command(b.Path, arguments(profile, page, out)...) //nolint:gosec,noctx // the browser of Find; run ends it with its children
 	cmd.Dir = profile
-	cmd.Stdout, cmd.Stderr = &said, &said
+	cmd.Stdout, cmd.Stderr = said, said
 	if err := run(ctx, cmd); err != nil {
-		return fmt.Errorf("print %q: %w%s", page, err, said.text())
+		return fmt.Errorf("print %q: %w%s", page, err, tail(said))
 	}
-	if err := whole(out); err != nil {
-		return fmt.Errorf("print %q: %w%s", page, err, said.text())
+	if err := whole(out, mark); err != nil {
+		return fmt.Errorf("print %q: %w%s", page, err, tail(said))
 	}
 	return nil
 }
 
 // arguments start the browser for one page. The dead proxy takes every request, those to this computer included: a page
-// of a report asks for nothing, and the browser shall not either.
+// of a report asks for nothing, and the browser shall not either. A browser started as administrator would start itself
+// again without those rights, as a process that is not ours: --do-not-de-elevate keeps it from that.
 func arguments(profile, page, out string) []string {
 	return []string{
 		"--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
-		"--disable-background-networking", "--disable-component-update", "--disable-breakpad",
+		"--disable-background-networking", "--disable-component-update", "--disable-breakpad", "--do-not-de-elevate",
 		"--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
 		"--user-data-dir=" + profile, "--no-pdf-header-footer", "--print-to-pdf=" + out, fileURL(page),
 	}
@@ -82,6 +93,11 @@ func arguments(profile, page, out string) []string {
 
 func fileURL(path string) string {
 	p := filepath.ToSlash(path)
+	if rest, ok := strings.CutPrefix(p, "//?/UNC/"); ok { // the long form of a share
+		p = "//" + rest
+	} else if rest, ok := strings.CutPrefix(p, "//?/"); ok { // the long form of a path on a drive
+		p = rest
+	}
 	u := url.URL{Scheme: "file", Path: p}
 	if rest, ok := strings.CutPrefix(p, "//"); ok { // a share: \\host\share\...
 		host, share, _ := strings.Cut(rest, "/")
@@ -98,7 +114,6 @@ func run(ctx context.Context, cmd *exec.Cmd) error {
 		return err
 	}
 	prepare(cmd)
-	cmd.WaitDelay = 10 * time.Second // a child that keeps the output open does not hold Wait for ever
 	if err := cmd.Start(); err != nil {
 		return err
 	}
@@ -131,21 +146,29 @@ func removeAll(dir string) error {
 	return fmt.Errorf("browser profile left behind: %w", err)
 }
 
-// ErrNotWhole says that the browser wrote no PDF, or a part of one.
-var ErrNotWhole = errors.New("the browser wrote no whole PDF")
+// ErrNotWhole says that the browser wrote no PDF, a part of one, or one of another page.
+var ErrNotWhole = errors.New("the browser wrote no whole PDF of the page")
+
+var aMark = regexp.MustCompile(`^[0-9A-Za-z]{16,}$`)
 
 // aPage matches the dictionary of a page, not that of the page tree.
 var aPage = regexp.MustCompile(`/Type\s*/Page[^s]`)
 
-// whole checks the two ends of the file and that it holds a page.
-func whole(name string) error {
+// whole checks the two ends of the file, that it holds a page and that its title holds mark: as it is, or in UTF-16 when
+// the title has other than ASCII characters.
+func whole(name, mark string) error {
 	f, err := os.Open(name) //nolint:gosec // the file the browser was told to write
 	if err != nil {
 		return errors.Join(ErrNotWhole, err)
 	}
 	defer func() { _ = f.Close() }()
-	const block, over = 64 << 10, 64 // a match is shorter than over
-	buf, n, first, pages := make([]byte, over+block), 0, true, false
+	var wide strings.Builder
+	for _, c := range []byte(mark) {
+		fmt.Fprintf(&wide, "%04X", c)
+	}
+	const block = 64 << 10
+	over := 64 + wide.Len() // a match is shorter
+	buf, n, first, pages, marked := make([]byte, over+block), 0, true, false, false
 	for {
 		m, err := io.ReadFull(f, buf[n:])
 		n += m
@@ -154,6 +177,7 @@ func whole(name string) error {
 		}
 		first = false
 		pages = pages || aPage.Match(buf[:n])
+		marked = marked || bytes.Contains(buf[:n], []byte(mark)) || bytes.Contains(buf[:n], []byte(wide.String()))
 		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 			break
 		}
@@ -168,21 +192,24 @@ func whole(name string) error {
 	if !pages {
 		return fmt.Errorf("%w: it holds no page", ErrNotWhole)
 	}
+	if !marked {
+		return fmt.Errorf("%w: its title is of another page", ErrNotWhole)
+	}
 	return nil
 }
 
-// tail keeps the last maxOutput bytes written to it.
-type tail struct{ b []byte }
-
-func (t *tail) Write(p []byte) (int, error) {
-	t.b = append(t.b, p[max(0, len(p)-maxOutput):]...)
-	t.b = t.b[max(0, len(t.b)-maxOutput):]
-	return len(p), nil
-}
-
-func (t *tail) text() string {
-	if len(t.b) == 0 {
+// tail is the end of what the browser said, as a part of an error.
+func tail(f *os.File) string {
+	fi, err := f.Stat()
+	if err != nil {
+		return "; what the browser said is lost: " + err.Error()
+	}
+	b, err := io.ReadAll(io.NewSectionReader(f, max(0, fi.Size()-maxOutput), maxOutput))
+	if err != nil {
+		return "; what the browser said is lost: " + err.Error()
+	}
+	if b = bytes.TrimSpace(b); len(b) == 0 {
 		return ""
 	}
-	return "; the browser said: " + safetext.Line(strings.TrimSpace(string(t.b)))
+	return "; the browser said: " + safetext.Line(string(b))
 }

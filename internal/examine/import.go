@@ -109,7 +109,11 @@ func openImportFiles(c *evidence.Case, paths []string) (files []importFile, tota
 			return files, 0, err
 		}
 		abs = stripExtendedPrefix(abs)
-		if insideCase(c.Dir, abs) {
+		in, err := evidence.PathInside(c.Dir, abs)
+		if err != nil {
+			return files, 0, err
+		}
+		if in {
 			return files, 0, fmt.Errorf("cannot import from inside the case: %s", abs)
 		}
 		rel, err := evidence.SanitizeRelPath("image/" + filepath.Base(abs))
@@ -159,81 +163,6 @@ func trimExtendedPrefix(p string) string {
 		return p[len(`\\?\`):]
 	}
 	return p
-}
-
-// insideCase reports whether p is the case directory or lies below it, by
-// lexical comparison (also after resolving symlinks) and by identity: any
-// ancestor of p that is the same file as the case directory counts, which
-// catches aliases a path comparison cannot (UNC loopback, hard-linked
-// directory aliases, case-insensitive spellings).
-func insideCase(caseDir, p string) bool {
-	dirs, targets := dirForms(caseDir), dirForms(p)
-	if insideAny(dirs, targets) {
-		return true
-	}
-	for _, t := range targets {
-		if hasAncestorSameFile(caseDir, t) {
-			return true
-		}
-	}
-	return false
-}
-
-// hasAncestorSameFile reports whether p or any ancestor of p is the same file
-// as dir.
-func hasAncestorSameFile(dir, p string) bool {
-	dirInfo, err := os.Stat(dir)
-	if err != nil {
-		return false
-	}
-	for a := p; ; {
-		if st, err := os.Stat(a); err == nil && os.SameFile(st, dirInfo) {
-			return true
-		}
-		parent := filepath.Dir(a)
-		if parent == a {
-			return false
-		}
-		a = parent
-	}
-}
-
-// dirForms returns p as an absolute path and, when it resolves differently,
-// with symlinks (and short-name aliases) resolved, so a link into the case is
-// still caught. Windows extended-length prefixes are removed.
-func dirForms(p string) []string {
-	abs, err := filepath.Abs(stripExtendedPrefix(p))
-	if err != nil {
-		abs = p
-	}
-	abs = stripExtendedPrefix(abs)
-	forms := []string{abs}
-	if resolved, err := filepath.EvalSymlinks(abs); err == nil {
-		if resolved = stripExtendedPrefix(resolved); resolved != abs {
-			forms = append(forms, resolved)
-		}
-	}
-	return forms
-}
-
-func insideAny(dirs, targets []string) bool {
-	for _, d := range dirs {
-		for _, t := range targets {
-			if insideDir(d, t) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// insideDir reports whether p is dir itself or lies below it.
-func insideDir(dir, p string) bool {
-	rel, err := filepath.Rel(dir, p)
-	if err != nil {
-		return false
-	}
-	return rel == "." || (rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel))
 }
 
 // ctxReader fails reads once ctx is cancelled and reports bytes read.

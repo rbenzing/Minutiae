@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
 	"path/filepath"
 	"sort"
 	"strings"
@@ -230,7 +232,9 @@ func (c *Case) pathInCase(p string) bool {
 
 // PathInside reports whether p lies inside dir (or is dir). Both are made absolute and the symlinks of
 // their longest existing prefix are resolved, so a symlinked parent or a not yet existing file cannot hide
-// a path inside the directory. It is the one implementation behind the anchor commands and the verify notice.
+// a path inside the directory. A folder above p that is the same file as dir counts too: that finds the names a
+// comparison of text cannot (extended-length and device paths, a share of this computer, another case of letters).
+// It is the one implementation behind the anchor commands, the verify notice, the image import and the report.
 func PathInside(dir, p string) (bool, error) {
 	d, err := resolvedPath(dir)
 	if err != nil {
@@ -240,11 +244,27 @@ func PathInside(dir, p string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	rel, err := filepath.Rel(d, q)
-	if err != nil {
-		return false, nil //nolint:nilerr // different volumes: not inside
+	rel, err := filepath.Rel(d, q) // an error: no common start, by the text
+	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
+		return true, nil
 	}
-	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel), nil
+	di, err := os.Stat(d)
+	if errors.Is(err, fs.ErrNotExist) {
+		return false, nil // nothing lies in a folder that is not there
+	}
+	if err != nil {
+		return false, err
+	}
+	for {
+		if fi, err := os.Stat(q); err == nil && os.SameFile(fi, di) {
+			return true, nil
+		}
+		parent := filepath.Dir(q)
+		if parent == q {
+			return false, nil
+		}
+		q = parent
+	}
 }
 
 // resolvedPath is the absolute, lexically clean form of p with the symlinks of its longest existing

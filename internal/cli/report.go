@@ -53,6 +53,9 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 		if *out == "" {
 			return usageErrorf("--out is required")
 		}
+		if cmd.Flags().Changed("browser") && (!*pdf || *browser == "") {
+			return usageErrorf("--browser needs the path of a program, and --pdf")
+		}
 		o := report.Options{Title: *title, Filter: f, Created: time.Now()}
 		if *pdf {
 			b, err := browserFor(*browser)
@@ -60,8 +63,6 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 				return err
 			}
 			o.PDF, o.PDFBy = b, b.String()
-		} else if cmd.Flags().Changed("browser") {
-			return usageErrorf("--browser needs --pdf")
 		}
 		c, err := openCase(*path)
 		if err != nil {
