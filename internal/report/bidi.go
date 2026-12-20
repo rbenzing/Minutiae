@@ -6,6 +6,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"golang.org/x/text/unicode/bidi"
+
 	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
@@ -17,28 +19,19 @@ type run struct {
 	LTR, AfterRTL bool
 }
 
-// A browser reads these words right in right-to-left text: digits, single separators between them and signs of a currency or
-// a unit around them. After a letter of the Arabic script, and with Arabic digits, a hyphen or a plus between the digits
-// turns them around.
+// A browser shows these words as they are written in right-to-left text: digits with single separators between them and
+// signs of a currency or a unit around them. After a letter of the Arabic script, and with Arabic digits, such a sign goes to
+// the other side, and a hyphen or a plus between the digits turns them around.
 var (
-	europeanNumber = regexp.MustCompile(`^` + unit + `*\p{Nd}+(?:[,./:،+−-]\p{Nd}+)*` + unit + `*$`)
-	arabicNumber   = regexp.MustCompile(`^` + unit + `*\p{Nd}+(?:[,./:،٫٬]\p{Nd}+)*` + unit + `*$`)
+	europeanNumber = regexp.MustCompile(`^[\p{Sc}#%‰′″°±]*\p{Nd}+(?:[,./:،+−-]\p{Nd}+)*[\p{Sc}#%‰′″°±]*$`)
+	arabicNumber   = regexp.MustCompile(`^\p{Nd}+(?:[,./:،٫٬]\p{Nd}+)*$`)
 )
-
-const unit = `[\p{Sc}#%‰′″°±٪]`
 
 // code is an escape of safetext.
 var code = regexp.MustCompile(`\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})`)
 
-// The groups of a phone number are groups with one space between them. A date is none of them.
-var (
-	group = regexp.MustCompile(`^[+*#(]*\p{Nd}[\p{Nd}()+*#-]*$`)
-	date  = regexp.MustCompile(`^\p{Nd}{4}-\p{Nd}{1,2}-\p{Nd}{1,2}$`)
-)
-
-// A phone number in groups has minPhone to maxPhone digits; other groups are a list of numbers, which is read in the
-// direction of the text. A group that starts with 0 after fullPhone digits starts the next number.
-const minPhone, fullPhone, maxPhone = 7, 9, 15
+// group is a group of digits as it stands in a phone number.
+var group = regexp.MustCompile(`^[+*#(]*\p{Nd}[\p{Nd}()+*#-]*$`)
 
 // strong is what the last letter on the line was: it decides how a browser reads the digits after it.
 type strong int
@@ -51,9 +44,9 @@ const (
 )
 
 // runs is s, made safe, in parts. Only a text with a right-to-left script has more than one, and only for what a browser
-// would show in another order than it is written: a sign before a number (+1555 as 1555+), the groups of a phone number,
-// a date with hyphens after Arabic text, a word of digits and Latin letters (5th, whose digits can go to the other side of the
-// text before), a code of safetext. All else is left to the browser.
+// would show in another order than it is written: a sign before a number or a word (+1555 as 1555+), digit groups with
+// spaces between them, a date with hyphens after Arabic text, a word of digits and Latin letters (5th, whose digits can go
+// to the other side of the text before), a code of safetext. All else is left to the browser.
 func runs(s string) []run {
 	s = safetext.Document(s)
 	if !strings.ContainsFunc(s, rightToLeft) {
@@ -62,18 +55,18 @@ func runs(s string) []run {
 	var out []run
 	from := 0 // s[:from] is in out
 	last := lineStart(s)
-	listed := 0 // the groups before this offset are no phone number
 	prev := ' ' // the rune before i
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
 		if breaks(r) {
-			switch {
-			case r == '\n':
-				last = lineStart(s[i+n:])
-			case unicode.In(r, unicode.Arabic, unicode.Syriac, unicode.Thaana) && unicode.IsLetter(r):
+			switch class(r) {
+			case bidi.AL:
 				last = arabic
-			case unicode.IsLetter(r):
+			case bidi.R:
 				last = hebrew
+			}
+			if r == '\n' {
+				last = lineStart(s[i+n:])
 			}
 			i, prev = i+n, r
 			continue
@@ -82,12 +75,9 @@ func runs(s string) []run {
 		lo, hi := core(s, i, end, unicode.IsSpace(prev))
 		word := s[lo:hi]
 		to := 0 // the end of the part that starts at lo, or 0
-		if first, _ := utf8.DecodeRuneInString(word); !unicode.IsLetter(first) && strings.ContainsFunc(word, numeral) &&
+		if first, _ := utf8.DecodeRuneInString(word); !unicode.IsLetter(first) && strings.ContainsFunc(word, meaning) &&
 			(last != latin || strings.ContainsFunc(word, arabicDigit)) {
-			if lo >= listed {
-				to, listed = phone(s, lo, hi, end)
-			}
-			if to == 0 && !readRight(word, last) {
+			if to = groups(s, lo, hi, end); to == 0 && !readRight(word, last) {
 				to = hi
 				if strings.ContainsFunc(code.ReplaceAllString(word, ""), unicode.IsLetter) {
 					to = latinEnd(s, hi, end)
@@ -116,17 +106,18 @@ func runs(s string) []run {
 // lineStart is what a browser takes the start of the line for: one whose first letter is a Latin one is shown left to right.
 func lineStart(s string) strong {
 	for _, r := range s {
-		if r == '\n' {
-			break
-		}
-		if unicode.IsLetter(r) {
-			if rightToLeft(r) {
-				break
-			}
+		if c := class(r); c == bidi.L {
 			return latin
+		} else if c == bidi.R || c == bidi.AL || r == '\n' {
+			break
 		}
 	}
 	return none
+}
+
+func class(r rune) bidi.Class {
+	p, _ := bidi.LookupRune(r)
+	return p.Class()
 }
 
 // readRight reports whether a browser shows word in the order it is written.
@@ -159,14 +150,14 @@ func wordEnd(s string, i int) int {
 	return len(s)
 }
 
-// numeral is true for a digit and for the backslash a code of safetext starts with.
-func numeral(r rune) bool { return unicode.IsDigit(r) || r == '\\' }
+// meaning is true for a letter, a digit and the backslash a code of safetext starts with: what a sign can belong to.
+func meaning(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\\' }
 
 // arabicDigit is true for the digits a browser does not read with the Latin text before them.
 func arabicDigit(r rune) bool { return r >= 0x660 && r <= 0x669 }
 
 // core is the word s[i:end] without the punctuation of the sentence around it. free says that the word stands after
-// white space: then a minus or a point at its start, or after an opening bracket, belongs to the number behind it.
+// white space: then a minus or a point at its start, or after a bracket, a colon or an equals sign, belongs to the number behind it.
 func core(s string, i, end int, free bool) (int, int) {
 	edge := func(signs string) func(rune) bool {
 		return func(r rune) bool {
@@ -182,35 +173,26 @@ func core(s string, i, end int, free bool) (int, int) {
 	first, _ := utf8.DecodeRuneInString(s[lo:])
 	sign, width := utf8.DecodeLastRuneInString(s[i:lo])
 	if strings.ContainsRune("-−.", sign) && (unicode.IsDigit(first) || unicode.Is(unicode.Sc, first)) {
-		if before := s[i : lo-width]; before == "" && free || strings.HasSuffix(before, "(") || strings.HasSuffix(before, "[") {
+		if before := s[i : lo-width]; before == "" && free || strings.ContainsAny(before[max(len(before)-1, 0):], "([:=") {
 			lo -= width
 		}
 	}
 	return lo, i + last + size
 }
 
-// phone is where the phone number in groups that starts with the word s[lo:hi] ends, or 0 when there is none, and how far
-// it looked. end is the end of that word with its punctuation.
-func phone(s string, lo, hi, end int) (to, seen int) {
-	digits, groups, a, b := 0, 0, lo, hi
+// groups is where the row of digit groups that starts with the word s[lo:hi] ends, or 0 when the word stands alone. One
+// space stands between two groups. Whether they are one number or several is not guessed: they are shown as they are
+// written. end is the end of the word with its punctuation.
+func groups(s string, lo, hi, end int) int {
+	n, to, a, b := 0, 0, lo, hi
 	for {
 		if strings.HasPrefix(s[b:end], ")") {
 			b++
 		}
-		w := s[a:b]
-		if !group.MatchString(w) || date.MatchString(w) {
+		if !group.MatchString(s[a:b]) {
 			break
 		}
-		if zero, _ := utf8.DecodeRuneInString(strings.TrimLeft(w, "(*#")); groups > 0 &&
-			(zero == '+' || digits >= fullPhone && strings.ContainsRune("0٠۰", zero)) {
-			break
-		}
-		for _, r := range w {
-			if unicode.IsDigit(r) {
-				digits++
-			}
-		}
-		groups, to = groups+1, b
+		n, to = n+1, b
 		if b != end || !strings.HasPrefix(s[b:], " ") {
 			break
 		}
@@ -224,13 +206,13 @@ func phone(s string, lo, hi, end int) (to, seen int) {
 			break
 		}
 	}
-	if groups < 2 || digits < minPhone || digits > maxPhone {
-		return 0, to
+	if n < 2 {
+		return 0
 	}
 	if w := s[lo:to]; strings.HasSuffix(w, ")") && strings.Count(w, ")") > strings.Count(w, "(") {
 		to-- // closes a bracket of the sentence
 	}
-	return to, to
+	return to
 }
 
 // latinEnd is where the Latin text that starts before s[hi:] ends: a part that holds a Latin word holds those after it.
