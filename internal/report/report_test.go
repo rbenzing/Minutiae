@@ -326,7 +326,7 @@ func TestLayoutValues(t *testing.T) {
 			Attendees: []calendar.Attendee{{Address: "a@example.com", Name: "Ann", Status: "accepted"}}, AttendeesTotal: ptr(1),
 			Calendar: &calendar.CalendarRef{ID: "1", Title: "Home"}, Recurrence: &calendar.Recurrence{RRule: "FREQ=DAILY"},
 		}.Payload(), []string{
-			"T", "all_day", "2026-01-02", "2026-01-03", "Here (1.5, 1.5)", "o@example.com", "accepted: Ann <a@example.com>", "confirmed", "Home", "FREQ=DAILY",
+			"T", "all_day", "2026-01-02", "2026-01-03", "Here (latitude 1.5, longitude 1.5)", "o@example.com", "accepted: Ann <a@example.com>", "confirmed", "Home", "FREQ=DAILY",
 		}},
 		web.VisitType: {web.Visit{
 			URL: "http://example.com", Browser: "chrome", Title: "T", Profile: "P", Referrer: &web.Referrer{URL: "http://r"},

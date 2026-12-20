@@ -132,7 +132,7 @@ func calendarValues(v int, p []byte) ([]string, error) {
 	if l := e.Location; l != nil {
 		where = spaced(l.Text, l.Address)
 		if l.Latitude != nil && l.Longitude != nil {
-			where = spaced(where, fmt.Sprintf("(%v, %v)", *l.Latitude, *l.Longitude))
+			where = spaced(where, fmt.Sprintf("(latitude %v, longitude %v)", *l.Latitude, *l.Longitude))
 		}
 	}
 	if o := e.Organizer; o != nil {

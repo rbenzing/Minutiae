@@ -275,6 +275,14 @@ func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
 		"محمد +964 770 123 0456":      "محمد [+964 770 123 0456]",
 		"محمد ٠٥٥ ١٢٣-٤٥٦٧":           "محمد [٠٥٥ ١٢٣-٤٥٦٧]",
 		"א 1 2 3":                     "א [1 2 3]",
+		// a pair of coordinates is one part, another list with commas is left to the browser
+		"מיקום 32.0853, 34.7818":              "מיקום [32.0853, 34.7818]",
+		"מיקום (32.0853, -34.7818), דני":      "מיקום ([32.0853, -34.7818]), דני",
+		"מיקום -32.0853°, 34.7818° (בית)":     "מיקום [-32.0853°, 34.7818°] (בית)",
+		"موقع 32.0853, 34.7818 هنا":           "موقع [32.0853, 34.7818] هنا",
+		"At חיפה 32.0853, 34.7818":            "At חיפה [32.0853, 34.7818]rtl",
+		"מחיר 12.50, 3 ילדים":                 "מחיר 12.50, 3 ילדים",
+		"חיפה (latitude 32.5, longitude -34)": "חיפה (latitude 32.5, longitude -34)",
 		// a hyphen after a letter of the Arabic script, the signs that are such letters included
 		"محمد 2026-01-02":       "محمد [2026-01-02]",
 		"محمد +٢٠١٢ <b>":        "محمد [+٢٠١٢] <b>",
@@ -294,7 +302,13 @@ func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
 		"I told אבא @dani took it": "I told אבא [@dani took it]ltr",
 		"at אבא 221B Baker, דני 5": "at אבא [221B Baker]ltr, דני 5",
 		"Ali ٠١٢-٣٤ محمد":          "Ali [٠١٢-٣٤] محمد",
-		"a\n+5 שלום\nb שלום +5":    "a\n[+5] שלום\nb שלום [+5]rtl",
+		// and a component of a path stays behind the folder before it
+		"https://x.test/כתבה/12345":     "https://x.test/כתבה[/12345]ltr",
+		"/sdcard/תמונות/20260102 (דני)": "/sdcard/תמונות[/20260102]ltr (דני)",
+		`C:\תמונות\2026\5`:              `C:\תמונות[\2026\5]ltr`,
+		"a דני\u202e5":                  `a דני[\u202e5]rtl`,
+		"a דני /5":                      "a דני [/5]rtl",
+		"a\n+5 שלום\nb שלום +5":         "a\n[+5] שלום\nb שלום [+5]rtl",
 		// a browser shows these right
 		"דני 500, יוסי 900":              "דני 500, יוסי 900",
 		"מחיר 1,234 או 50% או $5 או ₪7!": "מחיר 1,234 או 50% או $5 או ₪7!",

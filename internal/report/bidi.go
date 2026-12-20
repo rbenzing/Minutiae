@@ -28,6 +28,10 @@ var (
 	arabicNumber   = regexp.MustCompile(`^\p{Nd}+(?:[,./:،٫٬]\p{Nd}+)*$`)
 )
 
+// coordinates matches a latitude and a longitude with a comma between them: the one list whose order nothing else tells.
+// Four decimals tell them from amounts and from the end of one clause and the start of the next.
+var coordinates = regexp.MustCompile(`^[+−-]?\p{Nd}{1,3}[.٫]\p{Nd}{4,}°?, [+−-]?\p{Nd}{1,3}[.٫]\p{Nd}{4,}`)
+
 // code is an escape of safetext.
 var code = regexp.MustCompile(`\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})`)
 
@@ -43,8 +47,9 @@ const (
 
 // runs is s, made safe, in parts. Only a text with a right-to-left script has more than one, and only for what a browser
 // would show in another order than it is written: a sign before a number or a word (+1555 as 1555+), numbers with one
-// space between them and the Latin text after a number (100 000, 2 Jan 2026), a date with hyphens after Arabic text, a word of digits and Latin letters (5th, whose digits can go
-// to the other side of the text before), a code of safetext. All else is left to the browser.
+// space between them and the Latin text after a number (100 000, 2 Jan 2026), a pair of coordinates, a date with hyphens
+// after Arabic text, a word of digits and Latin letters (5th, whose digits can go to the other side of the text before), a
+// code of safetext. All else is left to the browser.
 func runs(s string) []run {
 	s = safetext.Document(s)
 	if !strings.ContainsFunc(s, rightToLeft) {
@@ -86,7 +91,7 @@ func runs(s string) []run {
 			if lo > from {
 				out = append(out, run{Text: s[from:lo]})
 			}
-			out = append(out, run{Text: s[lo:to], LTR: true, Mark: mark(s[lo:to], line, last)})
+			out = append(out, run{Text: s[lo:to], LTR: true, Mark: mark(s[:lo], s[lo:to], line, last)})
 			from, end = to, wordEnd(s, to)
 		} else if strings.ContainsFunc(word, unicode.IsLetter) {
 			last = latin
@@ -100,15 +105,24 @@ func runs(s string) []run {
 	return out
 }
 
-// mark is the mark of a part after a letter of the kind last, in a line that starts with one of the kind line.
-func mark(part string, line, last strong) string {
+// mark is the mark of a part after the text before, whose last letter is of the kind last, in a line that starts with one
+// of the kind line.
+func mark(before, part string, line, last strong) string {
+	prev, _ := utf8.DecodeLastRuneInString(before)
 	switch {
 	case line != latin || last == latin:
 		return ""
 	case hasLetter(part):
 		return "ltr" // Latin text stands where it is written
+	case rightToLeft(prev) && strings.ContainsRune(`/\`, rune(part[0])) && !startsWithCode(part):
+		return "ltr" // and so does the rest of a path
 	}
 	return "rtl" // a browser shows a number with the right-to-left text before it
+}
+
+func startsWithCode(s string) bool {
+	at := code.FindStringIndex(s)
+	return at != nil && at[0] == 0
 }
 
 // hasLetter reports whether s holds a letter that is no part of a code of safetext.
@@ -198,7 +212,8 @@ func core(s string, i, end int, free bool) (int, int) {
 
 // row is where the row of words that starts with the word s[lo:hi] ends: numbers with one space between them, whatever their
 // signs, and the Latin text after them. Whether the numbers are one or several is not guessed: they are shown as they are
-// written. Punctuation between two words ends the row. end is the end of the word with its punctuation.
+// written. Punctuation between two words ends the row, but for the comma of coordinates. end is the end of the word with its
+// punctuation.
 func row(s string, lo, hi, end int) int {
 	to, a, b := hi, lo, hi
 	for {
@@ -212,10 +227,14 @@ func row(s string, lo, hi, end int) int {
 			break
 		}
 		to = b
-		if b != end || !strings.HasPrefix(s[b:], " ") {
+		next := b
+		if coordinates.MatchString(s[a:]) {
+			next++ // the comma
+		}
+		if next != end || !strings.HasPrefix(s[next:], " ") {
 			break
 		}
-		next := b + 1
+		next++
 		end = wordEnd(s, next)
 		a, b = core(s, next, end, true)
 		if s[next:a] == "(" && strings.HasPrefix(s[b:end], ")") {
