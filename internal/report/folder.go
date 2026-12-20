@@ -27,6 +27,8 @@ type file struct {
 	Path   string // slash-separated, relative to the report folder
 	Size   int64
 	SHA256 string
+	// cuts are where the entries of a page start, then where its foot starts; none for a page that is not a list.
+	cuts []int64
 }
 
 // folder writes the report's files: each once, never over an existing one, hashed as it is written.
@@ -71,6 +73,7 @@ type outFile struct {
 	w    io.WriteCloser
 	rel  string
 	size int64
+	cuts []int64
 	hash interface {
 		io.Writer
 		Sum([]byte) []byte
@@ -110,9 +113,12 @@ func (o *outFile) Close() error {
 	if err := errors.Join(o.Flush(), o.w.Close()); err != nil {
 		return fmt.Errorf("report: %s: %w", o.rel, err)
 	}
-	o.f.files = append(o.f.files, file{o.rel, o.size, hex.EncodeToString(o.hash.Sum(nil))})
+	o.f.files = append(o.f.files, file{o.rel, o.size, hex.EncodeToString(o.hash.Sum(nil)), o.cuts})
 	return nil
 }
+
+// cut notes that an entry, or the foot of the page, starts here.
+func (o *outFile) cut() { o.cuts = append(o.cuts, o.size+int64(o.Buffered())) }
 
 // sums writes the hash list of every file. It returns the hash of the list, which covers every other file.
 func (f *folder) sums() (string, error) {

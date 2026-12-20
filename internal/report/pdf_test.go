@@ -3,7 +3,10 @@ package report
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -30,7 +33,7 @@ func (p *fakePrinter) Print(_ context.Context, page, out, mark string) error {
 	if err != nil {
 		return err
 	}
-	if len(mark) != 64 || !bytes.Contains(b, []byte("<title>HTML page SHA-256 "+mark+": ")) {
+	if len(mark) != 64 || !bytes.Contains(b, []byte("<title>HTML page SHA-256 "+mark+": ")) && !bytes.Contains(b, []byte("<title>Part SHA-256 "+mark+", part ")) {
 		return errors.New("the title of the page does not hold the mark")
 	}
 	if p.fail != "" && bytes.Contains(b, []byte(p.fail)) {
@@ -218,5 +221,137 @@ func TestRealBrowserPrints(t *testing.T) {
 	}
 	if stored < 6 {
 		t.Errorf("96,000 letters of stored data are on %d sheets", stored)
+	}
+}
+
+// A page of more entries than a PDF part holds is printed in parts, each of whole entries, in order, with the head and the
+// foot of the page; together the parts hold every entry once. Each names the page and itself by hash, and an entry larger
+// than a part is printed alone.
+func TestReportPDFInParts(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 1<<20))
+	recs := recordstest.Records(art.ID, partEntries+10, 1)
+	for i := range recs {
+		recs[i].Type, recs[i].Payload = "note", recordstest.ValidPayload("note")
+	}
+	recs[3].Payload["stored"] = strings.Repeat("stored data ", partBytes/12+1)
+	recordstest.Ingest(t, c, parser, []string{art.ID}, recs)
+	p := &fakePrinter{}
+	dir, res := mustCreate(t, c, Options{PDF: p, PDFBy: "x"})
+	files := tree(t, dir)
+	stem := ""
+	for rel := range files {
+		if s, ok := strings.CutSuffix(rel, ".html"); ok && strings.HasPrefix(rel, "records/") {
+			stem = s // the only page of records
+		}
+	}
+	page := read(t, dir, stem+".html")
+	if _, ok := files["pdf/"+stem+".pdf"]; ok {
+		t.Fatal("a page in parts has a PDF of the whole too")
+	}
+	article := regexp.MustCompile(`<article id="r(\d+)"`)
+	from, to := strings.Index(page, "<article"), strings.LastIndex(page, "</article>\n")+len("</article>\n")
+	head, foot, blocks := page[:from], page[to:], map[string]string{}
+	for _, b := range strings.SplitAfter(page[from:to], "</article>\n") {
+		if m := article.FindStringSubmatch(b); m != nil {
+			blocks[m[1]] = b
+		}
+	}
+	var ids []string
+	sums := read(t, dir, sumsName)
+	n := strings.Count(sums, "  pdf/"+stem+"-part-")
+	if n < 3 {
+		t.Fatalf("%d parts", n)
+	}
+	for k := 1; k <= n; k++ {
+		rel := fmt.Sprintf("pdf/%s-part-%04d.pdf", stem, k)
+		if files[rel] == "" || !strings.Contains(sums, files[rel]+"  "+rel+"\n") {
+			t.Errorf("%s is not in the hash list", rel)
+		}
+		got := strings.TrimPrefix(read(t, dir, rel), "%PDF-")
+		m := regexp.MustCompile(`<title>Part SHA-256 ([0-9a-f]{64}), part (\d+) of ` + strconv.Itoa(n) + ` of HTML page SHA-256 ` + files[stem+".html"] + `: `).FindStringSubmatch(got)
+		if m == nil || m[2] != strconv.Itoa(k) {
+			t.Fatalf("%s: title %q", rel, got[:min(len(got), 400)])
+		}
+		if !strings.Contains(got, "<header><p class=\"note\">Printed in parts: this is part "+m[2]+" of "+strconv.Itoa(n)+" of the page.</p>") ||
+			!strings.HasSuffix(got, link.ReplaceAllString(foot, "<a>")) || !strings.Contains(got, "<details open>") {
+			t.Errorf("%s: no note, no foot or closed data", rel)
+		}
+		in := article.FindAllStringSubmatch(got, -1)
+		if len(in) == 0 || len(in) > partEntries || len(in) > 1 && strings.Contains(got, "stored data stored data") {
+			t.Errorf("%s: %d entries, the large one not alone", rel, len(in))
+		}
+		cut := head
+		for _, id := range in {
+			ids = append(ids, id[1])
+			cut += blocks[id[1]]
+		}
+		if m[1] != sha(cut+foot) {
+			t.Errorf("%s: the title does not hold the hash of the part as cut from the page", rel)
+		}
+	}
+	want := article.FindAllStringSubmatch(page, -1)
+	if len(ids) != len(want) {
+		t.Fatalf("%d entries printed of %d", len(ids), len(want))
+	}
+	for i := range want {
+		if ids[i] != want[i][1] {
+			t.Fatalf("entry %d is %s, want %s", i, ids[i], want[i][1])
+		}
+	}
+	if !strings.Contains(head, "<header>") || p.n != strings.Count(sums, "  pdf/") || len(files) != res.Files {
+		t.Errorf("%d prints, %d files, %+v", p.n, len(files), res)
+	}
+}
+
+func sha(s string) string {
+	h := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(h[:])
+}
+
+// Cut at the places the page writer noted, the parts give back the page: its head, every entry once and in order, its foot.
+func TestPDFPartsRejoin(t *testing.T) {
+	head, foot := "<head><header>h</header>", "<nav>f</nav>"
+	entries := []string{"<article>1</article>\n", "<article>22</article>\n", "<article>" + strings.Repeat("3", 40) + "</article>\n", "<tr>4</tr>\n"}
+	page, cuts := head, []int64{}
+	for _, e := range entries {
+		cuts = append(cuts, int64(len(page)))
+		page += e
+	}
+	cuts = append(cuts, int64(len(page)))
+	page += foot
+	for _, c := range []struct {
+		bytes, entries int
+		want           [][]int // the entries of each part
+	}{
+		{1 << 20, 100, [][]int{{0, 1, 2, 3}}},
+		{1 << 20, 2, [][]int{{0, 1}, {2, 3}}},
+		{45, 100, [][]int{{0, 1}, {2}, {3}}}, // the third is larger than a part
+		{1, 100, [][]int{{0}, {1}, {2}, {3}}},
+	} {
+		parts, err := cutPage([]byte(page), cuts, c.bytes, c.entries)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(parts) != len(c.want) {
+			t.Fatalf("%d/%d: %d parts, want %d", c.bytes, c.entries, len(parts), len(c.want))
+		}
+		for i, idx := range c.want {
+			want := head
+			for _, e := range idx {
+				want += entries[e]
+			}
+			if want += foot; string(parts[i]) != want {
+				t.Errorf("%d/%d part %d: %q, want %q", c.bytes, c.entries, i, parts[i], want)
+			}
+		}
+	}
+	if parts, err := cutPage([]byte(page), nil, 1, 1); err != nil || len(parts) != 1 || string(parts[0]) != page {
+		t.Errorf("a page without entries: %q %v", parts, err)
+	}
+	for _, bad := range [][]int64{{5}, {30, 10}, {int64(len(page)) + 1, int64(len(page)) + 2}, {-1, 3}} {
+		if _, err := cutPage([]byte(page), bad, 1, 1); err == nil {
+			t.Errorf("cuts %v accepted", bad)
+		}
 	}
 }

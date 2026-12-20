@@ -102,6 +102,7 @@ func (p *pages) add(v any) error {
 		}
 	}
 	p.n++
+	p.out.cut()
 	return templates.ExecuteTemplate(p.out, p.entry, v)
 }
 
@@ -133,6 +134,7 @@ func (p *pages) end() error {
 	}
 	out := p.out
 	p.out = nil
+	out.cut()
 	return errors.Join(templates.ExecuteTemplate(out, "foot", p.head), out.Close())
 }
 
