@@ -22,6 +22,7 @@ var allowed = map[string][]string{
 	"cmd/minutiae":                         {"internal/cli"},
 	"internal/version":                     {},
 	"internal/safetext":                    {},
+	"internal/browserpdf":                  {"internal/safetext"},
 	"internal/image":                       {"internal/image/ewf"},
 	"internal/image/ewf":                   {},
 	"internal/image/ewf/ewftest":           {},
