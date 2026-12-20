@@ -1106,3 +1106,29 @@ Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro, go1.26.8, `CGO_ENAB
 | 3 | 100,000 | 27.4 | 3,651 | 121 | 394,113,034 | 831,184 B | 2,995,600 B |
 
 The report is about 3.9 KB a record, because each record is written twice (page and table) with its whole stored payload and source. The live heap is `/gc/heap/live:bytes`, what the last finished collection kept, sampled every 20 ms, so a peak between two collections is not seen; the peak of about 3 MiB for 376 MiB written shows that records are streamed and not held. Not measured: the peak resident memory, other numbers of records, right-to-left text (which is split into parts), and a run with `--verify`. The page code was changed after this commit in how it cuts such text and the strings of the stored data; it was not measured again.
+
+## PDF files of a report (plan 7B)
+
+Plan 7B asked whether one page of 1,000 records can be printed by the browser in under 60 s and 2 GiB, and otherwise for PDF files smaller than the HTML pages. `TestScaleReport` with `MINUTIAE_SCALE_PDF=1` prints the report of 100,000 records of about 1 KiB (as in plan 7A), and `TestScaleReportLargeRecords` one page of 1,000 records of 4, 16 and 64 KiB of stored data each. Both log each printed file; the memory of the browser was read once a second by a script beside the test: the private bytes of every process below the test process, summed ("tree") and the largest one. A part that lives less than a second can be missed, so the memory figures are a floor.
+
+Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro, Chrome 159.0.8154.110, go1.26.8, `CGO_ENABLED=0`, `GOMAXPROCS=2`, below-normal priority, run on 2026-12-20, with `TMP`, `TEMP` and `TMPDIR` under `MINUTIAE_SCALE_DIR`. No other run of this project was going, but the examiner's own programs (an editor and a browser) were: the processor load read just before was 76% for the first run and 58% for the second, so the times are high rather than low.
+
+First, one PDF of each HTML page (commit bb901661):
+
+| Run | Printed files | Seconds a file (median, largest) | Browser memory (tree, one process) | Whole report |
+|---|---|---|---|---|
+| 100,000 records of 1 KiB, pages of 1,000 (2.8 MB of HTML) | 120 | 9.8, 45.4 | 4.0 GiB, 3.8 GiB | 19 min 23 s |
+| 1,000 records of 4 KiB | 1 | 21.4 | | |
+| 1,000 records of 16 KiB | 1 | 50.6 | | |
+| 1,000 records of 64 KiB (67 MB of HTML) | 1 | 180.5 | 8.8 GiB, 8.7 GiB | |
+
+A page of ordinary records already needed twice the 2 GiB, and memory grows with the entries a browser lays out at once. So a page is printed in parts (commit 20e51f8f): at most 250 entries and 512 KiB of them, or one larger entry alone, each part with the head and the foot of the page.
+
+| Run | Printed files | Seconds a file (median, largest) | Browser memory (tree, one process) | Whole report |
+|---|---|---|---|---|
+| 100,000 records of 1 KiB | 580 | 2.0, 5.1 | 1.11 GiB, 0.51 GiB | 23 min 53 s |
+| 1,000 records of 4 KiB | 14 | 2.4, 2.8 | | 30.0 s |
+| 1,000 records of 16 KiB | 38 | 1.0, 2.3 | | 42.1 s |
+| 1,000 records of 64 KiB | 146 | 0.9, 1.2 | 0.30 GiB, 0.10 GiB (all three) | 2 min 15 s |
+
+The report of 100,000 records takes 4.5 minutes longer, for 460 more starts of the browser; the printed files of each run come to 1.72 to 1.73 GB of PDF for 361 to 363 MB of HTML. The live heap of the report stays under 8 MiB in both: the pages are read one at a time. Not measured: a single record near the 16 MiB limit of a stored payload, other browsers, Linux and macOS, and a run with `--verify`.
