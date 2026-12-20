@@ -3,7 +3,7 @@ body{font:15px/1.45 system-ui,sans-serif;margin:0 auto;max-width:75rem;padding:1
 h1{font-size:1.6rem;margin:.2rem 0 1rem}h2{font-size:1.15rem;margin:2rem 0 .6rem;border-bottom:1px solid #d0d5db;padding-bottom:.2rem}
 nav{margin:1rem 0}nav a{margin-right:1.2rem}.note{color:#4b5563}
 table{border-collapse:collapse;width:100%}th,td{text-align:left;vertical-align:top;padding:.3rem .6rem;border-bottom:1px solid #e3e6ea;overflow-wrap:anywhere}
-th{font-weight:600}thead th{overflow-wrap:normal;min-width:4.2rem}table+table{margin-top:1.2rem}[dir=auto]{unicode-bidi:plaintext}.rtl::after{content:"\200f"}thead th{background:#f3f5f7}.keys th{width:14rem}td,dd,.body,p[dir]{white-space:pre-wrap}
+th{font-weight:600}thead th{overflow-wrap:normal;min-width:4.2rem}table+table{margin-top:1.2rem}[dir=auto],bdi{unicode-bidi:plaintext}.rtl::after{content:"\200f"}.ltr::after{content:"\200e"}thead th{background:#f3f5f7}.keys th{width:14rem}td,dd,.body,.sum{white-space:pre-wrap}
 article{border:1px solid #cfd5db;border-radius:4px;padding:.8rem 1rem;margin:0 0 1rem}article h3{font-size:1rem;margin:0}
 .state{font-weight:600}.warn{border-left:6px solid #b42318;background:#fef3f2;padding:.7rem 1rem;margin:1rem 0;white-space:pre-wrap}
 .ok{border-left:6px solid #157347;background:#f0f9f4;padding:.7rem 1rem;margin:1rem 0}
@@ -15,7 +15,10 @@ dl{display:grid;grid-template-columns:11rem 1fr;gap:.15rem .8rem;margin:.6rem 0}
 details::details-content{content-visibility:visible;block-size:auto}}
 </style>{{end}}
 
-{{define "value"}}{{range runs .}}{{if .LTR}}{{if .AfterRTL}}<span class="rtl"><bdo dir="ltr">{{.Text}}</bdo></span>{{else}}<bdo dir="ltr">{{.Text}}</bdo>{{end}}{{else}}{{.Text}}{{end}}{{end}}{{end}}
+{{/* value is for an element with dir="auto"; anywhere else a value is a text of its own in the line: inline */}}
+{{define "value"}}{{range runs .}}{{if .Mark}}<span class="{{.Mark}}"><bdo dir="ltr">{{.Text}}</bdo></span>{{else if .LTR}}<bdo dir="ltr">{{.Text}}</bdo>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+{{define "inline"}}<bdi>{{template "value" .}}</bdi>{{end}}
+{{define "json"}}{{range json .}}{{if .Own}}{{template "inline" .Text}}{{else}}{{template "value" .Text}}{{end}}{{end}}{{end}}
 
 {{define "meta"}}<meta charset="utf-8">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'">
@@ -25,7 +28,7 @@ details::details-content{content-visibility:visible;block-size:auto}}
 {{define "head"}}<!DOCTYPE html>
 <html lang="en"><head>{{template "meta"}}
 <title>{{text .Title}}: {{text .Report}}</title>{{template "style"}}</head><body>
-<header><p class="note">{{template "value" .Report}}, case {{template "value" .Case}}</p><h1>{{template "value" .Title}}</h1>
+<header><p class="note">{{template "inline" .Report}}, case {{template "inline" .Case}}</p><h1>{{template "inline" .Title}}</h1>
 <p>{{.What}} {{count .From}} to {{count .To}} of {{count .Total}}</p></header>
 {{template "turn" .}}
 {{if .Cols}}<table><thead><tr>{{range .Cols}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>
@@ -40,14 +43,14 @@ details::details-content{content-visibility:visible;block-size:auto}}
 {{define "row"}}<tr>{{range .}}<td dir="auto">{{template "value" .}}</td>{{end}}</tr>
 {{end}}
 
-{{define "record"}}<article id="r{{.ID}}"><h3><span>{{.Time}}</span>{{if .Ended}} to <span>{{.Ended}}</span>{{end}} <span class="state">[{{template "value" .State}}]</span> <span class="note">record {{.ID}}</span></h3>
-{{if .Unreadable}}<div class="warn">{{template "value" .Unreadable}}</div>{{end}}
-{{range .Problems}}<div class="warn">{{template "value" .}}</div>{{end}}
-{{if .Altered}}<div class="warn">{{range .Altered}}{{template "value" .}}
+{{define "record"}}<article id="r{{.ID}}"><h3><span>{{.Time}}</span>{{if .Ended}} to <span>{{.Ended}}</span>{{end}} <span class="state">[{{template "inline" .State}}]</span> <span class="note">record {{.ID}}</span></h3>
+{{if .Unreadable}}<div class="warn">{{template "inline" .Unreadable}}</div>{{end}}
+{{range .Problems}}<div class="warn">{{template "inline" .}}</div>{{end}}
+{{if .Altered}}<div class="warn">{{range .Altered}}{{template "inline" .}}
 {{end}}</div>{{end}}
 {{if .Fields}}<dl>{{range .Fields}}{{if .Value}}<dt>{{.Name}}</dt><dd dir="auto">{{template "value" .Value}}</dd>{{end}}{{end}}</dl>{{end}}
 {{if .Body}}<div class="body" dir="auto">{{template "value" .Body}}</div>{{else if .Summary}}<div class="body" dir="auto">{{template "value" .Summary}}</div>{{end}}
-<dl class="source">{{range .Source}}<dt>{{.Name}}</dt><dd>{{template "value" .Value}}</dd>{{end}}</dl>
-<details><summary>All stored data</summary>{{if and .Body .Summary}}<p dir="auto">Summary: {{template "value" .Summary}}</p>{{end}}<div class="payload">{{template "value" .Payload}}</div></details>
+<dl class="source">{{range .Source}}<dt>{{.Name}}</dt><dd>{{template "inline" .Value}}</dd>{{end}}</dl>
+<details><summary>All stored data</summary>{{if and .Body .Summary}}<p class="sum">Summary: {{template "inline" .Summary}}</p>{{end}}<div class="payload">{{template "json" .Payload}}</div></details>
 </article>
 {{end}}

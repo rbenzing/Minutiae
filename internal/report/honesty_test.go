@@ -244,53 +244,63 @@ func TestPagesHoldTheCountedNumber(t *testing.T) {
 	}
 }
 
-// In right-to-left text a browser would show +1555 as 1555+, turn the groups of a phone number around and tear 5th apart,
-// so these stand in a part that reads left to right; what it shows right is left alone. Every line here was measured in a
-// browser, in a right-to-left and in a left-to-right paragraph.
+// In right-to-left text a browser would show +1555 as 1555+, turn the groups of a number around and tear 5th apart, so
+// these stand in a part that reads left to right; what it shows right is left alone. The order of these lines was measured
+// in a browser.
 func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
-	for in, want := range map[string]string{ // [a part], [a part after right-to-left text>
+	for in, want := range map[string]string{ // [a part], [a part]rtl and [a part]ltr with that mark
 		"":              "",
 		"to: +15550100": "to: +15550100", // left to right already
-		// signs, phone numbers, dates
-		"דני: +15550000001":           "דני: [+15550000001>",
-		"*100# קוד":                   "[*100#] קוד",
-		"מ +500, מ +900":              "מ [+500>, מ [+900>",
-		"חום -5 או ב-7":               "חום [-5> או ב-7",
-		"יתרה -₪50 (-5 מעלות)":        "יתרה [-₪50> ([-5> מעלות)",
-		"דני 055 123-4567 (בית)":      "דני [055 123-4567> (בית)",
-		"דני (055) 123-4567.":         "דני [(055) 123-4567>.",
-		"דני (+1 (555) 010-0001)":     "דני ([+1 (555) 010-0001>)",
-		"דני 055 123 4567 10:30":      "דני [055 123 4567> 10:30",
-		"דני 055 123 4567, 24/7":      "דני [055 123 4567>, 24/7",
-		"א 055 123 4567 055 765 4321": "א [055 123 4567 055 765 4321>",
-		"א 02-01-2026 055 1234567":    "א [02-01-2026 055 1234567>",
-		"א 4580 1234 5678 0123":       "א [4580 1234 5678 0123>",
-		"א 100 000, 1 2 3":            "א [100 000>, [1 2 3>",
-		"محمد +964 770 123 0456":      "محمد [+964 770 123 0456>",
-		"محمد +33 6 12 34 56 07":      "محمد [+33 6 12 34 56 07>",
-		"اطلب ##002# #100":            "اطلب [##002# #100>",
-		"1447 هـ 2026-01-02":          "1447 هـ [2026-01-02>",
-		"هل هذا Ali؟ +15550100":       "هل هذا Ali؟ [+15550100>",
-		"السعر $5 او 50% او ٥٠٪":      "السعر [$5> او [50%> او [٥٠٪>",
-		"יתרה:-500":                   "יתרה:[-500>",
-		"محمد 2026-01-02":             "محمد [2026-01-02>",
-		"محمد +٢٠١٢ <b>":              "محمد [+٢٠١٢> <b>",
-		"محمد ٠٥٥ ١٢٣-٤٥٦٧":           "محمد [٠٥٥ ١٢٣-٤٥٦٧>",
-		"Ali ٠١٢-٣٤ محمد":             "Ali [٠١٢-٣٤] محمد",
-		// digits with Latin letters, and the Latin text after them
-		"כתובת 221B Baker Street 5, דני": "כתובת [221B Baker Street 5>, דני",
-		"ב 10:00AM - 11:00AM":            "ב [10:00AM - 11:00AM>",
-		"קובץ 20260102-WA1.jpg כאן":      "קובץ [20260102-WA1.jpg> כאן",
-		"קובץ /sdcard/x שלח @dani":       "קובץ [/sdcard/x> שלח [@dani>",
+		// signs
+		"דני: +15550000001":        "דני: [+15550000001]",
+		"מ +500, מ +900":           "מ [+500], מ [+900]",
+		"חום -5 או ב-7":            "חום [-5] או ב-7",
+		"יתרה -₪50 (-5 מעלות)":     "יתרה [-₪50] ([-5] מעלות)",
+		"יתרה:-500":                "יתרה:[-500]",
+		"*100# קוד":                "[*100#] קוד",
+		"اطلب ##002# او #100":      "اطلب [##002#] او [#100]",
+		"السعر $5 او 50% او ٥٠٪":   "السعر [$5] او [50%] او [٥٠٪]",
+		"קובץ /sdcard/x שלח @dani": "קובץ [/sdcard/x] שלח [@dani]",
+		// numbers with spaces between them
+		"דני 055 123-4567 (בית)":      "דני [055 123-4567] (בית)",
+		"דני (055) 123-4567.":         "דני [(055) 123-4567].",
+		"דני (+1 (555) 010-0001)":     "דני ([+1 (555) 010-0001])",
+		"דני 055 123 4567 10:30":      "דני [055 123 4567 10:30]",
+		"דני 055 123 4567, 24/7":      "דני [055 123 4567], 24/7",
+		"דני 055 1234567/055 7654321": "דני [055 1234567/055 7654321]",
+		"א 02-01-2026 055 123.4567":   "א [02-01-2026 055 123.4567]",
+		"א 4580 1234 5678 0123":       "א [4580 1234 5678 0123]",
+		"מחיר 100 000₪ או ₪100 000":   "מחיר [100 000₪] או [₪100 000]",
+		"المبلغ 10 000 000,50":        "المبلغ [10 000 000,50]",
+		"محمد +964 770 123 0456":      "محمد [+964 770 123 0456]",
+		"محمد ٠٥٥ ١٢٣-٤٥٦٧":           "محمد [٠٥٥ ١٢٣-٤٥٦٧]",
+		"א 1 2 3":                     "א [1 2 3]",
+		// a hyphen after a letter of the Arabic script, the signs that are such letters included
+		"محمد 2026-01-02":       "محمد [2026-01-02]",
+		"محمد +٢٠١٢ <b>":        "محمد [+٢٠١٢] <b>",
+		"1447 هـ 2026-01-02":    "1447 هـ [2026-01-02]",
+		"هل هذا Ali؟ +15550100": "هل هذا Ali؟ [+15550100]",
+		"هل Ali؛ +1 او Ali۔ +2": "هل Ali؛ [+1] او Ali۔ [+2]",
+		// numbers with Latin letters or Latin text after them
+		"כתובת 221B Baker Street 5, דני": "כתובת [221B Baker Street 5], דני",
+		"תאריך 2 Jan 2026, 5 kg":         "תאריך [2 Jan 2026, 5 kg]",
+		"ב 10:00AM - 11:00AM":            "ב [10:00AM - 11:00AM]",
+		"קובץ 20260102-WA1.jpg כאן":      "קובץ [20260102-WA1.jpg] כאן",
 		// a code of safetext
-		"محمد \u202eevil one": `محمد [\u202eevil one>`,
-		"محمد\u202e 5":        `محمد[\u202e> 5`,
+		"محمد \u202eevil one": `محمد [\u202eevil one]`,
+		"محمد\u202e, 5":       `محمد[\u202e], 5`,
+		// in a line that runs left to right a part keeps its place
+		"Loan: דני +500, יוסי 900": "Loan: דני [+500]rtl, יוסי 900",
+		"I told אבא @dani took it": "I told אבא [@dani took it]ltr",
+		"at אבא 221B Baker, דני 5": "at אבא [221B Baker]ltr, דני 5",
+		"Ali ٠١٢-٣٤ محمد":          "Ali [٠١٢-٣٤] محمد",
+		"a\n+5 שלום\nb שלום +5":    "a\n[+5] שלום\nb שלום [+5]rtl",
 		// a browser shows these right
 		"דני 500, יוסי 900":              "דני 500, יוסי 900",
 		"מחיר 1,234 או 50% או $5 או ₪7!": "מחיר 1,234 או 50% או $5 או ₪7!",
 		"דני ±5 או 5‰":                   "דני ±5 או 5‰",
 		"בין 10:00 - 12:00 (2 ילדים)":    "בין 10:00 - 12:00 (2 ילדים)",
-		"חג 2026-01-02 - 2026-01-03":     "חג 2026-01-02 - 2026-01-03",
+		"חג 2026-01-02":                  "חג 2026-01-02",
 		"السعر ٣٫٥ او ٣،٥ او 3،5":        "السعر ٣٫٥ او ٣،٥ او 3،5",
 		"السعر ١٬٢٣٤ او ١، ٢":            "السعر ١٬٢٣٤ او ١، ٢",
 		"שלום dani83 +5":                 "שלום dani83 +5",
@@ -298,34 +308,49 @@ func TestNumbersKeepTheirOrderInRightToLeftText(t *testing.T) {
 		"שלום https://x.test/p/123":      "שלום https://x.test/p/123",
 		"+5 to דני 6":                    "+5 to דני 6",
 		"5th Avenue, דני":                "5th Avenue, דני",
-		"dani\n+5 שלום":                  "dani\n[+5] שלום",
 		"ߊ ߁߂-5":                         "ߊ ߁߂-5", // digits written right to left
 	} {
 		var b strings.Builder
 		for _, r := range runs(in) {
-			switch {
-			case r.AfterRTL:
-				b.WriteString("[" + r.Text + ">")
-			case r.LTR:
-				b.WriteString("[" + r.Text + "]")
-			default:
-				b.WriteString(r.Text)
+			if r.LTR {
+				r.Text = "[" + r.Text + "]" + r.Mark
 			}
+			b.WriteString(r.Text)
 		}
 		if got := b.String(); got != want {
 			t.Errorf("%q:\n got %s\nwant %s", in, got, want)
 		}
 	}
 	var b strings.Builder
-	want := `<bdo dir="ltr">&#43;5</bdo> א <span class="rtl"><bdo dir="ltr">&#43;6</bdo></span>&lt;`
-	if err := templates.ExecuteTemplate(&b, "value", "+5 א +6<"); err != nil || b.String() != want {
+	want := `<bdi>a <bdo dir="ltr">٠-١</bdo> א <span class="rtl"><bdo dir="ltr">&#43;6</bdo></span>&lt;</bdi>`
+	if err := templates.ExecuteTemplate(&b, "inline", "a ٠-١ א +6<"); err != nil || b.String() != want {
 		t.Errorf("%v\n got %s\nwant %s", err, b.String(), want)
+	}
+}
+
+// A string of the stored data with right-to-left text is a text of its own: it cannot move the names and values around it.
+func TestStoredDataKeepsItsOrder(t *testing.T) {
+	for in, want := range map[string]string{
+		`{"a":"b"}`: `{"a":"b"}`,
+		`{"body":"דני +1","date":1,"name":"יוסי"}`: `{"body":"<bdi>דני <bdo dir="ltr">+1</bdo></bdi>","date":1,"name":"<bdi>יוסי</bdi>"}`,
+		`["a\"א","\\","ב"]`:                        `["<bdi>a\"א</bdi>","\\","<bdi>ב</bdi>"]`,
+		`"א`:                                       `"<bdi>א</bdi>`,
+		`א"`:                                       `א"`,
+		`"\`:                                       `"\`,
+	} {
+		var b strings.Builder
+		if err := templates.ExecuteTemplate(&b, "json", in); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.NewReplacer("&#34;", `"`, "&#43;", "+").Replace(b.String()); got != want {
+			t.Errorf("%s:\n got %s\nwant %s", in, got, want)
+		}
 	}
 }
 
 // Splitting a text for display loses and changes nothing.
 func FuzzRuns(f *testing.F) {
-	for _, s := range []string{"", "דני +1 (2) 3", "م\x00م 5", hostile} {
+	for _, s := range []string{"", `{"a":"א\"+1","b":"c\\"}`, "דני +1 (2) 3", "م\x00م 5", hostile} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
@@ -335,6 +360,13 @@ func FuzzRuns(f *testing.F) {
 		}
 		if b.String() != safetext.Document(s) {
 			t.Errorf("runs(%q) joined are %q", s, b.String())
+		}
+		b.Reset()
+		for _, p := range jsonParts(s) {
+			b.WriteString(p.Text)
+		}
+		if b.String() != s {
+			t.Errorf("jsonParts(%q) joined are %q", s, b.String())
 		}
 	})
 }

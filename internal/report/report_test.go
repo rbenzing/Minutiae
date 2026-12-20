@@ -226,7 +226,7 @@ var (
 // to files of the report.
 func checkInert(t *testing.T, name, html string) {
 	t.Helper()
-	tags := strings.Fields("html head meta title style body header h1 h2 h3 p nav a table thead tbody tr th td div article span dl dt dd details summary ul li bdo")
+	tags := strings.Fields("html head meta title style body header h1 h2 h3 p nav a table thead tbody tr th td div article span dl dt dd details summary ul li bdo bdi")
 	attrs := strings.Fields("lang charset content name http-equiv class href scope dir id")
 	for _, tag := range tagRE.FindAllString(html, -1) {
 		if strings.HasPrefix(tag, "<!DOCTYPE") {

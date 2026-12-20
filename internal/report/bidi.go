@@ -12,11 +12,12 @@ import (
 )
 
 // run is a part of a text. Every rune of an LTR one is shown left to right whatever is around it (bdo: without the
-// override a browser still turns groups of Arabic digits around). To the text around it such a part has no direction, so
-// one that belongs to right-to-left text has AfterRTL and the page adds a mark that keeps it there.
+// override a browser still turns groups of Arabic digits around). To the text around it such a part has no direction. In a
+// line that runs left to right the page adds a mark after it, so that it does not go to the other side of its neighbours.
 type run struct {
-	Text          string
-	LTR, AfterRTL bool
+	Text string
+	LTR  bool
+	Mark string // "rtl" keeps the part with the right-to-left text before it, "ltr" in its place in the line
 }
 
 // A browser shows these words as they are written in right-to-left text: digits with single separators between them and
@@ -30,9 +31,6 @@ var (
 // code is an escape of safetext.
 var code = regexp.MustCompile(`\\(?:x[0-9a-f]{2}|u[0-9a-f]{4}|U[0-9a-f]{8})`)
 
-// group is a group of digits as it stands in a phone number.
-var group = regexp.MustCompile(`^[+*#(]*\p{Nd}[\p{Nd}()+*#-]*$`)
-
 // strong is what the last letter on the line was: it decides how a browser reads the digits after it.
 type strong int
 
@@ -44,8 +42,8 @@ const (
 )
 
 // runs is s, made safe, in parts. Only a text with a right-to-left script has more than one, and only for what a browser
-// would show in another order than it is written: a sign before a number or a word (+1555 as 1555+), digit groups with
-// spaces between them, a date with hyphens after Arabic text, a word of digits and Latin letters (5th, whose digits can go
+// would show in another order than it is written: a sign before a number or a word (+1555 as 1555+), numbers with one
+// space between them and the Latin text after a number (100 000, 2 Jan 2026), a date with hyphens after Arabic text, a word of digits and Latin letters (5th, whose digits can go
 // to the other side of the text before), a code of safetext. All else is left to the browser.
 func runs(s string) []run {
 	s = safetext.Document(s)
@@ -53,8 +51,9 @@ func runs(s string) []run {
 		return []run{{Text: s}}
 	}
 	var out []run
-	from := 0 // s[:from] is in out
-	last := lineStart(s)
+	from := 0            // s[:from] is in out
+	line := lineStart(s) // latin: the line that holds i runs left to right
+	last := line
 	prev := ' ' // the rune before i
 	for i := 0; i < len(s); {
 		r, n := utf8.DecodeRuneInString(s[i:])
@@ -66,7 +65,8 @@ func runs(s string) []run {
 				last = hebrew
 			}
 			if r == '\n' {
-				last = lineStart(s[i+n:])
+				line = lineStart(s[i+n:])
+				last = line
 			}
 			i, prev = i+n, r
 			continue
@@ -77,11 +77,8 @@ func runs(s string) []run {
 		to := 0 // the end of the part that starts at lo, or 0
 		if first, _ := utf8.DecodeRuneInString(word); !unicode.IsLetter(first) && strings.ContainsFunc(word, meaning) &&
 			(last != latin || strings.ContainsFunc(word, arabicDigit)) {
-			if to = groups(s, lo, hi, end); to == 0 && !readRight(word, last) {
-				to = hi
-				if strings.ContainsFunc(code.ReplaceAllString(word, ""), unicode.IsLetter) {
-					to = latinEnd(s, hi, end)
-				}
+			if to = row(s, lo, hi, end); to == hi && readRight(word, last) {
+				to = 0
 			}
 		}
 		if to > 0 {
@@ -89,7 +86,7 @@ func runs(s string) []run {
 			if lo > from {
 				out = append(out, run{Text: s[from:lo]})
 			}
-			out = append(out, run{Text: s[lo:to], LTR: true, AfterRTL: last == hebrew || last == arabic})
+			out = append(out, run{Text: s[lo:to], LTR: true, Mark: mark(s[lo:to], line, last)})
 			from, end = to, wordEnd(s, to)
 		} else if strings.ContainsFunc(word, unicode.IsLetter) {
 			last = latin
@@ -101,6 +98,22 @@ func runs(s string) []run {
 		out = append(out, run{Text: s[from:]})
 	}
 	return out
+}
+
+// mark is the mark of a part after a letter of the kind last, in a line that starts with one of the kind line.
+func mark(part string, line, last strong) string {
+	switch {
+	case line != latin || last == latin:
+		return ""
+	case hasLetter(part):
+		return "ltr" // Latin text stands where it is written
+	}
+	return "rtl" // a browser shows a number with the right-to-left text before it
+}
+
+// hasLetter reports whether s holds a letter that is no part of a code of safetext.
+func hasLetter(s string) bool {
+	return strings.ContainsFunc(code.ReplaceAllString(s, ""), unicode.IsLetter)
 }
 
 // lineStart is what a browser takes the start of the line for: one whose first letter is a Latin one is shown left to right.
@@ -150,8 +163,11 @@ func wordEnd(s string, i int) int {
 	return len(s)
 }
 
-// meaning is true for a letter, a digit and the backslash a code of safetext starts with: what a sign can belong to.
-func meaning(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) || r == '\\' }
+// numeral is true for a digit and for the backslash a code of safetext starts with.
+func numeral(r rune) bool { return unicode.IsDigit(r) || r == '\\' }
+
+// meaning is true for what a sign can belong to.
+func meaning(r rune) bool { return unicode.IsLetter(r) || numeral(r) }
 
 // arabicDigit is true for the digits a browser does not read with the Latin text before them.
 func arabicDigit(r rune) bool { return r >= 0x660 && r <= 0x669 }
@@ -180,34 +196,34 @@ func core(s string, i, end int, free bool) (int, int) {
 	return lo, i + last + size
 }
 
-// groups is where the row of digit groups that starts with the word s[lo:hi] ends, or 0 when the word stands alone. One
-// space stands between two groups. Whether they are one number or several is not guessed: they are shown as they are
-// written. end is the end of the word with its punctuation.
-func groups(s string, lo, hi, end int) int {
-	n, to, a, b := 0, 0, lo, hi
+// row is where the row of words that starts with the word s[lo:hi] ends: numbers with one space between them, whatever their
+// signs, and the Latin text after them. Whether the numbers are one or several is not guessed: they are shown as they are
+// written. Punctuation between two words ends the row. end is the end of the word with its punctuation.
+func row(s string, lo, hi, end int) int {
+	to, a, b := hi, lo, hi
 	for {
+		if hasLetter(s[a:b]) {
+			return latinEnd(s, b, end)
+		}
 		if strings.HasPrefix(s[b:end], ")") {
 			b++
 		}
-		if !group.MatchString(s[a:b]) {
+		if !strings.ContainsFunc(s[a:b], numeral) {
 			break
 		}
-		n, to = n+1, b
+		to = b
 		if b != end || !strings.HasPrefix(s[b:], " ") {
 			break
 		}
 		next := b + 1
 		end = wordEnd(s, next)
 		a, b = core(s, next, end, true)
-		if s[next:a] == "(" {
+		if s[next:a] == "(" && strings.HasPrefix(s[b:end], ")") {
 			a = next
 		}
 		if a != next || a == b {
 			break
 		}
-	}
-	if n < 2 {
-		return 0
 	}
 	if w := s[lo:to]; strings.HasSuffix(w, ")") && strings.Count(w, ")") > strings.Count(w, "(") {
 		to-- // closes a bracket of the sentence
