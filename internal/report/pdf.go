@@ -27,10 +27,10 @@ var link = regexp.MustCompile(`<a href="[^"]*">`)
 
 // onPaper is a page as it is printed. A browser would write a link into the PDF as the full path of the folder on this
 // computer, and leave the stored data closed if it does not know the print style for it. The title names the HTML page by
-// its hash, which tells the PDF of this page from any other.
+// its hash, which tells the PDF of this page from any other: at its start, for a browser may cut a long title.
 func onPaper(page []byte, sum string) []byte {
 	s := link.ReplaceAllString(string(page), "<a>")
-	s = strings.Replace(s, "</title>", " (HTML page SHA-256 "+sum+")</title>", 1)
+	s = strings.Replace(s, "<title>", "<title>HTML page SHA-256 "+sum+": ", 1)
 	return []byte(strings.ReplaceAll(s, "<details>", "<details open>"))
 }
 

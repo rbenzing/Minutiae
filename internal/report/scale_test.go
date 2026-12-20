@@ -3,10 +3,13 @@
 package report
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
 	"runtime/metrics"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -17,8 +20,8 @@ import (
 )
 
 // TestScaleReport writes the report of a case with 100,000 records of about 1 KiB and logs its time, its size and the
-// heap it needed. With MINUTIAE_SCALE_PDF set it prints the PDF files too. It is manual (docs/testing.md): set MINUTIAE_SCALE_DIR, with TMP, TEMP and TMPDIR under it, and run it
-// alone. It asserts only that the report is whole.
+// heap it needed. With MINUTIAE_SCALE_PDF set it prints the PDF files too. It is manual (docs/testing.md): set
+// MINUTIAE_SCALE_DIR, with TMP, TEMP and TMPDIR under it, and run it alone. It asserts only that the report is whole.
 func TestScaleReport(t *testing.T) {
 	if os.Getenv("MINUTIAE_SCALE_DIR") == "" {
 		t.Skip("set MINUTIAE_SCALE_DIR to run the report scale test; it is manual (see docs/testing.md)")
@@ -47,11 +50,7 @@ func TestScaleReport(t *testing.T) {
 
 	o := Options{Created: created}
 	if os.Getenv("MINUTIAE_SCALE_PDF") != "" {
-		b, err := browserpdf.Find("")
-		if err != nil {
-			t.Fatal(err)
-		}
-		o.PDF, o.PDFBy = b, b.String()
+		o.PDF, o.PDFBy = timedBrowser(t)
 	}
 	runtime.GC()
 	held := liveHeap()
@@ -84,6 +83,61 @@ func TestScaleReport(t *testing.T) {
 	}
 	t.Logf("report of %d records: %s, %d files, %d bytes; live heap at the last collection %d bytes before, at most %d during",
 		res.Records, wall.Round(time.Millisecond), res.Files, res.Bytes, held, peak)
+}
+
+// TestScaleReportLargeRecords prints one page of 1,000 records, with records of 4, 16 and 64 KiB, and logs the time and
+// the sizes. It is manual like TestScaleReport. A page the browser does not finish in time is logged, not failed.
+func TestScaleReportLargeRecords(t *testing.T) {
+	if os.Getenv("MINUTIAE_SCALE_DIR") == "" || os.Getenv("MINUTIAE_SCALE_PDF") == "" {
+		t.Skip("set MINUTIAE_SCALE_DIR and MINUTIAE_SCALE_PDF to run it; it is manual (see docs/testing.md)")
+	}
+	for _, size := range []int{4 << 10, 16 << 10, 64 << 10} {
+		c := recordstest.NewCase(t)
+		art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 1<<20))
+		recs := recordstest.Records(art.ID, perPage, 1)
+		for i := range recs {
+			recs[i].Type, recs[i].Payload = "note", recordstest.ValidPayload("note")
+			recs[i].Payload["stored"] = strings.Repeat("stored data ", size/12)
+		}
+		recordstest.Ingest(t, c, parser, []string{art.ID}, recs)
+		o := Options{Created: created}
+		o.PDF, o.PDFBy = timedBrowser(t)
+		start := time.Now()
+		_, err := Create(ctx, c, filepath.Join(t.TempDir(), "report"), o)
+		t.Logf("%d records of %d bytes: %s, %v", perPage, size, time.Since(start).Round(time.Millisecond), err)
+		if err != nil && !errors.Is(err, browserpdf.ErrPageLimit) {
+			t.Error(err)
+		}
+	}
+}
+
+// timedPrinter logs each page it prints.
+type timedPrinter struct {
+	Printer
+	t *testing.T
+}
+
+func timedBrowser(t *testing.T) (Printer, string) {
+	t.Helper()
+	b, err := browserpdf.Find("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return timedPrinter{b, t}, b.String()
+}
+
+func (p timedPrinter) Print(ctx context.Context, page, out, mark string) error {
+	start := time.Now()
+	err := p.Printer.Print(ctx, page, out, mark)
+	size := func(name string) int64 {
+		fi, err := os.Stat(name)
+		if err != nil {
+			return -1
+		}
+		return fi.Size()
+	}
+	p.t.Logf("page: %s, HTML %d bytes, PDF %d bytes", time.Since(start).Round(time.Millisecond), size(page), size(out))
+	return err
 }
 
 // liveHeap is what the last finished garbage collection kept, so a peak between two collections is not seen.

@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/exec"
@@ -71,20 +72,25 @@ func standIn(mode string, args []string) int {
 	case "hang", "leave": // with a child that holds a connection, which closes when the child is gone, and the output
 		write(goodPDF)
 		cmd := exec.Command(os.Args[0], "child") //nolint:gosec,noctx // the test binary
-		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+		cmd.Stderr = os.Stderr
+		ready, err := cmd.StdoutPipe()
+		if err != nil {
+			panic(err)
+		}
 		cmd.Env = append(os.Environ(), "BROWSERPDF_STANDIN=child")
 		if err := cmd.Start(); err != nil {
 			panic(err)
 		}
+		_, _ = io.ReadFull(ready, make([]byte, 1)) // the child is connected
 		if mode == "hang" {
 			time.Sleep(time.Hour)
 		}
-		time.Sleep(time.Second) // the child connects
 	case "child":
 		c, err := net.Dial("tcp", os.Getenv("BROWSERPDF_ADDR")) //nolint:noctx,gosec // a stand-in; the address is of the test
 		if err != nil {
 			panic(err)
 		}
+		fmt.Print("x")
 		_, _ = c.Read(make([]byte, 1))
 	}
 	return 0
@@ -228,7 +234,7 @@ func TestPrintEndsTheBrowser(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		limit, want := time.Hour, context.Canceled
 		if why == "limit" {
-			limit, want = 3*time.Second, ErrPageLimit
+			limit, want = 10*time.Second, ErrPageLimit
 		}
 		var stays []string
 		if why == "leave" {

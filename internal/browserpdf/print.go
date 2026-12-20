@@ -80,7 +80,7 @@ func (b Browser) print(ctx context.Context, page, out, mark string, limit time.D
 }
 
 // arguments start the browser for one page. The dead proxy takes every request, those to this computer included: a page
-// of a report asks for nothing, and the browser shall not either. A browser started as administrator would start itself
+// of a report asks for nothing, and the browser shall not either. A browser started as administrator could start itself
 // again without those rights, as a process that is not ours: --do-not-de-elevate keeps it from that.
 func arguments(profile, page, out string) []string {
 	return []string{

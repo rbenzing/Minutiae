@@ -27,6 +27,11 @@ func TestPathInside(t *testing.T) {
 	if err := os.Symlink(d, filepath.Join(other, "link")); err == nil {
 		cases[filepath.Join(other, "link", "f")] = true
 	}
+	// a symlink in the case that points out of it: what is named is in the case
+	if err := os.Symlink(other, filepath.Join(d, "out")); err == nil {
+		cases[filepath.Join(d, "out")] = true
+		cases[filepath.Join(d, "out", "f")] = true
+	}
 	if err := os.Symlink(filepath.Join(root, "missing"), filepath.Join(other, "dangling")); err == nil {
 		cases[filepath.Join(other, "dangling", "f")] = false
 	}

@@ -17,16 +17,17 @@ fonts to do so. A report is a derived file: the case, the HTML pages and the CSV
 
 We print the report's own HTML pages with a Chrome, Edge or Chromium browser that is installed on the computer, only when
 `--pdf` asks for it. The browser is found in fixed places or named by the examiner, never through `PATH`; it runs with an
-empty profile, told to use no extensions and a dead proxy; every PDF must name its HTML page by hash in its title; its path, version and program hash are printed and audited. The
-rules are in the [reporting invariants](../invariants/reporting.md) and in [architecture.md](../architecture.md).
+empty profile, told to use no extensions and a dead proxy; its path, version and program hash are printed and audited.
+Every PDF must name its HTML page by hash in its title. The rules are in the
+[reporting invariants](../invariants/reporting.md) and in [architecture.md](../architecture.md).
 
 ## Consequences
 
-- **Good:** the PDF shows the text and markup whose order was measured for the HTML pages, with its own print style; no new library and no fonts to ship; a report
-  without `--pdf` starts no other program.
+- **Good:** the PDF shows the text and markup whose order was measured for the HTML pages, with its own print style; no
+  new library and no fonts to ship; a report without `--pdf` starts no other program.
 - **Bad:** `--pdf` needs a browser on the computer. Two computers, or two runs, give PDF files that differ in bytes. A
-  large program that we do not control reads the text of a device, though from a page without scripts; a policy that manages the computer can give it a
-  network or an extension.
+  large program that we do not control reads the text of a device, though from a page without scripts; a policy that
+  manages the computer can give it a network or an extension.
 - **Neutral:** the hash is of the program file alone, not of the libraries beside it; the version says more.
 
 ## Revisit if

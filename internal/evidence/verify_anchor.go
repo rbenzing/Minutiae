@@ -230,9 +230,9 @@ func (c *Case) pathInCase(p string) bool {
 	return err == nil && in
 }
 
-// PathInside reports whether p lies inside dir (or is dir). Both are made absolute and the symlinks of
-// their longest existing prefix are resolved, so a symlinked parent or a not yet existing file cannot hide
-// a path inside the directory. A folder above p that is the same file as dir counts too: that finds the names a
+// PathInside reports whether p lies inside dir (or is dir), as it is named or where its symlinks lead. Both are
+// made absolute and the symlinks of their longest existing prefix are resolved, so a symlinked parent or a not yet
+// existing file cannot hide a path inside the directory. A folder above p that is the same file as dir counts too: that finds the names a
 // comparison of text cannot (extended-length and device paths, a share of this computer, another case of letters).
 // It is the one implementation behind the anchor commands, the verify notice, the image import and the report.
 func PathInside(dir, p string) (bool, error) {
@@ -240,11 +240,15 @@ func PathInside(dir, p string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	q, err := resolvedPath(p)
+	named, err := filepath.Abs(p)
 	if err != nil {
 		return false, err
 	}
-	rel, err := filepath.Rel(d, q) // an error: no common start, by the text
+	leads, err := resolvedPath(p)
+	if err != nil {
+		return false, err
+	}
+	rel, err := filepath.Rel(d, leads) // an error: no common start, by the text
 	if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel) {
 		return true, nil
 	}
@@ -255,15 +259,20 @@ func PathInside(dir, p string) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	return belowFile(di, named) || belowFile(di, leads), nil
+}
+
+// belowFile reports whether p or a folder above it is the file dir.
+func belowFile(dir fs.FileInfo, p string) bool {
 	for {
-		if fi, err := os.Stat(q); err == nil && os.SameFile(fi, di) {
-			return true, nil
+		if fi, err := os.Stat(p); err == nil && os.SameFile(fi, dir) {
+			return true
 		}
-		parent := filepath.Dir(q)
-		if parent == q {
-			return false, nil
+		parent := filepath.Dir(p)
+		if parent == p {
+			return false
 		}
-		q = parent
+		p = parent
 	}
 }
 

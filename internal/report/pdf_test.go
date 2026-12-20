@@ -30,7 +30,7 @@ func (p *fakePrinter) Print(_ context.Context, page, out, mark string) error {
 	if err != nil {
 		return err
 	}
-	if title, _, _ := strings.Cut(string(b), "</title>"); len(mark) != 64 || !strings.HasSuffix(title, " (HTML page SHA-256 "+mark+")") {
+	if len(mark) != 64 || !bytes.Contains(b, []byte("<title>HTML page SHA-256 "+mark+": ")) {
 		return errors.New("the title of the page does not hold the mark")
 	}
 	if p.fail != "" && bytes.Contains(b, []byte(p.fail)) {
@@ -66,7 +66,7 @@ func TestReportPDF(t *testing.T) {
 		if files[pdf] == "" || !strings.Contains(sums, files[pdf]+"  "+pdf+"\n") {
 			t.Fatalf("%s has no PDF in the hash list", rel)
 		}
-		if !strings.Contains(read(t, dir, pdf), "(HTML page SHA-256 "+files[rel]+")</title>") {
+		if !strings.Contains(read(t, dir, pdf), "<title>HTML page SHA-256 "+files[rel]+": ") {
 			t.Errorf("%s: the PDF does not name its page by the hash", rel)
 		}
 		got, page := read(t, dir, pdf), read(t, dir, rel)
@@ -203,11 +203,11 @@ func TestRealBrowserPrints(t *testing.T) {
 	recs := recordstest.Records(art.ID, 1, 1)
 	recs[0].Payload["only_stored"] = strings.Repeat("stored data ", 8000)
 	recordstest.Ingest(t, c, parser, []string{art.ID}, recs)
-	dir = filepath.Join(t.TempDir(), "report")
+	dir = filepath.Join(t.TempDir(), "report") // with a long title that is not ASCII
 	if runtime.GOOS == "windows" {
 		dir = `\\?\` + dir // the long form of a path
 	}
-	if _, err := Create(ctx, c, dir, Options{Created: created, PDF: b, PDFBy: b.String()}); err != nil {
+	if _, err := Create(ctx, c, dir, Options{Created: created, Title: strings.Repeat("תיק ", 2000), PDF: b, PDFBy: b.String()}); err != nil {
 		t.Fatal(err)
 	}
 	stored := 0
