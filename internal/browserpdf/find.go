@@ -22,6 +22,14 @@ type Browser struct {
 	SHA256  string // of the program file alone, not of the libraries beside it
 }
 
+func (b Browser) String() string {
+	v := b.Version
+	if v == "" {
+		v = "unknown"
+	}
+	return fmt.Sprintf("%s (version %s, SHA-256 of the program file %s)", b.Path, v, b.SHA256)
+}
+
 // Find returns the browser at path, or the first one in the places where the installers put it when path is "". It never
 // looks at PATH or at the current directory, where a file could wait to be started.
 func Find(path string) (Browser, error) {

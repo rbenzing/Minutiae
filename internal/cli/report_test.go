@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/browserpdf"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
@@ -198,4 +199,32 @@ func TestReportVerifyFailureIsNotMasked(t *testing.T) {
 		return verify(c, d, cs, o)
 	}
 	check("cancelled after the check", ctx, filepath.Join(t.TempDir(), "r"))
+}
+
+// Without a browser --pdf stops before anything is written or audited.
+func TestReportPDFNeedsABrowser(t *testing.T) {
+	rc := recDataset(t, true)
+	find := findBrowser
+	t.Cleanup(func() { findBrowser = find })
+	findBrowser = func(path string) (browserpdf.Browser, error) {
+		if path == "" {
+			return browserpdf.Browser{}, browserpdf.ErrNoBrowser
+		}
+		return find(path)
+	}
+	dir, before := filepath.Join(t.TempDir(), "r"), dirDigest(t, rc.dir, false)
+	for name, args := range map[string][]string{
+		"no browser":             {"--pdf"},
+		"no such browser":        {"--pdf", "--browser", filepath.Join(rc.dir, "none")},
+		"a folder":               {"--pdf", "--browser", rc.dir},
+		"--browser and no --pdf": {"--browser", "x"},
+	} {
+		code, out := run(t, Deps{}, append([]string{"report", "create", "--case", rc.dir, "--out", dir}, args...)...)
+		if code != 2 || !strings.Contains(out, "--pdf") {
+			t.Errorf("%s: exit %d: %s", name, code, out)
+		}
+	}
+	if _, err := os.Stat(dir); err == nil || dirDigest(t, rc.dir, false) != before {
+		t.Error("a refused report wrote something")
+	}
 }

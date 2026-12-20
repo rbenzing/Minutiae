@@ -60,6 +60,10 @@ func (w *writer) describe(ov *overview) {
 		{"Audit log at this point", fmt.Sprintf("entry %d, hash %s", ov.auditSeq, ov.auditHash)},
 	}
 
+	if w.o.PDF != nil {
+		ov.Case = append(ov.Case, field{"PDF files", "the folder pdf holds every page as a PDF without its links, printed by " + w.o.PDFBy})
+	}
+
 	filter := "none: every current record"
 	if len(w.o.FilterText) > 0 {
 		filter = strings.Join(w.o.FilterText, "\n")

@@ -4,14 +4,19 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 
+	"github.com/rbenzing/minutiae/internal/browserpdf"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/report"
 )
+
+// findBrowser is a variable so that a test needs no browser.
+var findBrowser = browserpdf.Find
 
 func newReportCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := newGroupCmd("report", "Write a case as a report another person can read")
@@ -25,7 +30,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 		Short: "Write the records and the chain of custody of a case as HTML pages and CSV tables",
 		Long: "Writes a new folder that can be read without Minutiae and without a network: report.html is the first page,\n" +
 			"csv/ holds the same data as tables and SHA256SUMS the hash of every file. The folder must not exist and must be\n" +
-			"outside the case. Without --verify the report says that integrity was not checked for it.",
+			"outside the case. Without --verify the report says that integrity was not checked for it.\n" +
+			"--pdf also prints every page as a PDF into pdf/, with a Chrome, Edge or Chromium browser installed on this computer.",
 		Args: exactArgs(0),
 	}
 	filter := recordFilterFlags(cmd)
@@ -35,6 +41,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 	out := cmd.Flags().String("out", "", "folder to create for the report")
 	title := cmd.Flags().String("title", "", "title of the report (default: the case id)")
 	verify := cmd.Flags().Bool("verify", false, "run the full case verify first and print its result in the report")
+	pdf := cmd.Flags().Bool("pdf", false, "also write every page as a PDF, printed by an installed browser")
+	browser := cmd.Flags().String("browser", "", "browser program for --pdf (default: the installed Chrome, Edge or Chromium)")
 	_ = cmd.MarkFlagRequired("case")
 	_ = cmd.MarkFlagRequired("out")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -45,12 +53,21 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 		if *out == "" {
 			return usageErrorf("--out is required")
 		}
+		o := report.Options{Title: *title, Filter: f, Created: time.Now()}
+		if *pdf {
+			b, err := browserFor(*browser)
+			if err != nil {
+				return err
+			}
+			o.PDF, o.PDFBy = b, b.String()
+		} else if cmd.Flags().Changed("browser") {
+			return usageErrorf("--browser needs --pdf")
+		}
 		c, err := openCase(*path)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = c.Close() }()
-		o := report.Options{Title: *title, Filter: f, Created: time.Now()}
 		for _, name := range filterFlags {
 			if fl := cmd.Flags().Lookup(name); fl.Changed {
 				o.FilterText = append(o.FilterText, "--"+name+" "+fl.Value.String())
@@ -93,4 +110,23 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 		return joinJSON(verr, jerr)
 	}
 	return cmd
+}
+
+// browserFor is the browser at path, or the installed one when path is "".
+func browserFor(path string) (browserpdf.Browser, error) {
+	if path != "" {
+		abs, err := filepath.Abs(path)
+		if err != nil {
+			return browserpdf.Browser{}, fmt.Errorf("--browser: %w", err)
+		}
+		path = abs
+	}
+	b, err := findBrowser(path)
+	if errors.Is(err, browserpdf.ErrNoBrowser) {
+		return b, usageErrorf("--pdf: %v; name one with --browser", err)
+	}
+	if err != nil {
+		return b, usageErrorf("--pdf: %v", err)
+	}
+	return b, nil
 }

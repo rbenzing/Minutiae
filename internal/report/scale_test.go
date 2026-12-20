@@ -11,12 +11,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/browserpdf"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
 
 // TestScaleReport writes the report of a case with 100,000 records of about 1 KiB and logs its time, its size and the
-// heap it needed. It is manual (docs/testing.md): set MINUTIAE_SCALE_DIR, with TMP, TEMP and TMPDIR under it, and run it
+// heap it needed. With MINUTIAE_SCALE_PDF set it prints the PDF files too. It is manual (docs/testing.md): set MINUTIAE_SCALE_DIR, with TMP, TEMP and TMPDIR under it, and run it
 // alone. It asserts only that the report is whole.
 func TestScaleReport(t *testing.T) {
 	if os.Getenv("MINUTIAE_SCALE_DIR") == "" {
@@ -44,6 +45,14 @@ func TestScaleReport(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	o := Options{Created: created}
+	if os.Getenv("MINUTIAE_SCALE_PDF") != "" {
+		b, err := browserpdf.Find("")
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.PDF, o.PDFBy = b, b.String()
+	}
 	runtime.GC()
 	held := liveHeap()
 	stop := make(chan struct{})
@@ -63,7 +72,7 @@ func TestScaleReport(t *testing.T) {
 	})
 	dir := filepath.Join(t.TempDir(), "report")
 	start := time.Now()
-	res, err := Create(ctx, c, dir, Options{Created: created})
+	res, err := Create(ctx, c, dir, o)
 	wall := time.Since(start)
 	close(stop)
 	wg.Wait()

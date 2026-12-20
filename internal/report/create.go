@@ -34,6 +34,8 @@ type Options struct {
 	FilterText []string               // the filter as the examiner gave it, printed
 	Verify     *evidence.VerifyReport // the result of the integrity check; nil: none was made for this report
 	Created    time.Time
+	PDF        Printer // prints every page as a PDF too; nil: none
+	PDFBy      string  // the program behind PDF, printed and audited
 
 	open func(name string) (io.WriteCloser, error) // a test seam
 }
@@ -76,9 +78,13 @@ func Create(ctx context.Context, c *evidence.Case, dir string, o Options) (Resul
 	if w.o.Title == "" {
 		w.o.Title = "Report of case " + c.Meta.ID
 	}
-	_, err = c.Audit.Append(ActionCreate, "", map[string]any{
+	details := map[string]any{
 		"dir": dir, "title": w.o.Title, "filter": append([]string{}, o.FilterText...), "records": w.total, "integrity_checked": o.Verify != nil,
-	})
+	}
+	if o.PDF != nil {
+		details["pdf_by"] = o.PDFBy
+	}
+	_, err = c.Audit.Append(ActionCreate, "", details)
 	if err != nil {
 		return Result{}, fmt.Errorf("report: %w", err)
 	}
@@ -162,6 +168,11 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 	}
 	if err := errors.Join(templates.ExecuteTemplate(out, "overview", ov), out.Close()); err != nil {
 		return Result{}, err
+	}
+	if w.o.PDF != nil {
+		if err := w.print(ctx); err != nil {
+			return Result{}, err
+		}
 	}
 	sums, err := f.sums()
 	if err != nil {
