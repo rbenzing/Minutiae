@@ -1092,3 +1092,17 @@ Memory of the residue run (sampled every 5 ms; live heap is `/gc/heap/live:bytes
 | 3 | 25,505,801 B | 43,105,984 B | 69,455,744 B | 1.03 |
 
 The live heap before the run is mostly the input: 37 MiB held in memory, which `MemInputMax` bounds and the budget does not charge. The observed growth is 0.93 to 1.06 times the charge, which also covers the run's view of the live rows. It is an observation, not a bound: the evidence for the decoder's `EntryOverhead`, left unchanged, is `TestFTS5ChargeCoversLiveHeap`, which holds the decoder to 1.25 times its charge.
+
+## A report of 100,000 records (plan 7A)
+
+Plan 7A asked for one measurement of `report create` (`internal/report.Create`) on a whole case: its time, its size on disk and whether memory grows with the number of records. `TestScaleReport` (`internal/report/scale_test.go`) writes a case of 100,000 generated records of about 1 KiB over 8 artifacts, then one report of all of them, HTML pages and CSV tables, without `--verify`.
+
+Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro, go1.26.8, `CGO_ENABLED=0`, `GOMAXPROCS=2`, run on 2026-12-20 at commit 6955ea77, with `TMP`, `TEMP` and `TMPDIR` under `MINUTIAE_SCALE_DIR`. The three runs followed each other, each in its own process with its own case, as the only heavy work on the machine; the processor load read just before the first one, after the test was built, was 27%, after the last one 1%.
+
+| Run | Records | Seconds | Records/s | Files | Bytes written | Live heap before | Peak live heap |
+|---|---|---|---|---|---|---|---|
+| 1 | 100,000 | 27.4 | 3,645 | 121 | 394,113,032 | 833,536 B | 3,174,576 B |
+| 2 | 100,000 | 27.8 | 3,594 | 121 | 394,113,036 | 829,920 B | 3,028,416 B |
+| 3 | 100,000 | 27.4 | 3,651 | 121 | 394,113,034 | 831,184 B | 2,995,600 B |
+
+The report is about 3.9 KB a record, because each record is written twice (page and table) with its whole stored payload and source. The live heap is `/gc/heap/live:bytes`, what the last finished collection kept, sampled every 20 ms, so a peak between two collections is not seen; the peak of about 3 MiB for 376 MiB written shows that records are streamed and not held. Not measured: the peak resident memory, other numbers of records, right-to-left text (which is split into parts), and a run with `--verify`.
