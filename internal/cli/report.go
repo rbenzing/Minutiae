@@ -31,7 +31,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 		Long: "Writes a new folder that can be read without Minutiae and without a network: report.html is the first page,\n" +
 			"csv/ holds the same data as tables and SHA256SUMS the hash of every file. The folder must not exist and must be\n" +
 			"outside the case. Without --verify the report says that integrity was not checked for it.\n" +
-			"--pdf also prints every page as a PDF into pdf/, with a Chrome, Edge or Chromium browser installed on this computer.",
+			"--pdf also prints every page as a PDF into pdf/, a long page in numbered parts, with a Chrome, Edge or Chromium browser\n" +
+			"installed on this computer.",
 		Args: exactArgs(0),
 	}
 	filter := recordFilterFlags(cmd)

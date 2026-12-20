@@ -105,6 +105,9 @@ func (w *writer) printPage(ctx context.Context, tmp string, x file, to string) e
 	if err != nil {
 		return err
 	}
+	if sum := sha256.Sum256(b); hex.EncodeToString(sum[:]) != x.SHA256 {
+		return errors.New("the page changed on the disk after it was written")
+	}
 	parts, err := cutPage(b, x.cuts, partBytes, partEntries)
 	if err != nil {
 		return err

@@ -355,3 +355,39 @@ func TestPDFPartsRejoin(t *testing.T) {
 		}
 	}
 }
+
+// A page that changed on the disk after it was written and hashed is not printed under the hash it no longer has.
+func TestReportPDFRefusesAChangedPage(t *testing.T) {
+	c := pdfCase(t, 3)
+	dir := filepath.Join(t.TempDir(), "report")
+	p := &changing{fakePrinter: &fakePrinter{}, page: filepath.Join(dir, "custody", "audit-0001.html")}
+	_, err := Create(ctx, c, dir, Options{Created: created, PDF: p, PDFBy: "x"})
+	if err == nil || !strings.Contains(err.Error(), "custody/audit-0001.html") || !strings.Contains(err.Error(), "changed") {
+		t.Fatalf("a changed page: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "pdf", "custody", "audit-0001.pdf")); err == nil {
+		t.Error("the changed page was printed")
+	}
+	if read(t, dir, markName) != markText {
+		t.Error("not marked")
+	}
+}
+
+// changing changes a page of the report while the first page is printed.
+type changing struct {
+	*fakePrinter
+	page string
+}
+
+func (p *changing) Print(ctx context.Context, page, out, mark string) error {
+	if p.n == 0 {
+		b, err := os.ReadFile(p.page)
+		if err != nil {
+			return err
+		}
+		if err := os.WriteFile(p.page, bytes.Replace(b, []byte("Audit log"), []byte("Audit 1og"), 1), 0o600); err != nil { //nolint:gosec // the test's own folder
+			return err
+		}
+	}
+	return p.fakePrinter.Print(ctx, page, out, mark)
+}

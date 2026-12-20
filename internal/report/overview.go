@@ -61,7 +61,7 @@ func (w *writer) describe(ov *overview) {
 	}
 
 	if w.o.PDF != nil {
-		ov.Case = append(ov.Case, field{"PDF files", "the folder pdf holds every page as a PDF without its links, printed by " + w.o.PDFBy})
+		ov.Case = append(ov.Case, field{"PDF files", "the folder pdf holds every page as a PDF without its links, a long page in numbered parts, printed by " + w.o.PDFBy})
 	}
 
 	filter := "none: every current record"
