@@ -12,6 +12,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
+	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -86,13 +87,24 @@ type Link struct {
 // tally is an address while the summary is built.
 type tally struct {
 	Address
+	idx      int               // its index in builder.addrs
 	channels map[Channel]int64 // Count is 0 in the key
 	names    map[Name]*Name    // Records and NotLive are 0 in the key
 }
 
+// convKey names a conversation: a thread of one channel in one artifact (thread ids are local to their database), or a
+// message without a thread on its own.
+type convKey struct {
+	artifact, channel, thread string
+	record                    int64 // set only for a message without a thread
+}
+
 type builder struct {
-	s      Summary
-	byAddr map[string]*tally
+	s           Summary
+	byAddr      map[string]*tally
+	addrs       []*tally
+	convs       map[convKey]map[int]struct{} // member address indices
+	memberships int
 }
 
 // Build summarizes the messages and calls f selects (its types narrowed to message and call; none named means both,
@@ -102,15 +114,108 @@ func Build(ctx context.Context, r *records.Reader, f records.Filter, _ Options) 
 	if f.Text != nil {
 		return Summary{}, fmt.Errorf("%w: the communication summary takes no full-text condition", records.ErrInvalidFilter)
 	}
-	f.Types = selected(f.Types)
-	if len(f.Types) == 0 {
+	sel := f
+	sel.Types = selected(f.Types)
+	if len(sel.Types) == 0 {
 		return Summary{}, nil
 	}
-	b := builder{byAddr: map[string]*tally{}}
-	if err := r.EachFull(ctx, f, b.add); err != nil {
+	b := builder{byAddr: map[string]*tally{}, convs: map[convKey]map[int]struct{}{}}
+	if err := r.EachFull(ctx, sel, b.add); err != nil {
 		return Summary{}, err
 	}
-	return b.summary(), nil
+	if len(b.addrs) > 0 {
+		// contact cards come from other artifacts and parsers: only the run part of the filter applies to them
+		cards := records.Filter{Types: []string{contact.Type}, IncludeSuperseded: f.IncludeSuperseded}
+		if err := r.EachFull(ctx, cards, b.addContact); err != nil {
+			return Summary{}, err
+		}
+	}
+	links, err := b.links()
+	if err != nil {
+		return Summary{}, err
+	}
+	s := b.summary()
+	s.Links = links
+	return s, nil
+}
+
+// addContact gives the display name of a contact card to every address of the summary one of its values equals.
+func (b *builder) addContact(f records.Full) error {
+	c, err := contact.Decode(f.PayloadV, f.Payload)
+	if err != nil {
+		return undecodable(f, err)
+	}
+	if c.DisplayName == "" {
+		return nil
+	}
+	notLive := f.State() != "live"
+	var named []*tally
+	for _, vs := range [][]contact.Value{c.Phones, c.Emails, c.IMs} {
+		for _, v := range vs {
+			if t, ok := b.byAddr[v.Value]; ok && !slices.Contains(named, t) {
+				named = append(named, t)
+			}
+		}
+	}
+	for _, t := range named {
+		t.name(c.DisplayName, contact.Type, notLive)
+	}
+	return nil
+}
+
+// join makes the address t a member of the conversation k, within the membership bound.
+func (b *builder) join(k convKey, t *tally) error {
+	m := b.convs[k]
+	if m == nil {
+		m = map[int]struct{}{}
+		b.convs[k] = m
+	}
+	if _, ok := m[t.idx]; ok {
+		return nil
+	}
+	if b.memberships >= maxMemberships {
+		return fmt.Errorf("%w: more than %d conversation memberships", ErrTooLarge, maxMemberships)
+	}
+	b.memberships++
+	m[t.idx] = struct{}{}
+	return nil
+}
+
+// links counts, for every pair of addresses, the conversations of at most maxMembers members they share.
+func (b *builder) links() ([]Link, error) {
+	pairs := map[[2]int]int64{}
+	for _, m := range b.convs {
+		if len(m) > maxMembers {
+			b.s.LargeConversations++
+			continue
+		}
+		ids := make([]int, 0, len(m))
+		for i := range m {
+			ids = append(ids, i)
+		}
+		slices.Sort(ids)
+		for x, i := range ids {
+			for _, j := range ids[x+1:] {
+				k := [2]int{i, j}
+				if _, ok := pairs[k]; !ok && len(pairs) >= maxLinks {
+					return nil, fmt.Errorf("%w: more than %d links", ErrTooLarge, maxLinks)
+				}
+				pairs[k]++
+			}
+		}
+	}
+	out := make([]Link, 0, len(pairs))
+	for k, n := range pairs {
+		a, z := b.addrs[k[0]].Address.Address, b.addrs[k[1]].Address.Address
+		if z < a {
+			a, z = z, a
+		}
+		out = append(out, Link{A: a, B: z, Conversations: n})
+	}
+	slices.SortFunc(out, func(x, y Link) int {
+		return cmp.Or(cmp.Compare(y.Conversations, x.Conversations), cmp.Compare(x.A, y.A), cmp.Compare(x.B, y.B))
+	})
+	return out, nil
 }
 
 // selected narrows types to message and call, in a fixed order.
@@ -214,6 +319,32 @@ func (b *builder) addMessage(f records.Full, m message.Message, notLive bool) er
 		}
 		t.record(f, notLive)
 	}
+	return b.conversation(f, m, order)
+}
+
+// conversation makes the listed addresses and the thread's members members of the message's conversation. A member
+// only the thread names becomes an address of the summary with no message of its own.
+func (b *builder) conversation(f records.Full, m message.Message, listed []string) error {
+	k := convKey{record: f.ID}
+	if m.Thread != nil && m.Thread.ID != "" {
+		k = convKey{artifact: f.ArtifactID, channel: m.Channel, thread: m.Thread.ID}
+	}
+	members := listed
+	if m.Thread != nil {
+		members = append(slices.Clone(listed), m.Thread.Members...)
+	}
+	for _, addr := range members {
+		if addr == "" {
+			continue
+		}
+		t, err := b.tally(addr)
+		if err != nil {
+			return err
+		}
+		if err := b.join(k, t); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -260,8 +391,9 @@ func (b *builder) tally(addr string) (*tally, error) {
 	if len(b.byAddr) >= maxAddresses {
 		return nil, fmt.Errorf("%w: more than %d addresses", ErrTooLarge, maxAddresses)
 	}
-	t := &tally{Address: Address{Address: addr, Kind: common.AddressKind(addr)}, channels: map[Channel]int64{}, names: map[Name]*Name{}}
+	t := &tally{Address: Address{Address: addr, Kind: common.AddressKind(addr)}, idx: len(b.addrs), channels: map[Channel]int64{}, names: map[Name]*Name{}}
 	b.byAddr[addr] = t
+	b.addrs = append(b.addrs, t)
 	return t, nil
 }
 
