@@ -129,6 +129,7 @@ func scaleReport(t *testing.T, kinds int) uint64 {
 		}
 	}
 	t.Logf("timeline: %d events placed, %d of unknown zone", placed, unplaced)
+	t.Logf("comms: %d addresses, %d links", len(rowsOf(t, dir, "csv/comms-addresses.csv")), len(rowsOf(t, dir, "csv/comms-links.csv")))
 	t.Logf("report of %d records: %s, %d files, %d bytes; live heap at the last collection %d bytes before, at most %d during",
 		res.Records, wall.Round(time.Millisecond), res.Files, res.Bytes, held, peak)
 	return peak

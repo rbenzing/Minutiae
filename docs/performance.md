@@ -1151,3 +1151,20 @@ Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro, go1.26.8, `CGO_ENAB
 | 8 | streamed, 8 named times | (not read) | 70.6 | 979 | 908,107,460 | 17,680,680 B |
 
 The generated case has 95,036 timed events (no named times, none of unknown zone). The timeline adds 98 files (96 pages of 1,000 entries and two tables), 50 MB (12%) and about 5 seconds (about 20%) to the report. The live heap grows by the index of every record the report shows (its id, page and state, about 40 bytes a record and the growth of the slice that holds it), about 12 MiB for 100,000 records; before the page names and states were shared it was 17 MiB. With 8 named times per record (855,324 events, 9 streams) the report took 70.6 seconds and 979 files, and its live heap stayed at 17.7 MB: the walk holds a chunk per stream, so memory does not grow with the number of events or kinds, only with the index of records. Streaming also lowered the plain case from 15 to 17 MiB to 11.6 MB. Not measured: times of unknown zone, a run with `--pdf`, and more records (the index grows with them).
+
+## The communication summary of a report (plan 6B)
+
+Plan 6B adds a communication summary to every report: the addresses of its messages and calls, with their counts and contact names, and the links between addresses that share a conversation, as `comms/` pages and `csv/comms-addresses.csv` and `csv/comms-links.csv`. It asked what this costs on the report of plan 6A. `TestScaleReport` and `TestScaleReportNamedTimes` (as in plan 6A) now also log the number of addresses and links. The generated records have no parties (their participants are unknown), so the summary finds no address: these runs measure the walk over every message and call of the case and the decoding of each, not the work done per address.
+
+Machine and settings as in plan 6A, run on 2026-12-21. "Before" is commit 3fcbeca4 (no summary); "after" is the commit that adds the summary to the report. Runs 1 to 4 were each their own process, one after the other, alternating; runs 5 and 6 ran in one process, one after the other, while the examiner's own programs kept the processor at about 94% (read between the runs), so their times are not comparable with runs 1 to 4.
+
+| Run | Build | Load before | Seconds | Files | Bytes written | Peak live heap |
+|---|---|---|---|---|---|---|
+| 1 | before | 30% | 50.1 | 219 | 468,098,044 | 8,502,456 B |
+| 2 | after | 49% | 40.8 | 221 | 468,099,632 | 11,687,680 B |
+| 3 | before | 48% | 28.0 | 219 | 468,098,026 | 8,517,592 B |
+| 4 | after | 38% | 40.4 | 221 | 468,099,634 | 11,582,768 B |
+| 5 | after | (busy) | 59.1 | 221 | 468,099,620 | 11,810,904 B |
+| 6 | after, 8 named times | (busy) | 197.3 | 981 | 908,109,072 | 18,427,904 B |
+
+The summary adds two files (the two tables; with no address it writes no page) and about 12 seconds to the plain report (runs 3 and 4; run 1 shows how much a busy machine moves a single run). The live heap grows by about 3 MB, most likely the chunk of whole records, payloads included, that the walk holds (not profiled). With 8 named times the heap stayed at 18.4 MB, under the 64 MiB the test asserts. Not measured: a case whose messages and calls have parties (the work per address and per conversation, bounded by the limits in `docs/limitations/records.md`), and a run with `--pdf`.
