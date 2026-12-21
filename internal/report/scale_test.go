@@ -28,6 +28,24 @@ func TestScaleReport(t *testing.T) {
 	if os.Getenv("MINUTIAE_SCALE_DIR") == "" {
 		t.Skip("set MINUTIAE_SCALE_DIR to run the report scale test; it is manual (see docs/testing.md)")
 	}
+	scaleReport(t, 0)
+}
+
+// TestScaleReportNamedTimes is TestScaleReport with 8 named times on each timed record, so the timeline reads 9 streams.
+// It asserts that the heap the report needs does not grow with the number of streams: at most 64 MiB live.
+func TestScaleReportNamedTimes(t *testing.T) {
+	if os.Getenv("MINUTIAE_SCALE_DIR") == "" {
+		t.Skip("set MINUTIAE_SCALE_DIR to run the report scale test; it is manual (see docs/testing.md)")
+	}
+	if peak := scaleReport(t, 8); peak > 64<<20 {
+		t.Errorf("live heap reached %d bytes, want at most 64 MiB", peak)
+	}
+}
+
+// scaleReport writes the report of 100,000 generated records, each timed one with kinds named times, checks that it is
+// whole, logs its cost and returns the peak live heap seen while it was written.
+func scaleReport(t *testing.T, kinds int) uint64 {
+	t.Helper()
 	const total, block = 100_000, 5_000
 	c := recordstest.NewCase(t)
 	arts := recordstest.AddScaleArtifacts(t, c, 8)
@@ -41,6 +59,13 @@ func TestScaleReport(t *testing.T) {
 	}
 	for from := int64(0); from < total; from += block {
 		for _, r := range gen.Block(from, block) {
+			for k := range kinds {
+				if r.Time != nil {
+					r.Times = append(r.Times, records.NamedTime{
+						Kind: fmt.Sprintf("k%d", k+1), Time: records.Time{T: r.Time.T.Add(time.Duration(k) * time.Hour), Basis: r.Time.Basis, OffsetMin: r.Time.OffsetMin},
+					})
+				}
+			}
 			if err := w.Add(ctx, r); err != nil {
 				t.Fatal(err)
 			}
@@ -106,6 +131,7 @@ func TestScaleReport(t *testing.T) {
 	t.Logf("timeline: %d events placed, %d of unknown zone", placed, unplaced)
 	t.Logf("report of %d records: %s, %d files, %d bytes; live heap at the last collection %d bytes before, at most %d during",
 		res.Records, wall.Round(time.Millisecond), res.Files, res.Bytes, held, peak)
+	return peak
 }
 
 // TestScaleReportLargeRecords prints one page of 1,000 records, with records of 4, 16 and 64 KiB, and logs the time and

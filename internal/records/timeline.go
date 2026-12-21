@@ -199,14 +199,13 @@ func (r *Reader) Timeline(ctx context.Context, q TimelineQuery, p Page) (Timelin
 		if err != nil {
 			return err
 		}
-		qs, err := q.streams(main, kinds, have, p.Desc, cur)
+		qs, err := q.streams(main, kinds, have, p.Desc)
 		if err != nil {
 			return err
 		}
 		var all []Event
 		for _, s := range qs { // one open Rows at a time
-			s.query.args[len(s.query.args)-1] = limit + 1
-			if err := r.collectEvents(ctx, h, s, &all); err != nil {
+			if err := r.collectEvents(ctx, h, s, s.build(cur), limit+1, &all); err != nil {
 				return err
 			}
 		}
@@ -218,14 +217,7 @@ func (r *Reader) Timeline(ctx context.Context, q TimelineQuery, p Page) (Timelin
 		})
 		if len(all) > limit {
 			all = all[:limit]
-			last := all[limit-1]
-			c := eventCursor{TS: last.Time.T.UnixMicro(), ID: last.Row.ID, K: last.Kind, F: fp}
-			if p.Desc {
-				c.D = 1
-			}
-			if last.Named {
-				c.N = 1
-			}
+			c := cursorAt(all[limit-1], p.Desc, fp)
 			res.NextCursor = c.encode()
 		}
 		res.Events = all
@@ -235,6 +227,84 @@ func (r *Reader) Timeline(ctx context.Context, q TimelineQuery, p Page) (Timelin
 		return TimelineResult{}, err
 	}
 	return res, nil
+}
+
+// eachEventChunk is how many events EachEvent reads from one stream at a time.
+var eachEventChunk = 256
+
+// EachEvent calls fn for every event of the timeline of q, in order (newest first when desc), inside one read
+// transaction, so the walk sees one state of the case. Each stream is read in chunks from its own position: every row
+// is read once, and memory holds at most a chunk per stream. An error from fn stops the walk and is returned.
+func (r *Reader) EachEvent(ctx context.Context, q TimelineQuery, desc bool, fn func(Event) error) error {
+	if err := q.check(); err != nil {
+		return err
+	}
+	return r.readTx(ctx, false, func(h evidence.ReadHandle) error {
+		have, err := hasSuperseded(ctx, h)
+		if err != nil {
+			return err
+		}
+		main, kinds, err := timelineKinds(ctx, h, q.Kinds)
+		if err != nil {
+			return err
+		}
+		ss, err := q.streams(main, kinds, have, desc)
+		if err != nil {
+			return err
+		}
+		type source struct {
+			s    eventStream
+			buf  []Event
+			at   int
+			cur  *eventCursor // the last event read from s
+			done bool         // s has no events after buf
+		}
+		srcs := make([]*source, len(ss))
+		for i, s := range ss {
+			srcs[i] = &source{s: s}
+		}
+		for {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			var next *source
+			for _, src := range srcs {
+				if src.at == len(src.buf) && !src.done {
+					src.buf, src.at = src.buf[:0], 0
+					if err := r.collectEvents(ctx, h, src.s, src.s.build(src.cur), eachEventChunk, &src.buf); err != nil {
+						return err
+					}
+					src.done = len(src.buf) < eachEventChunk
+					if len(src.buf) > 0 {
+						c := cursorAt(src.buf[len(src.buf)-1], desc, "")
+						src.cur = &c
+					}
+				}
+				if src.at == len(src.buf) {
+					continue
+				}
+				if next == nil {
+					next = src
+					continue
+				}
+				c := cmpEvent(src.buf[src.at], next.buf[next.at])
+				if desc {
+					c = -c
+				}
+				if c < 0 {
+					next = src
+				}
+			}
+			if next == nil {
+				return nil
+			}
+			e := next.buf[next.at]
+			next.at++
+			if err := fn(e); err != nil {
+				return err
+			}
+		}
+	})
 }
 
 // timelineKinds resolves the kinds a timeline reads: whether it reads main events, and the named kinds in byte order.
@@ -260,6 +330,10 @@ func timelineKinds(ctx context.Context, h evidence.ReadHandle, asked []EventKind
 		if err != nil {
 			return false, nil, fmt.Errorf("records: timeline kinds: %w", err)
 		}
+		if !kindRE.MatchString(k) { // every writer checks the pattern: only an altered database holds such a kind
+			return false, nil, fmt.Errorf("%w: records: record_times holds the time kind %q, which no writer stores; run: minutiae case verify",
+				evidence.ErrIntegrity, clip(k))
+		}
 		if len(kinds) == maxKinds {
 			return false, nil, fmt.Errorf("%w: more than %d", ErrTooManyKinds, maxKinds)
 		}
@@ -267,10 +341,23 @@ func timelineKinds(ctx context.Context, h evidence.ReadHandle, asked []EventKind
 	}
 }
 
-// eventStream is one query of a timeline page and the rank its events have.
+// eventStream is one ordered source of timeline events, all of one rank. build gives its query for the events after
+// cur (nil: from the start); the query's last argument is its LIMIT, set by the caller.
 type eventStream struct {
-	query query
 	rank  eventRank
+	build func(cur *eventCursor) query
+}
+
+// cursorAt is the position of e in a walk in the direction desc.
+func cursorAt(e Event, desc bool, fp string) eventCursor {
+	c := eventCursor{TS: e.Time.T.UnixMicro(), ID: e.Row.ID, K: e.Kind, F: fp}
+	if desc {
+		c.D = 1
+	}
+	if e.Named {
+		c.N = 1
+	}
+	return c
 }
 
 // keyset is the condition "after the cursor" on (ts, id) for a stream whose events all have rank rk.
@@ -294,14 +381,10 @@ func keyset(ts, id string, rk eventRank, desc bool, cur *eventCursor) (string, [
 // streams builds the queries of one page: the main times (one stream per type when the filter names 2..maxMerge
 // types, so each is read in the order of records_type_ts) and one stream per named kind. Each query's last argument
 // is its LIMIT, set by the caller.
-func (q TimelineQuery) streams(main bool, kinds []string, have, desc bool, cur *eventCursor) ([]eventStream, error) {
+func (q TimelineQuery) streams(main bool, kinds []string, have, desc bool) ([]eventStream, error) {
 	bases := placedBases
 	if q.Unplaced {
 		bases = unplacedBases
-	}
-	dir := ""
-	if desc {
-		dir = " DESC"
 	}
 	window := func(w *where, col string) {
 		if q.From != nil {
@@ -336,12 +419,8 @@ func (q TimelineQuery) streams(main bool, kinds []string, have, desc bool, cur *
 			w.add("(r.ts IS NULL) = 0")
 			w.add("r.ts_basis" + bases)
 			window(&w, "r.ts")
-			if cond, args := keyset("r.ts", "r.id", eventRank{}, desc, cur); cond != "" {
-				w.add(cond, args...)
-			}
-			s := "SELECT " + rowColumns + ", " + supersededColumn(have) + fromRecords + hint + joinParsers + joinBatches +
-				w.whereSQL() + " ORDER BY r.ts" + dir + ", r.id" + dir + " LIMIT ?"
-			out = append(out, eventStream{query{s, append(w.args, 0)}, eventRank{}})
+			sel := "SELECT " + rowColumns + ", " + supersededColumn(have) + fromRecords + hint + joinParsers + joinBatches
+			out = append(out, w.stream(sel, "r.ts", "r.id", eventRank{}, desc))
 		}
 	}
 	for _, k := range kinds {
@@ -354,24 +433,36 @@ func (q TimelineQuery) streams(main bool, kinds []string, have, desc bool, cur *
 		w.conds, w.args = append(w.conds, base.conds...), append(w.args, base.args...)
 		w.add("t.ts_basis" + bases)
 		window(&w, "t.ts")
-		rk := eventRank{named: true, kind: k}
-		if cond, args := keyset("t.ts", "t.record_id", rk, desc, cur); cond != "" {
-			w.add(cond, args...)
-		}
-		s := "SELECT " + rowColumns + ", " + supersededColumn(have) + ", t.ts, t.ts_basis, t.tz_offset_min" +
-			" FROM record_times t INDEXED BY record_times_kind CROSS JOIN records r ON r.id = t.record_id" + joinParsers + joinBatches +
-			w.whereSQL() + " ORDER BY t.ts" + dir + ", t.record_id" + dir + " LIMIT ?"
-		out = append(out, eventStream{query{s, append(w.args, 0)}, rk})
+		sel := "SELECT " + rowColumns + ", " + supersededColumn(have) + ", t.ts, t.ts_basis, t.tz_offset_min" +
+			" FROM record_times t INDEXED BY record_times_kind CROSS JOIN records r ON r.id = t.record_id" + joinParsers + joinBatches
+		out = append(out, w.stream(sel, "t.ts", "t.record_id", eventRank{named: true, kind: k}, desc))
 	}
 	return out, nil
 }
 
-// collectEvents appends the events of one stream to dst.
-func (r *Reader) collectEvents(ctx context.Context, h evidence.ReadHandle, s eventStream, dst *[]Event) error {
-	if r.timelineLog != nil {
-		r.timelineLog(s.query.sql, slices.Clone(s.query.args))
+// stream is the stream of the events w selects, ordered on (ts, id) in the direction desc, all of rank rk.
+func (w where) stream(sel, ts, id string, rk eventRank, desc bool) eventStream {
+	dir := ""
+	if desc {
+		dir = " DESC"
 	}
-	rows, err := h.QueryContext(ctx, s.query.sql, s.query.args...)
+	return eventStream{rank: rk, build: func(cur *eventCursor) query {
+		k := w
+		k.conds, k.args = slices.Clone(w.conds), slices.Clone(w.args)
+		if cond, args := keyset(ts, id, rk, desc, cur); cond != "" {
+			k.add(cond, args...)
+		}
+		return query{sel + k.whereSQL() + " ORDER BY " + ts + dir + ", " + id + dir + " LIMIT ?", append(k.args, 0)}
+	}}
+}
+
+// collectEvents appends to dst the events of stream s that its query qr reads, at most limit of them.
+func (r *Reader) collectEvents(ctx context.Context, h evidence.ReadHandle, s eventStream, qr query, limit int, dst *[]Event) error {
+	qr.args[len(qr.args)-1] = limit
+	if r.timelineLog != nil {
+		r.timelineLog(qr.sql, slices.Clone(qr.args))
+	}
+	rows, err := h.QueryContext(ctx, qr.sql, qr.args...)
 	if err != nil {
 		return fmt.Errorf("records: timeline: %w", err)
 	}
@@ -454,7 +545,7 @@ func countEvents(ctx context.Context, h evidence.ReadHandle, q TimelineQuery, ha
 	if err != nil {
 		return 0, false, err
 	}
-	qs, err := q.streams(main, kinds, have, false, nil)
+	qs, err := q.streams(main, kinds, have, false)
 	if err != nil {
 		return 0, false, err
 	}
@@ -464,7 +555,8 @@ func countEvents(ctx context.Context, h evidence.ReadHandle, q TimelineQuery, ha
 		if want == 0 {
 			break
 		}
-		n, err := countRows(ctx, h, s.query.sql, s.query.args, want)
+		qr := s.build(nil)
+		n, err := countRows(ctx, h, qr.sql, qr.args, want)
 		if err != nil {
 			return 0, false, err
 		}

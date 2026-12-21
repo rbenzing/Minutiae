@@ -45,14 +45,19 @@ func (w *writer) writeTimeline(ctx context.Context, ov *overview) error {
 		return err
 	}
 	w.untimedAll = counts.Untimed
+	placed, _, err := w.r.CountEvents(ctx, records.TimelineQuery{Records: w.o.Filter}, 0)
+	if err != nil {
+		return err
+	}
 	for _, x := range []struct {
 		title, name string
 		unplaced    bool
+		total       int64
 	}{
-		{"Timeline", "timeline", false},
-		{"Times of unknown zone", "unplaced", true},
+		{"Timeline", "timeline", false, placed},
+		{"Times of unknown zone", "unplaced", true, counts.Unplaced},
 	} {
-		l, err := w.writeEvents(ctx, x.title, x.name, x.unplaced)
+		l, err := w.writeEvents(ctx, x.title, x.name, x.unplaced, x.total)
 		if err != nil {
 			return err
 		}
@@ -61,13 +66,9 @@ func (w *writer) writeTimeline(ctx context.Context, ov *overview) error {
 	return nil
 }
 
-// writeEvents writes one run of timeline pages and its table.
-func (w *writer) writeEvents(ctx context.Context, title, name string, unplaced bool) (l listed, err error) {
+// writeEvents writes one run of timeline pages and its table: total events, read in one walk.
+func (w *writer) writeEvents(ctx context.Context, title, name string, unplaced bool, total int64) (l listed, err error) {
 	q := records.TimelineQuery{Records: w.o.Filter, Unplaced: unplaced}
-	total, _, err := w.r.CountEvents(ctx, q, 0)
-	if err != nil {
-		return l, err
-	}
 	table := "csv/timeline.csv"
 	if unplaced {
 		table = "csv/timeline-unplaced.csv"
@@ -86,27 +87,18 @@ func (w *writer) writeEvents(ctx context.Context, title, name string, unplaced b
 	p := newPages(w.f, "timeline/"+name, "event", head)
 	defer func() { err = errors.Join(err, p.end()) }()
 	l.Page = p.first()
-	cur := ""
-	for {
-		res, err := w.r.Timeline(ctx, q, records.Page{Limit: records.MaxLimit, Cursor: cur})
+	err = w.r.EachEvent(ctx, q, false, func(e records.Event) error {
+		it, err := w.eventItem(e)
 		if err != nil {
-			return l, err
+			return err
 		}
-		for _, e := range res.Events {
-			it, err := w.eventItem(e)
-			if err != nil {
-				return l, err
-			}
-			if err := p.add(it); err != nil {
-				return l, err
-			}
-			if err := csv.add(eventRow(e)); err != nil {
-				return l, err
-			}
+		if err := p.add(it); err != nil {
+			return err
 		}
-		if cur = res.NextCursor; cur == "" {
-			break
-		}
+		return csv.add(eventRow(e))
+	})
+	if err != nil {
+		return l, err
 	}
 	return l, p.Close()
 }

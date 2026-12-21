@@ -143,3 +143,10 @@ func (r *Reader) SetProbeLog(f func(kind string, limit int)) { r.probeLog = f }
 
 // SetTimelineLog installs a function called with the SQL and arguments of every timeline stream query.
 func (r *Reader) SetTimelineLog(f func(string, []any)) { r.timelineLog = f }
+
+// SetEachEventChunk sets how many events EachEvent reads from one stream at a time, until the returned function runs.
+func SetEachEventChunk(n int) (restore func()) {
+	old := eachEventChunk
+	eachEventChunk = n
+	return func() { eachEventChunk = old }
+}
