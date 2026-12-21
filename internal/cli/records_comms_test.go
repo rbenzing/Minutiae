@@ -123,3 +123,50 @@ func TestRecordsCommsEscapesDeviceText(t *testing.T) {
 		t.Fatalf("exit %d, device text not escaped:\n%q", code, out)
 	}
 }
+
+// An address only a deleted message's thread names shows its thread-only message as not live, clipped on the line and
+// whole in JSON; its link says it rests only on records that are not live.
+func TestRecordsCommsThreadOnlyNotLiveAndClipped(t *testing.T) {
+	long := strings.Repeat("x", 600) + "@x"
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	m := message.Message{
+		Channel: "whatsapp", Direction: "in", Kind: "text", Thread: &message.Thread{ID: "g1", Members: []string{long}},
+		Participants: []message.Participant{{Role: "from", Address: "a@x"}},
+	}
+	recordstest.Ingest(t, c, recParser, []string{art.ID}, []records.Record{
+		{Type: "message", ArtifactID: art.ID, Summary: "m", Deleted: true, Time: &records.Time{T: time.Date(2026, 10, 4, 9, 0, 0, 0, time.UTC)}, Payload: m.Payload()},
+	})
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	out := commsText(t, "--case", c.Dir)
+	if strings.Contains(out, long) || !strings.Contains(out, " … (602 bytes)  ") {
+		t.Errorf("the long address is not clipped:\n%s", out)
+	}
+	if !strings.Contains(out, "thread only 1") || !strings.Contains(out, "not live 1") {
+		t.Errorf("no thread-only, not-live count:\n%s", out)
+	}
+	if links := commsText(t, "--case", c.Dir, "--links"); !strings.Contains(links, "conversations 1 (1 not live)") || strings.Contains(links, long) {
+		t.Errorf("links:\n%s", links)
+	}
+	var got struct {
+		Addresses []struct {
+			Address    string `json:"address"`
+			ThreadOnly int64  `json:"thread_only"`
+			NotLive    int64  `json:"not_live"`
+		} `json:"addresses"`
+		Links []struct {
+			NotLive int64 `json:"not_live"`
+		} `json:"links"`
+	}
+	cliJSON(t, &got, "records", "comms", "--case", c.Dir)
+	if len(got.Addresses) != 2 || len(got.Links) != 1 || got.Links[0].NotLive != 1 {
+		t.Fatalf("%+v", got)
+	}
+	for _, a := range got.Addresses {
+		if a.Address == long && (a.ThreadOnly != 1 || a.NotLive != 1) || a.Address != long && a.Address != "a@x" {
+			t.Errorf("address %d bytes: thread only %d, not live %d", len(a.Address), a.ThreadOnly, a.NotLive)
+		}
+	}
+}

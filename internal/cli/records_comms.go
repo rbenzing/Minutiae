@@ -32,6 +32,7 @@ type commsAddressJSON struct {
 	From               int64              `json:"from"`
 	To                 int64              `json:"to"`
 	Member             int64              `json:"member"`
+	ThreadOnly         int64              `json:"thread_only"`
 	MessagesIn         int64              `json:"messages_in"`
 	MessagesOut        int64              `json:"messages_out"`
 	MessagesUnknownDir int64              `json:"messages_unknown_direction"`
@@ -56,6 +57,7 @@ type commsLinkJSON struct {
 	A             string `json:"a"`
 	B             string `json:"b"`
 	Conversations int64  `json:"conversations"`
+	NotLive       int64  `json:"not_live"`
 }
 
 type commsTotalsJSON struct {
@@ -77,7 +79,7 @@ func utcTime(t *time.Time) *records.Time {
 
 func commsAddressOf(a comms.Address) commsAddressJSON {
 	out := commsAddressJSON{
-		Address: a.Address, Kind: a.Kind, Messages: a.Messages, From: a.From, To: a.To, Member: a.Member,
+		Address: a.Address, Kind: a.Kind, Messages: a.Messages, From: a.From, To: a.To, Member: a.Member, ThreadOnly: a.ThreadOnly,
 		MessagesIn: a.MessagesIn, MessagesOut: a.MessagesOut, MessagesUnknownDir: a.MessagesUnknownDir,
 		Calls: a.Calls, CallsIn: a.CallsIn, CallsOut: a.CallsOut, CallsUnknownDir: a.CallsUnknownDir,
 		CallsMissed: a.CallsMissed, CallSeconds: a.CallSeconds, CallsNoDuration: a.CallsNoDuration,
@@ -98,21 +100,27 @@ func commsAddressOf(a comms.Address) commsAddressJSON {
 	return out
 }
 
+// commsShown is device text as a line shows it: clipped (comms.Clip), then made printable.
+func commsShown(s string) string { return printable(comms.Clip(s)) }
+
 func commsAddressLine(a comms.Address) string {
 	when := "no placed time"
 	if a.First != nil {
 		when = utcTime(a.First).Display() + ".." + utcTime(a.Last).Display()
 	}
 	parts := []string{
-		printable(a.Address), a.Kind,
+		commsShown(a.Address), a.Kind,
 		fmt.Sprintf("messages %d (from %d, to %d, member %d)", a.Messages, a.From, a.To, a.Member),
 		fmt.Sprintf("calls %d (in %d, out %d, missed %d)", a.Calls, a.CallsIn, a.CallsOut, a.CallsMissed),
 		when,
 	}
+	if a.ThreadOnly > 0 {
+		parts = append(parts, fmt.Sprintf("thread only %d", a.ThreadOnly))
+	}
 	if a.NotLive > 0 {
 		parts = append(parts, fmt.Sprintf("not live %d", a.NotLive))
 	}
-	if names := a.NamesText(printable); names != "" {
+	if names := a.NamesText(commsShown); names != "" {
 		parts = append(parts, names)
 	}
 	return strings.Join(parts, "  ")
@@ -187,7 +195,11 @@ func newRecordsCommsCmd(d Deps, opts *rootOptions) *cobra.Command {
 		}
 		if *links {
 			for _, l := range lks {
-				fmt.Fprintf(d.Out, "%s  %s  conversations %d\n", printable(l.A), printable(l.B), l.Conversations)
+				notLive := ""
+				if l.NotLive > 0 {
+					notLive = fmt.Sprintf(" (%d not live)", l.NotLive)
+				}
+				fmt.Fprintf(d.Out, "%s  %s  conversations %d%s\n", commsShown(l.A), commsShown(l.B), l.Conversations, notLive)
 			}
 			if moreLinks > 0 {
 				fmt.Fprintf(d.Out, "# more links: %d\n", moreLinks)

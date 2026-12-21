@@ -4,7 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
+	"time"
+	"unicode/utf8"
 
 	"github.com/rbenzing/minutiae/internal/comms"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -21,7 +24,8 @@ func card(art, name string, deleted bool, phones ...string) records.Record {
 	return records.Record{Type: contact.Type, ArtifactID: art, Deleted: deleted, Payload: c.Payload()}
 }
 
-// A contact names an address only when one of its values is the address, byte for byte, whatever the record filter.
+// A contact names an address only when one of its values is the address, byte for byte, whatever the record filter
+// but its run part.
 func TestBuildContactNamesExactValuesOnly(t *testing.T) {
 	c := recordstest.NewCase(t)
 	msgs := recordstest.AddArtifact(t, c, "sms.db", make([]byte, 1<<16))
@@ -98,5 +102,49 @@ func TestBuildBoundsLinksAndMemberships(t *testing.T) {
 		if !errors.Is(err, comms.ErrTooLarge) || len(s.Addresses) != 0 {
 			t.Errorf("%s: %v, %d addresses; want ErrTooLarge and no summary", name, err, len(s.Addresses))
 		}
+	}
+}
+
+// A member only a message's thread names counts that message as ThreadOnly, in its state and its times; a link says
+// how many of its conversations rest on records that are none of them live.
+func TestBuildNotLiveThreadMembersAndLinks(t *testing.T) {
+	thread := func(id string, members ...string) *message.Thread { return &message.Thread{ID: id, Members: members} }
+	c := commsCase(t, func(art string) []records.Record {
+		gone := msg(art, message.Message{Channel: "whatsapp", Thread: thread("g1", "a@x", "x@x"), Participants: []message.Participant{from("a@x")}}, at(time.Hour))
+		gone.Deleted = true
+		live := msg(art, message.Message{Channel: "whatsapp", Thread: thread("g2", "a@x", "y@x", "y@x"), Participants: []message.Participant{from("a@x")}}, at(0))
+		gone2 := msg(art, message.Message{Channel: "whatsapp", Thread: thread("g2", "y@x"), Participants: []message.Participant{from("a@x")}}, at(2*time.Hour))
+		gone2.Deleted = true
+		return []records.Record{gone, live, gone2}
+	})
+	s := build(t, c, records.Filter{})
+	x := find(t, s, "x@x")
+	if x.Messages != 0 || x.ThreadOnly != 1 || x.NotLive != 1 || x.First == nil || !x.First.Equal(t0.Add(time.Hour)) || !x.Last.Equal(*x.First) {
+		t.Errorf("x@x = messages %d, thread only %d, not live %d, first %v, last %v; want 0, 1, 1, t0+1h twice", x.Messages, x.ThreadOnly, x.NotLive, x.First, x.Last)
+	}
+	if y := find(t, s, "y@x"); y.ThreadOnly != 2 || y.NotLive != 1 {
+		t.Errorf("y@x = thread only %d, not live %d; want 2, 1", y.ThreadOnly, y.NotLive)
+	}
+	if a := find(t, s, "a@x"); a.Messages != 3 || a.ThreadOnly != 0 || a.NotLive != 2 {
+		t.Errorf("a@x = messages %d, thread only %d, not live %d; want 3, 0, 2", a.Messages, a.ThreadOnly, a.NotLive)
+	}
+	want := []comms.Link{{A: "a@x", B: "x@x", Conversations: 1, NotLive: 1}, {A: "a@x", B: "y@x", Conversations: 1}}
+	if !slices.Equal(s.Links, want) {
+		t.Fatalf("links %v, want %v", s.Links, want)
+	}
+}
+
+// Clip leaves text of at most 512 bytes alone and cuts longer text on a rune boundary, saying how long it was.
+func TestClipMarksLongText(t *testing.T) {
+	for _, s := range []string{"", "+15550100", strings.Repeat("a", 512)} {
+		if got := comms.Clip(s); got != s {
+			t.Errorf("Clip(%d bytes) = %q, want it unchanged", len(s), got)
+		}
+	}
+	long := strings.Repeat("é", 300) // 600 bytes, two to a rune
+	got := comms.Clip(long)
+	head, marker, ok := strings.Cut(got, " … (")
+	if !ok || marker != "600 bytes)" || len(head) > 512 || !utf8.ValidString(head) || !strings.HasPrefix(long, head) || len(head) < 510 {
+		t.Errorf("Clip(600 bytes) = %d bytes head, marker %q; want a valid prefix of 511..512 bytes and \"600 bytes)\"", len(head), marker)
 	}
 }

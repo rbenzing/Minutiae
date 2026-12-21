@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -51,6 +52,9 @@ type Address struct {
 	// Messages that list it, by its role (from; to, cc or bcc; member: the first of these it has in a message) and by
 	// the message's direction.
 	Messages, From, To, Member, MessagesIn, MessagesOut, MessagesUnknownDir int64
+	// ThreadOnly: the messages that name it only as a member of their thread, not among their parties. They count in
+	// its times and its state below, not in Messages.
+	ThreadOnly int64
 	// Calls with it, by direction; missed calls; and the calls whose duration is not known.
 	Calls, CallsIn, CallsOut, CallsUnknownDir, CallsMissed, CallsNoDuration int64
 	CallSeconds                                                             float64 // the sum of the known durations
@@ -79,10 +83,11 @@ type Name struct {
 	Records, NotLive int64
 }
 
-// Link joins two addresses that are members of Conversations shared conversations; A sorts before B.
+// Link joins two addresses that are members of Conversations shared conversations; A sorts before B. NotLive of those
+// conversations rest only on records that records.Full.State does not call live.
 type Link struct {
-	A, B          string
-	Conversations int64
+	A, B                   string
+	Conversations, NotLive int64
 }
 
 // tally is an address while the summary is built.
@@ -100,11 +105,18 @@ type convKey struct {
 	record                    int64 // set only for a message without a thread
 }
 
+// conv is a conversation while the summary is built: the indices of its member addresses, and whether any of its
+// records is live.
+type conv struct {
+	members map[int]struct{}
+	live    bool
+}
+
 type builder struct {
 	s           Summary
 	byAddr      map[string]*tally
 	addrs       []*tally
-	convs       map[convKey]map[int]struct{} // member address indices
+	convs       map[convKey]*conv
 	memberships int
 }
 
@@ -120,7 +132,7 @@ func Build(ctx context.Context, r *records.Reader, f records.Filter, _ Options) 
 	if len(sel.Types) == 0 {
 		return Summary{}, nil
 	}
-	b := builder{byAddr: map[string]*tally{}, convs: map[convKey]map[int]struct{}{}}
+	b := builder{byAddr: map[string]*tally{}, convs: map[convKey]*conv{}}
 	if err := r.EachFull(ctx, sel, b.add); err != nil {
 		return Summary{}, err
 	}
@@ -164,54 +176,59 @@ func (b *builder) addContact(f records.Full) error {
 	return nil
 }
 
-// join makes the address t a member of the conversation k, within the membership bound.
-func (b *builder) join(k convKey, t *tally) error {
-	m := b.convs[k]
-	if m == nil {
-		m = map[int]struct{}{}
-		b.convs[k] = m
-	}
-	if _, ok := m[t.idx]; ok {
+// join makes the address t a member of the conversation c, within the membership bound.
+func (b *builder) join(c *conv, t *tally) error {
+	if _, ok := c.members[t.idx]; ok {
 		return nil
 	}
 	if b.memberships >= maxMemberships {
 		return fmt.Errorf("%w: more than %d conversation memberships", ErrTooLarge, maxMemberships)
 	}
 	b.memberships++
-	m[t.idx] = struct{}{}
+	c.members[t.idx] = struct{}{}
 	return nil
 }
 
-// links counts, for every pair of addresses, the conversations of at most maxMembers members they share.
+// links counts, for every pair of addresses, the conversations of at most maxMembers members they share, and how many
+// of those have no live record.
 func (b *builder) links() ([]Link, error) {
-	pairs := map[[2]int]int64{}
-	for _, m := range b.convs {
-		if len(m) > maxMembers {
+	type shared struct{ all, notLive int64 }
+	pairs := map[[2]int]*shared{}
+	for _, c := range b.convs {
+		if len(c.members) > maxMembers {
 			b.s.LargeConversations++
 			continue
 		}
-		ids := make([]int, 0, len(m))
-		for i := range m {
+		ids := make([]int, 0, len(c.members))
+		for i := range c.members {
 			ids = append(ids, i)
 		}
 		slices.Sort(ids)
 		for x, i := range ids {
 			for _, j := range ids[x+1:] {
 				k := [2]int{i, j}
-				if _, ok := pairs[k]; !ok && len(pairs) >= maxLinks {
-					return nil, fmt.Errorf("%w: more than %d links", ErrTooLarge, maxLinks)
+				p := pairs[k]
+				if p == nil {
+					if len(pairs) >= maxLinks {
+						return nil, fmt.Errorf("%w: more than %d links", ErrTooLarge, maxLinks)
+					}
+					p = &shared{}
+					pairs[k] = p
 				}
-				pairs[k]++
+				p.all++
+				if !c.live {
+					p.notLive++
+				}
 			}
 		}
 	}
 	out := make([]Link, 0, len(pairs))
-	for k, n := range pairs {
+	for k, p := range pairs {
 		a, z := b.addrs[k[0]].Address.Address, b.addrs[k[1]].Address.Address
 		if z < a {
 			a, z = z, a
 		}
-		out = append(out, Link{A: a, B: z, Conversations: n})
+		out = append(out, Link{A: a, B: z, Conversations: p.all, NotLive: p.notLive})
 	}
 	slices.SortFunc(out, func(x, y Link) int {
 		return cmp.Or(cmp.Compare(y.Conversations, x.Conversations), cmp.Compare(x.A, y.A), cmp.Compare(x.B, y.B))
@@ -320,29 +337,42 @@ func (b *builder) addMessage(f records.Full, m message.Message, notLive bool) er
 		}
 		t.record(f, notLive)
 	}
-	return b.conversation(f, m, order)
+	return b.conversation(f, m, order, notLive)
 }
 
 // conversation makes the listed addresses and the thread's members members of the message's conversation. A member
-// only the thread names becomes an address of the summary with no message of its own.
-func (b *builder) conversation(f records.Full, m message.Message, listed []string) error {
+// only the thread names becomes an address of the summary; the message counts as its ThreadOnly, in its times and in
+// its state.
+func (b *builder) conversation(f records.Full, m message.Message, listed []string, notLive bool) error {
 	k := convKey{record: f.ID}
 	if m.Thread != nil && m.Thread.ID != "" {
 		k = convKey{artifact: f.ArtifactID, channel: m.Channel, thread: m.Thread.ID}
 	}
+	c := b.convs[k]
+	if c == nil {
+		c = &conv{members: map[int]struct{}{}}
+		b.convs[k] = c
+	}
+	c.live = c.live || !notLive
 	members := listed
 	if m.Thread != nil {
 		members = append(slices.Clone(listed), m.Thread.Members...)
 	}
-	for _, addr := range members {
-		if addr == "" {
+	seen := make(map[string]struct{}, len(members))
+	for i, addr := range members {
+		if _, dup := seen[addr]; dup || addr == "" {
 			continue
 		}
+		seen[addr] = struct{}{}
 		t, err := b.tally(addr)
 		if err != nil {
 			return err
 		}
-		if err := b.join(k, t); err != nil {
+		if i >= len(listed) {
+			t.ThreadOnly++
+			t.record(f, notLive)
+		}
+		if err := b.join(c, t); err != nil {
 			return err
 		}
 	}
@@ -492,4 +522,20 @@ func (a Address) ChannelsText(show func(string) string) string {
 		parts = append(parts, fmt.Sprintf("%s:%s=%d", ch.Record, show(ch.Channel), ch.Count))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// maxShown is how many bytes of an address or a name a page or a line shows; the summary keeps them whole.
+const maxShown = 512
+
+// Clip is s as a page or a line shows it: whole up to maxShown bytes, else cut on a rune boundary and followed by its
+// length, "… (600 bytes)". Tables and JSON keep the whole text.
+func Clip(s string) string {
+	if len(s) <= maxShown {
+		return s
+	}
+	cut := maxShown
+	for cut > 0 && !utf8.RuneStart(s[cut]) {
+		cut--
+	}
+	return fmt.Sprintf("%s … (%d bytes)", s[:cut], len(s))
 }

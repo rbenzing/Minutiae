@@ -261,13 +261,16 @@ out, counted at the end, and listed by `--zone unknown`. The records with no tim
 at all are counted too.
 
 `records comms` prints one line per address: the address exactly as stored and
-its shape (phone, email, ...), its messages by role and its calls by direction,
+its shape (phone, email, ...), its messages by role (and those that name it only
+as a thread member) and its calls by direction,
 its first and last time, how many of its records are not live, and the names
 the evidence gives it (from messages, calls and contact cards that hold exactly
 that address). Nothing is merged: two spellings of a number, or one person in
 two apps, are two addresses, and the device owner is not detected. `--links`
 lists the pairs of addresses that share conversations (threads, kept apart per
-artifact); a conversation of more than 256 members gives no links and is counted.
+artifact), with how many of those conversations have no live record; a
+conversation of more than 256 members gives no links and is counted. An address
+or a name longer than 512 bytes is clipped on a line and kept whole in `--json`.
 
 A cursor only continues the listing (filters, `--sort`, case) that produced it.
 Records of a superseded run are hidden unless you pass `--all-runs`. Text output

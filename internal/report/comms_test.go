@@ -104,3 +104,38 @@ func TestReportCommsEscapesEvidenceText(t *testing.T) {
 		t.Fatal("a name from the device is not escaped")
 	}
 }
+
+// An address only a deleted message's thread names is clipped on the page and whole in the table, with its
+// thread-only message counted not live; its link says it rests only on records that are not live.
+func TestReportCommsThreadOnlyNotLiveAndClipped(t *testing.T) {
+	long := strings.Repeat("x", 600) + "@x"
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 1<<20))
+	m := message.Message{
+		Channel: "whatsapp", Direction: "in", Kind: "text", Thread: &message.Thread{ID: "g1", Members: []string{long}},
+		Participants: []message.Participant{{Role: "from", Address: "a@x"}},
+	}
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{
+		{Type: "message", ArtifactID: art.ID, Summary: "m", Deleted: true, Time: tlAt(0), Payload: m.Payload()},
+	})
+	dir, _ := mustCreate(t, c, Options{})
+	if page := read(t, dir, "comms/addresses-0001.html"); strings.Contains(page, long) || !strings.Contains(page, " … (602 bytes)") {
+		t.Error("the page does not clip the long address")
+	}
+	rows := rowsOf(t, dir, "csv/comms-addresses.csv")
+	var found bool
+	for _, r := range rows {
+		if r["address"] == long {
+			found = true
+			if r["thread only"] != "1" || r["not live"] != "1" || r["messages"] != "0" {
+				t.Errorf("long address row %v", r)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("the table does not hold the whole address: %d rows", len(rows))
+	}
+	if links := rowsOf(t, dir, "csv/comms-links.csv"); len(links) != 1 || links[0]["not live"] != "1" || links[0]["conversations"] != "1" {
+		t.Errorf("links %v", links)
+	}
+}

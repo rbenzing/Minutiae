@@ -15,26 +15,28 @@ import (
 var buildComms = comms.Build
 
 var (
-	addressCols      = []string{"address", "kind", "messages (from, to, member)", "calls (in, out, missed)", "first", "last", "not live", "names"}
+	addressCols = []string{
+		"address", "kind", "messages (from, to, member)", "thread only", "calls (in, out, missed)", "first", "last", "not live", "names",
+	}
 	addressTableCols = []string{
-		"address", "kind", "messages", "from", "to", "member", "in", "out", "unknown direction", "calls", "calls in", "calls out",
-		"calls unknown direction", "missed", "call seconds", "calls without duration", "channels", "first", "last",
+		"address", "kind", "messages", "from", "to", "member", "thread only", "in", "out", "unknown direction", "calls", "calls in",
+		"calls out", "calls unknown direction", "missed", "call seconds", "calls without duration", "channels", "first", "last",
 		"times of unknown zone", "untimed", "not live", "names", "more names",
 	}
-	linkCols      = []string{"address a", "address b", "conversations"}
+	linkCols      = []string{"address a", "address b", "conversations", "not live"}
 	linkTableCols = linkCols
 )
 
 // addressItem is one address as a communication page shows it.
 type addressItem struct {
 	Address, Kind, Messages, Calls, First, Last, Names string
-	NotLive                                            int64
+	ThreadOnly, NotLive                                int64
 }
 
 // linkItem is one link as a communication page shows it.
 type linkItem struct {
-	A, B          string
-	Conversations int64
+	A, B                   string
+	Conversations, NotLive int64
 }
 
 func keep(s string) string { return s }
@@ -68,17 +70,18 @@ func (w *writer) writeComms(ctx context.Context, ov *overview) error {
 	}
 	addrs, err := writeEntries(w, "Addresses", "addresses", "address", "csv/comms-addresses.csv", addressCols, addressTableCols, s.Addresses,
 		func(a comms.Address) (any, []string) {
+			// a page clips long text (comms.Clip); the table keeps it whole
 			it := addressItem{
-				Address: a.Address, Kind: a.Kind, NotLive: a.NotLive, Names: a.NamesText(keep),
+				Address: comms.Clip(a.Address), Kind: a.Kind, ThreadOnly: a.ThreadOnly, NotLive: a.NotLive, Names: a.NamesText(comms.Clip),
 				Messages: n64(a.Messages) + " (" + n64(a.From) + ", " + n64(a.To) + ", " + n64(a.Member) + ")",
 				Calls:    n64(a.Calls) + " (" + n64(a.CallsIn) + ", " + n64(a.CallsOut) + ", " + n64(a.CallsMissed) + ")",
 				First:    instantText(a.First), Last: instantText(a.Last),
 			}
 			return it, []string{
-				a.Address, a.Kind, n64(a.Messages), n64(a.From), n64(a.To), n64(a.Member), n64(a.MessagesIn), n64(a.MessagesOut),
-				n64(a.MessagesUnknownDir), n64(a.Calls), n64(a.CallsIn), n64(a.CallsOut), n64(a.CallsUnknownDir), n64(a.CallsMissed),
-				strconv.FormatFloat(a.CallSeconds, 'f', -1, 64), n64(a.CallsNoDuration), a.ChannelsText(keep),
-				it.First, it.Last, n64(a.UnplacedTimes), n64(a.Untimed), n64(a.NotLive), it.Names, n64(a.NamesMore),
+				a.Address, a.Kind, n64(a.Messages), n64(a.From), n64(a.To), n64(a.Member), n64(a.ThreadOnly), n64(a.MessagesIn),
+				n64(a.MessagesOut), n64(a.MessagesUnknownDir), n64(a.Calls), n64(a.CallsIn), n64(a.CallsOut), n64(a.CallsUnknownDir),
+				n64(a.CallsMissed), strconv.FormatFloat(a.CallSeconds, 'f', -1, 64), n64(a.CallsNoDuration), a.ChannelsText(keep),
+				it.First, it.Last, n64(a.UnplacedTimes), n64(a.Untimed), n64(a.NotLive), a.NamesText(keep), n64(a.NamesMore),
 			}
 		})
 	if err != nil {
@@ -86,7 +89,8 @@ func (w *writer) writeComms(ctx context.Context, ov *overview) error {
 	}
 	links, err := writeEntries(w, "Links", "links", "link", "csv/comms-links.csv", linkCols, linkTableCols, s.Links,
 		func(l comms.Link) (any, []string) {
-			return linkItem(l), []string{l.A, l.B, n64(l.Conversations)}
+			it := linkItem{A: comms.Clip(l.A), B: comms.Clip(l.B), Conversations: l.Conversations, NotLive: l.NotLive}
+			return it, []string{l.A, l.B, n64(l.Conversations), n64(l.NotLive)}
 		})
 	if err != nil {
 		return err
