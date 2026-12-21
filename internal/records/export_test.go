@@ -140,3 +140,6 @@ const (
 
 // SetProbeLog installs a function called with the kind ("text" or "filter") and the LIMIT of every probe.
 func (r *Reader) SetProbeLog(f func(kind string, limit int)) { r.probeLog = f }
+
+// SetTimelineLog installs a function called with the SQL and arguments of every timeline stream query.
+func (r *Reader) SetTimelineLog(f func(string, []any)) { r.timelineLog = f }
