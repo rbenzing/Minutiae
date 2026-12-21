@@ -117,8 +117,9 @@ type writer struct {
 	total int64 // selected
 	all   int64 // stored, superseded runs included
 
-	index      []indexed // every record of the report and its page, for the timeline
-	untimedAll int64     // selected records with no time at all
+	index      []indexed         // every record of the report and its page, for the timeline
+	untimedAll int64             // selected records with no time at all
+	states     map[string]string // one copy of each state text the index holds
 }
 
 // survey reads the counts the report is checked against.
@@ -230,7 +231,7 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 		if err := p.add(it); err != nil {
 			return err
 		}
-		w.index = append(w.index, indexed{id: full.ID, page: p.current(), state: it.State})
+		w.index = append(w.index, indexed{id: full.ID, page: p.current(), state: w.intern(it.State)})
 		return csv.add(it.row())
 	})
 	if err != nil {

@@ -80,6 +80,7 @@ type pages struct {
 	entry string // the template of one entry
 	head  page
 	out   *outFile
+	name  string // the open page, from the report folder
 	n     int64
 }
 
@@ -91,7 +92,7 @@ func newPages(f *folder, stem, entry string, head page) *pages {
 func pageName(stem string, no int64) string { return fmt.Sprintf("%s-%04d.html", stem, no) }
 
 // current is the open page, from the report folder.
-func (p *pages) current() string { return pageName(p.stem, (p.n-1)/perPage+1) }
+func (p *pages) current() string { return p.name }
 
 // first is the page the overview links to.
 func (p *pages) first() string { return pageName(p.stem, 1) }
@@ -116,7 +117,8 @@ func (p *pages) turn() error {
 		return err
 	}
 	no := p.n/perPage + 1
-	out, err := p.f.create(pageName(p.stem, no))
+	p.name = pageName(p.stem, no)
+	out, err := p.f.create(p.name)
 	if err != nil {
 		return err
 	}

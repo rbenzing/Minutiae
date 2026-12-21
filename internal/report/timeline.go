@@ -169,3 +169,15 @@ func yesOrNo(b bool) string {
 	}
 	return "no"
 }
+
+// intern returns the one copy of s the index keeps: most records share a few state texts.
+func (w *writer) intern(s string) string {
+	if v, ok := w.states[s]; ok {
+		return v
+	}
+	if w.states == nil {
+		w.states = map[string]string{}
+	}
+	w.states[s] = s
+	return s
+}
