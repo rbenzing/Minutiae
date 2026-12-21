@@ -409,3 +409,104 @@ func (r *Reader) collectEvents(ctx context.Context, h evidence.ReadHandle, s eve
 	}
 	return rows.Err()
 }
+
+// TimelineCounts says what a timeline does not show.
+type TimelineCounts struct {
+	Untimed        int64 // selected records with no time at all: no ts and no named time
+	UntimedCapped  bool  // there are more than Untimed
+	Unplaced       int64 // events of unknown zone (main and named) of the selected records and kinds
+	UnplacedCapped bool  // there are more than Unplaced
+}
+
+// TimelineCounts counts what the placed timeline of q leaves out: the selected records with no time at all, and the
+// events of unknown zone of the selected records and kinds. The event window does not apply: an untimed record has no
+// event, and a time of unknown zone cannot be compared with a window. Each count reads at most limit+1 rows: it is
+// exact up to limit and flagged capped beyond it. A limit of 0 counts everything.
+func (r *Reader) TimelineCounts(ctx context.Context, q TimelineQuery, limit int) (TimelineCounts, error) {
+	if limit < 0 {
+		return TimelineCounts{}, fmt.Errorf("%w: count limit %d is negative", ErrInvalidPage, limit)
+	}
+	if err := q.check(); err != nil {
+		return TimelineCounts{}, err
+	}
+	var out TimelineCounts
+	err := r.readTx(ctx, false, func(h evidence.ReadHandle) error {
+		have, err := hasSuperseded(ctx, h)
+		if err != nil {
+			return err
+		}
+		w, err := q.Records.compile(have)
+		if err != nil {
+			return err
+		}
+		// capped counts the rows of a SELECT 1 query, reading at most want of them (want < 0: all).
+		capped := func(sqlText string, args []any, want int64) (int64, error) {
+			var n int64
+			err := h.QueryRowContext(ctx, `SELECT count(*) FROM (`+sqlText+` LIMIT ?)`, append(args, want)...).Scan(&n)
+			if err != nil {
+				return 0, fmt.Errorf("records: timeline counts: %w", err)
+			}
+			return n, nil
+		}
+		budget := func(used int64) int64 {
+			if limit == 0 {
+				return -1
+			}
+			return int64(limit) + 1 - used
+		}
+		clamp := func(n int64) (int64, bool) {
+			if limit > 0 && n > int64(limit) {
+				return int64(limit), true
+			}
+			return n, false
+		}
+
+		u := w
+		u.conds = append(slices.Clone(w.conds), "r.ts IS NULL", "NOT EXISTS (SELECT 1 FROM record_times t WHERE t.record_id = r.id)")
+		n, err := capped("SELECT 1"+u.fromSQL(false, false)+u.whereSQL(), u.args, budget(0))
+		if err != nil {
+			return err
+		}
+		out.Untimed, out.UntimedCapped = clamp(n)
+
+		main, kinds, err := timelineKinds(ctx, h, q.Kinds)
+		if err != nil {
+			return err
+		}
+		var total int64
+		if main {
+			m := w
+			m.conds = append(slices.Clone(w.conds), "(r.ts IS NULL) = 0", "r.ts_basis"+unplacedBases)
+			if total, err = capped("SELECT 1"+m.fromSQL(false, false)+m.whereSQL(), m.args, budget(0)); err != nil {
+				return err
+			}
+		}
+		for _, k := range kinds {
+			if budget(total) == 0 {
+				break
+			}
+			var m where
+			m.add("t.kind = ?", k)
+			m.conds, m.args = append(m.conds, w.conds...), append(m.args, w.args...)
+			m.add("t.ts_basis" + unplacedBases)
+			from := " FROM record_times t INDEXED BY record_times_kind CROSS JOIN records r ON r.id = t.record_id"
+			if w.needParser {
+				from += joinParsers
+			}
+			if w.needBatch {
+				from += joinBatches
+			}
+			n, err := capped("SELECT 1"+from+m.whereSQL(), m.args, budget(total))
+			if err != nil {
+				return err
+			}
+			total += n
+		}
+		out.Unplaced, out.UnplacedCapped = clamp(total)
+		return nil
+	})
+	if err != nil {
+		return TimelineCounts{}, err
+	}
+	return out, nil
+}
