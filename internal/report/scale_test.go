@@ -5,6 +5,7 @@ package report
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/browserpdf"
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
@@ -81,6 +83,27 @@ func TestScaleReport(t *testing.T) {
 	if res.Records != total {
 		t.Errorf("%d records, want %d", res.Records, total)
 	}
+	var placed, unplaced int64
+	err = c.ReadTx(ctx, func(h evidence.ReadHandle) error {
+		const q = `SELECT (SELECT count(*) FROM records WHERE ts IS NOT NULL AND ts_basis %[1]s 'local-unknown') +
+			(SELECT count(*) FROM record_times WHERE ts_basis %[1]s 'local-unknown')`
+		if err := h.QueryRow(fmt.Sprintf(q, "<>")).Scan(&placed); err != nil {
+			return err
+		}
+		return h.QueryRow(fmt.Sprintf(q, "=")).Scan(&unplaced)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		rel  string
+		want int64
+	}{{"csv/timeline.csv", placed}, {"csv/timeline-unplaced.csv", unplaced}} {
+		if got := int64(len(rowsOf(t, dir, x.rel))); got != x.want {
+			t.Errorf("%s holds %d events, the case stores %d", x.rel, got, x.want)
+		}
+	}
+	t.Logf("timeline: %d events placed, %d of unknown zone", placed, unplaced)
 	t.Logf("report of %d records: %s, %d files, %d bytes; live heap at the last collection %d bytes before, at most %d during",
 		res.Records, wall.Round(time.Millisecond), res.Files, res.Bytes, held, peak)
 }

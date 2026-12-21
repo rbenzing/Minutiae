@@ -333,6 +333,8 @@ minutiae report create --case ./cases/CASE01 --out ./CASE01-pdf --verify --pdf
 
 Writes a new folder another person can read without Minutiae and without a
 network: `report.html` (start there), a page and a CSV table for each record type,
+a timeline of every time of those records (`timeline/`, `csv/timeline.csv`; the
+times of unknown zone apart, in `csv/timeline-unplaced.csv`),
 the artifacts with their hashes, the parse jobs, the audit log, and `SHA256SUMS`
 over every file. The filters are those of `records list`, and the report prints
 them. With `--verify` the full `case verify` runs first and its result opens the

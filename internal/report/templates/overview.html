@@ -10,6 +10,11 @@
 {{if .Records}}<table><thead><tr><th scope="col">Records</th><th scope="col">Number</th><th scope="col">Earliest</th><th scope="col">Latest</th><th scope="col">Table</th></tr></thead><tbody>
 {{range .Records}}<tr><td><a href="{{.Page}}">{{template "inline" .Title}}</a></td><td>{{count .Count}}</td><td>{{.First}}</td><td>{{.Last}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
 {{end}}</tbody></table>{{else}}<p>No record of the case matches. That says only that none is stored: it does not say the device held none.</p>{{end}}
+<h2>Timeline</h2>
+<table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
+{{range .Timeline}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
+{{end}}</tbody></table>
+<p>The timeline lists every time of every record of this report, its main time and each of its named times (such as sent, read or created), in one order. A time of unknown zone cannot be placed among the others: those are listed on their own, by wall clock.</p>
 <h2>Chain of custody</h2>
 <table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
 {{range .Custody}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>

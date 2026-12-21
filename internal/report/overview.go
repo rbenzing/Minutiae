@@ -24,6 +24,7 @@ type overview struct {
 	Findings, Notices []string
 	Case, Scope       []field
 	Records, Custody  []listed
+	Timeline          []listed // the placed events, then the events of unknown zone
 	Incomplete        []field
 	Reading           []string
 
@@ -75,6 +76,7 @@ func (w *writer) describe(ov *overview) {
 		{"Deleted", count(w.over.Deleted) + " (recovered ones included)"},
 		{"Recovered", count(w.over.Recovered)},
 		{"Without a time", count(w.over.Untimed)},
+		{"Without any time (not in the timeline)", count(w.untimedAll)},
 		{"From superseded runs", count(w.over.SupersededRecords) + " match the filter; without --all-runs or --ingest they are left out"},
 	}
 	ov.Scope = append(ov.Scope,

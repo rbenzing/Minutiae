@@ -218,7 +218,7 @@ func TestReportPagesSplit(t *testing.T) {
 var (
 	tagRE  = regexp.MustCompile(`<[a-zA-Z/!][^>]*>`)
 	nameRE = regexp.MustCompile(`^</?([a-zA-Z0-9]+)`)
-	linkRE = regexp.MustCompile(`^(\.\./)?[a-zA-Z0-9_/-]+\.(html|csv)$`)
+	linkRE = regexp.MustCompile(`^(\.\./)?[a-zA-Z0-9_/-]+\.(html|csv)(#r[0-9]+)?$`)
 	attrRE = regexp.MustCompile(`\s([a-zA-Z-]+)="([^"]*)"`)
 )
 

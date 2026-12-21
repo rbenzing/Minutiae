@@ -116,6 +116,9 @@ type writer struct {
 	over  records.Overview
 	total int64 // selected
 	all   int64 // stored, superseded runs included
+
+	index      []indexed // every record of the report and its page, for the timeline
+	untimedAll int64     // selected records with no time at all
 }
 
 // survey reads the counts the report is checked against.
@@ -151,6 +154,12 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 			return Result{}, err
 		}
 		ov.Records = append(ov.Records, l)
+	}
+	if err := ctx.Err(); err != nil {
+		return Result{}, err
+	}
+	if err := w.writeTimeline(ctx, &ov); err != nil {
+		return Result{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
@@ -221,6 +230,7 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 		if err := p.add(it); err != nil {
 			return err
 		}
+		w.index = append(w.index, indexed{id: full.ID, page: p.current(), state: it.State})
 		return csv.add(it.row())
 	})
 	if err != nil {
