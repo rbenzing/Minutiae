@@ -1,0 +1,331 @@
+package comms
+
+import (
+	"cmp"
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/rbenzing/minutiae/internal/evidence"
+	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
+	"github.com/rbenzing/minutiae/internal/recordtypes/common"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
+)
+
+// ErrTooLarge is returned when a summary would pass one of its bounds: no partial summary is ever returned.
+var ErrTooLarge = errors.New("comms: the summary is too large")
+
+// The bounds of a summary (variables only for the tests).
+var (
+	maxAddresses   = 1_000_000
+	maxLinks       = 5_000_000
+	maxMemberships = 10_000_000
+)
+
+const (
+	maxNames   = 8   // names kept per address; the rest are counted
+	maxMembers = 256 // members of a conversation that still gives links
+)
+
+// Options tunes Build; it has no fields yet.
+type Options struct{}
+
+// Summary is the communication summary of the selected messages and calls.
+type Summary struct {
+	Addresses []Address // busiest first (messages + calls), then address bytes
+	Links     []Link    // most shared conversations first, then the addresses' bytes
+	// Messages and Calls are the records read; MessagesNoParties the messages whose parties are unknown or empty,
+	// CallsNoAddress the calls with no address, LargeConversations the conversations with too many members to link.
+	Messages, Calls, MessagesNoParties, CallsNoAddress, LargeConversations int64
+}
+
+// Address is everything the summary says about one address.
+type Address struct {
+	Address string // exactly as stored
+	Kind    string // its shape (common.AddressKind), never an identity
+	// Messages that list it, by its role (from; to, cc or bcc; member: the first of these it has in a message) and by
+	// the message's direction.
+	Messages, From, To, Member, MessagesIn, MessagesOut, MessagesUnknownDir int64
+	// Calls with it, by direction; missed calls; and the calls whose duration is not known.
+	Calls, CallsIn, CallsOut, CallsUnknownDir, CallsMissed, CallsNoDuration int64
+	CallSeconds                                                             float64 // the sum of the known durations
+	Channels                                                                []Channel
+	// First and Last are the earliest and latest instants (UTC) of its records' main times whose instant is known.
+	First, Last *time.Time
+	// UnplacedTimes: its records whose main time has no known zone; Untimed: those with no main time; NotLive: those
+	// records.Full.State does not call live (counted in every total above as well).
+	UnplacedTimes, Untimed, NotLive int64
+	Names                           []Name // at most maxNames, most records first
+	NamesMore                       int64  // distinct names past maxNames
+}
+
+// Channel counts the records of one type and channel that name an address: a message's channel, or a call's service
+// ("" for a call that records no service).
+type Channel struct {
+	Record, Channel string
+	Count           int64
+}
+
+// Name is a name the evidence gives an address, where it comes from ("message": a participant name, "call": a call's
+// cached name, "contact": a contact card holding the address), and how many records gave it, of which NotLive are not
+// live.
+type Name struct {
+	Text, Source     string
+	Records, NotLive int64
+}
+
+// Link joins two addresses that are members of Conversations shared conversations; A sorts before B.
+type Link struct {
+	A, B          string
+	Conversations int64
+}
+
+// tally is an address while the summary is built.
+type tally struct {
+	Address
+	channels map[Channel]int64 // Count is 0 in the key
+	names    map[Name]*Name    // Records and NotLive are 0 in the key
+}
+
+type builder struct {
+	s      Summary
+	byAddr map[string]*tally
+}
+
+// Build summarizes the messages and calls f selects (its types narrowed to message and call; none named means both,
+// and a filter naming neither gives an empty summary). A full-text condition is records.ErrInvalidFilter. A stored
+// payload that does not decode is evidence.ErrIntegrity naming the record: the validator admitted it at ingest.
+func Build(ctx context.Context, r *records.Reader, f records.Filter, _ Options) (Summary, error) {
+	if f.Text != nil {
+		return Summary{}, fmt.Errorf("%w: the communication summary takes no full-text condition", records.ErrInvalidFilter)
+	}
+	f.Types = selected(f.Types)
+	if len(f.Types) == 0 {
+		return Summary{}, nil
+	}
+	b := builder{byAddr: map[string]*tally{}}
+	if err := r.EachFull(ctx, f, b.add); err != nil {
+		return Summary{}, err
+	}
+	return b.summary(), nil
+}
+
+// selected narrows types to message and call, in a fixed order.
+func selected(types []string) []string {
+	var out []string
+	for _, t := range []string{call.Type, message.Type} {
+		if len(types) == 0 || slices.Contains(types, t) {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+func undecodable(f records.Full, err error) error {
+	return fmt.Errorf("%w: comms: record %d: the stored %s does not decode: %w", evidence.ErrIntegrity, f.ID, f.Type, err)
+}
+
+func (b *builder) add(f records.Full) error {
+	notLive := f.State() != "live"
+	switch f.Type {
+	case message.Type:
+		m, err := message.Decode(f.PayloadV, f.Payload)
+		if err != nil {
+			return undecodable(f, err)
+		}
+		return b.addMessage(f, m, notLive)
+	case call.Type:
+		c, err := call.Decode(f.PayloadV, f.Payload)
+		if err != nil {
+			return undecodable(f, err)
+		}
+		return b.addCall(f, c, notLive)
+	}
+	return nil
+}
+
+// role ranks of a participant: the first a message gives an address counts.
+const (
+	roleFrom = iota
+	roleTo
+	roleMember
+)
+
+func rankOf(role string) int {
+	switch role {
+	case message.RoleFrom:
+		return roleFrom
+	case message.RoleMember:
+		return roleMember
+	}
+	return roleTo
+}
+
+func (b *builder) addMessage(f records.Full, m message.Message, notLive bool) error {
+	b.s.Messages++
+	if m.ParticipantsUnknown || len(m.Participants) == 0 {
+		b.s.MessagesNoParties++
+	}
+	roles := map[string]int{}
+	var order []string
+	names := map[string][]string{}
+	for _, p := range m.Participants {
+		if p.Address == "" {
+			continue
+		}
+		rk, seen := roles[p.Address]
+		if !seen {
+			order = append(order, p.Address)
+			rk = rankOf(p.Role)
+		}
+		roles[p.Address] = min(rk, rankOf(p.Role))
+		if p.Name != "" && !slices.Contains(names[p.Address], p.Name) {
+			names[p.Address] = append(names[p.Address], p.Name)
+		}
+	}
+	for _, addr := range order {
+		t, err := b.tally(addr)
+		if err != nil {
+			return err
+		}
+		t.Messages++
+		switch roles[addr] {
+		case roleFrom:
+			t.From++
+		case roleTo:
+			t.To++
+		default:
+			t.Member++
+		}
+		switch m.Direction {
+		case message.DirIn:
+			t.MessagesIn++
+		case message.DirOut:
+			t.MessagesOut++
+		default:
+			t.MessagesUnknownDir++
+		}
+		t.channels[Channel{Record: message.Type, Channel: m.Channel}]++
+		for _, n := range names[addr] {
+			t.name(n, message.Type, notLive)
+		}
+		t.record(f, notLive)
+	}
+	return nil
+}
+
+func (b *builder) addCall(f records.Full, c call.Call, notLive bool) error {
+	b.s.Calls++
+	if c.Address == "" {
+		b.s.CallsNoAddress++
+		return nil
+	}
+	t, err := b.tally(c.Address)
+	if err != nil {
+		return err
+	}
+	t.Calls++
+	switch c.Direction {
+	case call.DirIn:
+		t.CallsIn++
+	case call.DirOut:
+		t.CallsOut++
+	default:
+		t.CallsUnknownDir++
+	}
+	if c.Outcome == call.OutcomeMissed {
+		t.CallsMissed++
+	}
+	if c.DurationS != nil {
+		t.CallSeconds += *c.DurationS
+	} else {
+		t.CallsNoDuration++
+	}
+	t.channels[Channel{Record: call.Type, Channel: c.Service}]++
+	if c.NameCached != "" {
+		t.name(c.NameCached, call.Type, notLive)
+	}
+	t.record(f, notLive)
+	return nil
+}
+
+// tally returns the tally of addr, adding it within the address bound.
+func (b *builder) tally(addr string) (*tally, error) {
+	if t, ok := b.byAddr[addr]; ok {
+		return t, nil
+	}
+	if len(b.byAddr) >= maxAddresses {
+		return nil, fmt.Errorf("%w: more than %d addresses", ErrTooLarge, maxAddresses)
+	}
+	t := &tally{Address: Address{Address: addr, Kind: common.AddressKind(addr)}, channels: map[Channel]int64{}, names: map[Name]*Name{}}
+	b.byAddr[addr] = t
+	return t, nil
+}
+
+// record counts the time and the state of one record of t.
+func (t *tally) record(f records.Full, notLive bool) {
+	if notLive {
+		t.NotLive++
+	}
+	switch {
+	case f.TS == nil:
+		t.Untimed++
+	case f.TS.Basis == records.BasisLocalUnknown:
+		t.UnplacedTimes++
+	default:
+		at := f.TS.T.UTC()
+		if t.First == nil || at.Before(*t.First) {
+			t.First = &at
+		}
+		if t.Last == nil || at.After(*t.Last) {
+			last := at
+			t.Last = &last
+		}
+	}
+}
+
+func (t *tally) name(text, source string, notLive bool) {
+	k := Name{Text: text, Source: source}
+	n, ok := t.names[k]
+	if !ok {
+		n = &Name{Text: text, Source: source}
+		t.names[k] = n
+	}
+	n.Records++
+	if notLive {
+		n.NotLive++
+	}
+}
+
+func (b *builder) summary() Summary {
+	s := b.s
+	s.Addresses = make([]Address, 0, len(b.byAddr))
+	for _, t := range b.byAddr {
+		a := t.Address
+		for ch, n := range t.channels {
+			ch.Count = n
+			a.Channels = append(a.Channels, ch)
+		}
+		slices.SortFunc(a.Channels, func(x, y Channel) int {
+			return cmp.Or(cmp.Compare(y.Count, x.Count), cmp.Compare(x.Record, y.Record), cmp.Compare(x.Channel, y.Channel))
+		})
+		for _, n := range t.names {
+			a.Names = append(a.Names, *n)
+		}
+		slices.SortFunc(a.Names, func(x, y Name) int {
+			return cmp.Or(cmp.Compare(y.Records, x.Records), cmp.Compare(x.Text, y.Text), cmp.Compare(x.Source, y.Source))
+		})
+		if len(a.Names) > maxNames {
+			a.NamesMore = int64(len(a.Names) - maxNames)
+			a.Names = a.Names[:maxNames]
+		}
+		s.Addresses = append(s.Addresses, a)
+	}
+	slices.SortFunc(s.Addresses, func(x, y Address) int {
+		return cmp.Or(cmp.Compare(y.Messages+y.Calls, x.Messages+x.Calls), cmp.Compare(x.Address, y.Address))
+	})
+	return s
+}
