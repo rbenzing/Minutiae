@@ -1132,3 +1132,20 @@ A page of ordinary records already needed twice the 2 GiB, and memory grows with
 | 1,000 records of 64 KiB | 146 | 0.9, 1.2 | 0.30 GiB, 0.10 GiB (all three) | 2 min 15 s |
 
 The report of 100,000 records takes 4.5 minutes longer, for 460 more starts of the browser; the printed files of each run come to 1.72 to 1.73 GB of PDF for 361 to 363 MB of HTML. The live heap of the report stays under 8 MiB in both: the pages are read one at a time. Not measured: a single record near the 16 MiB limit of a stored payload, other browsers, Linux and macOS, and a run with `--verify`.
+
+## The timeline of a report (plan 6A)
+
+Plan 6A adds a timeline to every report: each time of each record (its main time and its named times) as an entry of `timeline/` pages and of `csv/timeline.csv`, with the times of unknown zone apart. It asked what this costs on the report of plan 7A. `TestScaleReport` (as in plan 7A: 100,000 generated records of about 1 KiB over 8 artifacts, HTML pages and CSV tables, no `--verify`, no `--pdf`) now also checks that both timeline tables hold every stored event.
+
+Machine: AMD Ryzen 7 260, 15.3 GiB RAM, SSD, Windows 11 Pro, go1.26.8, `CGO_ENABLED=0`, `GOMAXPROCS=2`, below-normal priority, run on 2026-12-21, with `TMP`, `TEMP` and `TMPDIR` under `MINUTIAE_SCALE_DIR`. Each run was its own process with its own case, one after the other, as the only work of this project on the machine; the examiner's own programs were open, and the processor load read before each run is given. "Before" is commit 63625392 (no timeline); "after" is commit 1d498aea; "after, leaner" is the commit that keeps one copy of each page name and state text in the index the timeline links through.
+
+| Run | Build | Load before | Seconds | Files | Bytes written | Peak live heap |
+|---|---|---|---|---|---|---|
+| 1 | before | 19% | 22.2 | 121 | 418,011,322 | 3,884,408 B |
+| 2 | after | 34% | 27.3 | 219 | 468,098,052 | 21,254,192 B |
+| 3 | before | 23% | 28.6 | 121 | 418,011,314 | 3,826,152 B |
+| 4 | after | 17% | 33.3 | 219 | 468,098,050 | 21,377,488 B |
+| 5 | after, leaner | (not read) | 27.4 | 219 | 468,098,040 | 15,187,200 B |
+| 6 | after, leaner | 22% | 30.9 | 219 | 468,098,048 | 16,865,880 B |
+
+The generated case has 95,036 timed events (no named times, none of unknown zone). The timeline adds 98 files (96 pages of 1,000 entries and two tables), 50 MB (12%) and about 5 seconds (about 20%) to the report. The live heap grows by the index of every record the report shows (its id, page and state, about 40 bytes a record and the growth of the slice that holds it), about 12 MiB for 100,000 records; before the page names and states were shared it was 17 MiB. Not measured: a case with many named times per record, times of unknown zone, a run with `--pdf`, and more records (the index grows with them).
