@@ -20,7 +20,7 @@ import (
 
 func newRecordsCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := newGroupCmd("records", "List, show and summarise the records parsers stored in a case database")
-	cmd.AddCommand(newRecordsListCmd(d, opts), newRecordsShowCmd(d, opts), newRecordsStatsCmd(d, opts), newRecordsSearchCmd(d, opts), newRecordsReindexCmd(d, opts), newRecordsTimelineCmd(d, opts))
+	cmd.AddCommand(newRecordsListCmd(d, opts), newRecordsShowCmd(d, opts), newRecordsStatsCmd(d, opts), newRecordsSearchCmd(d, opts), newRecordsReindexCmd(d, opts), newRecordsTimelineCmd(d, opts), newRecordsCommsCmd(d, opts))
 	return cmd
 }
 

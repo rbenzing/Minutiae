@@ -247,6 +247,10 @@ minutiae records stats --case ./cases/CASE01 --by parser
 minutiae records timeline --case ./cases/CASE01 --from 2026-10-04T00:00:00Z --to 2026-10-05T00:00:00Z
 minutiae records timeline --case ./cases/CASE01 --type message --kind time:read --sort -ts
 minutiae records timeline --case ./cases/CASE01 --zone unknown      # the times of unknown zone, on their own
+
+# Communications: who the messages and calls are with, and who shares conversations
+minutiae records comms --case ./cases/CASE01                       # the busiest 100 addresses
+minutiae records comms --case ./cases/CASE01 --links --limit 0     # every pair of addresses that share a conversation
 ```
 
 `records timeline` prints one line per event: its time, its kind (`time` for a
@@ -255,6 +259,15 @@ type, markers and summary. Its `--from`/`--to` select events by their own time.
 A time of unknown zone (`~local`) is never placed among the others: it is left
 out, counted at the end, and listed by `--zone unknown`. The records with no time
 at all are counted too.
+
+`records comms` prints one line per address: the address exactly as stored and
+its shape (phone, email, ...), its messages by role and its calls by direction,
+its first and last time, how many of its records are not live, and the names
+the evidence gives it (from messages, calls and contact cards that hold exactly
+that address). Nothing is merged: two spellings of a number, or one person in
+two apps, are two addresses, and the device owner is not detected. `--links`
+lists the pairs of addresses that share conversations (threads, kept apart per
+artifact); a conversation of more than 256 members gives no links and is counted.
 
 A cursor only continues the listing (filters, `--sort`, case) that produced it.
 Records of a superseded run are hidden unless you pass `--all-runs`. Text output
