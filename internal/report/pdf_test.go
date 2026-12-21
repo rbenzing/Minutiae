@@ -84,7 +84,7 @@ func TestReportPDF(t *testing.T) {
 	if pages < 4 || p.n != pages || len(files) != res.Files {
 		t.Errorf("%d pages, %d printed, %d files, %+v", pages, p.n, len(files), res)
 	}
-	if ents, _ := os.ReadDir(dir); len(ents) != 7 { // report.html, SHA256SUMS, csv, custody, pdf, records, timeline
+	if ents, _ := os.ReadDir(dir); len(ents) != 7 { // report.html, SHA256SUMS, csv, custody, pdf, records, timeline (no address: no comms)
 		t.Errorf("left in the folder: %v", ents)
 	}
 	if !strings.Contains(read(t, dir, "report.html"), "a browser 1.2") {

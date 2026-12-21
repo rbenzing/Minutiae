@@ -57,3 +57,7 @@ details::details-content{content-visibility:visible;block-size:auto}}
 
 {{define "event"}}<tr><td>{{.Time}}</td><td>{{template "inline" .Kind}}</td><td><a href="{{.Link}}">record {{.ID}}</a></td><td dir="auto">{{template "value" .Type}}</td><td class="state">{{template "inline" .State}}</td><td dir="auto">{{template "value" .Summary}}</td></tr>
 {{end}}
+{{define "address"}}<tr><td dir="auto">{{template "value" .Address}}</td><td>{{.Kind}}</td><td>{{.Messages}}</td><td>{{.Calls}}</td><td>{{.First}}</td><td>{{.Last}}</td><td>{{count .NotLive}}</td><td dir="auto">{{template "value" .Names}}</td></tr>
+{{end}}
+{{define "link"}}<tr><td dir="auto">{{template "value" .A}}</td><td dir="auto">{{template "value" .B}}</td><td>{{count .Conversations}}</td></tr>
+{{end}}

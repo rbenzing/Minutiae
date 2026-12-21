@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
@@ -460,4 +461,35 @@ func (b *builder) summary() Summary {
 		return cmp.Or(cmp.Compare(y.Messages+y.Calls, x.Messages+x.Calls), cmp.Compare(x.Address, y.Address))
 	})
 	return s
+}
+
+// NamesText is the names of a as one text, each shown through show: "Ann (message, 2); Old Ann (contact, 1, 1 not
+// live); 3 more".
+func (a Address) NamesText(show func(string) string) string {
+	var parts []string
+	for _, n := range a.Names {
+		s := fmt.Sprintf("%s (%s, %d", show(n.Text), n.Source, n.Records)
+		if n.NotLive > 0 {
+			s += fmt.Sprintf(", %d not live", n.NotLive)
+		}
+		parts = append(parts, s+")")
+	}
+	if a.NamesMore > 0 {
+		parts = append(parts, fmt.Sprintf("%d more", a.NamesMore))
+	}
+	return strings.Join(parts, "; ")
+}
+
+// ChannelsText is the channels of a as one text, each shown through show: "message:sms=12; call:whatsapp=3; call (no
+// service)=1".
+func (a Address) ChannelsText(show func(string) string) string {
+	parts := make([]string, 0, len(a.Channels))
+	for _, ch := range a.Channels {
+		if ch.Channel == "" {
+			parts = append(parts, fmt.Sprintf("%s (no service)=%d", ch.Record, ch.Count))
+			continue
+		}
+		parts = append(parts, fmt.Sprintf("%s:%s=%d", ch.Record, show(ch.Channel), ch.Count))
+	}
+	return strings.Join(parts, "; ")
 }

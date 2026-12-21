@@ -162,6 +162,9 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 	if err := w.writeTimeline(ctx, &ov); err != nil {
 		return Result{}, err
 	}
+	if err := w.writeComms(ctx, &ov); err != nil {
+		return Result{}, err
+	}
 	if err := ctx.Err(); err != nil {
 		return Result{}, err
 	}

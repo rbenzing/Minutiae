@@ -280,8 +280,11 @@ func TestReportHostileText(t *testing.T) {
 			}
 		}
 	}
-	if pages != 5 { // overview, two types, artifacts, audit; no parse job, so no page of them
-		t.Errorf("%d pages checked, want 5", pages)
+	if pages != 6 { // overview, two types, artifacts, audit, the one address of the messages; no parse job, so no page of them
+		t.Errorf("%d pages checked, want 6", pages)
+	}
+	if names := rowsOf(t, dir, "csv/comms-addresses.csv")[0]["names"]; !strings.HasPrefix(names, "'=HYPERLINK") {
+		t.Errorf("the names cell of an address is not kept from being a formula: %q", names)
 	}
 	row := rowsOf(t, dir, "csv/"+fileName(1, recs[1].Type)+".csv")[0]
 	if row["summary"] != "'=1+1" || row["body"] != "'+15550100" || row["stored data"] == "" {

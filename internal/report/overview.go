@@ -26,6 +26,9 @@ type overview struct {
 	Case, Scope       []field
 	Records, Custody  []listed
 	Timeline          []listed // the placed events, then the events of unknown zone
+	Comms             []listed // the addresses, then the links (none when the summary was not made)
+	CommsTotals       []field
+	CommsNote         string // why the communication summary was not made
 	Incomplete        []field
 	Reading           []string
 

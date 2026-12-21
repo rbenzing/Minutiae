@@ -98,22 +98,6 @@ func commsAddressOf(a comms.Address) commsAddressJSON {
 	return out
 }
 
-// commsNamesText is the names of an address as one text: "Ann (message, 2); Old Ann (contact, 1, 1 not live)".
-func commsNamesText(a comms.Address) string {
-	var parts []string
-	for _, n := range a.Names {
-		s := fmt.Sprintf("%s (%s, %d", printable(n.Text), n.Source, n.Records)
-		if n.NotLive > 0 {
-			s += fmt.Sprintf(", %d not live", n.NotLive)
-		}
-		parts = append(parts, s+")")
-	}
-	if a.NamesMore > 0 {
-		parts = append(parts, fmt.Sprintf("%d more", a.NamesMore))
-	}
-	return strings.Join(parts, "; ")
-}
-
 func commsAddressLine(a comms.Address) string {
 	when := "no placed time"
 	if a.First != nil {
@@ -128,7 +112,7 @@ func commsAddressLine(a comms.Address) string {
 	if a.NotLive > 0 {
 		parts = append(parts, fmt.Sprintf("not live %d", a.NotLive))
 	}
-	if names := commsNamesText(a); names != "" {
+	if names := a.NamesText(printable); names != "" {
 		parts = append(parts, names)
 	}
 	return strings.Join(parts, "  ")
