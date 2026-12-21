@@ -43,7 +43,7 @@ var blocks = []block{
 	{"sqlite", []string{"internal/sqlitefile/...", "internal/dbrecover/..."}},
 	{"parsers", []string{"internal/parse/...", "internal/parsers/...", "internal/decode/...", "internal/artparse/...", "internal/recordtypes/..."}},
 	{"case", []string{"internal/evidence/...", "internal/records/...", "internal/examine/...", "internal/version/..."}},
-	{"cli", []string{"internal/cli/...", "internal/report/...", "internal/browserpdf/...", "internal/safetext/...", "cmd/..."}},
+	{"cli", []string{"internal/cli/...", "internal/report/...", "internal/comms/...", "internal/browserpdf/...", "internal/safetext/...", "cmd/..."}},
 	{"tools", []string{"internal/archtest/...", "tools/..."}},
 }
 
