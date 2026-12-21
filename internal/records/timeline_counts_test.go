@@ -89,3 +89,33 @@ func TestTimelineCountsIgnoreTheEventWindow(t *testing.T) {
 		t.Fatalf("type message: got %+v, want %+v", got, want)
 	}
 }
+
+func TestCountEventsMatchesTheTimeline(t *testing.T) {
+	unknown := records.Time{T: tl0, Basis: records.BasisLocalUnknown}
+	r := timelineCase(t, []records.Record{
+		{Time: tlAt(0), Times: []records.NamedTime{named("sent", *tlAt(time.Second)), named("read", unknown)}},
+		{Time: &unknown, Times: []records.NamedTime{named("sent", *tlAt(time.Hour))}},
+		{},
+	})
+	from := tl0.Add(time.Second)
+	for name, q := range map[string]records.TimelineQuery{
+		"placed":    {},
+		"unplaced":  {Unplaced: true},
+		"window":    {From: &from},
+		"kind sent": {Kinds: []records.EventKind{{Named: true, Kind: "sent"}}},
+	} {
+		n, capped, err := r.CountEvents(ctx, q, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := len(walkTimeline(t, r, q, false, 100)); n != int64(want) || capped {
+			t.Errorf("%s: counted %d (capped %v), the timeline lists %d", name, n, capped, want)
+		}
+	}
+	if n, capped, err := r.CountEvents(ctx, records.TimelineQuery{}, 2); err != nil || n != 2 || !capped {
+		t.Errorf("capped: %d %v %v, want 2 capped", n, capped, err)
+	}
+	if _, _, err := r.CountEvents(ctx, records.TimelineQuery{}, -1); !errors.Is(err, records.ErrInvalidPage) {
+		t.Errorf("limit -1: %v, want ErrInvalidPage", err)
+	}
+}
