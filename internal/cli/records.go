@@ -20,7 +20,7 @@ import (
 
 func newRecordsCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := newGroupCmd("records", "List, show and summarise the records parsers stored in a case database")
-	cmd.AddCommand(newRecordsListCmd(d, opts), newRecordsShowCmd(d, opts), newRecordsStatsCmd(d, opts), newRecordsSearchCmd(d, opts), newRecordsReindexCmd(d, opts))
+	cmd.AddCommand(newRecordsListCmd(d, opts), newRecordsShowCmd(d, opts), newRecordsStatsCmd(d, opts), newRecordsSearchCmd(d, opts), newRecordsReindexCmd(d, opts), newRecordsTimelineCmd(d, opts))
 	return cmd
 }
 
@@ -29,14 +29,34 @@ func newRecordsCmd(d Deps, opts *rootOptions) *cobra.Command {
 // attacker-controlled: it reaches the terminal only through printable (or, for
 // the payload, escapeText), never raw. --json output keeps the strings as given.
 
-// recordFilterFlags registers the flags shared by `records list` and `records
-// stats` and returns the function that turns them into a filter.
+// recordFilterFlags registers the flags shared by `records list`, `records
+// stats` and `report create` and returns the function that turns them into a
+// filter: the selection of recordSelectFlags plus a window on the records' main time.
 func recordFilterFlags(cmd *cobra.Command) func() (records.Filter, error) {
 	fl := cmd.Flags()
-	types := fl.StringArray("type", nil, "only this record type (repeatable)")
 	from := fl.String("from", "", "only records at or after this time (RFC 3339)")
 	to := fl.String("to", "", "only records before this time (RFC 3339)")
 	untimed := fl.Bool("include-untimed", false, "with --from/--to, also select records that have no time")
+	sel := recordSelectFlags(cmd)
+	return func() (records.Filter, error) {
+		f, err := sel()
+		if err != nil {
+			return f, err
+		}
+		f.IncludeUntimed = *untimed
+		if f.From, err = parseTimeFlag("from", *from); err != nil {
+			return f, err
+		}
+		f.To, err = parseTimeFlag("to", *to)
+		return f, err
+	}
+}
+
+// recordSelectFlags registers the record selection flags that say nothing about
+// time and returns the function that turns them into a filter.
+func recordSelectFlags(cmd *cobra.Command) func() (records.Filter, error) {
+	fl := cmd.Flags()
+	types := fl.StringArray("type", nil, "only this record type (repeatable)")
 	artifacts := fl.StringArray("artifact", nil, "only records of this artifact id (repeatable)")
 	prefix := fl.String("path-prefix", "", "only records whose source path starts with this text (case-sensitive, literal)")
 	deleted := fl.String("deleted", "any", "deleted records: any, only or none")
@@ -48,15 +68,9 @@ func recordFilterFlags(cmd *cobra.Command) func() (records.Filter, error) {
 	return func() (records.Filter, error) {
 		f := records.Filter{
 			Types: *types, ArtifactIDs: *artifacts, PathPrefix: *prefix,
-			IncludeUntimed: *untimed, IngestID: *ingest, IncludeSuperseded: *allRuns,
+			IngestID: *ingest, IncludeSuperseded: *allRuns,
 		}
 		var err error
-		if f.From, err = parseTimeFlag("from", *from); err != nil {
-			return f, err
-		}
-		if f.To, err = parseTimeFlag("to", *to); err != nil {
-			return f, err
-		}
 		if f.Deleted, err = parseTri("deleted", *deleted); err != nil {
 			return f, err
 		}

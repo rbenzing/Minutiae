@@ -242,7 +242,19 @@ minutiae records show  --case ./cases/CASE01 1234 --payload
 
 # Counts, overall and by type | parser | artifact | deleted | run
 minutiae records stats --case ./cases/CASE01 --by parser
+
+# Timeline: every time of the selected records (main time, and named times such as sent, read, created) in one order
+minutiae records timeline --case ./cases/CASE01 --from 2026-10-04T00:00:00Z --to 2026-10-05T00:00:00Z
+minutiae records timeline --case ./cases/CASE01 --type message --kind time:read --sort -ts
+minutiae records timeline --case ./cases/CASE01 --zone unknown      # the times of unknown zone, on their own
 ```
+
+`records timeline` prints one line per event: its time, its kind (`time` for a
+record's main time, with its end; `time:KIND` for a named time), the record id,
+type, markers and summary. Its `--from`/`--to` select events by their own time.
+A time of unknown zone (`~local`) is never placed among the others: it is left
+out, counted at the end, and listed by `--zone unknown`. The records with no time
+at all are counted too.
 
 A cursor only continues the listing (filters, `--sort`, case) that produced it.
 Records of a superseded run are hidden unless you pass `--all-runs`. Text output
