@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
+	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/version"
 )
 
@@ -127,7 +128,7 @@ func (w *writer) incomplete(ov *overview) []field {
 		out = append(out, field{"Ingest " + g.IngestID + " (" + g.Parser + " " + g.ParserVersion + ")", s})
 	}
 	for _, k := range slices.Sorted(maps.Keys(w.over.Runs)) {
-		if k != runComplete {
+		if k != records.RunComplete {
 			out = append(out, field{"Ingest runs", fmt.Sprintf("%d ended %s: the records they stored say so in their state", w.over.Runs[k], k)})
 		}
 	}

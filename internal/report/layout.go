@@ -2,16 +2,13 @@ package report
 
 import (
 	"cmp"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
 	"github.com/rbenzing/minutiae/internal/recordtypes/call"
-	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 	"github.com/rbenzing/minutiae/internal/recordtypes/web"
@@ -232,60 +229,4 @@ func seconds(s *float64) string {
 		return ""
 	}
 	return strconv.FormatFloat(*s, 'f', -1, 64) + " s"
-}
-
-// runComplete is the outcome of an ingest that stored everything it read.
-const runComplete = "complete"
-
-// stateOf says in words what kind of record f is. "live" is said only of a record nothing qualifies.
-func stateOf(f records.Full) string {
-	var s []string
-	if f.Deleted {
-		s = append(s, "deleted")
-	}
-	if f.Recovered {
-		w := "recovered (method " + f.Method
-		if f.Confidence != nil {
-			w += fmt.Sprintf(", confidence %d of 100", *f.Confidence)
-		}
-		s = append(s, w+")")
-	} else if f.Confidence != nil {
-		s = append(s, fmt.Sprintf("confidence %d of 100", *f.Confidence))
-	}
-	if f.Superseded {
-		s = append(s, "superseded by a later run")
-	}
-	if f.ArtifactIncomplete {
-		s = append(s, "from an incomplete artifact")
-	}
-	switch {
-	case f.Gap != nil:
-		s = append(s, "from an ingest that is not complete")
-	case f.Run == nil:
-		s = append(s, "the end of its ingest is not known")
-	case f.Run.Outcome != runComplete:
-		s = append(s, "from an ingest that ended "+f.Run.Outcome)
-	}
-	if n := len(f.Provenance.Problems) + f.Provenance.ProblemsSuppressed; n > 0 {
-		s = append(s, fmt.Sprintf("%d provenance problem(s)", n))
-	}
-	// the payload's own provenance: presence counts, as in common.IsLive
-	var p struct{ Recovery, Snapshot, Deleted map[string]any }
-	if err := json.Unmarshal(f.Payload, &p); err != nil {
-		s = append(s, "stored data not readable")
-	} else if !common.IsLive(p.Recovery, p.Snapshot, p.Deleted) {
-		if p.Snapshot != nil {
-			s = append(s, "from a snapshot")
-		}
-		if p.Recovery != nil && !f.Recovered {
-			s = append(s, "carries recovery data")
-		}
-		if p.Deleted != nil && !f.Deleted {
-			s = append(s, "carries a deletion mark")
-		}
-	}
-	if len(s) == 0 {
-		return "live"
-	}
-	return strings.Join(s, "; ")
 }

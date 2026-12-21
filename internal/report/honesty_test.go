@@ -57,13 +57,6 @@ func TestReportAbortedIngestIsNotLive(t *testing.T) {
 	}
 }
 
-// stateOf never says live when the end of the ingest is not known.
-func TestStateWithoutARun(t *testing.T) {
-	if got := stateOf(records.Full{Payload: []byte(`{}`)}); got != "the end of its ingest is not known" {
-		t.Error(got)
-	}
-}
-
 // Text the parsers cut or altered is named next to the record, whatever the type and wherever the mark is.
 func TestAlterations(t *testing.T) {
 	for in, want := range map[string][]string{

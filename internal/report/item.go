@@ -33,7 +33,7 @@ type item struct {
 func itemOf(f records.Full) item {
 	l := layoutOf(f.Type)
 	it := item{
-		ID: f.ID, Type: f.Type, Time: timeText(f.TS), State: stateOf(f), Summary: f.Summary, Body: f.Body,
+		ID: f.ID, Type: f.Type, Time: timeText(f.TS), State: f.State(), Summary: f.Summary, Body: f.Body,
 		Altered: alterations(f.Payload), Payload: string(f.Payload),
 	}
 	if f.TSEnd != nil {

@@ -608,7 +608,7 @@ func (w *Writer) End(ctx context.Context) (IngestResult, error) {
 	if err := w.restoreSync(ctx); err != nil {
 		return IngestResult{}, err
 	}
-	concl := w.conclusion("complete")
+	concl := w.conclusion(RunComplete)
 	e, err := w.c.Audit.Append(evidence.ActionIngestEnd, "", concl.Details())
 	if err != nil {
 		return IngestResult{}, fmt.Errorf("audit ingest end: %w", err)
