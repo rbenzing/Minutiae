@@ -546,7 +546,7 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab tl.Table, table s
 	msg := message.Message{
 		Channel: channelTelegram, Direction: dir, Kind: kindOf(v, top, hasTop, state),
 		Status: statusOf(raw, dir, send, sendOK), Read: readOf(raw, dir, rs, rsOK),
-		Attachments: atts,
+		Attachments: atts, Locations: locationsOf(raw),
 	}
 
 	d := dialog{class: classUnknown}

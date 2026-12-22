@@ -40,6 +40,10 @@ func full() message.Message {
 		Attachments: []message.Attachment{{
 			Name: "a.jpg", Mime: "image/jpeg", Size: ptr(int64(0)), SourceRef: "Library/SMS/a.jpg", ArtifactID: "art-1", ArtifactSHA256: strings.Repeat("ab", 32),
 		}},
+		Locations: []message.Location{
+			{Kind: message.LocationVenue, Latitude: ptr(52.5), Longitude: ptr(-13.405), AccuracyM: ptr(0.0), Name: "Bar", Address: "Street 1"},
+			{Kind: message.LocationLive, State: message.CoordinatesInvalid},
+		},
 		GUID:           "G-1",
 		TargetGUID:     "G-0",
 		Service:        "iMessage",
@@ -387,7 +391,7 @@ func TestMessageBuilderOmitsAbsent(t *testing.T) {
 func TestMessagePayloadIsCanonicalTypes(t *testing.T) {
 	for name, m := range map[string]message.Message{"minimal": minimal(), "full": full(), "group": groupMMS()} {
 		if !canonical(m.Payload()) {
-			t.Errorf("%s payload holds a type outside string, bool, int64, json.Number, []any, map[string]any", name)
+			t.Errorf("%s payload holds a type outside string, bool, int64, float64, json.Number, []any, map[string]any", name)
 		}
 	}
 	m := full()
@@ -417,7 +421,7 @@ func TestMessagePayloadIsCanonicalTypes(t *testing.T) {
 
 func canonical(v any) bool {
 	switch x := v.(type) {
-	case string, bool, int64, json.Number:
+	case string, bool, int64, float64, json.Number:
 		return true
 	case []any:
 		for _, e := range x {

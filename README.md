@@ -252,6 +252,9 @@ minutiae records timeline --case ./cases/CASE01 --zone unknown      # the times 
 minutiae records comms --case ./cases/CASE01                       # the busiest 100 addresses
 minutiae records comms --case ./cases/CASE01 --links --limit 0     # every pair of addresses that share a conversation
 
+# Locations: the positions messages and calendar entries hold
+minutiae records locations --case ./cases/CASE01 --limit 0
+
 # Keyword lists: every term of a list (one per line) counted, and its first hits listed with their state
 minutiae records keywords --case ./cases/CASE01 --list words.txt --hits 20
 minutiae records keywords --case ./cases/CASE01 --list fragments.txt --substring --json
@@ -275,6 +278,18 @@ lists the pairs of addresses that share conversations (threads, kept apart per
 artifact), with how many of those conversations have no live record; a
 conversation of more than 256 members gives no links and is counted. An address
 or a name longer than 512 bytes is clipped on a line and kept whole in `--json`.
+
+`records locations` prints one line per position: its record's time, its kind (a
+sent place, a live share and its last position, a venue, the point an app keeps
+with a photo, a calendar place), latitude and longitude with every stored digit,
+name, address, and the record with its state when it is not live. **A position is
+what an app stored: it does not show where the device or a person was.** One
+without usable coordinates is listed with the reason, and `0, 0` is marked: it is
+a place, and also what programs write for none. Positions inside photos, in
+message text and in links are not read. Messages parsed before this command
+existed are counted as `NOT LIFTED`: parse their artifacts again to see theirs.
+`report create` lists the same positions of its records (`locations/`,
+`csv/locations.csv`).
 
 `records keywords` reads a keyword list (UTF-8, one term per line, blank lines
 skipped, no comment syntax, at most 1,000 terms) and searches the selected

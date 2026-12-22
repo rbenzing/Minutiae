@@ -360,12 +360,13 @@ func TestLayoutValues(t *testing.T) {
 }
 
 func FuzzCell(f *testing.F) {
-	for _, s := range []string{"", "=1", "-5", "-5+1", "+1", "@x", "\t=1", "\r=1", "a\x00", "＝1", "\n=1", "\u3164", hostile} {
+	number := regexp.MustCompile(`\A-[0-9]+(\.[0-9]+)?\z`)
+	for _, s := range []string{"", "=1", "-5", "-1.5", "-1.5+1", "-1.", "-5+1", "+1", "@x", "\t=1", "\r=1", "a\x00", "＝1", "\n=1", "\u3164", hostile} {
 		f.Add(s)
 	}
 	f.Fuzz(func(t *testing.T, s string) {
 		c := cell(s)
-		if c != "" && strings.ContainsRune("=+@\t\r\n", rune(c[0])) || strings.HasPrefix(c, "-") && strings.Trim(c[1:], "0123456789") != "" {
+		if c != "" && strings.ContainsRune("=+@\t\r\n", rune(c[0])) || strings.HasPrefix(c, "-") && !number.MatchString(c) {
 			t.Errorf("cell(%q) = %q can run as a formula", s, c)
 		}
 		if strings.ContainsAny(c, "\x00\x1b\u202e\u3164") {

@@ -46,6 +46,7 @@ func build(m parse.MapContext, f msgFacts) ([]records.Record, error) {
 	if l, ok := f.Type.label(); ok && !f.LegacySys {
 		raw["label_"+f.Type.Column] = l
 	}
+	msg.Locations = locationsOf(&f)
 
 	// chat
 	if f.Chat.Str != "" {

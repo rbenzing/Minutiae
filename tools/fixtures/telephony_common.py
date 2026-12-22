@@ -901,6 +901,29 @@ def residue_self_test():
     return bad
 
 
+def location_item(kind, lat, lon, accuracy=None, name=None, address=None):
+    """One entry of message.locations (plan 6E): both coordinates as stored, or neither and coordinate_state: missing
+    (none read), invalid (a value that is no finite number within +-90 / +-180), partial (one of the two)."""
+    def fine(v, lim):
+        return isinstance(v, (int, float)) and not isinstance(v, bool) and -lim <= v <= lim
+    item = {"kind": kind}
+    if lat is None and lon is None:
+        item["coordinate_state"] = "missing"
+    elif (lat is not None and not fine(lat, 90)) or (lon is not None and not fine(lon, 180)):
+        item["coordinate_state"] = "invalid"
+    elif lat is None or lon is None:
+        item["coordinate_state"] = "partial"
+    else:
+        item["latitude"], item["longitude"] = lat, lon
+    if accuracy is not None and accuracy >= 0:
+        item["accuracy_m"] = accuracy
+    if name:
+        item["name"] = name
+    if address:
+        item["address"] = address
+    return item
+
+
 if __name__ == "__main__":
     if sys.argv[1:] != ["--self-test"]:
         sys.stderr.write("usage: telephony_common.py --self-test\n")

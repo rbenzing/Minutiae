@@ -1564,6 +1564,13 @@ def expect_message(table, r, ctx, remote):
                "status": "unknown", "raw": raw}
     if attachments:
         payload["attachments"] = attachments
+    if lab in ("location", "live_location"):
+        loc = raw.get("location", {})
+        payload["locations"] = [C.location_item("shared" if lab == "location" else "live", loc.get("latitude"), loc.get("longitude"),
+                                                name=loc.get("place_name"), address=loc.get("place_address"))]
+        final = [loc.get("live_location_final_" + n) for n in ("latitude", "longitude")]
+        if final != [None, None]:
+            payload["locations"].append(C.location_item("live_final", *final))
     if unknown_p:
         payload["participants_unknown"] = True
     thread = {}

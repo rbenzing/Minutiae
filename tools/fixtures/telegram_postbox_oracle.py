@@ -1349,6 +1349,22 @@ def record(table, rowid, typ, time, time_end, times, body, summary, payload, fil
             "time_end": time_end, "times": times, "deleted": False, "summary": summary, "body": body, "payload": payload}
 
 
+def map_location(e):
+    """The entry of message.locations (plan 6E) of one map in raw: its coordinates, or why it has none."""
+    loc = {"kind": "live" if "live_period" in e else "venue" if e.get("venue_title") or e.get("venue_address") else "shared"}
+    have = [k for k in ("latitude", "longitude") if k in e]
+    if "coordinate_state" in e:
+        loc["coordinate_state"] = "invalid"
+    elif len(have) == 2:
+        loc["latitude"], loc["longitude"] = e["latitude"], e["longitude"]
+    else:
+        loc["coordinate_state"] = "partial" if have else "missing"
+    for key, src in (("accuracy_m", "accuracy_m"), ("name", "venue_title"), ("address", "venue_address")):
+        if e.get(src) not in (None, ""):
+            loc[key] = e[src]
+    return loc
+
+
 def map_t7(rowid, key, value, env, item_states, file="any", features=()):
     """The message or call record of one t7 row (design 10.1-10.3); features: the plan 4I6b mappings to apply (a
     subset of FEATURES; a call carries none of the message-level ones)."""
@@ -1409,6 +1425,9 @@ def map_t7(rowid, key, value, env, item_states, file="any", features=()):
             p["text_source"] = "text"
     if atts:
         p["attachments"] = atts[:MAX_ITEMS]
+    maps = [e for key in ("media", "media_refs") for e in raw.get(key, []) if e.get("class") == "TelegramMediaMap"]
+    if maps:
+        p["locations"] = [map_location(e) for e in maps]
     if "read-state" in features:
         read = read_raw(raw, k, direction, env)
         if read is not None:

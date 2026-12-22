@@ -491,6 +491,7 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, tab typeTable, s site
 		Channel: channelTelegram, Direction: dir, Kind: kindOf(r, md),
 		Status:      statusOf(dir, r.en.Flags, k, keyOK),
 		Attachments: md.atts,
+		Locations:   locationsOf(raw),
 		Read:        read,
 	}
 	if keyOK {

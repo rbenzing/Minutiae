@@ -29,6 +29,9 @@ type overview struct {
 	Comms             []listed // the addresses, then the links (none when the summary was not made)
 	CommsTotals       []field
 	CommsNote         string   // why the communication summary was not made
+	Locations         []listed // the locations of the records
+	LocationTotals    []field
+	LocationNote      string   // that some records were read before positions were listed
 	Keywords          []listed // the terms, then the listed hits (none when no list was given)
 	KeywordsList      []field  // the list searched: its name, size, SHA-256, lines, terms and mode
 	KeywordsNote      string   // what a search of that mode ignores and misses

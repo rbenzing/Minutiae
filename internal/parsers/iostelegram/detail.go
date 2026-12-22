@@ -236,7 +236,7 @@ func representations(f postbox.Field, tab typeTable, k *keyReader) {
 // doubleHex is the 8 bytes of a stored double as one hex number (the IEEE bits, most significant first).
 func doubleHex(v float64) string { return fmt.Sprintf("%016x", math.Float64bits(v)) }
 
-// mapDetail is a TelegramMediaMap's detail (Q10: raw only, no location record): latitude and longitude as stored,
+// mapDetail is a TelegramMediaMap's detail (Q10: no location record; locationsOf lifts it into message.locations): latitude and longitude as stored,
 // never rounded (0, 0 is a place); a NaN, an infinity or a value outside +-90 / +-180 makes coordinate_state invalid
 // with latitude_hex and longitude_hex of the stored bytes and no double; accuracy_m (accuracy_m_state invalid and
 // accuracy_m_hex when not finite); heading; live_period with live_period_unit (facts.tsv unit.map_live_period, never

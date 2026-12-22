@@ -656,6 +656,9 @@ def expect_message(r, ctx):
                "status": status, "raw": raw}
     if attachments:
         payload["attachments"] = attachments
+    if typ == 5:
+        loc = raw.get("location", {})
+        payload["locations"] = [C.location_item("shared", loc.get("latitude"), loc.get("longitude"))]
     if unknown_p:
         payload["participants_unknown"] = True
     thread = {}

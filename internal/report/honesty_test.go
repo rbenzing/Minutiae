@@ -145,6 +145,20 @@ func TestTableKeepsNewlines(t *testing.T) {
 	}
 }
 
+// A negative number is no formula: a coordinate stays one a program can read. All else with a sign before it is text.
+func TestCellKeepsPlainNumbers(t *testing.T) {
+	for _, v := range []string{"-13.405", "-0.1278", "-5"} {
+		if got := cell(v); got != v {
+			t.Errorf("cell(%q) = %q", v, got)
+		}
+	}
+	for _, v := range []string{"-", "-.", "-1.", "-.5", "-1.2.3", "-1.5+1", "-1e5", "--1", "+1.5", "=1.5", "-1.5\n=1"} {
+		if got := cell(v); got != "'"+v {
+			t.Errorf("cell(%q) = %q", v, got)
+		}
+	}
+}
+
 // A job that had nothing to do is not a gap; a run that stopped before its last job is one.
 func TestReportParseRuns(t *testing.T) {
 	c := recordstest.NewCase(t)

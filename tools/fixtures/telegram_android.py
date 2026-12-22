@@ -921,6 +921,14 @@ def map_message(table, r, env, remote, file, nan=frozenset()):
         p["read"] = read
     if attachments:
         p["attachments"] = attachments
+    media = raw.get("media", {})
+    mtype = media.get("type") or ""
+    at = lambda k: "bad" if k + "_state" in media else media.get(k)
+    if mtype in ("geo", "geo_live", "venue"):
+        kind_of = {"geo": "shared", "geo_live": "live", "venue": "venue"}[mtype]
+        p["locations"] = [C.location_item(kind_of, at("lat"), at("long"), name=media.get("title"), address=media.get("address"))]
+    elif mtype == "photo" and (at("geo_lat") is not None or at("geo_long") is not None):
+        p["locations"] = [C.location_item("photo", at("geo_lat"), at("geo_long"))]
     if mid_ok and is_int(mid):
         p["guid"] = str(mid)
     else:

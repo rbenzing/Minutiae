@@ -16,6 +16,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/hashsets"
 	"github.com/rbenzing/minutiae/internal/keywords"
+	"github.com/rbenzing/minutiae/internal/locations"
 	"github.com/rbenzing/minutiae/internal/records"
 )
 
@@ -138,6 +139,9 @@ type writer struct {
 	untimedAll int64             // selected records with no time at all
 	states     map[string]string // one copy of each state text the index holds
 
+	locs      []locationItem // the locations of the records written so far
+	locTotals locations.Totals
+
 	kw *keywords.Result // the keyword search, made before the report is audited; nil: no list
 }
 
@@ -182,6 +186,9 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 		return Result{}, err
 	}
 	if err := w.writeComms(ctx, &ov); err != nil {
+		return Result{}, err
+	}
+	if err := w.writeLocations(&ov); err != nil {
 		return Result{}, err
 	}
 	if err := w.writeKeywords(&ov); err != nil {
@@ -260,6 +267,9 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 			return err
 		}
 		w.index = append(w.index, indexed{id: full.ID, page: p.current(), state: w.intern(it.State)})
+		if err := w.addLocations(full, p.current(), w.index[len(w.index)-1].state); err != nil {
+			return err
+		}
 		return csv.add(it.row())
 	})
 	if err != nil {

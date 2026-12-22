@@ -115,6 +115,7 @@ type Message struct {
 	Read                                                   *bool
 	Subscription                                           *int64
 	Attachments                                            []Attachment
+	Locations                                              []Location
 	BodyFlags                                              []string
 	BodyTruncated                                          *bool
 	BodyTotalBytes                                         *int64
@@ -152,7 +153,7 @@ func strings2any(in []string) []any {
 }
 
 // Payload returns the payload map in the canonical value types of the records
-// package (string, bool, int64, []any, map[string]any). Empty strings, nil
+// package (string, bool, int64, float64, []any, map[string]any). Empty strings, nil
 // pointers, empty lists and a false ParticipantsUnknown are omitted; a *bool or
 // *int64 that is set is written even when false or zero. participants is always
 // present (an empty list when the parties are unknown).
@@ -200,6 +201,13 @@ func (m Message) Payload() map[string]any {
 			atts[i] = e
 		}
 		p["attachments"] = atts
+	}
+	if len(m.Locations) > 0 {
+		locs := make([]any, len(m.Locations))
+		for i, l := range m.Locations {
+			locs[i] = l.payload()
+		}
+		p["locations"] = locs
 	}
 	put(p, "guid", m.GUID)
 	put(p, "target_guid", m.TargetGUID)
@@ -269,6 +277,18 @@ var schema = common.Schema{
 				}
 				return nil
 			},
+		}},
+		{Name: "locations", Kind: common.KArray, Obj: &common.Schema{
+			Fields: []common.Field{
+				{Name: "kind", Kind: common.KEnum, Required: true, Enum: []string{"shared", "live", "live_final", "venue", "photo", "unknown"}},
+				{Name: "latitude", Kind: common.KNumber},
+				{Name: "longitude", Kind: common.KNumber},
+				{Name: "coordinate_state", Kind: common.KEnum, Enum: []string{"missing", "partial", "invalid"}},
+				{Name: "accuracy_m", Kind: common.KNumber, Min: new(int64)},
+				{Name: "name", Kind: common.KString, NonEmpty: true},
+				{Name: "address", Kind: common.KString, NonEmpty: true},
+			},
+			Cross: locationRules,
 		}},
 		{Name: "guid", Kind: common.KString, NonEmpty: true},
 		{Name: "target_guid", Kind: common.KString, NonEmpty: true},
@@ -385,6 +405,12 @@ func fromMap(m map[string]any) Message {
 				Name: str(am, "name"), Mime: str(am, "mime"), SourceRef: str(am, "source_ref"), ArtifactID: str(am, "artifact_id"),
 				ArtifactSHA256: str(am, "artifact_sha256"), Size: intPtr(am, "size"),
 			})
+		}
+	}
+	if locs, ok := m["locations"].([]any); ok {
+		for _, e := range locs {
+			lm, _ := e.(map[string]any)
+			out.Locations = append(out.Locations, locationOf(lm))
 		}
 	}
 	out.GUID = str(m, "guid")

@@ -21,6 +21,13 @@
 {{end}}</tbody></table>
 <table class="keys"><tbody>{{range .CommsTotals}}<tr><th scope="row">{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}</tbody></table>{{end}}
 <p>The addresses are those the report's messages and calls name, each exactly as stored: two spellings of a number, or one person in two apps, are two addresses, and the device owner is not detected. Names come from the messages, the calls and the contact cards that hold exactly that address. Two addresses are linked when they are members of the same conversation (a thread, kept apart per artifact).</p>
+<h2>Locations</h2>
+{{if .LocationNote}}<div class="warn">{{.LocationNote}}</div>
+{{end}}<table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
+{{range .Locations}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
+{{end}}</tbody></table>
+<table class="keys"><tbody>{{range .LocationTotals}}<tr><th scope="row">{{.Name}}</th><td>{{.Value}}</td></tr>{{end}}</tbody></table>
+<p>A location is a position an app stored in a record of this report: sent, received, or the place of an appointment. It does not show where the device or a person was. Positions in message text, in links and inside photos are not read.</p>
 {{if .KeywordsList}}<h2>Keywords</h2>
 <table class="keys"><tbody>{{range .KeywordsList}}<tr><th scope="row">{{.Name}}</th><td dir="auto">{{template "inline" .Value}}</td></tr>{{end}}</tbody></table>
 <table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>

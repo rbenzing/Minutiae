@@ -61,7 +61,11 @@ func cell(v string) string {
 	return "'" + v
 }
 
-// plainNumber reports whether v is a minus sign and digits only, as a negative offset or id is.
+// plainNumber reports whether v is a minus sign and digits, with at most one point between them, as a negative offset or a
+// coordinate is.
 func plainNumber(v string) bool {
-	return len(v) > 1 && v[0] == '-' && strings.Trim(v[1:], "0123456789") == ""
+	whole, frac, point := strings.Cut(strings.TrimPrefix(v, "-"), ".")
+	return v[0] == '-' && digits(whole) && (!point || digits(frac))
 }
+
+func digits(s string) bool { return s != "" && strings.Trim(s, "0123456789") == "" }
