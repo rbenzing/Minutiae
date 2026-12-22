@@ -29,7 +29,7 @@ details::details-content{content-visibility:visible;block-size:auto}}
 <html lang="en"><head>{{template "meta"}}
 <title>{{text .Title}}: {{text .Report}}</title>{{template "style"}}</head><body>
 <header><p class="note">{{template "inline" .Report}}, case {{template "inline" .Case}}</p><h1>{{template "inline" .Title}}</h1>
-<p>{{.What}} {{count .From}} to {{count .To}} of {{count .Total}}</p>{{if .Note}}<p class="note">{{.Note}}</p>{{end}}</header>
+<p>{{.What}} {{count .From}} to {{count .To}} of {{count .Total}}</p>{{if .Term}}<p>Term: {{template "inline" .Term}}</p>{{end}}{{if .Note}}<p class="note">{{.Note}}</p>{{end}}</header>
 {{template "turn" .}}
 {{if .Cols}}<table><thead><tr>{{range .Cols}}<th scope="col">{{.}}</th>{{end}}</tr></thead><tbody>
 {{end}}{{end}}
@@ -61,7 +61,7 @@ details::details-content{content-visibility:visible;block-size:auto}}
 {{end}}
 {{define "link"}}<tr><td dir="auto">{{template "value" .A}}</td><td dir="auto">{{template "value" .B}}</td><td>{{count .Conversations}}</td><td>{{count .NotLive}}</td></tr>
 {{end}}
-{{define "kwterm"}}<tr><td>{{.Line}}</td><td dir="auto">{{if .Link}}<a href="{{.Link}}">{{template "value" .Term}}</a>{{else}}{{template "value" .Term}}{{end}}</td><td>{{count .Hits}}</td><td>{{count .Listed}}</td><td>{{if .NotLive}}{{.NotLive}}{{else}}state not read{{end}}</td></tr>
+{{define "kwterm"}}<tr><td>{{.Line}}</td><td dir="auto">{{if .Link}}<a href="{{.Link}}">{{template "value" .Term}}</a>{{else}}{{template "value" .Term}}{{end}}</td><td>{{count .Hits}}</td><td>{{count .Listed}}</td><td>{{.NotLive}}</td></tr>
 {{end}}
 {{define "kwhit"}}<tr><td><a href="{{.Link}}">record {{.ID}}</a></td><td dir="auto">{{template "value" .Type}}</td><td>{{.Time}}</td><td class="state">{{template "inline" .State}}</td><td dir="auto">{{template "value" .Summary}}</td></tr>
 {{end}}

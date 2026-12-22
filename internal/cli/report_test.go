@@ -243,6 +243,9 @@ func TestReportKeywordsFlags(t *testing.T) {
 	if code, msg := run(t, Deps{}, "report", "create", "--case", dir, "--out", out, "--keywords-substring"); code != 2 {
 		t.Fatalf("--keywords-substring alone: exit %d %s", code, msg)
 	}
+	if code, msg := run(t, Deps{}, "report", "create", "--case", dir, "--out", out, "--keywords", ""); code != 2 {
+		t.Fatalf("an empty --keywords: exit %d %s", code, msg)
+	}
 	before := auditLen()
 	if code, msg := run(t, Deps{}, "report", "create", "--case", dir, "--out", out, "--keywords", listFile(t, "ok\nbad\x00\n")); code != 2 || !strings.Contains(msg, "line 2:") {
 		t.Fatalf("a bad list: exit %d %s", code, msg)

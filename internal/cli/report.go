@@ -61,6 +61,9 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			return usageErrorf("--browser needs the path of a program, and --pdf")
 		}
 		o := report.Options{Title: *title, Filter: f, Created: time.Now()}
+		if cmd.Flags().Changed("keywords") && *kwList == "" {
+			return usageErrorf("--keywords needs the path of a list file")
+		}
 		if *kwSub && *kwList == "" {
 			return usageErrorf("--keywords-substring needs --keywords")
 		}

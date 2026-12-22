@@ -278,9 +278,12 @@ or a name longer than 512 bytes is clipped on a line and kept whole in `--json`.
 
 `records keywords` reads a keyword list (UTF-8, one term per line, blank lines
 skipped, no comment syntax, at most 1,000 terms) and searches the selected
-records for every term in one snapshot of the full-text index. Each line is
-literal text: a word or phrase, or with `--substring` a substring of at least 3
-characters. Each term gets its exact hit count; `--hits N` (at most 1,000) lists
+records for every term in one snapshot of the full-text index. No line is
+query syntax. A line is a word or phrase, matched without regard to case,
+accents, punctuation, symbols or emoji (`C++` finds every `c`), and a word inside
+a run written without spaces (Thai, or Korean with an ending) is missed: 0 hits is
+not proof that a text is absent. With `--substring` a line is a piece of text of
+at least 3 characters, found anywhere. Each term gets its exact hit count; `--hits N` (at most 1,000) lists
 its first hits, lowest record id first, with their state and how many of them
 are not live. A line the index cannot search refuses the whole list, naming the
 lines (search such a term alone with `records search --scan`). The list's name,

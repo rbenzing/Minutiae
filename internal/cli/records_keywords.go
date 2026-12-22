@@ -69,13 +69,25 @@ func keywordsState(tr keywords.TermResult) string {
 	return s
 }
 
+// keywordsHitLine is one listed hit under its term.
+func keywordsHitLine(h keywords.Hit) string {
+	when := "untimed"
+	if h.Time != nil {
+		when = h.Time.Display()
+	}
+	return fmt.Sprintf("  %d  %s  %s  %s  %s", h.ID, printable(h.Type), when, printable(h.State), printable(h.Summary))
+}
+
 func newRecordsKeywordsCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:   "keywords",
 		Short: "Count and list the selected records that hold each term of a keyword list",
 		Long: "Reads a keyword list (UTF-8, one term per line, blank lines skipped, no comment syntax) and searches the\n" +
-			"selected records for every term in one snapshot of the full-text index: each line is literal text, a word\n" +
-			"or phrase (or, with --substring, a substring of at least 3 characters). Every term gets its exact hit count;\n" +
+			"selected records for every term in one snapshot of the full-text index: no line is query syntax. A\n" +
+			"line is a word or phrase, matched without regard to case, accents, punctuation, symbols or emoji (C++ finds\n" +
+			"every c), and a word inside a run written without spaces is missed, so 0 hits is not proof that a text is\n" +
+			"absent; with --substring a line is a piece of text of at least 3 characters, found anywhere. Every term gets\n" +
+			"its exact count of matching records;\n" +
 			"--hits N lists the first N hits (lowest record ids) with their state. A list with a line that cannot be\n" +
 			"searched is refused whole, naming the lines. The list's name and SHA-256 are printed with the results.",
 		Args: exactArgs(0),
@@ -129,11 +141,7 @@ func newRecordsKeywordsCmd(d Deps, opts *rootOptions) *cobra.Command {
 		for _, tr := range res.Terms {
 			fmt.Fprintf(d.Out, "%d  hits %d  %s  %s\n", tr.Line, tr.Count, keywordsState(tr), printable(tr.Text))
 			for _, h := range tr.Hits {
-				when := "untimed"
-				if h.Time != nil {
-					when = h.Time.Display()
-				}
-				fmt.Fprintf(d.Out, "  %d  %s  %s  %s  %s\n", h.ID, h.Type, when, printable(h.State), printable(h.Summary))
+				fmt.Fprintln(d.Out, keywordsHitLine(h))
 			}
 		}
 		fmt.Fprintf(d.Out, "# terms: %d\n# terms with hits: %d\n# list: %s\n# list sha256: %s\n# list lines: %d\n# mode: %s\n",

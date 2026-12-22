@@ -53,7 +53,7 @@ func TestReportKeywordsSection(t *testing.T) {
 	}
 	terms := rowsOf(t, dir, "csv/keywords-terms.csv")
 	if len(terms) != 2 || terms[0]["line"] != "1" || terms[0]["term"] != "apple" || terms[0]["hits"] != "2" || terms[0]["listed"] != "2" ||
-		terms[0]["not live of listed"] != "1" || terms[1]["term"] != "blue" || terms[1]["hits"] != "0" || terms[1]["not live of listed"] != "" {
+		terms[0]["not live of listed"] != "1" || terms[1]["term"] != "blue" || terms[1]["hits"] != "0" || terms[1]["not live of listed"] != "state not read" {
 		t.Fatalf("terms %v", terms)
 	}
 	hits := rowsOf(t, dir, "csv/keywords-hits.csv")
@@ -136,5 +136,68 @@ func TestReportWithoutKeywordsHasNoSection(t *testing.T) {
 	}
 	if strings.Contains(read(t, dir, "report.html"), "<h2>Keywords</h2>") {
 		t.Error("a report without a list has a keywords section")
+	}
+}
+
+func TestReportKeywordsHostileTermIsInert(t *testing.T) {
+	dir, _ := mustCreate(t, keywordsReportCase(t), Options{Keywords: keywordList(t, "apple \u202e<script>pie\napple \u202epie\n")})
+	hits := 0
+	for rel := range tree(t, dir) {
+		if !strings.HasPrefix(rel, "keywords/") {
+			continue
+		}
+		if strings.HasPrefix(rel, "keywords/term-") {
+			hits++
+		}
+		page := read(t, dir, rel)
+		checkInert(t, rel, page)
+		if strings.Contains(page, "\u202e") {
+			t.Errorf("%s holds a raw bidi override", rel)
+		}
+	}
+	if hits == 0 {
+		t.Fatal("no term page was checked")
+	}
+}
+
+func TestReportKeywordsSaysWhatTheSearchIgnores(t *testing.T) {
+	c := keywordsReportCase(t)
+	dir, _ := mustCreate(t, c, Options{Keywords: keywordList(t, "apple\nblue\n")})
+	ov := read(t, dir, "report.html")
+	for _, want := range []string{"<td dir=\"auto\"><bdi>word</bdi></td>", "punctuation", "not proof"} {
+		if !strings.Contains(ov, want) {
+			t.Errorf("the word-mode overview lacks %q", want)
+		}
+	}
+	if rows := rowsOf(t, dir, "csv/keywords-terms.csv"); rows[1]["not live of listed"] != "state not read" {
+		t.Errorf("a term with no listed hit: %v", rows[1])
+	}
+	sub, err := keywords.ParseList("words.txt", strings.NewReader("pple\n"), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir, _ = mustCreate(t, c, Options{Keywords: &sub})
+	if ov := read(t, dir, "report.html"); !strings.Contains(ov, "<td dir=\"auto\"><bdi>substring</bdi></td>") || strings.Contains(ov, "not proof") {
+		t.Error("the substring-mode overview does not describe a substring search")
+	}
+}
+
+func TestReportKeywordsMoreHitsThanListed(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 1<<20))
+	recs := make([]records.Record, keywords.MaxListed+3)
+	for i := range recs {
+		recs[i] = records.Record{Type: "note", ArtifactID: art.ID, Summary: "apple", Payload: recordstest.ValidPayload("note")}
+	}
+	recordstest.Ingest(t, c, parser, []string{art.ID}, recs)
+	dir, _ := mustCreate(t, c, Options{Keywords: keywordList(t, "apple\n")})
+	if r := rowsOf(t, dir, "csv/keywords-terms.csv")[0]; r["hits"] != "1003" || r["listed"] != "1000" {
+		t.Errorf("row %v", r)
+	}
+	if n := len(rowsOf(t, dir, "csv/keywords-hits.csv")); n != keywords.MaxListed {
+		t.Errorf("%d hits in the table", n)
+	}
+	if p := read(t, dir, "keywords/term-0001-0001.html"); !strings.Contains(p, "3 more hits are not listed") {
+		t.Error("the page does not say how many hits are left out")
 	}
 }

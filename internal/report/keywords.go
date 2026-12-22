@@ -38,11 +38,17 @@ func keywordMode(l keywords.List) string {
 	return "word"
 }
 
-// keywordNotLive is the not-live value of a term: empty when no hit is listed (no state was read), "of listed" when
-// more hits exist than are listed.
+// What a search ignores and misses, by mode: a number of hits must not be read as more than it is.
+const (
+	keywordWordNote = "Each term is matched as a word or phrase: letter case, accents, punctuation, symbols and emoji are ignored, so the term C++ matches every record with the word c. " +
+		"A word inside a run written without spaces (Thai, Lao, Khmer, or a Korean word with an ending) is not found, so no hits is not proof that the text is absent; a substring search finds such a word when it has at least 3 characters."
+	keywordSubstringNote = "Each term is matched as a piece of text of at least 3 characters, also inside a longer word; letter case and accents are ignored."
+)
+
+// keywordNotLive is the not-live value of a term; with no hit listed no state was read, which is not the same as 0.
 func keywordNotLive(tr keywords.TermResult) string {
 	if tr.Listed == 0 {
-		return ""
+		return "state not read"
 	}
 	return strconv.FormatInt(tr.NotLiveListed, 10)
 }
@@ -79,9 +85,10 @@ func (w *writer) writeKeywords(ov *overview) (err error) {
 		shown += tr.Listed
 		head := w.head(fmt.Sprintf("Hits of the term on line %d", tr.Line), "hits")
 		head.Total, head.Cols = tr.Listed, keywordHitCols
-		head.Note = fmt.Sprintf("The term: %s. Hits: %s, of which the first %s are listed (lowest record id first).", tr.Text, count(tr.Count), count(tr.Listed))
+		head.Term = tr.Text
+		head.Note = fmt.Sprintf("Hits: %s. Listed: %s, the lowest record ids first.", count(tr.Count), count(tr.Listed))
 		if tr.More > 0 {
-			head.Note += " records search lists them all."
+			head.Note += fmt.Sprintf(" %s more hits are not listed here.", count(tr.More))
 		}
 		p := newPages(w.f, "keywords/"+termPage(tr.Line), "kwhit", head)
 		for _, h := range tr.Hits {
@@ -104,6 +111,10 @@ func (w *writer) writeKeywords(ov *overview) (err error) {
 		}
 	}
 	ov.Keywords = []listed{terms, {Title: "Listed hits", Count: shown, Table: "csv/keywords-hits.csv"}}
+	ov.KeywordsNote = keywordWordNote
+	if l.Substring {
+		ov.KeywordsNote = keywordSubstringNote
+	}
 	ov.KeywordsList = []field{
 		{"List", l.Name},
 		{"Size", count(l.Size) + " bytes"},

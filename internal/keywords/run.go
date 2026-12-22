@@ -41,6 +41,18 @@ type Result struct {
 // errAllRead ends the walk once every listed record is read.
 var errAllRead = errors.New("keywords: every listed record is read")
 
+// eachFull is the walk that reads the listed hits (a variable so a test can make it fail).
+var eachFull = (*records.Reader).EachFull
+
+// walkError makes the deadline of ctx a timeout of the search, as TermHits does. The walk is a plain record read, which
+// reports a passed deadline as the context's or the driver's own error; an integrity failure or a cancel stays what it is.
+func walkError(ctx context.Context, err error) error {
+	if !errors.Is(ctx.Err(), context.DeadlineExceeded) || errors.Is(err, evidence.ErrIntegrity) || errors.Is(err, context.Canceled) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", records.ErrSearchTimeout, err)
+}
+
 // Run searches the records the filter selects for every term of l in one snapshot (records.Reader.TermHits) and
 // lists at most perTerm (0..MaxListed) hits of each, read in one walk of the same filter with their state. The
 // records table is append-only, so a listed id the walk does not meet is an integrity failure.
@@ -60,7 +72,7 @@ func Run(ctx context.Context, r *records.Reader, f records.Filter, l List, perTe
 	}
 	if len(want) > 0 {
 		left := len(want)
-		err := r.EachFull(ctx, f, func(full records.Full) error {
+		err := eachFull(r, ctx, f, func(full records.Full) error {
 			if h, ok := want[full.ID]; !ok || h != nil {
 				return nil
 			}
@@ -71,7 +83,7 @@ func Run(ctx context.Context, r *records.Reader, f records.Filter, l List, perTe
 			return nil
 		})
 		if err != nil && !errors.Is(err, errAllRead) {
-			return Result{}, err
+			return Result{}, walkError(ctx, err)
 		}
 	}
 	res := Result{List: l, Terms: make([]TermResult, len(th))}

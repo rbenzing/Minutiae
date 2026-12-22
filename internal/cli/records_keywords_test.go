@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/keywords"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
@@ -158,5 +159,12 @@ func TestRecordsKeywordsPrintsTheNotice(t *testing.T) {
 	code, out, errOut := splitRun(t, "records", "keywords", "--case", dir, "--list", listFile(t, "apple\n"))
 	if code != 0 || strings.Count(errOut, "NOTICE: not verified:") != 1 || strings.Contains(out, "NOTICE") {
 		t.Fatalf("exit %d stdout %q stderr %q", code, out, errOut)
+	}
+}
+
+func TestKeywordsHitLineEscapesEveryStoredText(t *testing.T) {
+	got := keywordsHitLine(keywords.Hit{ID: 7, Type: "no\x1b[31mte", State: "li\u202eve", Summary: "s\x07"})
+	if strings.ContainsAny(got, "\x1b\u202e\x07") || !strings.HasPrefix(got, "  7  ") || !strings.Contains(got, "untimed") {
+		t.Fatalf("line %q", got)
 	}
 }

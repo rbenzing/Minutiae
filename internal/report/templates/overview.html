@@ -26,7 +26,8 @@
 <table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
 {{range .Keywords}}<tr><td>{{if and .Count .Page}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
 {{end}}</tbody></table>
-<p>Each line of the list is searched as literal text in the full-text index of the report.s records, all lines in one snapshot. A term.s hit count is exact; at most 1,000 hits are listed per term, the lowest record ids first, and how many of them are not live is counted over the listed hits only.</p>{{end}}
+<p>{{.KeywordsNote}}</p>
+<p>All terms are searched in one snapshot of the full-text index of this report's records. The number of hits is the exact number of records that match; at most 1,000 hits are listed per term, the lowest record ids first, and how many are not live is counted over the listed hits only.</p>{{end}}
 <h2>Chain of custody</h2>
 <table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
 {{range .Custody}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>

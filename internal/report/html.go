@@ -71,6 +71,7 @@ type page struct {
 	Prev, Next          string // file names in the same folder, "" at the ends
 	Cols                []string
 	Note                string // a line under the heading; "" for none
+	Term                string // the keyword the page lists the hits of; "" on other pages
 }
 
 // pages writes a run of entries as numbered pages of perPage entries.
