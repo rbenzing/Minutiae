@@ -3,6 +3,8 @@ package androidwhatsapp
 import (
 	"math"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/cellx"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 )
@@ -48,24 +50,28 @@ func sideReader(m parse.MapContext, f *msgFacts, row parse.Row, table string, co
 }
 
 // num reads a REAL cell (an INTEGER one is accepted: a column of REAL affinity may hold it): a finite number, or the
-// marker "non-finite".
+// marker "non-finite". A stored NaN, which the reader gives as NULL, and a value of another class are listed in unknown as
+// typeMismatch, a cell that was not read under its state.
 func (r cellReader) num(name string) (any, bool) {
 	col := r.cols.At(name)
-	if col < 0 || r.row.IsNull(col) {
+	v, k := cellx.NumberCell(r.row, col)
+	if d, ok := r.row.(sqlitedb.Row); ok && k == rowrun.CellNull && d.Value(col).Serial == 7 {
+		k = rowrun.CellOther // a stored NaN
+	}
+	rowrun.Flag(r.unknown, r.row, r.prefix+name, col, k)
+	switch {
+	case k != rowrun.CellValue:
 		return nil, false
+	case v.IsInt:
+		return v.I, true
+	case math.IsNaN(v.F) || math.IsInf(v.F, 0):
+		return "non-finite", true
 	}
-	if v, ok := r.row.Float(col); ok {
-		if math.IsNaN(v) || math.IsInf(v, 0) {
-			return "non-finite", true
-		}
-		return v, true
-	}
-	if v, ok := r.row.Int(col); ok {
-		return v, true
-	}
-	r.unknown[r.prefix+name] = "type-mismatch"
-	return nil, false
+	return v.F, true
 }
+
+// typeMismatch is what rowrun.Flag states of a stored value of another class.
+const typeMismatch = "type-mismatch"
 
 // jidString reads the JID of a jid row key (> 0) for a feature: its string, or the state that says why there is none.
 func jidString(m parse.MapContext, f *msgFacts, id int64, field string) (a addr, st string, err error) {

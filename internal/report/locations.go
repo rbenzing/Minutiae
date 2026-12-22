@@ -1,6 +1,9 @@
 package report
 
 import (
+	"strings"
+
+	"github.com/rbenzing/minutiae/internal/comms"
 	"github.com/rbenzing/minutiae/internal/locations"
 	"github.com/rbenzing/minutiae/internal/records"
 )
@@ -26,7 +29,7 @@ func (w *writer) addLocations(full records.Full, page, state string) error {
 	for _, l := range locs {
 		acc := locations.Degrees(l.AccuracyM)
 		w.locs = append(w.locs, locationItem{
-			Time: timeText(full.TS), Kind: l.Kind, Position: locations.Coordinates(l), Accuracy: acc, Name: l.Name, Address: l.Address,
+			Time: timeText(full.TS), Kind: l.Kind, Position: locations.Coordinates(l), Accuracy: acc, Name: comms.Clip(l.Name), Address: comms.Clip(l.Address),
 			Link: "../" + page + "#r" + n64(full.ID), State: state, ID: full.ID,
 			row: []string{
 				timeText(full.TS), l.Kind, locations.Degrees(l.Latitude), locations.Degrees(l.Longitude), l.State, acc, l.Name, l.Address,
@@ -39,12 +42,15 @@ func (w *writer) addLocations(full records.Full, page, state string) error {
 
 // writeLocations writes the locations of the report's records as pages and a table.
 func (w *writer) writeLocations(ov *overview) error {
-	l, err := writeEntries(w, "Locations", "locations", "locations", "location", "csv/locations.csv", locationCols, locationTableCols, w.locs,
+	t, note := w.locTotals, ""
+	if t.NotLifted > 0 {
+		note = "The locations are not complete: " + count(t.NotLifted) + " messages were read by a parser version that did not list positions yet. Parse their artifacts again to see theirs."
+	}
+	l, err := writeEntries(w, "Locations", strings.TrimSpace(locations.Note+" "+note), "locations", "locations", "location", "csv/locations.csv", locationCols, locationTableCols, w.locs,
 		func(it locationItem) (any, []string) { return it, it.row })
 	if err != nil {
 		return err
 	}
-	t := w.locTotals
 	ov.Locations = []listed{l}
 	ov.LocationTotals = []field{
 		{"Messages and calendar entries read", n64(t.Records)},
@@ -54,8 +60,6 @@ func (w *writer) writeLocations(ov *overview) error {
 		{"Locations with invalid coordinates", n64(t.Bad)},
 		{"Locations at 0, 0 (a place, or none stored)", n64(t.Zero)},
 	}
-	if t.NotLifted > 0 {
-		ov.LocationNote = "The locations are not complete: " + count(t.NotLifted) + " messages were read by a parser version that did not list positions yet. Parse their artifacts again to see theirs."
-	}
+	ov.LocationNote = note
 	return nil
 }

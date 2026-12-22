@@ -59,6 +59,9 @@ func (r cellReader) number(name string) (cellx.Number, bool) {
 	return v, k == rowrun.CellValue
 }
 
+// typeMismatch is what rowrun.Flag states of a stored value of another class.
+const typeMismatch = "type-mismatch"
+
 // blob reads a BLOB cell.
 func (r cellReader) blob(name string) ([]byte, bool) {
 	v, k := blobCell(r.row, r.cols.At(name))

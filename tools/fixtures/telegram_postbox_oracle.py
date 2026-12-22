@@ -1351,7 +1351,9 @@ def record(table, rowid, typ, time, time_end, times, body, summary, payload, fil
 
 def map_location(e):
     """The entry of message.locations (plan 6E) of one map in raw: its coordinates, or why it has none."""
-    loc = {"kind": "live" if "live_period" in e else "venue" if e.get("venue_title") or e.get("venue_address") else "shared"}
+    whole = e.get("item_state", e.get("state")) == "decoded" and "live_period_state" not in e and "venue_state" not in e
+    loc = {"kind": "live" if "live_period" in e else "unknown" if not whole else
+           "venue" if e.get("venue_title") or e.get("venue_address") else "shared"}
     have = [k for k in ("latitude", "longitude") if k in e]
     if "coordinate_state" in e:
         loc["coordinate_state"] = "invalid"

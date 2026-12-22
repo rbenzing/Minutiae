@@ -7,6 +7,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rbenzing/minutiae/internal/comms"
 	"github.com/rbenzing/minutiae/internal/locations"
 	"github.com/rbenzing/minutiae/internal/records"
 )
@@ -43,9 +44,9 @@ func locationLine(f records.Full, l locations.Location) string {
 	if l.AccuracyM != nil {
 		parts = append(parts, "accuracy "+locations.Degrees(l.AccuracyM)+" m")
 	}
-	for _, s := range []string{l.Name, l.Address} {
-		if s != "" {
-			parts = append(parts, printable(s))
+	for _, v := range [][2]string{{"name", l.Name}, {"address", l.Address}} {
+		if v[1] != "" {
+			parts = append(parts, v[0]+" "+quoted(v[1]))
 		}
 	}
 	parts = append(parts, "#"+strconv.FormatInt(f.ID, 10), printable(f.Type))
@@ -53,6 +54,11 @@ func locationLine(f records.Full, l locations.Location) string {
 		parts = append(parts, "["+printable(s)+"]")
 	}
 	return strings.Join(append(parts, printable(f.Summary)), "  ")
+}
+
+// quoted is a stored text between quotes, clipped, so that no text can look like another part of its line.
+func quoted(s string) string {
+	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`).Replace(escapeText(comms.Clip(s))) + `"`
 }
 
 func newRecordsLocationsCmd(d Deps, opts *rootOptions) *cobra.Command {
@@ -106,7 +112,8 @@ func newRecordsLocationsCmd(d Deps, opts *rootOptions) *cobra.Command {
 			return writeJSON(d.Out, struct {
 				Locations []locationJSON     `json:"locations"`
 				Totals    locationTotalsJSON `json:"totals"`
-			}{list, locationTotalsJSON(t)})
+				Note      string             `json:"note"`
+			}{list, locationTotalsJSON(t), locations.Note})
 		}
 		if *limit > 0 && n > *limit {
 			fmt.Fprintf(d.Out, "# more locations: %d\n", n-*limit)

@@ -112,15 +112,23 @@ func (t *Totals) Add(f records.Full) ([]Location, error) {
 	return out, nil
 }
 
-// calendarLocation is the place of a calendar entry, often only a text.
+// calendarLocation is the place of a calendar entry, often only a text. What the parser says of a coordinate it did not state
+// (raw.<name>_state, raw.unknown_columns) tells a stored value that is no coordinate from none.
 func calendarLocation(e calendar.Event) []Location {
+	unknown, _ := e.Raw["unknown_columns"].(map[string]any)
+	unread := false
 	stored := func(name string, v *float64) any {
 		if v != nil {
 			return *v
 		}
+		state, flagged := unknown["Location."+name]
 		if s, bad := e.Raw[name+"_state"]; bad {
-			return s // the parser read a value that is no coordinate
+			return s
 		}
+		if state == "type-mismatch" {
+			return state
+		}
+		unread = unread || flagged
 		return nil
 	}
 	var where calendar.Location
@@ -129,7 +137,7 @@ func calendarLocation(e calendar.Event) []Location {
 	}
 	l := message.NewLocation(KindCalendar, stored("latitude", where.Latitude), stored("longitude", where.Longitude))
 	l.Name, l.Address = where.Text, where.Address
-	if e.Location == nil && l.State == message.CoordinatesMissing {
+	if e.Location == nil && l.State == message.CoordinatesMissing && !unread {
 		return nil
 	}
 	return []Location{l}

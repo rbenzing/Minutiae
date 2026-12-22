@@ -46,7 +46,7 @@ func TestReportLocations(t *testing.T) {
 	}
 	html := read(t, dir, "locations/locations-0001.html")
 	checkInert(t, "locations-0001.html", html)
-	for _, want := range []string{"latitude 52.52, longitude -13.405", "no coordinates (invalid)", `href="../records/message-0001.html#r1"`, "&lt;script&gt;"} {
+	for _, want := range []string{"latitude 52.52, longitude -13.405", "It does not show where the device or a person was.", "no coordinates (invalid)", `href="../records/message-0001.html#r1"`, "&lt;script&gt;"} {
 		if !strings.Contains(html, want) {
 			t.Errorf("the page lacks %s", want)
 		}
@@ -66,6 +66,9 @@ func TestReportLocationsOfAnOldParserVersionAreNotComplete(t *testing.T) {
 	dir, _ := mustCreate(t, locationsReportCase(t, "1.2.5"), Options{})
 	if ov := read(t, dir, "report.html"); !strings.Contains(ov, "The locations are not complete: 1 messages were read by a parser version that did not list positions yet.") {
 		t.Error("the overview does not say that a record was not lifted")
+	}
+	if page := read(t, dir, "locations/locations-0001.html"); !strings.Contains(page, "The locations are not complete: 1 messages") {
+		t.Error("the page of locations does not say that a record was not lifted")
 	}
 	dir, _ = mustCreate(t, locationsReportCase(t, "1.3.0"), Options{Filter: records.Filter{Types: []string{"call"}}})
 	if ov := read(t, dir, "report.html"); !strings.Contains(ov, "<td>Locations</td><td>0</td>") {

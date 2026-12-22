@@ -31,7 +31,7 @@ func (w *writer) writeHashes(ov *overview) error {
 	}
 	row := func(cells ...string) (any, []string) { return cells, cells }
 	no := 0
-	sets, err := writeEntries(w, "Hash sets", "hashes", "sets", "row", "csv/hashes-sets.csv", hashSetCols, hashSetCols, res.Sets, func(s hashsets.Set) (any, []string) {
+	sets, err := writeEntries(w, "Hash sets", "", "hashes", "sets", "row", "csv/hashes-sets.csv", hashSetCols, hashSetCols, res.Sets, func(s hashsets.Set) (any, []string) {
 		no++
 		return row(strconv.Itoa(no), string(s.Role), s.Name, s.SHA256, n64(s.Size), n64(s.Lines), n64(s.Entries), n64(s.WithSHA256), n64(s.MD5Only), n64(s.SHA1Only),
 			n64(s.MD5Conflicts), strconv.Itoa(s.Matched), strconv.Itoa(s.MatchedByMD5))
@@ -39,14 +39,14 @@ func (w *writer) writeHashes(ov *overview) error {
 	if err != nil {
 		return err
 	}
-	matches, err := writeEntries(w, "Artifacts in a hash set", "hashes", "matches", "row", "csv/hashes-matches.csv", hashMatchCols, hashMatchCols, res.Matches, func(m hashsets.Match) (any, []string) {
+	matches, err := writeEntries(w, "Artifacts in a hash set", "", "hashes", "matches", "row", "csv/hashes-matches.csv", hashMatchCols, hashMatchCols, res.Matches, func(m hashsets.Match) (any, []string) {
 		a := m.Artifact
 		return row(strconv.Itoa(m.Set+1), string(res.Sets[m.Set].Role), a.ID, a.Path, a.State, m.By, a.SHA256, a.MD5, n64(m.Line), m.Name, n64(m.Entries))
 	})
 	if err != nil {
 		return err
 	}
-	unmatched, err := writeEntries(w, "Artifacts without a match", "hashes", "unmatched", "row", "csv/hashes-unmatched.csv", hashUnmatchedCols, hashUnmatchedCols, res.Unmatched, func(a hashsets.Artifact) (any, []string) {
+	unmatched, err := writeEntries(w, "Artifacts without a match", "", "hashes", "unmatched", "row", "csv/hashes-unmatched.csv", hashUnmatchedCols, hashUnmatchedCols, res.Unmatched, func(a hashsets.Artifact) (any, []string) {
 		return row(a.Verdict(), a.ID, a.Path, a.State, a.Kind, n64(a.Size), a.SHA256, a.MD5)
 	})
 	if err != nil {

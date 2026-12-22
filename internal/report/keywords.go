@@ -61,7 +61,7 @@ func (w *writer) writeKeywords(ov *overview) (err error) {
 	}
 	res, l := w.kw, w.kw.List
 	termPage := func(line int) string { return fmt.Sprintf("term-%04d", line) }
-	terms, err := writeEntries(w, "Keyword terms", "keywords", "terms", "kwterm", "csv/keywords-terms.csv", keywordTermCols, keywordTermTableCols, res.Terms,
+	terms, err := writeEntries(w, "Keyword terms", "", "keywords", "terms", "kwterm", "csv/keywords-terms.csv", keywordTermCols, keywordTermTableCols, res.Terms,
 		func(tr keywords.TermResult) (any, []string) {
 			it := keywordTermItem{Line: tr.Line, Term: tr.Text, Hits: tr.Count, Listed: tr.Listed, NotLive: keywordNotLive(tr)}
 			if tr.Listed > 0 {

@@ -1566,6 +1566,9 @@ def expect_message(table, r, ctx, remote):
         payload["attachments"] = attachments
     if lab in ("location", "live_location"):
         loc = raw.get("location", {})
+        for n in ("latitude", "longitude", "live_location_final_latitude", "live_location_final_longitude"):
+            if unknown.get("message_location." + n, unknown.get(n)) == "type-mismatch":
+                loc = dict(loc, **{n: "bad"})  # a stored value that is no number is invalid, not missing
         payload["locations"] = [C.location_item("shared" if lab == "location" else "live", loc.get("latitude"), loc.get("longitude"),
                                                 name=loc.get("place_name"), address=loc.get("place_address"))]
         final = [loc.get("live_location_final_" + n) for n in ("latitude", "longitude")]

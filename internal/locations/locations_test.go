@@ -53,6 +53,25 @@ func walk(t *testing.T, c *evidence.Case, f records.Filter) ([]string, locations
 	return out, tot
 }
 
+// A calendar coordinate that the parser could not use is invalid, or missing when its cell was not read; it is never left out.
+func TestCalendarValuesThatAreNoCoordinate(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	unknown := func(state string) map[string]any {
+		return map[string]any{"unknown_columns": map[string]any{"Location.latitude": state, "Location.longitude": state}}
+	}
+	recordstest.Ingest(t, c, records.Parser{Name: "ios.calendar", Version: "1"}, []string{art.ID}, []records.Record{
+		event(art.ID, map[string]any{"text": "Office"}, unknown("type-mismatch")),
+		event(art.ID, nil, unknown("type-mismatch")),
+		event(art.ID, nil, unknown("unread")),
+	})
+	got, tot := walk(t, c, records.Filter{})
+	want := []string{"1 calendar no coordinates (invalid) Office", "2 calendar no coordinates (invalid) ", "3 calendar no coordinates (missing) "}
+	if slices.Sort(got); !slices.Equal(got, want) || tot.Bad != 2 || tot.Missing != 1 {
+		t.Errorf("%q %+v", got, tot)
+	}
+}
+
 func TestEachListsEveryLocationAndCounts(t *testing.T) {
 	c := recordstest.NewCase(t)
 	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))

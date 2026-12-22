@@ -354,7 +354,13 @@ func mapMessage(m parse.MapContext, row parse.Row, e *env, names []string) ([]re
 
 	if typ.OK && typ.Value == typeLocation {
 		loc, _ := raw["location"].(map[string]any) // nil when no media row was read: a location without coordinates
-		msg.Locations = []message.Location{message.NewLocation(message.LocationShared, loc["latitude"], loc["longitude"])}
+		at := func(name, column string) any {
+			if unknown[prefixMedia+column] == typeMismatch {
+				return typeMismatch // a stored value that is no number: invalid, not missing
+			}
+			return loc[name]
+		}
+		msg.Locations = []message.Location{message.NewLocation(message.LocationShared, at("latitude", "ZLATITUDE"), at("longitude", "ZLONGITUDE"))}
 	}
 
 	// a revoke is a tombstone: no body, no attachment, deleted by the app's own structure (spec 6.5). The text a revoked

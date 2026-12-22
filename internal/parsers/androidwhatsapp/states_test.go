@@ -2,7 +2,9 @@ package androidwhatsapp_test
 
 import (
 	"errors"
+	"maps"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -57,6 +59,11 @@ func buildDBPageSize(pageSize int, over map[string]string, fill func(tb tables))
 		}
 		if ddl != "" {
 			tb[name] = b.CreateTable(name, ddl)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(over)) { // tables baseDDL does not have
+		if tb[name] == nil && over[name] != "" {
+			tb[name] = b.CreateTable(name, over[name])
 		}
 	}
 	fill(tb)

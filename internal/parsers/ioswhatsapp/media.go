@@ -120,6 +120,11 @@ func readMediaFields(ir cellReader, typ int64, titleIsBody bool) {
 	lat, latOK := ir.number("ZLATITUDE")
 	lon, lonOK := ir.number("ZLONGITUDE")
 	if typ == typeLocation {
+		for _, n := range []string{"ZLATITUDE", "ZLONGITUDE"} {
+			if nanCell(ir.row, ir.cols.At(n)) {
+				ir.unknown[ir.prefix+n] = typeMismatch
+			}
+		}
 		loc := map[string]any{}
 		if latOK {
 			loc["latitude"] = lat.Raw()

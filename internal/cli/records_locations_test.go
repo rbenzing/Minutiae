@@ -58,17 +58,31 @@ func TestRecordsLocationsText(t *testing.T) {
 	}
 }
 
+// A stored name cannot look like the other parts of its line, and a long one is clipped with its length.
+func TestLocationLineQuotesStoredText(t *testing.T) {
+	l := message.NewLocation(message.LocationVenue, 1.5, 2.5)
+	l.Name, l.Address = `Bar"  #7  message  [deleted]`, strings.Repeat("x", 5000)
+	got := locationLine(records.Full{Row: records.Row{ID: 3, Type: "message", Summary: "m"}}, l)
+	if !strings.Contains(got, `  name "Bar\"  #7  message  [deleted]"  address "xxx`) || !strings.Contains(got, `(5000 bytes)"  #3  message`) || len(got) > 1500 {
+		t.Errorf("%q", got)
+	}
+}
+
 func TestRecordsLocationsJSON(t *testing.T) {
 	code, out := run(t, Deps{}, "records", "locations", "--json", "--case", locationsDataset(t, "1.0.3"))
 	var got struct {
 		Locations []map[string]any `json:"locations"`
 		Totals    map[string]int64 `json:"totals"`
+		Note      string           `json:"note"`
 	}
 	if i := strings.Index(out, "{"); code != 0 || i < 0 || json.Unmarshal([]byte(out[i:]), &got) != nil {
 		t.Fatalf("exit %d: %s", code, out)
 	}
 	if len(got.Locations) != 2 || got.Totals["locations"] != 2 || got.Totals["not_lifted"] != 1 || got.Totals["with_one_coordinate"] != 1 {
 		t.Fatalf("%+v", got)
+	}
+	if !strings.Contains(got.Note, "does not show where the device") {
+		t.Errorf("note %q", got.Note)
 	}
 	a, b := got.Locations[0], got.Locations[1]
 	if a["latitude"] != 52.52 || a["longitude"] != 13.405 || a["accuracy_m"] != 15.5 || a["name"] != hostileAddress {

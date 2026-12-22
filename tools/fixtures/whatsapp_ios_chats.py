@@ -658,7 +658,8 @@ def expect_message(r, ctx):
         payload["attachments"] = attachments
     if typ == 5:
         loc = raw.get("location", {})
-        payload["locations"] = [C.location_item("shared", loc.get("latitude"), loc.get("longitude"))]
+        bad = [unknown.get("ZWAMEDIAITEM." + n) == "type-mismatch" for n in ("ZLATITUDE", "ZLONGITUDE")]
+        payload["locations"] = [C.location_item("shared", "bad" if bad[0] else loc.get("latitude"), "bad" if bad[1] else loc.get("longitude"))]
     if unknown_p:
         payload["participants_unknown"] = True
     thread = {}
