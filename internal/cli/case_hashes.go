@@ -72,7 +72,7 @@ func newCaseHashesCmd(d Deps, opts *rootOptions) *cobra.Command {
 	}
 	casePath := caseFlag(cmd)
 	sets := hashSetFlags(cmd)
-	unmatched := cmd.Flags().Bool("unmatched", false, "also list the artifacts that are in no set")
+	unmatched := cmd.Flags().Bool("unmatched", false, "also list the artifacts without a match (in no set, or undecided)")
 	verify := recordsVerifyFlag(cmd)
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
 		p, err := sets()
@@ -111,7 +111,7 @@ func printHashes(w io.Writer, res hashsets.Result, unmatched bool) {
 			role = strings.ToUpper(role)
 		}
 		a := m.Artifact
-		fmt.Fprintf(w, "%s  %s  %s  [%s]  by %s  set %d (%s) line %d", role, a.ID, escapeText(a.Path), escapeText(a.State), m.By, m.Set+1, escapeText(s.Name), m.Line)
+		fmt.Fprintf(w, "%s  %s  %s  [%s]  by %s  set %d (%s) line %d", role, escapeText(a.ID), escapeText(a.Path), escapeText(a.State), m.By, m.Set+1, escapeText(s.Name), m.Line)
 		if m.Name != "" {
 			fmt.Fprintf(w, "  %s", escapeText(m.Name))
 		}
@@ -119,7 +119,7 @@ func printHashes(w io.Writer, res hashsets.Result, unmatched bool) {
 	}
 	if unmatched {
 		for _, a := range res.Unmatched {
-			fmt.Fprintf(w, "%s  %s  %s  [%s]\n", a.Verdict(), a.ID, escapeText(a.Path), escapeText(a.State))
+			fmt.Fprintf(w, "%s  %s  %s  [%s]\n", a.Verdict(), escapeText(a.ID), escapeText(a.Path), escapeText(a.State))
 		}
 	}
 	for i, s := range res.Sets {

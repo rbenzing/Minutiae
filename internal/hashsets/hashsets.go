@@ -84,12 +84,17 @@ type Result struct {
 // (ErrBadSet); a manifest hash that is none, or an id it holds twice, is evidence.ErrIntegrity.
 func Compare(ctx context.Context, man []evidence.ManifestRecord, sets []Source) (Result, error) {
 	arts := make([]Artifact, len(man))
-	sums := make([][sha256.Size]byte, len(man))
-	bySHA256, byMD5 := map[[sha256.Size]byte][]int{}, map[[md5.Size]byte][]int{}
+	// Lists are compared with the distinct hashes of the case, not with its artifacts, so a line costs the same however many
+	// artifacts are equal. The value is the number of artifacts.
+	type pair struct {
+		sha256 [sha256.Size]byte
+		md5    [md5.Size]byte
+	}
+	sums := make([]pair, len(man))
+	bySHA256, byMD5, byBoth := map[[sha256.Size]byte]int{}, map[[md5.Size]byte]int{}, map[pair]int{}
 	ids := make(map[string]bool, len(man))
 	for i, m := range man {
-		var weak [md5.Size]byte
-		if !decode(sums[i][:], []byte(m.SHA256)) || !decode(weak[:], []byte(m.MD5)) {
+		if !decode(sums[i].sha256[:], []byte(m.SHA256)) || !decode(sums[i].md5[:], []byte(m.MD5)) {
 			return Result{}, fmt.Errorf("hashsets: %w: the manifest holds no valid SHA-256 and MD5 for artifact %s", evidence.ErrIntegrity, m.ID)
 		}
 		if ids[m.ID] {
@@ -97,8 +102,9 @@ func Compare(ctx context.Context, man []evidence.ManifestRecord, sets []Source) 
 		}
 		ids[m.ID] = true
 		arts[i] = artifactOf(m)
-		bySHA256[sums[i]] = append(bySHA256[sums[i]], i)
-		byMD5[weak] = append(byMD5[weak], i)
+		bySHA256[sums[i].sha256]++
+		byMD5[sums[i].md5]++
+		byBoth[sums[i]]++
 	}
 
 	sets = slices.Clone(sets)
@@ -107,52 +113,41 @@ func Compare(ctx context.Context, man []evidence.ManifestRecord, sets []Source) 
 	in := map[Role]map[int]bool{Known: {}, Notable: {}}
 	for no, src := range sets {
 		s := Set{Name: src.Name, Role: src.Role}
-		found := map[int]*Match{}
-		add := func(i int, by string, e entry) {
-			m := found[i]
-			if m == nil {
-				m = &Match{Set: no, Artifact: arts[i]}
-				found[i] = m
-			}
-			m.Entries++
-			if m.By == "" || m.By == ByMD5 && by == BySHA256 {
-				m.By, m.Line, m.Name = by, e.line, strings.ToValidUTF8(string(e.name), "\ufffd")
-			}
-		}
+		strong, weak := map[[sha256.Size]byte]*hit{}, map[[md5.Size]byte]*hit{}
 		err := readList(ctx, src.R, &s, func(e entry) {
-			if !e.hasSHA256 {
+			switch {
+			case e.hasSHA256:
+				if bySHA256[e.sha256] > 0 {
+					addHit(strong, e.sha256, e)
+				}
 				if e.hasMD5 {
-					for _, i := range byMD5[e.md5] {
-						add(i, ByMD5, e)
-					}
+					s.MD5Conflicts += int64(byMD5[e.md5] - byBoth[pair{e.sha256, e.md5}])
 				}
-				return
-			}
-			for _, i := range bySHA256[e.sha256] {
-				add(i, BySHA256, e)
-			}
-			if e.hasMD5 {
-				for _, i := range byMD5[e.md5] {
-					if sums[i] != e.sha256 {
-						s.MD5Conflicts++
-					}
-				}
+			case e.hasMD5 && byMD5[e.md5] > 0:
+				addHit(weak, e.md5, e)
 			}
 		})
 		if err != nil {
 			return Result{}, err
 		}
 		for i := range arts {
-			m := found[i]
-			if m == nil {
+			first, by, other := strong[sums[i].sha256], BySHA256, weak[sums[i].md5]
+			if first == nil {
+				first, by, other = other, ByMD5, nil
+			}
+			if first == nil {
 				continue
 			}
+			m := Match{Set: no, Artifact: arts[i], By: by, Line: first.line, Name: first.name, Entries: first.entries}
+			if other != nil {
+				m.Entries += other.entries
+			}
 			s.Matched++
-			if m.By == ByMD5 {
+			if by == ByMD5 {
 				s.MatchedByMD5++
 			}
 			in[src.Role][i] = true
-			res.Matches = append(res.Matches, *m)
+			res.Matches = append(res.Matches, m)
 		}
 		res.Sets = append(res.Sets, s)
 	}
@@ -167,6 +162,21 @@ func Compare(ctx context.Context, man []evidence.ManifestRecord, sets []Source) 
 		}
 	}
 	return res, nil
+}
+
+// hit is what a list says of one hash of the case: the first entry that names it, and how many do.
+type hit struct {
+	line, entries int64
+	name          string
+}
+
+func addHit[K comparable](hits map[K]*hit, k K, e entry) {
+	h := hits[k]
+	if h == nil {
+		h = &hit{line: e.line, name: strings.ToValidUTF8(string(e.name), "\ufffd")}
+		hits[k] = h
+	}
+	h.entries++
 }
 
 func rank(r Role) int {
@@ -198,9 +208,15 @@ func artifactOf(m evidence.ManifestRecord) Artifact {
 	if d != nil && d.Encrypted {
 		why = append(why, "encrypted")
 	}
+	if m.Source.Kind == "backup" { // the manifest does not say whether the device encrypted its backup
+		why = append(why, "backup file, encryption not checked")
+	}
 	a.Undecided = len(why) > 0
 	if !a.Undecided {
 		why = append(why, "complete")
+	}
+	if d != nil && d.ParentIncomplete { // no reason for doubt: an extract that missed bytes is itself incomplete
+		why = append(why, "from an incomplete image")
 	}
 	if m.Size == 0 {
 		why = append(why, "empty file")

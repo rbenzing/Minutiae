@@ -23,7 +23,7 @@ func hashSetDetails(res *hashsets.Result) []map[string]any {
 }
 
 // writeHashes writes the comparison of the case's artifacts with the examiner's hash sets: the sets, the matches and the
-// artifacts in no set.
+// artifacts without one.
 func (w *writer) writeHashes(ov *overview) error {
 	res := w.o.Hashes
 	if res == nil {
@@ -46,7 +46,7 @@ func (w *writer) writeHashes(ov *overview) error {
 	if err != nil {
 		return err
 	}
-	unmatched, err := writeEntries(w, "Artifacts in no hash set", "hashes", "unmatched", "row", "csv/hashes-unmatched.csv", hashUnmatchedCols, hashUnmatchedCols, res.Unmatched, func(a hashsets.Artifact) (any, []string) {
+	unmatched, err := writeEntries(w, "Artifacts without a match", "hashes", "unmatched", "row", "csv/hashes-unmatched.csv", hashUnmatchedCols, hashUnmatchedCols, res.Unmatched, func(a hashsets.Artifact) (any, []string) {
 		return row(a.Verdict(), a.ID, a.Path, a.State, a.Kind, n64(a.Size), a.SHA256, a.MD5)
 	})
 	if err != nil {
@@ -68,6 +68,6 @@ func (w *writer) writeHashes(ov *overview) error {
 		field{"In a notable set", count(int64(res.Notable))},
 		field{"In a known set", count(int64(res.Known))},
 		field{"In no set", count(int64(len(res.Unmatched) - res.Undecided))},
-		field{"Undecided", count(int64(res.Undecided)) + " in no set, but not known to hold the whole original file"})
+		field{"Undecided", count(int64(res.Undecided)) + " without a match, and not known to hold the whole original file"})
 	return nil
 }

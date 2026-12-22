@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/hashsets"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
 
@@ -185,5 +186,18 @@ func TestReportHashSetFlags(t *testing.T) {
 	}
 	if ov := reportFile(t, out, "report.html"); strings.Contains(ov, "--notable-hashes") {
 		t.Error("the filter text names the hash set flag")
+	}
+}
+
+// The manifest is evidence that can be edited: no field of it reaches the terminal raw.
+func TestPrintHashesEscapesEveryField(t *testing.T) {
+	a := hashsets.Artifact{ID: "i\x1b[2J", Path: "p\x1b[2J", State: "s\x1b[2J"}
+	var b bytes.Buffer
+	printHashes(&b, hashsets.Result{
+		Sets:    []hashsets.Set{{Name: "n\x1b[2J", Role: hashsets.Notable}},
+		Matches: []hashsets.Match{{Artifact: a, By: hashsets.ByMD5, Name: "e\x1b[2J"}}, Unmatched: []hashsets.Artifact{a},
+	}, true)
+	if strings.Contains(b.String(), "\x1b") {
+		t.Errorf("raw escape in %q", b.String())
 	}
 }

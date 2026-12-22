@@ -35,8 +35,10 @@ type entry struct {
 	name              []byte
 }
 
-// columns are the fields of a CSV list by their index; -1 is a column the list does not have.
-type columns struct{ sha256, md5, sha1, name int }
+const badQuote = "a quote that is not closed, or text after a closing quote"
+
+// columns are the fields of a CSV list by their index; -1 is a column the list does not have. n is how many the header has.
+type columns struct{ sha256, md5, sha1, name, n int }
 
 type counter int64
 
@@ -84,16 +86,26 @@ func readList(ctx context.Context, r io.Reader, s *Set, visit func(entry)) error
 			line = bytes.TrimPrefix(line, []byte("\ufeff"))
 		}
 		line = bytes.TrimSpace(line)
+		if bytes.IndexByte(line, '\r') >= 0 { // it may end a line, and what follows may be an entry
+			refuse("a carriage return inside the line; save the list with LF or CRLF line ends")
+			continue
+		}
 		switch {
 		case len(line) == 0 || cols == nil && line[0] == '#':
 		case !begun:
 			begun = true
-			fields = splitCSV(line, fields[:0])
-			if cols, err = header(fields); err != nil {
-				return fmt.Errorf("%w: %s: line %d: %w", ErrBadSet, s.Name, s.Lines, err)
-			}
-			if cols != nil {
-				break
+			if _, why := digestLine(line); why != "" {
+				var whole bool
+				fields, whole = splitCSV(bytes.Clone(line), fields[:0])
+				if cols, err = header(fields); err != nil {
+					return fmt.Errorf("%w: %s: line %d: %w", ErrBadSet, s.Name, s.Lines, err)
+				}
+				if cols != nil {
+					if !whole {
+						refuse(badQuote)
+					}
+					break
+				}
 			}
 			fallthrough
 		default:
@@ -102,8 +114,12 @@ func readList(ctx context.Context, r io.Reader, s *Set, visit func(entry)) error
 			if cols == nil {
 				e, why = digestLine(line)
 			} else {
-				fields = splitCSV(line, fields[:0])
-				e, why = cols.entry(fields)
+				var whole bool
+				if fields, whole = splitCSV(line, fields[:0]); whole {
+					e, why = cols.entry(fields)
+				} else {
+					why = badQuote
+				}
 			}
 			if why != "" {
 				refuse(why)
@@ -143,7 +159,7 @@ func readList(ctx context.Context, r io.Reader, s *Set, visit func(entry)) error
 
 // header reads fields as the first line of a CSV list, or gives nil when no field names a hash.
 func header(fields [][]byte) (*columns, error) {
-	c := columns{-1, -1, -1, -1}
+	c := columns{-1, -1, -1, -1, len(fields)}
 	for i, f := range fields {
 		var at *int
 		switch strings.NewReplacer("-", "", "_", "", " ", "").Replace(strings.ToLower(string(f))) {
@@ -171,6 +187,15 @@ func header(fields [][]byte) (*columns, error) {
 
 // entry reads one row of a CSV list; why says why it is none.
 func (c *columns) entry(fields [][]byte) (e entry, why string) {
+	// A row of another shape is damaged: a hash may be missing, or have moved to a cell nobody reads.
+	if len(fields) <= max(c.sha256, c.md5, c.sha1) {
+		return e, "the row ends before the last hash column"
+	}
+	for _, f := range fields[min(c.n, len(fields)):] {
+		if len(bytes.TrimSpace(f)) > 0 {
+			return e, "more cells than the header has; a name with a comma needs quotes"
+		}
+	}
 	cell := func(i int) []byte {
 		if i < 0 || i >= len(fields) {
 			return nil
@@ -239,14 +264,15 @@ func decode(dst, src []byte) bool {
 	return err == nil
 }
 
-// splitCSV appends the fields of one CSV line to out. A quote inside a quoted field is written twice; a quote that is never
-// closed takes the rest of the line, and a digest it swallowed is then missed and refused by the caller.
-func splitCSV(line []byte, out [][]byte) [][]byte {
+// splitCSV appends the fields of one CSV line to out; it edits line. A quote inside a quoted field is written twice. whole is
+// false when a quote is never closed or more than white space follows a closing one: a field may then hold others.
+func splitCSV(line []byte, out [][]byte) (fields [][]byte, whole bool) {
+	whole = true
 	for {
 		if len(line) == 0 || line[0] != '"' {
 			i := bytes.IndexByte(line, ',')
 			if i < 0 {
-				return append(out, line)
+				return append(out, line), whole
 			}
 			out, line = append(out, line[:i]), line[i+1:]
 			continue
@@ -263,13 +289,15 @@ func splitCSV(line []byte, out [][]byte) [][]byte {
 			end, n = end+1, n+1
 		}
 		out = append(out, line[1:n])
-		i := -1
-		if end < len(line) {
-			i = bytes.IndexByte(line[end:], ',')
+		if end == len(line) {
+			return out, false
 		}
+		rest := line[end+1:]
+		i := bytes.IndexByte(rest, ',')
 		if i < 0 {
-			return out
+			return out, whole && len(bytes.TrimSpace(rest)) == 0
 		}
-		line = line[end+i+1:]
+		whole = whole && len(bytes.TrimSpace(rest[:i])) == 0
+		line = rest[i+1:]
 	}
 }

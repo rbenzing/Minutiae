@@ -372,7 +372,8 @@ any size. A list with a line that is no entry is refused whole and exits 2, nami
 the lines. An entry with a SHA-256 is compared by it alone; a match by MD5 is marked,
 because MD5 can be forged; an entry with only a SHA-1 cannot be compared and is
 counted. An artifact that is incomplete, recovered, encrypted or read across
-acquisition gaps is `undecided` when no list holds it, never "in no set".
+acquisition gaps, or a file of a device backup (which can be encrypted), is
+`undecided` when no list holds it, never "in no set".
 **Known does not mean harmless**, and only artifacts are compared: a file inside an
 image is compared once it is extracted.
 
@@ -417,7 +418,7 @@ before anything is written: a bad list or an index that is not current stops the
 report before the audit log says it started.
 
 `--known-hashes FILE` and `--notable-hashes FILE` add the comparison of
-[`case hashes`](#hash-sets): each set with its SHA-256, the artifacts in a set and those in none
+[`case hashes`](#hash-sets): each set with its SHA-256, the artifacts in a set and those without a match
 (`hashes/`, `csv/hashes-*.csv`). It covers every artifact, whatever the filter of the records.
 
 Every command accepts `--json` for machine-readable output.

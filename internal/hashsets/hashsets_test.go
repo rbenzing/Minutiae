@@ -13,6 +13,7 @@ import (
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
 )
@@ -60,6 +61,8 @@ func TestCompareFormats(t *testing.T) {
 		},
 		"view export":      {"sha256,md5,file_name\n" + s256("q") + "," + m5("q") + ",q\n" + s256("one") + "," + m5("one") + ",one.so\n", BySHA256, "one.so", 3},
 		"empty sha256":     {"sha256,md5\n," + m5("one") + "\n", ByMD5, "", 2},
+		"quotes in a name": {s256("one") + `  x,"a""b""c",d.txt` + "\n", BySHA256, `x,"a""b""c",d.txt`, 1},
+		"header in a name": {s256("one") + "  sums,md5\n" + s256("q") + "\n", BySHA256, "sums,md5", 1},
 		"name not in UTF8": {s256("one") + "  a\xff\n", BySHA256, "a\ufffd", 1},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -86,23 +89,31 @@ func TestCompareRefusesABadSetWhole(t *testing.T) {
 	good := s256("one") + "\n"
 	many := good + strings.Repeat("nonsense\n", 30)
 	for name, tc := range map[string]struct{ text, want string }{
-		"empty":           {"", "no entry"},
-		"only comments":   {"# x\n\n", "no entry"},
-		"header only":     {"sha256\n", "no entry"},
-		"word":            {good + "hello\n", "line 2: "},
-		"wrong length":    {good + s256("one")[:63] + "\n", "line 2: "},
-		"not hex":         {"z" + s256("one")[1:] + "\n", "line 1: "},
-		"tagged output":   {"SHA256 (x) = " + good, "line 1: "},
-		"cell not hex":    {"sha256\nzz\n", "line 2: "},
-		"cell wrong hash": {"sha256\n" + m5("one") + "\n", "line 2: "},
-		"row, no digest":  {"sha256,md5\n,\n", "line 2: "},
-		"row too short":   {"name,md5\nx\n", "line 2: "},
-		"column twice":    {"md5,MD5\n", "twice"},
-		"many":            {many, "line 21: "},
-		"many counted":    {many, "and 10 more"},
-		"sha1 only":       {s1("one") + "\n", "SHA-1"},
-		"long line":       {good + strings.Repeat("a", maxLine+1), "line 2: "},
-		"UTF-16":          {"\xff\xfea\x00", "UTF-16"},
+		"empty":             {"", "no entry"},
+		"only comments":     {"# x\n\n", "no entry"},
+		"header only":       {"sha256\n", "no entry"},
+		"word":              {good + "hello\n", "line 2: "},
+		"wrong length":      {good + s256("one")[:63] + "\n", "line 2: "},
+		"not hex":           {"z" + s256("one")[1:] + "\n", "line 1: "},
+		"tagged output":     {"SHA256 (x) = " + good, "line 1: "},
+		"cell not hex":      {"sha256\nzz\n", "line 2: "},
+		"cell wrong hash":   {"sha256\n" + m5("one") + "\n", "line 2: "},
+		"row, no digest":    {"sha256,md5\n,\n", "line 2: "},
+		"row too short":     {"name,md5\nx\n", "line 2: "},
+		"column twice":      {"md5,MD5\n", "twice"},
+		"many":              {many, "line 21: "},
+		"many counted":      {many, "and 10 more"},
+		"sha1 only":         {s1("one") + "\n", "SHA-1"},
+		"long line":         {good + strings.Repeat("a", maxLine+1), "line 2: "},
+		"CR line ends":      {s256("q") + "  q\r" + s256("one") + "  one\r", "line 1: a carriage return"},
+		"one stray CR":      {good + s256("q") + "  q\r" + good, "line 2: a carriage return"},
+		"CR in a comment":   {good + "# x\r" + good, "line 2: a carriage return"},
+		"quote not closed":  {"md5,name,sha256\n" + m5("one") + ",\"abc," + s256("q") + "\n", "line 2: a quote"},
+		"text after quote":  {"name,md5\n\"a\"b," + m5("one") + "\n", "line 2: a quote"},
+		"header quote":      {"md5,\"sha256\n" + m5("one") + "\n", "line 1: a quote"},
+		"hash cell missing": {"md5,sha256\n" + m5("one") + "\n", "line 2: "},
+		"too many cells":    {"md5,name,sha256\n" + m5("one") + ",a,," + s256("q") + "\n", "line 2: "},
+		"UTF-16":            {"\xff\xfea\x00", "UTF-16"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			res, err := Compare(context.Background(), []evidence.ManifestRecord{art("a", "one")}, []Source{src(Known, tc.text)})
@@ -149,15 +160,26 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 	gaps.Source = evidence.Source{Kind: "extract", Derived: &evidence.Derivation{AcquisitionGaps: &evidence.AcquisitionGapNote{}}}
 	enc := art("enc", "enc")
 	enc.Source = evidence.Source{Kind: "extract", Derived: &evidence.Derivation{Encrypted: true}}
-	man := []evidence.ManifestRecord{art("whole", "whole"), cut, carved, gaps, enc, art("empty", "")}
+	backup := art("backup", "backup")
+	backup.Source.Kind = "backup"
+	parent := art("parent", "parent")
+	parent.Source = evidence.Source{Kind: "extract", Derived: &evidence.Derivation{ParentIncomplete: true}}
+	man := []evidence.ManifestRecord{art("whole", "whole"), cut, carved, gaps, enc, art("empty", ""), backup, parent}
 	res := compare(t, man, src(Known, s256("nothing")+"\n"))
 	want := []struct {
 		state     string
 		undecided bool
 	}{
-		{"complete", false}, {"INCOMPLETE", true}, {"recovered (carved)", true}, {"acquisition gaps", true}, {"encrypted", true}, {"complete, empty file", false},
+		{"complete", false},
+		{"INCOMPLETE", true},
+		{"recovered (carved)", true},
+		{"acquisition gaps", true},
+		{"encrypted", true},
+		{"complete, empty file", false},
+		{"backup file, encryption not checked", true},
+		{"complete, from an incomplete image", false},
 	}
-	if len(res.Unmatched) != len(want) || res.Undecided != 4 || res.Artifacts != 6 {
+	if len(res.Unmatched) != len(want) || res.Undecided != 5 || res.Artifacts != 8 {
 		t.Fatalf("result %+v", res)
 	}
 	for i, w := range want {
@@ -167,7 +189,7 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 	}
 	// a match of a part of a file is a match of the bytes held, and keeps its state
 	res = compare(t, man, src(Known, s256("cut")+"\n"))
-	if m := res.Matches; len(m) != 1 || m[0].Artifact.State != "INCOMPLETE" || res.Undecided != 3 {
+	if m := res.Matches; len(m) != 1 || m[0].Artifact.State != "INCOMPLETE" || res.Undecided != 4 {
 		t.Fatalf("result %+v", res)
 	}
 }
@@ -220,6 +242,40 @@ func TestCompareHonoursACancel(t *testing.T) {
 	}
 }
 
+// A cancel is seen in the middle of a list, and a list that names the hash of many equal artifacts on every line costs no
+// more than any other.
+func TestCompareWorkIsPerLine(t *testing.T) {
+	const arts, lines = 20_000, 200_000
+	man := make([]evidence.ManifestRecord, arts)
+	for i := range man {
+		man[i] = art(fmt.Sprint(i), "")
+	}
+	row := []byte(s256("") + "," + m5("") + "\n" + s256("q") + "," + m5("") + "\n," + m5("") + "\n")
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	res, err := Compare(ctx, man, []Source{{Name: "big", Role: Known, R: io.MultiReader(strings.NewReader("sha256,md5\n"), &repeat{line: row, n: lines})}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := res.Sets[0]; s.Matched != arts || s.MatchedByMD5 != 0 || s.MD5Conflicts != arts*lines || res.Matches[0].Entries != 2*lines || res.Matches[0].Line != 2 {
+		t.Fatalf("set %+v match %+v", s, res.Matches[0])
+	}
+
+	ctx, stop := context.WithCancel(context.Background())
+	rest := &repeat{line: row, n: lines}
+	r := io.MultiReader(strings.NewReader("sha256,md5\n"), &repeat{line: row, n: 10_000}, readerFunc(func([]byte) (int, error) { stop(); return 0, io.EOF }), rest)
+	if _, err := Compare(ctx, man, []Source{{Name: "big", Role: Known, R: r}}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("err %v", err)
+	}
+	if rest.n < lines/2 {
+		t.Errorf("only %d of %d rows were left when the cancel was seen", rest.n, lines)
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
 // repeat gives line n times without holding them.
 type repeat struct {
 	line []byte
@@ -244,7 +300,7 @@ func (r *repeat) Read(p []byte) (int, error) {
 func TestCompareMemoryDoesNotFollowTheList(t *testing.T) {
 	const lines = 300_000
 	line := []byte(`"` + s1("x") + `","` + m5("x") + `","00000000","a ""b"".dll",3,1,"0",""` + "\n")
-	r := io.MultiReader(strings.NewReader("SHA-1,MD5,CRC32,FileName\n"), &repeat{line: line, n: lines})
+	r := io.MultiReader(strings.NewReader("SHA-1,MD5,CRC32,FileName,FileSize,ProductCode,OpSystemCode,SpecialCode\n"), &repeat{line: line, n: lines})
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
 	res := compare(t, []evidence.ManifestRecord{art("a", "one")}, Source{Name: "big", Role: Known, R: r})
