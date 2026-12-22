@@ -356,6 +356,33 @@ files live under `<case>/tmp/`, removed when it ends). It prints each problem as
 upgrade announced but not concluded, a recovered ingest) as a `NOTICE:` line,
 with case text escaped, and exits 4 when it found a problem.
 
+### Hash sets
+
+```bash
+minutiae case hashes --case ./cases/CASE01 --known-hashes rds.csv --notable-hashes interest.txt
+minutiae case hashes --case ./cases/CASE01 --known-hashes rds.csv --unmatched --verify
+```
+
+`case hashes` says which artifacts of the case are in a list of hashes: known files
+(`--known-hashes`, such as a reference set of published software) or files of
+interest (`--notable-hashes`); both can be repeated. A list is a text file with one
+SHA-256 or MD5 per line, with or without a name after it (the output of
+`sha256sum`), or a CSV whose header names a `sha256` or `md5` column. It can be of
+any size. A list with a line that is no entry is refused whole and exits 2, naming
+the lines. An entry with a SHA-256 is compared by it alone; a match by MD5 is marked,
+because MD5 can be forged; an entry with only a SHA-1 cannot be compared and is
+counted. An artifact that is incomplete, recovered, encrypted or read across
+acquisition gaps is `undecided` when no list holds it, never "in no set".
+**Known does not mean harmless**, and only artifacts are compared: a file inside an
+image is compared once it is extracted.
+
+The NSRL reference data set (RDSv3) is a SQLite database. Export its hashes with the
+`sqlite3` program; the older `NSRLFile.txt` also works, by its MD5 only:
+
+```bash
+sqlite3 -csv -header RDS.db ".output rds.csv" "SELECT sha256, md5 FROM FILE;"
+```
+
 ### Report
 
 ```bash
@@ -363,6 +390,7 @@ minutiae report create --case ./cases/CASE01 --out ./CASE01-report --verify
 minutiae report create --case ./cases/CASE01 --out ./messages --type message --from 2026-10-01T00:00:00Z
 minutiae report create --case ./cases/CASE01 --out ./CASE01-pdf --verify --pdf
 minutiae report create --case ./cases/CASE01 --out ./CASE01-words --keywords words.txt
+minutiae report create --case ./cases/CASE01 --out ./CASE01-hashes --known-hashes rds.csv --notable-hashes interest.txt
 ```
 
 Writes a new folder another person can read without Minutiae and without a
@@ -387,6 +415,10 @@ term with hits its first 1,000 hits with their state, each linked to its record
 (`keywords/term-LLLL-0001.html`, `csv/keywords-hits.csv`). The list is searched
 before anything is written: a bad list or an index that is not current stops the
 report before the audit log says it started.
+
+`--known-hashes FILE` and `--notable-hashes FILE` add the comparison of
+[`case hashes`](#hash-sets): each set with its SHA-256, the artifacts in a set and those in none
+(`hashes/`, `csv/hashes-*.csv`). It covers every artifact, whatever the filter of the records.
 
 Every command accepts `--json` for machine-readable output.
 

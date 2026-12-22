@@ -18,8 +18,13 @@ func recordsVerifyFlag(cmd *cobra.Command) *bool {
 // error; without it, the notice that nothing was verified. It never writes to d.Out. It runs with no progress
 // observer, so a long verify prints nothing until it ends.
 func recordsPreamble(ctx context.Context, d Deps, c *evidence.Case, verify bool) error {
+	return verifyPreamble(ctx, d, c, verify, "records are read as stored")
+}
+
+// verifyPreamble runs the full check, or prints the notice that none was made; read says what the command shows then.
+func verifyPreamble(ctx context.Context, d Deps, c *evidence.Case, verify bool, read string) error {
 	if !verify {
-		fmt.Fprintln(d.Err, lastVerifyNotice(c.Audit))
+		fmt.Fprintln(d.Err, lastVerifyNotice(c.Audit, read))
 		return nil
 	}
 	rep, err := runVerify(ctx, d, c, evidence.VerifyOptions{})
@@ -44,11 +49,11 @@ func recordsPreamble(ctx context.Context, d Deps, c *evidence.Case, verify bool)
 }
 
 // lastVerifyNotice is the notice text: history read from the audit log at open, never a verification.
-func lastVerifyNotice(a *evidence.AuditLog) string {
+func lastVerifyNotice(a *evidence.AuditLog, read string) string {
 	head, _ := a.Head()
 	e, ok := a.Last("verify.run")
 	if !ok {
-		return fmt.Sprintf("NOTICE: not verified: records are read as stored; no case verify is recorded in the audit log (the log ends at seq %d); use --verify or minutiae case verify", head)
+		return fmt.Sprintf("NOTICE: not verified: %s; no case verify is recorded in the audit log (the log ends at seq %d); use --verify or minutiae case verify", read, head)
 	}
 	outcome := "outcome unknown"
 	if v, isBool := e.Details["ok"].(bool); isBool {
@@ -57,6 +62,6 @@ func lastVerifyNotice(a *evidence.AuditLog) string {
 			outcome = "ok"
 		}
 	}
-	return fmt.Sprintf("NOTICE: not verified: records are read as stored; the last case verify in the audit log is seq %d (%s, %s); the log ends at seq %d; use --verify or minutiae case verify",
-		e.Seq, escapeText(e.Time), outcome, head)
+	return fmt.Sprintf("NOTICE: not verified: %s; the last case verify in the audit log is seq %d (%s, %s); the log ends at seq %d; use --verify or minutiae case verify",
+		read, e.Seq, escapeText(e.Time), outcome, head)
 }

@@ -25,7 +25,7 @@ func openCase(path string) (*evidence.Case, error) {
 func newCaseCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := newGroupCmd("case", "Create, inspect, upgrade and verify cases")
 	cmd.AddCommand(newCaseNewCmd(d, opts), newCaseInfoCmd(d, opts), newCaseVerifyCmd(d, opts), newCaseUpgradeCmd(d, opts),
-		newCaseAnchorCmd(d, opts), newCaseAnchorKeygenCmd(d, opts))
+		newCaseAnchorCmd(d, opts), newCaseAnchorKeygenCmd(d, opts), newCaseHashesCmd(d, opts))
 	return cmd
 }
 

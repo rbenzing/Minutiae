@@ -28,6 +28,13 @@
 {{end}}</tbody></table>
 <p>{{.KeywordsNote}}</p>
 <p>All terms are searched in one snapshot of the full-text index of this report's records. The number of hits is the exact number of records that match; at most 1,000 hits are listed per term, the lowest record ids first, and how many are not live is counted over the listed hits only.</p>{{end}}
+{{if .Hashes}}<h2>Hash sets</h2>
+<table class="keys"><tbody>{{range .HashSets}}<tr><th scope="row">{{.Name}}</th><td dir="auto">{{template "value" .Value}}</td></tr>{{end}}</tbody></table>
+<table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
+{{range .Hashes}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>
+{{end}}</tbody></table>
+<p>Every artifact of the case is compared, whatever the filter of its records, by the hashes recorded at acquisition. A file inside an acquired image that was not extracted is not an artifact and was not compared.</p>
+<p>A known file is one the list names; that does not mean harmless. A match by MD5 is a lead: MD5 can be forged. In no set means only that these lists do not hold the hash. An artifact that is incomplete, recovered, encrypted or read across acquisition gaps may differ from the original file, so without a match it is undecided.</p>{{end}}
 <h2>Chain of custody</h2>
 <table><thead><tr><th scope="col">List</th><th scope="col">Number</th><th scope="col">Table</th></tr></thead><tbody>
 {{range .Custody}}<tr><td>{{if .Count}}<a href="{{.Page}}">{{.Title}}</a>{{else}}{{.Title}}{{end}}</td><td>{{count .Count}}</td><td><a href="{{.Table}}">CSV</a></td></tr>

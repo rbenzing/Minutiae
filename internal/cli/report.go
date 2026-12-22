@@ -33,7 +33,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			"outside the case. Without --verify the report says that integrity was not checked for it.\n" +
 			"--pdf also prints every page as a PDF into pdf/, a long page in numbered parts, with a Chrome, Edge or Chromium browser\n" +
 			"installed on this computer. --keywords adds a section with the hits of every term of a keyword list (see records\n" +
-			"keywords), searched before the report is written.",
+			"keywords), searched before the report is written. --known-hashes and --notable-hashes add a section with the\n" +
+			"artifacts that are in each hash set (see case hashes).",
 		Args: exactArgs(0),
 	}
 	filter := recordFilterFlags(cmd)
@@ -47,6 +48,7 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 	browser := cmd.Flags().String("browser", "", "browser program for --pdf (default: the installed Chrome, Edge or Chromium)")
 	kwList := cmd.Flags().String("keywords", "", "a keyword list file (one term per line) to search the report's records for")
 	kwSub := cmd.Flags().Bool("keywords-substring", false, "every term of --keywords is a substring, not a word or phrase")
+	sets := hashSetFlags(cmd)
 	_ = cmd.MarkFlagRequired("case")
 	_ = cmd.MarkFlagRequired("out")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -74,6 +76,10 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			}
 			o.Keywords = &l
 		}
+		hashes, err := sets()
+		if err != nil {
+			return err
+		}
 		if *pdf {
 			b, err := browserFor(*browser)
 			if err != nil {
@@ -86,6 +92,13 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			return err
 		}
 		defer func() { _ = c.Close() }()
+		if !hashes.none() { // read before anything is audited or written, as the keyword list is
+			res, err := compareHashSets(cmd.Context(), c, hashes)
+			if err != nil {
+				return err
+			}
+			o.Hashes = &res
+		}
 		for _, name := range filterFlags {
 			if fl := cmd.Flags().Lookup(name); fl.Changed {
 				o.FilterText = append(o.FilterText, "--"+name+" "+fl.Value.String())

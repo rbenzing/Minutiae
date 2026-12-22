@@ -32,6 +32,8 @@ type overview struct {
 	Keywords          []listed // the terms, then the listed hits (none when no list was given)
 	KeywordsList      []field  // the list searched: its name, size, SHA-256, lines, terms and mode
 	KeywordsNote      string   // what a search of that mode ignores and misses
+	Hashes            []listed // the hash sets, the matches, then the artifacts in no set (none when no set was given)
+	HashSets          []field  // the sets compared and the totals
 	Incomplete        []field
 	Reading           []string
 

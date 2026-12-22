@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
+	"github.com/rbenzing/minutiae/internal/hashsets"
 	"github.com/rbenzing/minutiae/internal/keywords"
 	"github.com/rbenzing/minutiae/internal/records"
 )
@@ -35,9 +36,10 @@ type Options struct {
 	FilterText []string               // the filter as the examiner gave it, printed
 	Verify     *evidence.VerifyReport // the result of the integrity check; nil: none was made for this report
 	Created    time.Time
-	PDF        Printer        // prints every page as a PDF too; nil: none
-	PDFBy      string         // the program behind PDF, printed and audited
-	Keywords   *keywords.List // a keyword list to search the report's records for; nil: no keywords section
+	PDF        Printer          // prints every page as a PDF too; nil: none
+	PDFBy      string           // the program behind PDF, printed and audited
+	Keywords   *keywords.List   // a keyword list to search the report's records for; nil: no keywords section
+	Hashes     *hashsets.Result // the case's artifacts compared with hash sets; nil: no hash set section
 
 	open func(name string) (io.WriteCloser, error) // a test seam
 }
@@ -95,6 +97,9 @@ func Create(ctx context.Context, c *evidence.Case, dir string, o Options) (Resul
 	}
 	if l := o.Keywords; l != nil {
 		details["keywords_list"], details["keywords_sha256"], details["keywords_mode"] = l.Name, l.SHA256, keywordMode(*l)
+	}
+	if o.Hashes != nil {
+		details["hash_sets"] = hashSetDetails(o.Hashes)
 	}
 	_, err = c.Audit.Append(ActionCreate, "", details)
 	if err != nil {
@@ -180,6 +185,9 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 		return Result{}, err
 	}
 	if err := w.writeKeywords(&ov); err != nil {
+		return Result{}, err
+	}
+	if err := w.writeHashes(&ov); err != nil {
 		return Result{}, err
 	}
 	if err := ctx.Err(); err != nil {
