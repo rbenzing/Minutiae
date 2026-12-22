@@ -78,7 +78,6 @@ var raceConcurrencyTests = []string{
 	"TestVerifyParallelCancelKeepsFindings",
 	"TestVerifyParallelProgressCounters",
 	"TestVerifyParallelEqualsSerial",
-	"TestVerifyConcurrentPhasesEqualSerial",
 	"TestVerifyConcurrentCancelKeepsFindings",
 	"TestVerifyIntegrityCheckConnectionIsReadOnly",
 	"TestVerifyIntegrityCheckRunsBesideTheStream",
@@ -96,7 +95,14 @@ var raceConcurrencyTests = []string{
 	"TestVerifyDetectsAnyColumnAlteration",
 }
 
-// slowRacePackages are tested under -race only through raceConcurrencyTests.
+// raceSoloTests are concurrency tests of those packages that alone take most of the 30 minute timeout under
+// -race (TestVerifyConcurrentPhasesEqualSerial: about 17 minutes on the gate host, its damaged case localizing the
+// full-text damage in three verify runs). Each runs in a race step of its own, so a busy host cannot push the
+// shared step past its timeout. A name is in this list or in raceConcurrencyTests, never both, and must match a
+// real test.
+var raceSoloTests = []string{"TestVerifyConcurrentPhasesEqualSerial"}
+
+// slowRacePackages are tested under -race only through raceConcurrencyTests and raceSoloTests.
 var slowRacePackages = []string{"./internal/evidence", "./internal/records"}
 
 // testStepsFor is the pure decision. The FAST form (no race detector) uses Go's test cache, which
@@ -106,11 +112,15 @@ func testStepsFor(race bool) []step {
 	if !race {
 		return []step{{args: []string{"go", "test", "-timeout", testTimeout, "./..."}}}
 	}
-	return []step{
+	steps := []step{
 		{args: []string{"go", "test", "-timeout", testTimeout, "-count=1", "./..."}},
 		{prepare: raceOthersCmd},
-		{prepare: raceConcurrencyCmd},
+		{prepare: raceRunCmd(raceConcurrencyTests)},
 	}
+	for _, n := range raceSoloTests {
+		steps = append(steps, step{prepare: raceRunCmd([]string{n})})
+	}
+	return steps
 }
 
 func raceOthersCmd() ([]string, error) {
@@ -141,7 +151,12 @@ func raceOthersCmd() ([]string, error) {
 	return args, nil
 }
 
-func raceConcurrencyCmd() ([]string, error) {
+// raceRunCmd is the race step that runs the named tests of slowRacePackages; it fails when a name matches no test.
+func raceRunCmd(names []string) func() ([]string, error) {
+	return func() ([]string, error) { return raceRun(names) }
+}
+
+func raceRun(names []string) ([]string, error) {
 	listed := map[string]bool{}
 	for _, p := range slowRacePackages {
 		out, err := exec.Command("go", "test", "-list", ".", p).Output()
@@ -153,15 +168,15 @@ func raceConcurrencyCmd() ([]string, error) {
 		}
 	}
 	var missing []string
-	for _, n := range raceConcurrencyTests {
+	for _, n := range names {
 		if !listed[n] {
 			missing = append(missing, n)
 		}
 	}
 	if len(missing) > 0 {
-		return nil, fmt.Errorf("raceConcurrencyTests names no test: %s", strings.Join(missing, ", "))
+		return nil, fmt.Errorf("the race list names no test: %s", strings.Join(missing, ", "))
 	}
-	pattern := "^(" + strings.Join(raceConcurrencyTests, "|") + ")$"
+	pattern := "^(" + strings.Join(names, "|") + ")$"
 	args := []string{"go", "test", "-race", "-timeout", testTimeout, "-count=1", "-run", pattern}
 	return append(args, slowRacePackages...), nil
 }
