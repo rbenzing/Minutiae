@@ -251,6 +251,10 @@ minutiae records timeline --case ./cases/CASE01 --zone unknown      # the times 
 # Communications: who the messages and calls are with, and who shares conversations
 minutiae records comms --case ./cases/CASE01                       # the busiest 100 addresses
 minutiae records comms --case ./cases/CASE01 --links --limit 0     # every pair of addresses that share a conversation
+
+# Keyword lists: every term of a list (one per line) counted, and its first hits listed with their state
+minutiae records keywords --case ./cases/CASE01 --list words.txt --hits 20
+minutiae records keywords --case ./cases/CASE01 --list fragments.txt --substring --json
 ```
 
 `records timeline` prints one line per event: its time, its kind (`time` for a
@@ -271,6 +275,16 @@ lists the pairs of addresses that share conversations (threads, kept apart per
 artifact), with how many of those conversations have no live record; a
 conversation of more than 256 members gives no links and is counted. An address
 or a name longer than 512 bytes is clipped on a line and kept whole in `--json`.
+
+`records keywords` reads a keyword list (UTF-8, one term per line, blank lines
+skipped, no comment syntax, at most 1,000 terms) and searches the selected
+records for every term in one snapshot of the full-text index. Each line is
+literal text: a word or phrase, or with `--substring` a substring of at least 3
+characters. Each term gets its exact hit count; `--hits N` (at most 1,000) lists
+its first hits, lowest record id first, with their state and how many of them
+are not live. A line the index cannot search refuses the whole list, naming the
+lines (search such a term alone with `records search --scan`). The list's name,
+SHA-256 and line count are printed with the results.
 
 A cursor only continues the listing (filters, `--sort`, case) that produced it.
 Records of a superseded run are hidden unless you pass `--all-runs`. Text output

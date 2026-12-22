@@ -14,6 +14,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/examine"
 	"github.com/rbenzing/minutiae/internal/filesys"
 	"github.com/rbenzing/minutiae/internal/image"
+	"github.com/rbenzing/minutiae/internal/keywords"
 	"github.com/rbenzing/minutiae/internal/records"
 )
 
@@ -99,7 +100,7 @@ func ExitCode(err error) int {
 		errors.Is(err, records.ErrInvalidFilter), errors.Is(err, records.ErrInvalidPage),
 		errors.Is(err, artparse.ErrSelection), errors.Is(err, artparse.ErrNotParserInput),
 		errors.Is(err, records.ErrInvalidQuery), errors.Is(err, records.ErrIndexNotCurrent), errors.Is(err, examine.ErrInvalidLimit),
-		errors.Is(err, examine.ErrInvalidCarveOption):
+		errors.Is(err, examine.ErrInvalidCarveOption), errors.Is(err, keywords.ErrBadList):
 		return ExitUsage
 	case isDBRecoverUsage(err):
 		return ExitUsage
