@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
+	"github.com/rbenzing/minutiae/internal/keywords"
 	"github.com/rbenzing/minutiae/internal/records"
 )
 
@@ -34,8 +35,9 @@ type Options struct {
 	FilterText []string               // the filter as the examiner gave it, printed
 	Verify     *evidence.VerifyReport // the result of the integrity check; nil: none was made for this report
 	Created    time.Time
-	PDF        Printer // prints every page as a PDF too; nil: none
-	PDFBy      string  // the program behind PDF, printed and audited
+	PDF        Printer        // prints every page as a PDF too; nil: none
+	PDFBy      string         // the program behind PDF, printed and audited
+	Keywords   *keywords.List // a keyword list to search the report's records for; nil: no keywords section
 
 	open func(name string) (io.WriteCloser, error) // a test seam
 }
@@ -71,6 +73,13 @@ func Create(ctx context.Context, c *evidence.Case, dir string, o Options) (Resul
 	if err := w.survey(ctx); err != nil {
 		return Result{}, err
 	}
+	if o.Keywords != nil { // searched before anything is audited or written, so a report that cannot search is refused whole
+		kw, err := keywords.Run(ctx, r, o.Filter, *o.Keywords, keywords.MaxListed)
+		if err != nil {
+			return Result{}, err
+		}
+		w.kw = &kw
+	}
 	if w.o.open == nil {
 		w.o.open = createExclusive
 	}
@@ -83,6 +92,9 @@ func Create(ctx context.Context, c *evidence.Case, dir string, o Options) (Resul
 	}
 	if o.PDF != nil {
 		details["pdf_by"] = o.PDFBy
+	}
+	if l := o.Keywords; l != nil {
+		details["keywords_list"], details["keywords_sha256"], details["keywords_mode"] = l.Name, l.SHA256, keywordMode(*l)
 	}
 	_, err = c.Audit.Append(ActionCreate, "", details)
 	if err != nil {
@@ -120,6 +132,8 @@ type writer struct {
 	index      []indexed         // every record of the report and its page, for the timeline
 	untimedAll int64             // selected records with no time at all
 	states     map[string]string // one copy of each state text the index holds
+
+	kw *keywords.Result // the keyword search, made before the report is audited; nil: no list
 }
 
 // survey reads the counts the report is checked against.
@@ -163,6 +177,9 @@ func (w *writer) write(ctx context.Context, dir string) (Result, error) {
 		return Result{}, err
 	}
 	if err := w.writeComms(ctx, &ov); err != nil {
+		return Result{}, err
+	}
+	if err := w.writeKeywords(&ov); err != nil {
 		return Result{}, err
 	}
 	if err := ctx.Err(); err != nil {

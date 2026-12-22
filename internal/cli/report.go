@@ -32,7 +32,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			"csv/ holds the same data as tables and SHA256SUMS the hash of every file. The folder must not exist and must be\n" +
 			"outside the case. Without --verify the report says that integrity was not checked for it.\n" +
 			"--pdf also prints every page as a PDF into pdf/, a long page in numbered parts, with a Chrome, Edge or Chromium browser\n" +
-			"installed on this computer.",
+			"installed on this computer. --keywords adds a section with the hits of every term of a keyword list (see records\n" +
+			"keywords), searched before the report is written.",
 		Args: exactArgs(0),
 	}
 	filter := recordFilterFlags(cmd)
@@ -44,6 +45,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 	verify := cmd.Flags().Bool("verify", false, "run the full case verify first and print its result in the report")
 	pdf := cmd.Flags().Bool("pdf", false, "also write every page as a PDF, printed by an installed browser")
 	browser := cmd.Flags().String("browser", "", "browser program for --pdf (default: the installed Chrome, Edge or Chromium)")
+	kwList := cmd.Flags().String("keywords", "", "a keyword list file (one term per line) to search the report's records for")
+	kwSub := cmd.Flags().Bool("keywords-substring", false, "every term of --keywords is a substring, not a word or phrase")
 	_ = cmd.MarkFlagRequired("case")
 	_ = cmd.MarkFlagRequired("out")
 	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
@@ -58,6 +61,16 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			return usageErrorf("--browser needs the path of a program, and --pdf")
 		}
 		o := report.Options{Title: *title, Filter: f, Created: time.Now()}
+		if *kwSub && *kwList == "" {
+			return usageErrorf("--keywords-substring needs --keywords")
+		}
+		if *kwList != "" { // a bad list is refused before anything is audited or written
+			l, err := readKeywordList(*kwList, *kwSub)
+			if err != nil {
+				return err
+			}
+			o.Keywords = &l
+		}
 		if *pdf {
 			b, err := browserFor(*browser)
 			if err != nil {

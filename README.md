@@ -359,6 +359,7 @@ with case text escaped, and exits 4 when it found a problem.
 minutiae report create --case ./cases/CASE01 --out ./CASE01-report --verify
 minutiae report create --case ./cases/CASE01 --out ./messages --type message --from 2026-10-01T00:00:00Z
 minutiae report create --case ./cases/CASE01 --out ./CASE01-pdf --verify --pdf
+minutiae report create --case ./cases/CASE01 --out ./CASE01-words --keywords words.txt
 ```
 
 Writes a new folder another person can read without Minutiae and without a
@@ -375,6 +376,14 @@ that did not finish. The folder must not exist and must be outside the case.
 `--pdf` also writes every page as a PDF into `pdf/`, a long page as numbered parts (`-part-0001.pdf` and on). The Chrome, Edge or Chromium browser
 installed on the computer prints them, without a window and told to use no network; `--browser`
 names another one. The report says which program printed them, and `SHA256SUMS` covers them.
+
+`--keywords FILE` (and `--keywords-substring`) adds a keyword section: the list's
+name, size, SHA-256 and mode on the first page, one row per term with its exact
+hit count (`keywords/terms-0001.html`, `csv/keywords-terms.csv`), and for every
+term with hits its first 1,000 hits with their state, each linked to its record
+(`keywords/term-LLLL-0001.html`, `csv/keywords-hits.csv`). The list is searched
+before anything is written: a bad list or an index that is not current stops the
+report before the audit log says it started.
 
 Every command accepts `--json` for machine-readable output.
 

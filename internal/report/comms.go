@@ -68,7 +68,7 @@ func (w *writer) writeComms(ctx context.Context, ov *overview) error {
 		{"Calls with no address", n64(s.CallsNoAddress)},
 		{"Conversations too large to link (more than 256 members)", n64(s.LargeConversations)},
 	}
-	addrs, err := writeEntries(w, "Addresses", "addresses", "address", "csv/comms-addresses.csv", addressCols, addressTableCols, s.Addresses,
+	addrs, err := writeEntries(w, "Addresses", "comms", "addresses", "address", "csv/comms-addresses.csv", addressCols, addressTableCols, s.Addresses,
 		func(a comms.Address) (any, []string) {
 			// a page clips long text (comms.Clip); the table keeps it whole
 			it := addressItem{
@@ -87,7 +87,7 @@ func (w *writer) writeComms(ctx context.Context, ov *overview) error {
 	if err != nil {
 		return err
 	}
-	links, err := writeEntries(w, "Links", "links", "link", "csv/comms-links.csv", linkCols, linkTableCols, s.Links,
+	links, err := writeEntries(w, "Links", "comms", "links", "link", "csv/comms-links.csv", linkCols, linkTableCols, s.Links,
 		func(l comms.Link) (any, []string) {
 			it := linkItem{A: comms.Clip(l.A), B: comms.Clip(l.B), Conversations: l.Conversations, NotLive: l.NotLive}
 			return it, []string{l.A, l.B, n64(l.Conversations), n64(l.NotLive)}
@@ -99,9 +99,9 @@ func (w *writer) writeComms(ctx context.Context, ov *overview) error {
 	return nil
 }
 
-// writeEntries writes items as numbered pages of the entry template and as one table; show gives each item's page entry
+// writeEntries writes items as numbered pages of the entry template in folder dir and as one table; show gives each item's page entry
 // and table row.
-func writeEntries[T any](w *writer, title, name, entry, table string, cols, tableCols []string, items []T, show func(T) (any, []string)) (l listed, err error) {
+func writeEntries[T any](w *writer, title, dir, name, entry, table string, cols, tableCols []string, items []T, show func(T) (any, []string)) (l listed, err error) {
 	l = listed{Title: title, Count: int64(len(items)), Table: table}
 	csv, err := newTable(w.f, table, tableCols)
 	if err != nil {
@@ -110,7 +110,7 @@ func writeEntries[T any](w *writer, title, name, entry, table string, cols, tabl
 	defer func() { err = errors.Join(err, csv.Close()) }()
 	head := w.head(title, name)
 	head.Total, head.Cols = int64(len(items)), cols
-	p := newPages(w.f, "comms/"+name, entry, head)
+	p := newPages(w.f, dir+"/"+name, entry, head)
 	defer func() { err = errors.Join(err, p.end()) }()
 	l.Page = p.first()
 	for _, it := range items {

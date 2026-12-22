@@ -28,7 +28,9 @@ type overview struct {
 	Timeline          []listed // the placed events, then the events of unknown zone
 	Comms             []listed // the addresses, then the links (none when the summary was not made)
 	CommsTotals       []field
-	CommsNote         string // why the communication summary was not made
+	CommsNote         string   // why the communication summary was not made
+	Keywords          []listed // the terms, then the listed hits (none when no list was given)
+	KeywordsList      []field  // the list searched: its name, size, SHA-256, lines, terms and mode
 	Incomplete        []field
 	Reading           []string
 

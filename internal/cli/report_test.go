@@ -229,3 +229,38 @@ func TestReportPDFNeedsABrowser(t *testing.T) {
 		t.Error("a refused report wrote something")
 	}
 }
+
+func TestReportKeywordsFlags(t *testing.T) {
+	dir := keywordsDataset(t)
+	auditLen := func() int {
+		b, err := os.ReadFile(filepath.Join(dir, "audit.jsonl"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return strings.Count(string(b), "\n")
+	}
+	out := filepath.Join(t.TempDir(), "rep")
+	if code, msg := run(t, Deps{}, "report", "create", "--case", dir, "--out", out, "--keywords-substring"); code != 2 {
+		t.Fatalf("--keywords-substring alone: exit %d %s", code, msg)
+	}
+	before := auditLen()
+	if code, msg := run(t, Deps{}, "report", "create", "--case", dir, "--out", out, "--keywords", listFile(t, "ok\nbad\x00\n")); code != 2 || !strings.Contains(msg, "line 2:") {
+		t.Fatalf("a bad list: exit %d %s", code, msg)
+	}
+	if auditLen() != before {
+		t.Fatal("a bad list was audited")
+	}
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Fatalf("a bad list made the folder: %v", err)
+	}
+	if code, msg := run(t, Deps{}, "report", "create", "--case", dir, "--out", out, "--type", "note", "--keywords", listFile(t, "apple\n")); code != 0 {
+		t.Fatalf("exit %d %s", code, msg)
+	}
+	ov := reportFile(t, out, "report.html")
+	if !strings.Contains(ov, "<h2>Keywords</h2>") || !strings.Contains(ov, "words.txt") || strings.Contains(ov, "--keywords") {
+		t.Fatalf("overview: the section is missing or the filter text names --keywords")
+	}
+	if rows := reportTable(t, out, "csv/keywords-terms.csv"); len(rows) != 1 || rows[0]["hits"] != "3" {
+		t.Fatalf("terms %v", rows)
+	}
+}
