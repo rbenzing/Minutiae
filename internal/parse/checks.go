@@ -1,7 +1,6 @@
 package parse
 
 import (
-	"cmp"
 	"fmt"
 
 	"github.com/rbenzing/minutiae/internal/records"
@@ -90,7 +89,9 @@ func CheckInputsUnchanged(want []Artifact, rehash func(Artifact) (string, error)
 	for _, a := range want {
 		got, err := rehash(a)
 		if err != nil {
-			failed = cmp.Or(failed, err)
+			if failed == nil {
+				failed = err
+			}
 			continue
 		}
 		if got != a.SHA256 {
