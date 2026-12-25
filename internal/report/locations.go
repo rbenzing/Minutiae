@@ -47,7 +47,7 @@ func (w *writer) writeLocations(ov *overview) error {
 		note = "The locations are not complete: " + count(t.NotLifted) + " messages were read by a parser version that did not list positions yet. Parse their artifacts again to see theirs."
 	}
 	if t.NotIndexed > 0 {
-		note = strings.TrimSpace(note + " " + count(t.NotIndexed) + " photos or videos are from a gallery that stores no position for them: their files may hold one.")
+		note = strings.TrimSpace(note + " " + count(t.NotIndexed) + " photos or videos are from a gallery that stores no position for them: their files may hold one, listed here when the parser media.files has read them.")
 	}
 	l, err := writeEntries(w, "Locations", strings.TrimSpace(locations.Note+" "+note), "locations", "locations", "location", "csv/locations.csv", locationCols, locationTableCols, w.locs,
 		func(it locationItem) (any, []string) { return it, it.row })

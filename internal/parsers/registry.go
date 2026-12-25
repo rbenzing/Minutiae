@@ -24,6 +24,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacalls"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswhatsapp"
+	"github.com/rbenzing/minutiae/internal/parsers/mediafiles"
 	"github.com/rbenzing/minutiae/internal/parsers/safari"
 )
 
@@ -55,5 +56,6 @@ func All() []parse.Parser {
 		iostelegram.Parser{},
 		androidgallery.Parser{},
 		iosphotos.Parser{},
+		mediafiles.Parser{},
 	}
 }

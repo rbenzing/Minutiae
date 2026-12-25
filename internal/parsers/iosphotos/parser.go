@@ -16,7 +16,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "ios.photos"
-	Version = "1.0.1"
+	Version = "1.0.2"
 )
 
 const (

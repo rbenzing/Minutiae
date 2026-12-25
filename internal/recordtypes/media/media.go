@@ -1,5 +1,5 @@
-// Package media defines the payload of the "media" record type, version 1: one photo or video as a gallery database (or, later,
-// the file itself) describes it. Item.Payload builds it, Validate is the validator the records writer runs (installed at
+// Package media defines the payload of the "media" record type, version 1: one photo or video as a gallery database, or
+// the file itself, describes it. Item.Payload builds it, Validate is the validator the records writer runs (installed at
 // init), Decode reads a stored one and Summary makes the record summary. It is a pure package: it imports only
 // internal/records (SetValidator, in init, and the Time data type) and internal/recordtypes/common.
 //
@@ -8,7 +8,7 @@
 // ignored by Decode; the provenance objects deleted, recovery and snapshot are not.
 //
 // Times. Record.Time is the time the source gives for the taking of the item, and absent when it gives none: no other time takes
-// its place. Record.Times holds Added, Modified and Trashed. A planned date, such as the expiry of a trashed item, is no
+// its place. Record.Times holds Added, Modified, Trashed and GPSFix. A planned date, such as the expiry of a trashed item, is no
 // event and is no time of a record. UTCOffsetS is the stored offset of the zone, stated and never applied.
 //
 // Trash. An item its app keeps in the trash is trashed and also carries deleted, so it is never live.
@@ -47,6 +47,7 @@ const (
 	Added    = "added"    // when the item was entered in the source, not when it was made
 	Modified = "modified" // the last change the source states
 	Trashed  = "trashed"  // when it was moved to the trash
+	GPSFix   = "gps_fix"  // when the position in the file was measured, which can be before the photo
 )
 
 const (
@@ -73,6 +74,7 @@ type Item struct {
 	Size, Width, Height, DurationMS     *int64
 	Favorite, Hidden, Trashed, Pending  *bool
 	CreatorApp, Album                   string
+	CameraMake, CameraModel, Software   string // as the file states them
 	UTCOffsetS                          *int64
 	Location                            *Location
 	File                                *File
@@ -85,6 +87,7 @@ func (i *Item) texts() map[string]*string {
 	return map[string]*string{
 		"source": &i.Source, "kind": &i.Kind, "subtype": &i.Subtype, "path": &i.Path, "name": &i.Name,
 		"original_name": &i.OriginalName, "mime": &i.Mime, "uti": &i.UTI, "creator_app": &i.CreatorApp, "album": &i.Album,
+		"camera_make": &i.CameraMake, "camera_model": &i.CameraModel, "software": &i.Software,
 		"source_id": &i.SourceID,
 	}
 }
@@ -179,6 +182,9 @@ var schema = common.Schema{
 		{Name: "pending", Kind: common.KBool},
 		{Name: "creator_app", Kind: common.KString, NonEmpty: true},
 		{Name: "album", Kind: common.KString, NonEmpty: true},
+		{Name: "camera_make", Kind: common.KString, NonEmpty: true},
+		{Name: "camera_model", Kind: common.KString, NonEmpty: true},
+		{Name: "software", Kind: common.KString, NonEmpty: true},
 		{Name: "utc_offset_s", Kind: common.KInt},
 		{Name: "location", Kind: common.KObject, Obj: &common.Schema{
 			Fields: []common.Field{

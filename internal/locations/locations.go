@@ -1,5 +1,5 @@
 // Package locations lists the positions the records of a case hold (plan 6E): those of messages (message.Location), of
-// calendar entries and of the photos and videos of a gallery. A position is what an app stored: it does not show where the device or a person was. The package reads
+// calendar entries and of the photos and videos of a gallery or in a file. A position is what an app stored: it does not show where the device or a person was. The package reads
 // records and writes nothing.
 package locations
 
@@ -227,4 +227,4 @@ func Degrees(v *float64) string {
 }
 
 // Note is what every list of locations says of itself.
-const Note = "A location is a position an app stored in a record: sent, received, kept with a photo, or the place of an appointment. It does not show where the device or a person was."
+const Note = "A location is a position an app stored in a record: sent, received, kept with a photo or in its file, or the place of an appointment. It does not show where the device or a person was."

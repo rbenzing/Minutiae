@@ -57,7 +57,8 @@ var claimsOf = map[string][]string{
 
 // 4A's registry tests ranged over an empty registry; with the Android telephony parsers in it they are real
 // checks. This pins what 4D and 4G promise about every one of them: each is a valid RowMapper, and each
-// declares exactly the claims listed above, all of them tables it maps.
+// declares exactly the claims listed above, all of them tables it maps. A parser of batches (plan 4K2) reads files, not
+// tables: it can claim nothing, and must not be in the list.
 func TestRegisteredParsersClaimExactly(t *testing.T) {
 	if len(All()) == 0 {
 		t.Fatal("the registry is empty, so this test would check nothing")
@@ -68,6 +69,12 @@ func TestRegisteredParsersClaimExactly(t *testing.T) {
 		seen[m.Name] = true
 		if err := parse.ValidateMeta(m); err != nil {
 			t.Errorf("%s: %v", m.Name, err)
+		}
+		if m.Inputs[0].Batch > 0 {
+			if _, listed := claimsOf[m.Name]; listed || len(m.Claims) > 0 {
+				t.Errorf("%s reads files and claims tables", m.Name)
+			}
+			continue
 		}
 		rm, ok := p.(parse.RowMapper)
 		if !ok {

@@ -67,12 +67,13 @@ func newRecordsLocationsCmd(d Deps, opts *rootOptions) *cobra.Command {
 		Use:   "locations",
 		Short: "List the positions the selected messages, calendar entries and photos hold",
 		Long: "For every position of the selected messages (sent places, live shares, venues, the point an app keeps with\n" +
-			"a photo), calendar entries, photos and videos of a gallery: its time, kind, latitude and longitude with every stored digit, name and\n" +
+			"a photo), calendar entries, photos and videos (of a gallery, or stated in the file itself): its time, kind, latitude and longitude with every stored digit, name and\n" +
 			"address, and its record. " + strings.ReplaceAll(locations.Note, ". ", ".\n") + "\n" +
 			"A position without usable coordinates is listed with the reason, and 0, 0 is marked. Positions in message\n" +
-			"text, in links and inside photo files are not read. Messages read by a parser version that did not list\n" +
+			"text and in links are not read. Messages read by a parser version that did not list\n" +
 			"positions yet are counted as not lifted: parse their artifacts again to see theirs. Photos of a gallery that\n" +
-			"stores no positions are counted as not indexed: their files may hold one.",
+			"stores no positions are counted as not indexed: their files may hold one, and it is listed when the parser\n" +
+			"media.files has read them.",
 		Args: exactArgs(0),
 	}
 	casePath := caseFlag(cmd)
@@ -126,7 +127,7 @@ func newRecordsLocationsCmd(d Deps, opts *rootOptions) *cobra.Command {
 			fmt.Fprintf(d.Out, "# NOT LIFTED: %d message(s) were read by a parser version that did not list positions yet; parse their artifacts again\n", t.NotLifted)
 		}
 		if t.NotIndexed > 0 {
-			fmt.Fprintf(d.Out, "# NOT INDEXED: %d photo(s) or video(s) are from a gallery that stores no position for them; their files may hold one\n", t.NotIndexed)
+			fmt.Fprintf(d.Out, "# NOT INDEXED: %d photo(s) or video(s) are from a gallery that stores no position for them; their files may hold one, listed when media.files has read them\n", t.NotIndexed)
 		}
 		fmt.Fprintln(d.Out, "# "+locations.Note)
 		return nil

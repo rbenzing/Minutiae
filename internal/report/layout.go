@@ -33,7 +33,7 @@ var layouts = map[string]layout{
 		"title", "timing", "start date", "end date", "location", "organizer", "attendees", "status", "calendar", "recurrence",
 	}, calendarValues},
 	media.Type: {"Photos and videos", []string{
-		"name", "kind", "path", "in the trash", "hidden", "favorite", "position", "creator app", "album", "bytes", "file",
+		"source", "name", "kind", "path", "in the trash", "hidden", "favorite", "position", "camera", "creator app", "album", "bytes", "file",
 	}, mediaValues},
 	web.VisitType:    {"Web visits", []string{"url", "title", "browser", "profile", "referrer"}, visitValues},
 	web.SearchType:   {"Web searches", []string{"term", "engine", "url", "browser"}, searchValues},
@@ -167,6 +167,14 @@ var noFile = map[string]string{
 	"not-joined-recovered": "not looked for: the record is recovered",
 }
 
+// noPosition is what the raw.location_state of a photo without a position means.
+var noPosition = map[string]string{
+	"none-in-file":    "the file states none",
+	"unknown-damaged": "not known: a part of the file could not be read",
+	"none-recorded":   "the gallery holds none",
+	"not-indexed":     "the gallery does not store positions",
+}
+
 func mediaValues(v int, p []byte) ([]string, error) {
 	i, err := media.Decode(v, p)
 	if err != nil {
@@ -188,8 +196,13 @@ func mediaValues(v int, p []byte) ([]string, error) {
 	case l != nil:
 		where = locations.Coordinates(locations.Location{Latitude: l.Latitude, Longitude: l.Longitude, State: l.State})
 	case state("location_state") != "":
-		where = "none (" + state("location_state") + ")"
+		where = "none (" + cmp.Or(noPosition[state("location_state")], state("location_state")) + ")"
 	}
+	if i.Raw["location_conflict"] == true {
+		where += "\nthe file also states another position: see the stored data"
+	}
+	source := map[string]string{"android_gallery": "Android gallery", "ios_photos": "iOS photo library", "file": "the file itself"}[i.Source]
+	camera := strings.TrimSpace(i.CameraMake + " " + i.CameraModel)
 	file := "no file linked (" + cmp.Or(noFile[state("file_state")], state("file_state"), "see the stored data") + ")"
 	if f := i.File; f != nil {
 		file = "artifact " + f.ArtifactID
@@ -207,7 +220,7 @@ func mediaValues(v int, p []byte) ([]string, error) {
 	if i.Source == "android_gallery" && i.Hidden != nil && *i.Hidden {
 		hidden += " (the gallery does not index it as a photo)" // no act of the user: a .nomedia folder is enough
 	}
-	return []string{name, kind, from, yesNo(i.Trashed), hidden, yesNo(i.Favorite), where, i.CreatorApp, i.Album, size, file}, nil
+	return []string{cmp.Or(source, i.Source), name, kind, from, yesNo(i.Trashed), hidden, yesNo(i.Favorite), where, camera, i.CreatorApp, i.Album, size, file}, nil
 }
 
 func visitValues(v int, p []byte) ([]string, error) {

@@ -77,7 +77,7 @@ func TestReportLocationsOfAnOldParserVersionAreNotComplete(t *testing.T) {
 	}
 }
 
-// Photos of a gallery that stores no positions are not passed over: the first page and the list say that their files may hold one.
+// Photos of a gallery that stores no positions are not passed over: the first page and the list say that their files may hold one, listed here when the parser media.files has read them.
 func TestReportSaysThatPhotosHaveNoIndexedPosition(t *testing.T) {
 	c := recordstest.NewCase(t)
 	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
@@ -88,7 +88,7 @@ func TestReportSaysThatPhotosHaveNoIndexedPosition(t *testing.T) {
 	})
 	dir, _ := mustCreate(t, c, Options{})
 	for _, page := range []string{"report.html", "locations/locations-0001.html"} {
-		if !strings.Contains(read(t, dir, page), "1 photos or videos are from a gallery that stores no position for them: their files may hold one.") {
+		if !strings.Contains(read(t, dir, page), "1 photos or videos are from a gallery that stores no position for them: their files may hold one, listed here when the parser media.files has read them.") {
 			t.Errorf("%s does not say so", page)
 		}
 	}

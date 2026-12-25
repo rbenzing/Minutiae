@@ -334,12 +334,12 @@ func TestLayoutValues(t *testing.T) {
 		}},
 		media.Type: {media.Item{
 			Source: "ios_photos", Kind: media.KindImage, Subtype: "live_photo", Path: "DCIM/100APPLE/IMG_1.HEIC", Name: "IMG_1.HEIC",
-			OriginalName: "Holiday.HEIC", Size: ptr(9), Favorite: &yes, Hidden: new(bool), Trashed: &yes, CreatorApp: "com.example.camera",
+			OriginalName: "Holiday.HEIC", Size: ptr(9), Favorite: &yes, Hidden: new(bool), Trashed: &yes, CreatorApp: "com.example.camera", CameraMake: "Acme", CameraModel: "Phone 1",
 			Location: &media.Location{Latitude: &lat, Longitude: &lat}, File: &media.File{ArtifactID: "art1", SHA256: strings.Repeat("ab12", 16)},
 			Deleted: map[string]any{"source": "ZTRASHEDSTATE"},
 		}.Payload(), []string{
-			"IMG_1.HEIC\nat import: Holiday.HEIC", "image (live photo)", "DCIM/100APPLE/IMG_1.HEIC", "yes", "no", "yes", "latitude 1.5, longitude 1.5",
-			"com.example.camera", "", "9", "artifact art1, sha256 ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
+			"iOS photo library", "IMG_1.HEIC\nat import: Holiday.HEIC", "image (live photo)", "DCIM/100APPLE/IMG_1.HEIC", "yes", "no", "yes", "latitude 1.5, longitude 1.5",
+			"Acme Phone 1", "com.example.camera", "", "9", "artifact art1, sha256 ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
 		}},
 		web.VisitType: {web.Visit{
 			URL: "http://example.com", Browser: "chrome", Title: "T", Profile: "P", Referrer: &web.Referrer{URL: "http://r"},
@@ -724,7 +724,7 @@ func TestPhotoWithoutPositionOrFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := layoutOf(media.Type).values(media.PayloadVersion, b)
-	want := []string{"", "video", "/a.mp4", "", "", "", "none (not-indexed)", "", "", "", "no file linked (the case holds no file at this path)"}
+	want := []string{"Android gallery", "", "video", "/a.mp4", "", "", "", "none (the gallery does not store positions)", "", "", "", "", "no file linked (the case holds no file at this path)"}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("%v\n got %q\nwant %q", err, got, want)
 	}
@@ -738,10 +738,36 @@ func TestPhotoWithoutPositionOrFile(t *testing.T) {
 	}
 	got, err = layoutOf(media.Type).values(media.PayloadVersion, b)
 	want = []string{
-		"", "image", "/a.jpg\nfrom the gallery database that Android 11 replaced; the case holds the newer one from another source", "",
-		"yes (the gallery does not index it as a photo)", "", "", "", "", "", "artifact art1 (incomplete: only a part of the file was copied), sha256 " + strings.Repeat("ab", 32),
+		"Android gallery", "", "image", "/a.jpg\nfrom the gallery database that Android 11 replaced; the case holds the newer one from another source", "",
+		"yes (the gallery does not index it as a photo)", "", "", "", "", "", "", "artifact art1 (incomplete: only a part of the file was copied), sha256 " + strings.Repeat("ab", 32),
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("%v\n got %q\nwant %q", err, got, want)
+	}
+}
+
+// What a photo file states about itself is told apart from what a gallery says, and a second position is not passed over.
+func TestPhotoFileIsNamedAsTheSource(t *testing.T) {
+	lat := 1.5
+	for _, c := range []struct {
+		item  media.Item
+		where string
+	}{
+		{media.Item{Raw: map[string]any{"location_state": "none-in-file"}}, "none (the file states none)"},
+		{media.Item{Raw: map[string]any{"location_state": "unknown-damaged"}}, "none (not known: a part of the file could not be read)"},
+		{
+			media.Item{Location: &media.Location{Latitude: &lat, Longitude: &lat}, Raw: map[string]any{"location_conflict": true}},
+			"latitude 1.5, longitude 1.5\nthe file also states another position: see the stored data",
+		},
+	} {
+		c.item.Source, c.item.Kind = "file", media.KindImage
+		b, err := json.Marshal(c.item.Payload())
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := layoutOf(media.Type).values(media.PayloadVersion, b)
+		if err != nil || got[0] != "the file itself" || got[7] != c.where {
+			t.Errorf("%v: source %q, position %q, want %q", err, got[0], got[7], c.where)
+		}
 	}
 }

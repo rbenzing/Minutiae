@@ -22,7 +22,7 @@ func full() media.Item {
 		Source: "ios_photos", Kind: media.KindImage, Subtype: "live_photo", Path: "DCIM/100APPLE/IMG_0001.HEIC", Name: "IMG_0001.HEIC",
 		OriginalName: "IMG_0001.HEIC", Mime: "image/heic", UTI: "public.heic", Size: ptr(int64(0)), Width: ptr(int64(4032)),
 		Height: ptr(int64(3024)), DurationMS: ptr(int64(1500)), Favorite: ptr(true), Hidden: ptr(false), Trashed: ptr(true),
-		Pending: ptr(false), CreatorApp: "com.example.camera", Album: "Camera", UTCOffsetS: ptr(int64(-28800)),
+		Pending: ptr(false), CreatorApp: "com.example.camera", Album: "Camera", CameraMake: "Acme", CameraModel: "Phone 1", Software: "os 14", UTCOffsetS: ptr(int64(-28800)),
 		Location: &media.Location{Latitude: ptr(-33.5), Longitude: ptr(-70.25)},
 		File:     &media.File{ArtifactID: "a1", SHA256: hash}, SourceID: "17", TruncatedFields: []string{"path"},
 		Deleted: map[string]any{"source": "ZTRASHEDSTATE"}, Recovery: map[string]any{"relation": "absent-from-live"},
