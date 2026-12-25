@@ -46,7 +46,7 @@ var generated = map[string]identity{
 	"ios.whatsapp.chats@1.1.0":                {Package: "github.com/rbenzing/minutiae/internal/parsers/ioswhatsapp", Hash: "src1:sha256:415ee5a943431564ce8a7205f9d9234e81ea2160b190923d38ca1e7c7b87da78"},
 	"ios.whatsapp.contacts.recover@1.0.2":     {Package: "github.com/rbenzing/minutiae/internal/parsers/ioswacontacts", Hash: "src1:sha256:8665df4ce3dca424074014965ec50826646484f12ae81d707120824cde440140"},
 	"ios.whatsapp.contacts@1.0.2":             {Package: "github.com/rbenzing/minutiae/internal/parsers/ioswacontacts", Hash: "src1:sha256:32a914872e81e6a70cb2817b86a923be794a2bc543db4c3cbe57b2507a053ffd"},
-	"media.files@1.0.0":                       {Package: "github.com/rbenzing/minutiae/internal/parsers/mediafiles", Hash: "src1:sha256:3fbb2aa85c03d5a727569164d3559af81eb680b67d3082493b270aaa7fd74a9e"},
+	"media.files@1.0.0":                       {Package: "github.com/rbenzing/minutiae/internal/parsers/mediafiles", Hash: "src1:sha256:c30594bb2eaa13f0d9c6f7326a445149a80c91e4562ceee56432a3b8e1971075"},
 	"safari.history.recover@1.0.3":            {Package: "github.com/rbenzing/minutiae/internal/parsers/safari", Hash: "src1:sha256:bf5ebec7df2e64a85fba08f5bc5634ec6d85c4883329e74371d488a71cace886"},
 	"safari.history@1.0.3":                    {Package: "github.com/rbenzing/minutiae/internal/parsers/safari", Hash: "src1:sha256:039112b44de707e2272d51f88e7ad3671bf6d509c5e809fa23fc0112928e8d05"},
 }

@@ -3970,3 +3970,14 @@ py -3 -B -I tools/fixtures/telephony_gen.py --family photos-ios --recover-oracle
 The rows: photo, live photo, screenshot, video, screen recording, an unknown kind, Recently Deleted, hidden, favourite, no
 position, half of it, positions south, west and at 0, 0, whole and fractional dates, an asset in the cloud folder, attributes
 that point to another asset, and folders that lead out of the Media folder.
+
+## Photo and video files (plan 4K2)
+
+`media_files.py` (Python 3 only, no Docker, not part of `gen.sh all`) builds small JPEG, HEIF, PNG, TIFF, MP4 and QuickTime
+files byte by byte, with metadata structures and no real picture, and writes them with the literal record each must give.
+Its encoders share no code with the Go decoder, and every value is fictional. The output is byte-identical with every run;
+its SHA-256 is pinned in `internal/parsers/mediafiles/mediafiles_test.go`. Regenerate with:
+
+```
+py -3 -B -I tools/fixtures/media_files.py internal/parsers/mediafiles/testdata/files.json
+```

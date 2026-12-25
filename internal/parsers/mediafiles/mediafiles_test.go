@@ -218,6 +218,10 @@ func TestGlobs(t *testing.T) {
 		"android:/data/media/0/DCIM/Camera/a.jpg":                         true,
 		"android:/storage/emulated/0/Pictures/a.PNG":                      true,
 		"android:/sdcard/a.mp4":                                           true,
+		"android:/media/0/DCIM/Camera/a.jpg":                              true, // the image of the data partition
+		"android:/DCIM/100MEDIA/a.jpg":                                    true, // the image of a memory card
+		"android:/Pictures/a.jpg":                                         true,
+		"android:/system/media/a.png":                                     false,
 		"android:/data/data/com.example/cache/a.jpg":                      false,
 		"ios:CameraRollDomain/Media/DCIM/100APPLE/IMG_0001.HEIC":          true,
 		"ios:MediaDomain/DCIM/100APPLE/IMG_0001.MOV":                      true,

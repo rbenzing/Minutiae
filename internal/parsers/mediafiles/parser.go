@@ -34,10 +34,14 @@ type Parser struct{}
 
 var _ parse.Parser = Parser{}
 
-// roots are the folders photos and videos are looked for in: the shared storage of Android under its names, and on iOS the
-// camera roll, its copies from the cloud and of edits, and the attachments of messages.
+// roots are the folders photos and videos are looked for in: the shared storage of Android under its names, in an image of the
+// data partition and at the top of a memory card, and on iOS the camera roll, its copies from the cloud and of edits, and the
+// attachments of messages.
 func roots() []string {
-	out := []string{"android:/data/media/**/", "android:/storage/**/", "android:/sdcard/**/", "android:/mnt/**/"}
+	var out []string
+	for _, dir := range []string{"data/media", "storage", "sdcard", "mnt", "media", "DCIM", "Pictures", "Movies", "Download"} {
+		out = append(out, "android:/"+dir+"/**/")
+	}
 	for _, media := range []string{"ios:CameraRollDomain/Media/", "ios:MediaDomain/", "ios:HomeDomain/Media/"} {
 		for _, dir := range []string{"DCIM/**/", "PhotoData/CPLAssets/**/", "PhotoData/Mutations/**/"} {
 			out = append(out, media+dir)
