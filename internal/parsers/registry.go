@@ -18,6 +18,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/iosaddressbook"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalendar"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalls"
+	"github.com/rbenzing/minutiae/internal/parsers/iosphotos"
 	"github.com/rbenzing/minutiae/internal/parsers/iossms"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacalls"
@@ -53,5 +54,6 @@ func All() []parse.Parser {
 		androidgooglemessages.Parser{},
 		iostelegram.Parser{},
 		androidgallery.Parser{},
+		iosphotos.Parser{},
 	}
 }

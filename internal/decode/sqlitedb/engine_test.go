@@ -142,7 +142,7 @@ func TestSQLiteDBMatchesEngine(t *testing.T) {
 	// iostelegram/testdata/headers, outside this glob.
 	notSQLite := map[string]bool{"android-crypt14": true, "android-crypt15": true, "android-backup-notsqlite": true, "wa-crypt15": true, "gm-not-sqlite": true, "tgios-walonly": true}
 	waFixtures, waTables := 0, 0
-	for _, dir := range []string{"../../parsers/androidwhatsapp/testdata", "../../parsers/androidwacontacts/testdata", "../../parsers/ioswhatsapp/testdata", "../../parsers/ioswacalls/testdata", "../../parsers/ioswacontacts/testdata", "../../parsers/androidcalendar/testdata", "../../parsers/ioscalendar/testdata", "../../parsers/androidtelegram/testdata", "../../parsers/androidgooglemessages/testdata", "../../parsers/iostelegram/testdata", "../../parsers/androidgallery/testdata"} {
+	for _, dir := range []string{"../../parsers/androidwhatsapp/testdata", "../../parsers/androidwacontacts/testdata", "../../parsers/ioswhatsapp/testdata", "../../parsers/ioswacalls/testdata", "../../parsers/ioswacontacts/testdata", "../../parsers/androidcalendar/testdata", "../../parsers/ioscalendar/testdata", "../../parsers/androidtelegram/testdata", "../../parsers/androidgooglemessages/testdata", "../../parsers/iostelegram/testdata", "../../parsers/androidgallery/testdata", "../../parsers/iosphotos/testdata"} {
 		dbs, err := filepath.Glob(filepath.Join(dir, "*.db.gz"))
 		if err != nil {
 			t.Fatal(err)

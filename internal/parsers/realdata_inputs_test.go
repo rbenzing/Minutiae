@@ -59,6 +59,7 @@ var realDataInputs = map[string]realDataInput{
 	"android.googlemessages": {Platform: "android", Logical: "android:/data/data/com.google.android.apps.messaging/databases/bugle_db", File: "bugle_db"},
 	"ios.telegram":           {Platform: "ios", Logical: "ios:HomeDomain/Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/telegram-data/account-1000000000/postbox/db/db_sqlite", File: "db_sqlite"},
 	"android.gallery":        {Platform: "android", Logical: "android:/data/data/com.google.android.providers.media.module/databases/external.db", File: "external.db"},
+	"ios.photos":             {Platform: "ios", Logical: "ios:CameraRollDomain/Media/PhotoData/Photos.sqlite", File: "Photos.sqlite"},
 }
 
 // realDataSet is one set of the layout: the parser (or "ios-backup") and the files of the set, by role.

@@ -3941,8 +3941,32 @@ The others are byte-identical. The expected records are written by the generator
 | `gallery-1307` | `1307.sql`, with `-wal` | the rows at the path of the current provider, a part of them only in the WAL |
 | `gallery-1023-upgraded-1307` | `1023-upgraded-1307.sql` | rows written before the upgrade (short records) and after it |
 | `gallery-1506` | `1506.sql` | the rows of an Android 16 store |
-| `gallery-deleted` | 512-byte pages | live rows and deleted rows on free pages, for the recovery oracle |
+| `gallery-deleted` | `1307.sql` on 1024-byte pages | live rows and deleted rows on free pages, for the recovery oracle |
 | `gallery-nofiles` | no table `files` | no record |
 
 The rows: image, video, audio, folder, playlist, an image the provider hides, trashed and pending items, absent, zero and
 negative capture times, positions south, west and at 0, 0, and a row whose type cannot be decided.
+
+### iOS (`photos-ios`)
+
+`photos_ios.py` is the family `photos-ios` (it uses `ios_common.py` and the text rule of `gallery_android.py`). Its databases
+are built from the reduced snapshots of `schemas/photos-ios/`, whose `CROSSCHECK.md` says what they rest on. Regenerate with:
+
+```
+py -3 -B -I tools/fixtures/telephony_gen.py --family photos-ios --out internal/parsers/iosphotos/testdata \
+    --pins-go internal/parsers/iosphotos/pins_test.go --pins-package iosphotos_test
+py -3 -B -I tools/fixtures/telephony_gen.py --family photos-ios --recover-oracle --out internal/parsers/iosphotos/testdata
+```
+
+`photos-17` changes with every run (WAL salts), the others do not.
+
+| Variant (`internal/parsers/iosphotos/testdata/`) | DDL | Holds |
+|---|---|---|
+| `photos-12`, `photos-13`, `photos-15` | the snapshot of the same name | the rows, placed as in a backup |
+| `photos-17` | `photos-17.sql`, with `-wal` | the rows; one asset and the trashing of another only in the WAL |
+| `photos-deleted`, `photos-deleted-12` | `photos-17.sql`, `photos-12.sql` on 1024-byte pages | two live assets and eight deleted ones on free pages, for the recovery oracle |
+| `photos-noasset` | no asset table | no record |
+
+The rows: photo, live photo, screenshot, video, screen recording, an unknown kind, Recently Deleted, hidden, favourite, no
+position, half of it, positions south, west and at 0, 0, whole and fractional dates, an asset in the cloud folder, attributes
+that point to another asset, and folders that lead out of the Media folder.

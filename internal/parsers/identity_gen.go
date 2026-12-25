@@ -34,6 +34,8 @@ var generated = map[string]identity{
 	"ios.calendar@1.0.5":                      {Package: "github.com/rbenzing/minutiae/internal/parsers/ioscalendar", Hash: "src1:sha256:e0a09c2de65655759bf833bd423de8d54549c07cf6da5669bce8362b9cbbbfc6"},
 	"ios.calls.recover@1.0.4":                 {Package: "github.com/rbenzing/minutiae/internal/parsers/ioscalls", Hash: "src1:sha256:56c3016587763b8503727644eb19a78e377be1eaf1f6e8d563de47cef7fbca92"},
 	"ios.calls@1.0.4":                         {Package: "github.com/rbenzing/minutiae/internal/parsers/ioscalls", Hash: "src1:sha256:1350a6dacedacb8712f028bfa75e56529cc00bd803e0afdea440503a8a907b0b"},
+	"ios.photos.recover@1.0.0":                {Package: "github.com/rbenzing/minutiae/internal/parsers/iosphotos", Hash: "src1:sha256:fea327f5fe619348f43f40e5c98f6e2e1d9b770a6d8b959744b6aef3df237bdc"},
+	"ios.photos@1.0.0":                        {Package: "github.com/rbenzing/minutiae/internal/parsers/iosphotos", Hash: "src1:sha256:265f09ab37210d4a2ab8d74743be6ad5f20224b6623406709b3a28aad49f83ab"},
 	"ios.sms.recover@1.0.4":                   {Package: "github.com/rbenzing/minutiae/internal/parsers/iossms", Hash: "src1:sha256:08578e360685cf5d80888783bc6950946b4c9f6fe686b8ddce6e7c930f7b17b8"},
 	"ios.sms@1.0.4":                           {Package: "github.com/rbenzing/minutiae/internal/parsers/iossms", Hash: "src1:sha256:6c0544311aa4b8cdee3ef5b7427a1737156143ed7dfd606ef9b0e33351df9c29"},
 	"ios.telegram.recover@1.4.0":              {Package: "github.com/rbenzing/minutiae/internal/parsers/iostelegram", Hash: "src1:sha256:d4519061592b1f94c1c416a58c65257a6d868ff1dc4fc1ffd7182f83c45fe725"},

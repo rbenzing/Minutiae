@@ -1310,6 +1310,7 @@ var purityRequired = []string{
 	"internal/parsers/androidgooglemessages",
 	"internal/parsers/iostelegram",
 	"internal/parsers/androidgallery",
+	"internal/parsers/iosphotos",
 	"internal/carve",
 }
 
@@ -2000,6 +2001,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/parsers/androidgooglemessages": pcParser, // plan 4I5
 		"internal/parsers/iostelegram":           pcParser, // plan 4I6
 		"internal/parsers/androidgallery":        pcParser, // plan 4K1
+		"internal/parsers/iosphotos":             pcParser, // plan 4K1
 	} {
 		if got, ok := classOf(rel); !ok || got != want {
 			t.Errorf("classOf(%s) = %v, %v; want %v", rel, got, ok, want)
