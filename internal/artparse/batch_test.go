@@ -149,15 +149,22 @@ func TestRecoveredAndExplicitFilesAreAlone(t *testing.T) {
 		ids = append(ids, putFile(t, c, "D1", "A1", photo(i), "x").ID)
 	}
 	rec := put(t, c, "D1", "A1", "data/media/0/DCIM/900.jpg", evidence.Source{
-		Kind: "recovered", RemotePath: photo(900),
+		Kind: "recover", RemotePath: photo(900),
 		Derived: &evidence.Derivation{ParentID: "p", ParentSHA256: strings.Repeat("0", 64), FSType: "ext4", FSPath: photo(900), Recovery: &evidence.Recovery{Class: evidence.ClassDeletedFile}},
 	}, "x")
 	h := newHost(t, c, rxReg(t, batchParser{version: "1.0.0", size: 200}))
 	jobs, _ := discover(t, h, artparse.Selection{IncludeRecovered: true})
+	found := 0
 	for _, j := range jobs {
-		if files := filesOf(j); slices.Contains(files, rec.ID) && len(files) != 1 {
-			t.Errorf("the recovered file shares a job with %d others", len(files)-1)
+		if files := filesOf(j); slices.Contains(files, rec.ID) {
+			found++
+			if len(files) != 1 {
+				t.Errorf("the recovered file shares a job with %d others", len(files)-1)
+			}
 		}
+	}
+	if found != 1 {
+		t.Errorf("the recovered file is in %d jobs, want 1", found)
 	}
 	jobs, _ = discover(t, h, artparse.Selection{Artifacts: ids[:2]})
 	if got := sizes(jobs); !slices.Equal(got, []int{1, 1}) {
@@ -243,5 +250,39 @@ func TestChangedFileRefusesItsBatch(t *testing.T) {
 	}
 	if got := len(f.rows(true)); got != 0 {
 		t.Errorf("%d records written", got)
+	}
+}
+
+// A file that cannot be read says nothing about the evidence, and never hides one that was changed.
+func TestUnreadableFileNeverHidesAChangedOne(t *testing.T) {
+	f := newRx(t)
+	var recs []evidence.ManifestRecord
+	for i := range 4 {
+		recs = append(recs, putFile(t, f.c, "D1", "A1", photo(i), "x"))
+	}
+	slices.SortFunc(recs, func(a, b evidence.ManifestRecord) int { return strings.Compare(a.ID, b.ID) })
+	bad, last := recs[0], recs[3]
+	run := func() artparse.JobResult {
+		open := ""
+		h := f.host(func(o *artparse.Options) {
+			artparse.WithOnOpen(o, func(id string) { open = id })
+			artparse.WithWrapFile(o, func(rf artparse.ReadFile) artparse.ReadFile {
+				if open == bad.ID {
+					return failingFile{rf, errors.New("disk read error")}
+				}
+				return rf
+			})
+		}, batchParser{version: "1.0.0", size: 200})
+		return f.run(h, artparse.Selection{}).Jobs[0]
+	}
+	if j := run(); j.Outcome != artparse.OutcomeUnparsed || j.Integrity || !strings.Contains(j.Reason, "disk read error") || !strings.Contains(j.Reason, bad.ID) {
+		t.Errorf("job %+v, want one unparsed that names %s", j, bad.ID)
+	}
+	file := filepath.Join(f.c.Dir, filepath.FromSlash(last.Path))
+	if err := errors.Join(os.Chmod(file, 0o600), os.WriteFile(file, []byte("y"), 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	if j := run(); j.Outcome != artparse.OutcomeRefused || !j.Integrity || !strings.Contains(j.Reason, last.ID) {
+		t.Errorf("job %+v, want one refused for integrity that names %s", j, last.ID)
 	}
 }

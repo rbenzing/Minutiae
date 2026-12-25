@@ -52,7 +52,7 @@ type GPS struct {
 	LatRef, LonRef       string     // N or S, E or W
 	Lat, Lon             []Rational // degrees, minutes, seconds
 	Altitude, Error      *Rational  // metres
-	BelowSea             bool       // the altitude is below sea level
+	AltitudeRef          int        // 0 above sea level (also when not stated), 1 below, -1 another value
 	Date                 string     // of the position, UTC: "YYYY:MM:DD"
 	Time                 []Rational // of the position, UTC: hours, minutes, seconds
 	Status               string     // "A" measured, "V" not
@@ -65,7 +65,7 @@ type Video struct {
 	Created      uint64  // seconds since 1904-01-01, 0 for none
 	DurationMS   *int64  //
 	CreationDate string  // the metadata key, ISO 8601 with an offset
-	Locations    []Place // every position, each as stored, in the order of the file
+	Locations    []Place // the positions, each as stored, in the order of the file, at most maxPlace
 }
 
 // Place is one stored position text (ISO 6709) and where it is.

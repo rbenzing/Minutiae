@@ -127,6 +127,16 @@ func TestCheckInputsUnchanged(t *testing.T) {
 	if !errors.Is(err, boom) || errors.Is(err, ErrInputChanged) {
 		t.Errorf("rehash failure: %v", err)
 	}
+	// and it does not hide a changed input after it
+	err = CheckInputsUnchanged(want, func(a Artifact) (string, error) {
+		if a.ID == "a1" {
+			return "", boom
+		}
+		return "other", nil
+	})
+	if !errors.As(err, &ic) || ic.ArtifactID != "a2" {
+		t.Errorf("a changed input after a failing rehash: %v", err)
+	}
 	if err := CheckInputsUnchanged(nil, same); err != nil {
 		t.Errorf("no inputs: %v", err)
 	}

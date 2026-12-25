@@ -1,6 +1,7 @@
 package parse
 
 import (
+	"cmp"
 	"fmt"
 
 	"github.com/rbenzing/minutiae/internal/records"
@@ -81,17 +82,20 @@ func CheckRefusals(n int) error {
 }
 
 // CheckInputsUnchanged re-hashes EVERY artifact in want with rehash and
-// requires the result to equal the artifact's SHA256. A rehash error is
-// returned as it is (it is not an integrity verdict).
+// requires the result to equal the artifact's SHA256. The first rehash error
+// is returned as it is (it is not an integrity verdict), but only when no other
+// input changed: it never hides one that did.
 func CheckInputsUnchanged(want []Artifact, rehash func(Artifact) (string, error)) error {
+	var failed error
 	for _, a := range want {
 		got, err := rehash(a)
 		if err != nil {
-			return err
+			failed = cmp.Or(failed, err)
+			continue
 		}
 		if got != a.SHA256 {
 			return &InputChangedError{ArtifactID: a.ID, Want: a.SHA256, Got: got}
 		}
 	}
-	return nil
+	return failed
 }

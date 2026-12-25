@@ -79,6 +79,7 @@ func (f *file) tiff(base, size int64) {
 		return
 	}
 	var exif, gps int64
+	var first string // some raw files keep the capture date in the first directory
 	t.each("exif-main", int64(t.bo.Uint32(h[4:])), func(e entry) {
 		switch e.tag {
 		case tagMake:
@@ -89,6 +90,8 @@ func (f *file) tiff(base, size int64) {
 			t.text(e, &f.m.Software)
 		case tagDateTime:
 			t.text(e, &f.m.Modified.Text)
+		case tagOriginal:
+			t.text(e, &first)
 		case tagExifIFD:
 			exif = t.pointer(e)
 		case tagGPSIFD:
@@ -108,6 +111,9 @@ func (f *file) tiff(base, size int64) {
 			}
 		})
 	}
+	if f.m.Original.Text == "" {
+		f.m.Original.Text = first
+	}
 	if gps > 0 {
 		t.gps(gps)
 	}
@@ -126,7 +132,10 @@ func (t *block) gps(off int64) {
 		case gpsLon:
 			g.LonStored, g.Lon = true, t.rationals(e)
 		case gpsAltRef:
-			g.BelowSea = e.typ == typeByte && e.count == 1 && e.inline[0] == 1
+			g.AltitudeRef = -1
+			if e.typ == typeByte && e.count == 1 && e.inline[0] <= 1 {
+				g.AltitudeRef = int(e.inline[0])
+			}
 		case gpsAlt:
 			g.Altitude = first(t.rationals(e))
 		case gpsTime:

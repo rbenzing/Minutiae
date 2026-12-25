@@ -756,6 +756,10 @@ func TestPhotoFileIsNamedAsTheSource(t *testing.T) {
 		{media.Item{Raw: map[string]any{"location_state": "none-in-file"}}, "none (the file states none)"},
 		{media.Item{Raw: map[string]any{"location_state": "unknown-damaged"}}, "none (not known: a part of the file could not be read)"},
 		{
+			media.Item{Location: &media.Location{Latitude: &lat, Longitude: &lat}, Raw: map[string]any{"gps_status": "V"}},
+			"latitude 1.5, longitude 1.5\nthe file marks this position as not measured (GPS status V)",
+		},
+		{
 			media.Item{Location: &media.Location{Latitude: &lat, Longitude: &lat}, Raw: map[string]any{"location_conflict": true}},
 			"latitude 1.5, longitude 1.5\nthe file also states another position: see the stored data",
 		},

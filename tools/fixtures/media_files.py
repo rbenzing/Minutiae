@@ -133,7 +133,7 @@ def cases():
     yield (A + "one-letter.jpg", jpeg(tiff(e, [], [], [txt(1, "N"), rat(e, 2, (33, 1), (27, 1), (0, 1)), rat(e, 4, (70, 1), (40, 1), (0, 1))])),
            {"payload": {"location": {"coordinate_state": "partial"}}}, "")
     yield (A + "no-fix.jpg", jpeg(tiff(e, CAM, TAKEN, gps(e, [(0, 0)] * 3, "N", [(0, 0)] * 3, "E", txt(9, "V")))),
-           {"payload": {"location": {"coordinate_state": "invalid"}}, "raw": {"gps_status": "V", "gps_latitude": "0/0 0/0 0/0"}}, "")
+           {"payload": {"location": {"coordinate_state": "invalid"}}, "time": "2023-11-14T19:13:20~local", "raw": {"gps_status": "V", "gps_latitude": "0/0 0/0 0/0"}}, "")
     yield (A + "zero-date.jpg", jpeg(tiff(e, CAM, [txt(ORIGINAL, "0000:00:00 00:00:00"), txt(DIGITIZED, "2023:11:14 19:13:20")])),
            {"payload": cam, "raw": {"datetime_original_state": "unreadable", "datetime_original": "0000:00:00 00:00:00", "datetime_digitized": "2023:11:14 19:13:20"}}, "")
     yield (A + "odd-offset.jpg", jpeg(tiff(e, CAM, TAKEN + [txt(OFFSET_ORIGINAL, "+99:00")])),
@@ -144,7 +144,7 @@ def cases():
     yield (A + "software-only.jpg", jpeg(tiff(e, [txt(SOFTWARE, "editor")])), None, "")
     yield (A + "not-a-photo.jpg", b"SQLite format 3\0" + bytes(64), None, "")
     cut = jpeg(tiff(e, CAM, TAKEN, gps(e, *SANTIAGO)))
-    yield (A + "cut.jpg", cut[:170], {"payload": cam, "raw": {"location_state": "unknown-damaged"}}, "media-file-damaged: ")
+    yield (A + "cut.jpg", cut[:170], {"time": "2023-11-14T19:13:20~local", "payload": cam, "raw": {"location_state": "unknown-damaged"}}, "media-file-damaged: ")
     yield (I + "IMG_0003.MOV", movie(3782844800, udta(b"+37.3318-122.0312/"),
                                      keys(False, (QT + b"location.ISO6709", b"+37.3318-122.0312+010.500/"), (QT + b"creationdate", b"2023-11-14T14:13:18-0800"),
                                           (QT + b"make", b"Acme"), (QT + b"model", b"Phone 1"), (QT + b"software", b"17.1"))),
@@ -155,8 +155,22 @@ def cases():
            {"time": "2023-11-14T22:13:20Z", "payload": {"kind": "video", "location": {"latitude": -33.45, "longitude": -70.6667}},
             "raw": {"time_source": "movie-header"}}, "")
     yield (A + "two-places.mp4", movie(3782844800, udta(b"-33.4500-070.6667/"), keys(True, (QT + b"location.ISO6709", b"+10.0000+020.0000/"))),
-           {"payload": {"location": {"latitude": 10, "longitude": 20}}, "raw": {"location_conflict": True}}, "")
+           {"time": "2023-11-14T22:13:20Z", "payload": {"location": {"latitude": 10, "longitude": 20}}, "raw": {"location_conflict": True}}, "")
     yield (A + "unix-epoch.mp4", movie(1700000000), {"payload": {"kind": "video"}, "raw": {"movie_created_state": "out-of-range", "movie_created": "1700000000"}}, "")
+    # times that only the zone, or the leap second, moves out of 1970 to 2099: no time, and the batch goes on
+    yield (A + "before-1970.jpg", jpeg(tiff(e, CAM, [txt(ORIGINAL, "1970:01:01 00:00:00"), txt(OFFSET_ORIGINAL, "+02:00")])),
+           {"payload": cam, "raw": {"datetime_original": "1970:01:01 00:00:00", "datetime_original_state": "out-of-range"}}, "")
+    yield (A + "after-2099.jpg", jpeg(tiff(e, CAM, [txt(ORIGINAL, "2099:12:31 23:59:59"), txt(OFFSET_ORIGINAL, "-02:00")],
+                                           gps(e, *SANTIAGO, rat(e, 7, (23, 1), (59, 1), (60, 1)), txt(29, "2099:12:31")))),
+           {"payload": cam, "raw": {"datetime_original_state": "out-of-range", "gps_fix_state": "out-of-range", "gps_date": "2099:12:31"}}, "")
+    yield (A + "late.mov", movie(3782844800, keys(False, (QT + b"creationdate", b"2099-12-31T23:59:59-0800"))),
+           {"time": "2023-11-14T22:13:20Z", "raw": {"time_source": "movie-header", "creation_date_state": "out-of-range"}}, "")
+    yield (A + "height.jpg", jpeg(tiff(e, [], [], gps(e, *SANTIAGO, (5, BYTE, 1, b"\3"), rat(e, 6, (25, 1))))),
+           {"payload": {"location": {"latitude": -33.45, "longitude": -70.67}}, "raw": {"altitude_state": "unknown-reference", "gps_altitude": "25/1", "altitude_m": None}}, "")
+    yield (A + "two-heights.mp4", movie(0, udta(b"+10+20/"), keys(True, (QT + b"location.ISO6709", b"+95.0+010.0+8850/"))),
+           {"payload": {"location": {"latitude": 10, "longitude": 20}}, "raw": {"altitude_m": None}}, "")
+    yield (A + "half-place.jpg", jpeg(tiff(e, [], [], [txt(1, "N"), rat(e, 2, (0, 1), (0, 1), (0, 1), (0, 1)), txt(3, "E"), rat(e, 4, (70, 1), (40, 1), (0, 1))])),
+           {"payload": {"location": {"coordinate_state": "partial"}}, "raw": {"location_state": "unknown-damaged"}}, "media-file-damaged: exif-gps malformed")
     yield (A + "bad-place.mp4", movie(0, udta(b"somewhere/")), {"payload": {"location": {"coordinate_state": "invalid"}}}, "")
     yield (A + "no-clock.mp4", movie(0), None, "")
     yield (A + "voice.3gp", movie(3782844800, handler=b"soun"), None, "")

@@ -9,6 +9,7 @@ package mediafiles
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"maps"
 	"slices"
@@ -25,6 +26,9 @@ const (
 	Name    = "media.files"
 	Version = "1.0.0"
 )
+
+// headBytes are enough to know every format.
+const headBytes = 12
 
 // Source is the source of its records.
 const Source = "file"
@@ -87,7 +91,7 @@ func (Parser) Probe(ctx context.Context, in *parse.Input) (parse.Applicability, 
 		if err := ctx.Err(); err != nil {
 			return parse.Applicability{}, err
 		}
-		head := make([]byte, 12)
+		head := make([]byte, headBytes)
 		n, err := a.R.ReadAt(head, 0)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return parse.Applicability{}, err
@@ -114,6 +118,12 @@ func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) err
 	for i, a := range list {
 		m, err := photometa.Read(ctx, a.R, a.Size)
 		switch {
+		case errors.Is(err, photometa.ErrNotMedia) && a.Incomplete && a.Size < headBytes:
+			counts["damaged"]++
+			if err := out.Warn(ctx, "file:artifact="+a.ID, fmt.Sprintf("media-file-damaged: only %d bytes were copied", a.Size)); err != nil {
+				return err
+			}
+			continue
 		case errors.Is(err, photometa.ErrNotMedia):
 			counts["not_media"]++
 			continue

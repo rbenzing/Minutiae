@@ -117,15 +117,25 @@ func (b *builder) stamp(key string, s photometa.Stamp) *records.Time {
 		n, _ := strconv.Atoi((f + "00000000")[:9])
 		t = t.Add(time.Duration(n))
 	}
-	if s.Offset == "" {
-		return &records.Time{T: t, Basis: records.BasisLocalUnknown}
+	at := &records.Time{T: t, Basis: records.BasisLocalUnknown}
+	if s.Offset != "" {
+		if off, ok := offset(s.Offset); ok {
+			at = local(t, off)
+		} else {
+			b.raw[key+"_offset_state"] = "unreadable"
+		}
 	}
-	off, ok := offset(s.Offset)
-	if !ok {
-		b.raw[key+"_offset_state"] = "unreadable"
-		return &records.Time{T: t, Basis: records.BasisLocalUnknown}
+	return b.possible(key, at)
+}
+
+// possible is t when a record can have it: from 1970 to 2099, as an instant. A year before 1970 is a clock that was never set,
+// or a scanned photo. One time the writer refuses would keep the whole batch from completing.
+func (b *builder) possible(key string, t *records.Time) *records.Time {
+	if y := t.T.UTC().Year(); y < 1970 || y >= yearLimit {
+		b.raw[key+"_state"] = "out-of-range"
+		return nil
 	}
-	return local(t, off)
+	return t
 }
 
 // local is the instant of a wall clock reading at off minutes east of UTC.
@@ -153,11 +163,8 @@ func clock(s string) (time.Time, bool) {
 	}
 	t := time.Date(n[0], time.Month(n[1]), n[2], n[3], n[4], n[5], 0, time.UTC)
 	same := int(t.Month()) == n[1] && t.Day() == n[2] && t.Hour() == n[3] && t.Minute() == n[4] && t.Second() == n[5]
-	return t, same && inRange(t)
+	return t, same
 }
-
-// inRange: the years a record time can have. A year before 1970 is a clock that was never set, or a scanned photo.
-func inRange(t time.Time) bool { return t.Year() >= 1970 && t.Year() < yearLimit }
 
 // offset reads "+HH:MM", "-HHMM" or "Z" as minutes.
 func offset(s string) (int, bool) {
@@ -197,10 +204,11 @@ func (b *builder) position(g *photometa.GPS) {
 			return nil
 		}
 		b.keep(key, ratioText(r))
+		b.keep(key+"_ref", ref)
 		if len(r) == 0 { // the tag is there and its value could not be read
 			b.raw["location_state"] = "unknown-damaged"
+			return nil
 		}
-		b.keep(key+"_ref", ref)
 		deg, signed, ok := photometa.Degrees(r, strings.ToUpper(ref), pos, neg)
 		switch {
 		case !ok:
@@ -218,17 +226,24 @@ func (b *builder) position(g *photometa.GPS) {
 	}
 	b.keep("gps_status", g.Status)
 	if v, ok := metres(g.Altitude); ok {
-		if g.BelowSea {
-			v = -v
+		switch g.AltitudeRef {
+		case 0:
+			b.raw["altitude_m"] = v
+		case 1:
+			b.raw["altitude_m"] = 0 - v
+		default: // above or below what is not known
+			b.keep("gps_altitude", ratioText([]photometa.Rational{*g.Altitude}))
+			b.raw["altitude_state"] = "unknown-reference"
 		}
-		b.raw["altitude_m"] = v
 	}
 	if v, ok := metres(g.Error); ok {
 		b.raw["position_error_m"] = v
 	}
 	b.keep("gps_date", g.Date)
 	b.keep("gps_time", ratioText(g.Time))
-	b.named(media.GPSFix, fix(g))
+	if t := fix(g); t != nil {
+		b.named(media.GPSFix, b.possible("gps_fix", t))
+	}
 }
 
 func (b *builder) locate(l message.Location) {
@@ -273,10 +288,13 @@ func (b *builder) video(v *photometa.Video) *records.Time {
 	b.keep("creation_date", v.CreationDate)
 	if v.CreationDate != "" {
 		if t, ok := zoned(v.CreationDate); ok {
-			b.raw["time_source"] = "creation-date"
-			return t
+			if t = b.possible("creation_date", t); t != nil {
+				b.raw["time_source"] = "creation-date"
+				return t
+			}
+		} else {
+			b.raw["creation_date_state"] = "unreadable"
 		}
-		b.raw["creation_date_state"] = "unreadable"
 	}
 	if header != nil {
 		b.raw["time_source"] = "movie-header"
@@ -289,13 +307,8 @@ func (b *builder) header(created uint64) *records.Time {
 		return nil
 	}
 	b.raw["movie_created"] = strconv.FormatUint(created, 10)
-	if created < 1<<40 {
-		if t := time.Date(1904, 1, 1, 0, 0, int(created), 0, time.UTC); inRange(t) {
-			return &records.Time{T: t}
-		}
-	}
-	b.raw["movie_created_state"] = "out-of-range" // a clock that was not set, or a count from 1970: not decided here
-	return nil
+	// out of range: a clock that was not set, or a count from 1970, which is not decided here
+	return b.possible("movie_created", &records.Time{T: time.Date(1904, 1, 1, 0, 0, int(min(created, 1<<40)), 0, time.UTC)}) //nolint:gosec // at most 2^40
 }
 
 // zoned reads "2020-03-04T05:06:01-0300", with or without a colon in the offset.
@@ -332,6 +345,7 @@ func (b *builder) places(list []photometa.Place) {
 			switch {
 			case best == nil || best.Latitude == nil:
 				best = &l
+				delete(b.raw, "altitude_m") // that of a position that was no position
 				if alt != nil {
 					b.raw["altitude_m"] = *alt
 				}

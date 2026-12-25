@@ -201,6 +201,9 @@ func mediaValues(v int, p []byte) ([]string, error) {
 	if i.Raw["location_conflict"] == true {
 		where += "\nthe file also states another position: see the stored data"
 	}
+	if l := i.Location; l != nil && state("gps_status") == "V" {
+		where += "\nthe file marks this position as not measured (GPS status V)"
+	}
 	source := map[string]string{"android_gallery": "Android gallery", "ios_photos": "iOS photo library", "file": "the file itself"}[i.Source]
 	camera := strings.TrimSpace(i.CameraMake + " " + i.CameraModel)
 	file := "no file linked (" + cmp.Or(noFile[state("file_state")], state("file_state"), "see the stored data") + ")"

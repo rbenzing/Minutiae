@@ -12,6 +12,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/mediafiles"
@@ -21,7 +22,7 @@ import (
 )
 
 // fixturesSHA256 pins testdata/files.json, written by tools/fixtures/media_files.py.
-const fixturesSHA256 = "f0b1920edc694899fa5458579021d973df5cd9b593fa58c30b73c90d95ac1885"
+const fixturesSHA256 = "07e8f54310fe447c63f807330ca06bc8fab5d426fffc0b1f88c6c03d0c837374"
 
 type expect struct {
 	Time    string
@@ -148,7 +149,7 @@ func TestFilesMatchTheOracle(t *testing.T) {
 		for _, nt := range r.Times {
 			times[nt.Kind] = nt.Time.Display()
 		}
-		if f.Record.Time != "" && when != f.Record.Time || f.Record.Times != nil && !reflect.DeepEqual(times, f.Record.Times) {
+		if when != f.Record.Time || len(times)+len(f.Record.Times) > 0 && !reflect.DeepEqual(times, f.Record.Times) {
 			t.Errorf("%s: time %q %v, want %q %v", f.Logical, when, times, f.Record.Time, f.Record.Times)
 		}
 		if !within(r.Payload, f.Record.Payload) || !within(r.Payload["raw"], f.Record.Raw) {
@@ -161,7 +162,7 @@ func TestFilesMatchTheOracle(t *testing.T) {
 	if len(res.Records) != n {
 		t.Errorf("%d records, want %d", len(res.Records), n)
 	}
-	want := map[string]string{"with_metadata": fmt.Sprint(n), "no_metadata": "3", "not_media": "1", "no_picture_track": "1", "damaged": "2"}
+	want := map[string]string{"with_metadata": fmt.Sprint(n), "no_metadata": "3", "not_media": "1", "no_picture_track": "1", "damaged": "3"}
 	if !reflect.DeepEqual(res.Notes, want) {
 		t.Errorf("notes %v, want %v", res.Notes, want)
 	}
@@ -172,8 +173,8 @@ func TestNoOtherTimeTakesThePlaceOfTheCaptureTime(t *testing.T) {
 	h, list := parsertest.NewHarness(t), fixtures(t)
 	in, by := batch(t, h, list)
 	res := h.RunLenient(mediafiles.Parser{}, in)
-	for _, name := range []string{"zero-date.jpg", "null-island.jpg", "cut.jpg", "unix-epoch.mp4"} {
-		if r := recordOf(res, by["android:/data/media/0/DCIM/Camera/"+name].ID); r == nil || name != "cut.jpg" && r.Time != nil {
+	for _, name := range []string{"zero-date.jpg", "null-island.jpg", "unix-epoch.mp4", "before-1970.jpg", "after-2099.jpg"} {
+		if r := recordOf(res, by["android:/data/media/0/DCIM/Camera/"+name].ID); r == nil || r.Time != nil {
 			t.Errorf("%s: record %+v, want one without a time", name, r)
 		}
 	}
@@ -187,6 +188,18 @@ func TestIncompleteFileSaysSo(t *testing.T) {
 	res := h.RunLenient(mediafiles.Parser{}, in)
 	if len(res.Records) != 1 || res.Records[0].Payload["raw"].(map[string]any)["file_incomplete"] != true {
 		t.Errorf("records %+v", res.Records)
+	}
+}
+
+// The start of a photo that was never copied whole is not "no photo".
+func TestStubOfACopyIsDamaged(t *testing.T) {
+	h := parsertest.NewHarness(t)
+	in, _ := batch(t, h, []fixture{{Logical: "android:/data/media/0/DCIM/Camera/a.jpg", Hex: "ff"}})
+	in.Primary.Incomplete = true
+	in.Artifacts["file"] = in.Primary
+	res := h.RunLenient(mediafiles.Parser{}, in)
+	if len(res.Warnings) != 1 || res.Notes["damaged"] != "1" || res.Notes["not_media"] != "" {
+		t.Errorf("warnings %v, notes %v", res.Warnings, res.Notes)
 	}
 }
 
@@ -269,11 +282,23 @@ func FuzzParseMediaFiles(f *testing.F) {
 	})
 }
 
+func value(t *records.Time) records.Time {
+	if t == nil {
+		return records.Time{T: time.Unix(0, 0)}
+	}
+	return *t
+}
+
 type checker struct{ t *testing.T }
 
 func (c checker) Emit(_ context.Context, r records.Record) error {
 	if err := media.Validate(r.Payload); err != nil {
 		c.t.Error(err)
+	}
+	for _, nt := range append(r.Times, records.NamedTime{Kind: "main", Time: value(r.Time)}) { // the writer refuses any other
+		if u := nt.Time.T.Unix(); u < 0 || u >= 4102444800 || nt.Time.OffsetMin <= -1440 || nt.Time.OffsetMin >= 1440 {
+			c.t.Errorf("%s time %s, offset %d", nt.Kind, nt.Time.T, nt.Time.OffsetMin)
+		}
 	}
 	return nil
 }

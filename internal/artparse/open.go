@@ -1,6 +1,7 @@
 package artparse
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -50,7 +51,8 @@ type LookupOpen struct {
 
 // openBundle verifies and loads every member of job j: the primary first, then
 // the other roles by name. On any failure nothing escapes and every handle is
-// closed.
+// closed. A member that cannot be read does not end the check of the others: an
+// integrity failure among them is the error returned, whatever came before it.
 func (h *Host) openBundle(ctx context.Context, snap *Snapshot, j Job, parseID string) (*bundle, error) {
 	b := &bundle{h: h, ctx: ctx, snap: snap, job: j, parseID: parseID, opened: map[string]*source{}}
 	roles := make([]string, 0, len(j.Others))
@@ -62,6 +64,7 @@ func (h *Host) openBundle(ctx context.Context, snap *Snapshot, j Job, parseID st
 	for _, role := range roles {
 		b.members = append(b.members, &member{role: role, m: j.Others[role]})
 	}
+	var unread error
 	for _, mb := range b.members {
 		if err := ctx.Err(); err != nil {
 			b.close()
@@ -76,6 +79,10 @@ func (h *Host) openBundle(ctx context.Context, snap *Snapshot, j Job, parseID st
 			continue
 		}
 		s, err := h.loadSource(ctx, snap, mb.m.Artifact.ID, h.limits.MemInputMax, h.limits.MemInputTotal-b.memUsed)
+		if err != nil && ctx.Err() == nil && !errors.Is(err, evidence.ErrIntegrity) {
+			unread = cmp.Or(unread, fmt.Errorf("artifact %s: %w", mb.m.Artifact.ID, err))
+			continue
+		}
 		if err != nil {
 			b.close()
 			return nil, err
@@ -85,6 +92,10 @@ func (h *Host) openBundle(ctx context.Context, snap *Snapshot, j Job, parseID st
 		}
 		mb.src = s
 		mb.recovery = snap.recoveredInput(mb.m.Artifact.ID)
+	}
+	if unread != nil {
+		b.close()
+		return nil, unread
 	}
 	return b, nil
 }
@@ -178,6 +189,7 @@ func (b *bundle) recheck(ctx context.Context) error {
 		want[i] = parse.Artifact{ID: rec.ID, SHA256: rec.SHA256}
 	}
 	paths := map[string]string{} // the case path each hash was read from, for the error
+	var integrity error          // of an artifact that could not be hashed
 	err := parse.CheckInputsUnchanged(want, func(a parse.Artifact) (string, error) {
 		var rec evidence.ManifestRecord
 		for _, r := range recs {
@@ -187,13 +199,16 @@ func (b *bundle) recheck(ctx context.Context) error {
 		}
 		hash, path, err := b.h.hashNow(ctx, rec)
 		paths[a.ID] = path
+		if errors.Is(err, evidence.ErrIntegrity) {
+			integrity = cmp.Or(integrity, err)
+		}
 		return hash, err
 	})
 	var changed *parse.InputChangedError
 	if errors.As(err, &changed) {
 		return &HashMismatchError{ArtifactID: changed.ArtifactID, Path: paths[changed.ArtifactID], Want: changed.Want, Got: changed.Got}
 	}
-	return err
+	return cmp.Or(integrity, err)
 }
 
 // recheckManifest requires the manifest, read again now, to hold for every

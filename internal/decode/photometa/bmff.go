@@ -10,6 +10,7 @@ import (
 const (
 	maxBoxes = 1 << 12 // boxes read of one level
 	maxKeys  = 1 << 8  // metadata keys of a movie
+	maxPlace = 16      // positions of a movie
 	toEnd    = -1
 )
 
@@ -43,7 +44,11 @@ func (f *file) boxes(where string, off, size int64, do func(box) bool) {
 		total := be32(h)
 		switch {
 		case total == 0 && b.typ == "\x00\x00\x00\x00":
-			return // the zero that ends a QuickTime list
+			// the zero that ends a QuickTime list; anything after it but padding is a hole in the list
+			if rest := f.upTo(off, end-off); end-off > maxChunk || len(bytes.Trim(rest, "\x00")) > 0 {
+				f.problem(where, Malformed)
+			}
+			return
 		case total == 0:
 			total = end - off
 		case total == 1:
@@ -122,8 +127,9 @@ func (f *file) heif(meta box) {
 		}
 		return true
 	})
-	if parts["iinf"] == nil {
-		return // no items, so no Exif item
+	if parts["iinf"] == nil { // a picture is an item, so a file without the list has lost it
+		f.problem("heif-items", Malformed)
+		return
 	}
 	id, ok := f.exifItem(*parts["iinf"])
 	if !ok {
@@ -151,14 +157,18 @@ func (f *file) exifItem(iinf box) (id int64, ok bool) {
 	if h == nil {
 		return 0, false
 	}
-	skip := int64(6) // version and flags, a 16-bit count
+	skip, declared, seen := int64(6), be16(h[4:]), int64(0) // version and flags, a 16-bit count
 	if h[0] != 0 {
-		skip = 8
+		if h = f.exactly("heif-items", iinf.off, 8); h == nil {
+			return 0, false
+		}
+		skip, declared = 8, be32(h[4:])
 	}
 	f.boxes("heif-items", iinf.off+skip, iinf.size-skip, func(b box) bool {
 		if b.typ != "infe" {
 			return true
 		}
+		seen++
 		e := f.upTo(b.off, min(b.size, 14))
 		wide := 0
 		switch {
@@ -176,6 +186,9 @@ func (f *file) exifItem(iinf box) (id int64, ok bool) {
 		}
 		return false
 	})
+	if !ok && seen < declared {
+		f.problem("heif-items", Malformed)
+	}
 	return id, ok
 }
 
@@ -202,6 +215,15 @@ func (c *cursor) uint(width int64) int64 {
 	return int64(v)
 }
 
+// skip passes over n bytes.
+func (c *cursor) skip(n int64) {
+	if n > int64(len(c.b)) {
+		c.bad = true
+		return
+	}
+	c.b = c.b[n:]
+}
+
 // locate returns where the item id is: in the file, or in the idat box.
 func (f *file) locate(iloc, idat *box, id int64) (off, size int64, ok bool) {
 	const where = "heif-locations"
@@ -221,6 +243,12 @@ func (f *file) locate(iloc, idat *box, id int64) (off, size int64, ok bool) {
 		f.problem(where, Unsupported)
 		return 0, 0, false
 	}
+	for _, w := range []int64{offW, lenW, baseW, idxW} {
+		if w != 0 && w != 4 && w != 8 {
+			f.problem(where, Malformed)
+			return 0, 0, false
+		}
+	}
 	c := &cursor{b: b[6:]}
 	items := c.uint(idW)
 	for range min(items, int64(len(b))) { // an item takes a byte or more
@@ -229,30 +257,27 @@ func (f *file) locate(iloc, idat *box, id int64) (off, size int64, ok bool) {
 			method = c.uint(2) & 15
 		}
 		ref, base, extents := c.uint(2), c.uint(baseW), c.uint(2)
-		var at, n int64
-		for i := range extents {
-			c.uint(idxW)
-			o, l := c.uint(offW), c.uint(lenW)
-			if i == 0 {
-				at, n = o, l
-			}
+		if item != id { // its pieces are passed over at once: with widths of 0 their number is bounded by nothing
+			c.skip(extents * (idxW + offW + lenW))
 			if c.bad {
-				break
+				f.problem(where, Malformed)
+				return 0, 0, false
 			}
+			continue
 		}
+		if !c.bad && (extents != 1 || ref != 0 || method > 1) {
+			f.problem(where, Unsupported) // in pieces, in another file, or made from other items
+			return 0, 0, false
+		}
+		c.skip(idxW)
+		at, n := c.uint(offW), c.uint(lenW)
 		if c.bad || base > math.MaxInt64-at {
 			f.problem(where, Malformed)
 			return 0, 0, false
 		}
-		if item != id {
-			continue
-		}
 		at += base
 		limit := f.size
 		switch {
-		case extents != 1 || ref != 0 || method > 1:
-			f.problem(where, Unsupported) // in pieces, in another file, or made from other items
-			return 0, 0, false
 		case method == 1 && idat == nil:
 			f.problem(where, Malformed)
 			return 0, 0, false
@@ -276,11 +301,15 @@ func (f *file) locate(iloc, idat *box, id int64) (off, size int64, ok bool) {
 }
 
 func (f *file) movie(moov box) {
-	v := f.m.Video
+	v, header := f.m.Video, false
 	f.boxes("movie", moov.off, moov.size, func(b box) bool {
 		switch b.typ {
 		case "mvhd":
+			header = true
 			f.movieHeader(b)
+		case "cmov":
+			header = true
+			f.problem("movie", Unsupported) // the header is compressed
 		case "trak":
 			v.HasVideo = v.HasVideo || f.pictures(b)
 		case "udta":
@@ -295,6 +324,17 @@ func (f *file) movie(moov box) {
 		}
 		return true
 	})
+	if !header && len(f.m.Problems) == 0 {
+		f.problem("movie", Malformed)
+	}
+}
+
+func (f *file) place(from, text string) {
+	if len(f.m.Video.Locations) == maxPlace {
+		f.problem("movie-places", TooMany)
+		return
+	}
+	f.m.Video.Locations = append(f.m.Video.Locations, Place{from, text})
 }
 
 func (f *file) movieHeader(b box) {
@@ -356,7 +396,7 @@ func (f *file) userPlace(b box) {
 		f.problem("movie-user", Malformed)
 		return
 	}
-	f.m.Video.Locations = append(f.m.Video.Locations, Place{"udta", strings.TrimRight(string(h[4:4+n]), "\x00 ")})
+	f.place("udta", strings.TrimRight(string(h[4:4+n]), "\x00 "))
 }
 
 // keys reads the metadata of a movie: a list of names, and values that say which name they belong to.
@@ -427,7 +467,7 @@ func (f *file) keyValue(name string, b box) {
 	text := strings.Trim(string(h[8:]), "\x00 ")
 	switch {
 	case to == nil:
-		v.Locations = append(v.Locations, Place{"keys", text})
+		f.place("keys", text)
 	case *to == "":
 		*to = text
 	}

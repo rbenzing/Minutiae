@@ -27,7 +27,7 @@ func Degrees(r []Rational, ref, positive, negative string) (deg float64, signed,
 	case positive:
 		return deg, true, true
 	case negative:
-		return -deg, true, true
+		return 0 - deg, true, true // not -deg, which makes a zero negative
 	}
 	return deg, false, true
 }
@@ -108,7 +108,7 @@ func angle(s string, width int) (float64, bool) {
 		return 0, false
 	}
 	if s[0] == '-' {
-		v = -v
+		v = 0 - v
 	}
 	return v, true
 }

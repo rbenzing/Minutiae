@@ -10,6 +10,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // ---- builders: small encoders of the forms the decoder reads ----
@@ -179,7 +180,7 @@ func TestExifIsReadFromEveryContainer(t *testing.T) {
 			}
 			g := m.GPS
 			if g.LatRef != "S" || g.LonRef != "W" || !reflect.DeepEqual(g.Lat, []Rational{{33, 1}, {27, 1}, {1234, 100}}) || !g.LatStored || !g.LonStored ||
-				!g.BelowSea || *g.Altitude != (Rational{25, 10}) || g.Date != "2020:03:04" || len(g.Time) != 3 {
+				g.AltitudeRef != 1 || *g.Altitude != (Rational{25, 10}) || g.Date != "2020:03:04" || len(g.Time) != 3 {
 				t.Errorf("%s, %v: gps %+v", name, bo, g)
 			}
 		}
@@ -218,25 +219,31 @@ func TestDamageIsAProblemNeverSilence(t *testing.T) {
 		data   []byte
 		reason string
 	}{
-		"jpeg cut in the exif":        {jpg[:60], Truncated},
-		"jpeg cut before the picture": {[]byte("\xff\xd8\xff\xe0\x00\x04ab"), Truncated},
-		"jpeg without a marker":       {[]byte("\xff\xd8\xff\xe0\x00\x04abzzzzzz"), Malformed},
-		"jpeg of endless segments":    {append([]byte("\xff\xd8"), bytes.Repeat([]byte("\xff\xe0\x00\x02"), 2000)...), TooMany},
-		"png cut":                     {pngOf(nil)[:40], Truncated},
-		"exif that is no tiff":        {jpegOf([]byte("garbage garbage")), Malformed},
-		"directory past the end":      {patch(jpg, "II*\x00\x08\x00\x00\x00", "II*\x00\xff\xff\xff\x7f"), Truncated},
-		"directory at itself":         {patch(jpg, "II*\x00\x08\x00\x00\x00", "II*\x00\x00\x00\x00\x00"), Malformed},
-		"more entries than bytes":     {append(big, make([]byte, 64)...), Truncated},
-		"heif cut in the exif":        {heic[:len(heic)-20], Truncated},
-		"heif without its place":      {patch(heic, "iloc", "xxxx"), Malformed},
-		"heif item in pieces":         {patch(heic, string(append(u16(2, 0, 0), u16(1)...)), string(u16(2, 0, 0, 0))), Unsupported},
-		"movie cut before the header": {mov[:26], Truncated},
-		"movie without a header":      {mov[:30], Malformed},
-		"movie of a tiny box":         {patch(mov, "\x00\x00\x00\x0emdat", "\x00\x00\x00\x03mdat"), Malformed},
-		"movie of a huge box":         {patch(mov, "\x00\x00\x00\x0emdatframes", "\x00\x00\x00\x01mdat\xff\xff\xff\xff\xff\xff"), Malformed},
-		"place longer than its box":   {movieOf("vide", bx("udta", bx("\xa9xyz", u16(99, 0), []byte("+1+1/")))), Malformed},
-		"long text":                   {jpegOf(block3(binary.LittleEndian, []val{ascii(tagMake, strings.Repeat("a", 3000))}, nil, nil)), TooLarge},
-		"text of another type":        {jpegOf(block3(binary.LittleEndian, []val{{tagMake, typeByte, 4, []byte("Acme")}}, nil, nil)), Malformed},
+		"jpeg cut in the exif":          {jpg[:60], Truncated},
+		"jpeg cut before the picture":   {[]byte("\xff\xd8\xff\xe0\x00\x04ab"), Truncated},
+		"jpeg without a marker":         {[]byte("\xff\xd8\xff\xe0\x00\x04abzzzzzz"), Malformed},
+		"jpeg of endless segments":      {append([]byte("\xff\xd8"), bytes.Repeat([]byte("\xff\xe0\x00\x02"), 2000)...), TooMany},
+		"png cut":                       {pngOf(nil)[:40], Truncated},
+		"exif that is no tiff":          {jpegOf([]byte("garbage garbage")), Malformed},
+		"directory past the end":        {patch(jpg, "II*\x00\x08\x00\x00\x00", "II*\x00\xff\xff\xff\x7f"), Truncated},
+		"directory at itself":           {patch(jpg, "II*\x00\x08\x00\x00\x00", "II*\x00\x00\x00\x00\x00"), Malformed},
+		"more entries than bytes":       {append(big, make([]byte, 64)...), Truncated},
+		"heif cut in the exif":          {heic[:len(heic)-20], Truncated},
+		"heif without its place":        {patch(heic, "iloc", "xxxx"), Malformed},
+		"heif item in pieces":           {patch(heic, string(append(u16(2, 0, 0), u16(1)...)), string(u16(2, 0, 0, 0))), Unsupported},
+		"movie cut before the header":   {mov[:26], Truncated},
+		"movie without a header":        {mov[:30], Malformed},
+		"movie of a tiny box":           {patch(mov, "\x00\x00\x00\x0emdat", "\x00\x00\x00\x03mdat"), Malformed},
+		"movie of a huge box":           {patch(mov, "\x00\x00\x00\x0emdatframes", "\x00\x00\x00\x01mdat\xff\xff\xff\xff\xff\xff"), Malformed},
+		"place longer than its box":     {movieOf("vide", bx("udta", bx("\xa9xyz", u16(99, 0), []byte("+1+1/")))), Malformed},
+		"long text":                     {jpegOf(block3(binary.LittleEndian, []val{ascii(tagMake, strings.Repeat("a", 3000))}, nil, nil)), TooLarge},
+		"zeros in the middle of a list": {patch(movieOf("vide", bx("udta", bx("\xa9xyz", u16(5, 0), []byte("+0+0/")))), "\x00\x00\x00\x19udta", string(make([]byte, 8))+"\x00\x00\x00\x19udta"), Malformed},
+		"heif with an empty meta":       {append(bx("ftyp", []byte("heic\x00\x00\x00\x00")), bx("meta")...), Malformed},
+		"heif that lost its items":      {append(bx("ftyp", []byte("heic\x00\x00\x00\x00")), bx("meta", u32(0), bx("iinf", u32(0), u16(3)))...), Malformed},
+		"compressed movie header":       {append(bx("ftyp", []byte("qt  \x00\x00\x00\x00")), bx("moov", bx("cmov", u32(0)))...), Unsupported},
+		"movie header of nothing":       {append(bx("ftyp", []byte("qt  \x00\x00\x00\x00")), bx("moov", bx("free", u32(0)))...), Malformed},
+		"more places than are read":     {movieOf("vide", bx("udta", bytes.Repeat(bx("\xa9xyz", u16(5, 0), []byte("+0+0/")), 40))), TooMany},
+		"text of another type":          {jpegOf(block3(binary.LittleEndian, []val{{tagMake, typeByte, 4, []byte("Acme")}}, nil, nil)), Malformed},
 	} {
 		m := read(t, c.data)
 		found := false
@@ -246,6 +253,42 @@ func TestDamageIsAProblemNeverSilence(t *testing.T) {
 		if !found {
 			t.Errorf("%s: problems %v, want %s", name, m.Problems, c.reason)
 		}
+	}
+}
+
+// A list of items that declares billions of pieces costs no more than its bytes.
+func TestItemPiecesAreNotCounted(t *testing.T) {
+	b := append(u32(2<<24), 0, 0) // version 2, every width 0
+	b = append(b, u32(20_000)...)
+	for i := range uint32(20_000) {
+		b = append(append(append(b, u32(i+100)...), u16(0, 0)...), u16(0xFFFF)...)
+	}
+	heic := append(bx("ftyp", []byte("heic\x00\x00\x00\x00")), bx("meta", u32(0),
+		bx("iinf", u32(0), u16(1), bx("infe", u32(2<<24), u16(1, 0), []byte("Exif\x00"))), bx("iloc", b))...)
+	start := time.Now()
+	if m := read(t, heic); len(m.Problems) == 0 {
+		t.Error("an item without a place is no problem")
+	}
+	if d := time.Since(start); d > 300*time.Millisecond { // 0.8 s when each piece is read
+		t.Errorf("took %v", d)
+	}
+}
+
+func TestPlacesAreCapped(t *testing.T) {
+	m := read(t, movieOf("vide", bx("udta", bytes.Repeat(bx("\xa9xyz", u16(5, 0), []byte("+0+0/")), 40))))
+	if n := len(m.Video.Locations); n != 16 {
+		t.Errorf("%d places kept, want 16", n)
+	}
+}
+
+// Some raw files keep the capture date in the first directory.
+func TestCaptureDateOfTheFirstDirectory(t *testing.T) {
+	d := ascii(tagOriginal, "2020:03:04 05:06:01")
+	if m := read(t, block3(binary.LittleEndian, []val{d}, nil, nil)); m.Original.Text != "2020:03:04 05:06:01" {
+		t.Errorf("%+v", m)
+	}
+	if m := read(t, block3(binary.LittleEndian, []val{d}, []val{ascii(tagOriginal, "2021:01:01 00:00:00")}, nil)); m.Original.Text != "2021:01:01 00:00:00" {
+		t.Errorf("the date of the Exif directory does not come first: %+v", m)
 	}
 }
 
@@ -310,6 +353,7 @@ func TestDegrees(t *testing.T) {
 		"south":              {dms(33, 1, 30, 1, 36, 1), "S", -33.51, true, true},
 		"decimal minutes":    {dms(33, 1, 3051, 100, 0, 1), "N", 33.5085, true, true},
 		"zero":               {dms(0, 1, 0, 1, 0, 1), "N", 0, true, true},
+		"zero south":         {dms(0, 1, 0, 1, 0, 1), "S", 0, true, true},
 		"rounded up seconds": {dms(33, 1, 29, 1, 60, 1), "N", 33.5, true, true},
 		"no letter":          {dms(33, 1, 30, 1, 36, 1), "", 33.51, false, true},
 		"wrong letter":       {dms(33, 1, 30, 1, 36, 1), "E", 33.51, false, true},
@@ -319,7 +363,7 @@ func TestDegrees(t *testing.T) {
 		"two numbers":        {dms(33, 1, 30, 1), "N", 0, false, false},
 	} {
 		deg, signed, ok := Degrees(c.r, c.ref, "N", "S")
-		if math.Abs(deg-c.deg) > 1e-9 || signed != c.signed || ok != c.ok {
+		if math.Abs(deg-c.deg) > 1e-9 || deg == 0 && math.Signbit(deg) || signed != c.signed || ok != c.ok {
 			t.Errorf("%s: %v %v %v", name, deg, signed, ok)
 		}
 	}
@@ -330,6 +374,7 @@ func TestParsePlace(t *testing.T) {
 		"+37.4219-122.0840/":            {37.4219, -122.084, math.NaN()},
 		"-33.4500-070.6667+0520.300/":   {-33.45, -70.6667, 520.3},
 		"+0+0/":                         {0, 0, math.NaN()},
+		"-0-0/":                         {0, 0, math.NaN()},
 		"-00.0010+000.0010":             {-0.001, 0.001, math.NaN()},
 		"+3725.314-12205.04-3/":         {37.4219, -122.084, -3},
 		"+372518.84-1220502.4/":         {37.4219, -122.084, math.NaN()},
@@ -340,7 +385,7 @@ func TestParsePlace(t *testing.T) {
 		if alt != nil {
 			a = *alt
 		}
-		if !ok || math.Abs(lat-want[0]) > 1e-5 || math.Abs(lon-want[1]) > 1e-5 || math.IsNaN(a) != math.IsNaN(want[2]) || alt != nil && a != want[2] {
+		if !ok || lat == 0 && math.Signbit(lat) || lon == 0 && math.Signbit(lon) || math.Abs(lat-want[0]) > 1e-5 || math.Abs(lon-want[1]) > 1e-5 || math.IsNaN(a) != math.IsNaN(want[2]) || alt != nil && a != want[2] {
 			t.Errorf("%s: %v %v %v %v", s, lat, lon, a, ok)
 		}
 	}
