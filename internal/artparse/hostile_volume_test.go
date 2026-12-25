@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/binary"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -292,6 +293,9 @@ func TestHostileAuditVolumeIsBounded(t *testing.T) {
 	var order []string
 	for _, reg := range hostileRegistry(t) {
 		meta := reg.Meta()
+		if meta.Name == "media.files" {
+			continue // it reads no database: TestHostileBatchVolumeIsBounded
+		}
 		dir, ok := hostileDirs[meta.Name]
 		if !ok {
 			t.Fatalf("parser %s has no fixture directory in hostileDirs", meta.Name)
@@ -361,6 +365,48 @@ func TestHostileAuditVolumeIsBounded(t *testing.T) {
 	for _, name := range order {
 		m := maxOf[name]
 		t.Logf("%-18s max warnings/job %d, longest line %d, max bytes/job %d", name, m.warnings, m.longest, m.bytes)
+	}
+}
+
+// The parser of photo files reads no database, and many files in one job: a whole batch of cut photos gives one warning for
+// each, and no audit line over the bound. The entries that list what the job reads grow with the files, by a fixed part of each.
+func TestHostileBatchVolumeIsBounded(t *testing.T) {
+	c := newCase(t)
+	acquireStart(t, c, "D1", "A1", "logical")
+	for i := range parse.MaxBatch {
+		putFile(t, c, "D1", "A1", fmt.Sprintf("/data/media/0/Android/media/com.example.messenger/Messenger/Media/Messenger Images/IMG-20260101-%04d.jpg", i), "\xff\xd8\xff\xe1\xff\xffExif\x00\x00II*\x00")
+	}
+	h, err := artparse.New(c, hostileRegistry(t), artparse.Options{Limits: parse.DefaultLimits()})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum, err := h.Run(context.Background(), artparse.RunOptions{Selection: artparse.Selection{Parsers: []artparse.ParserRef{{Name: "media.files"}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(sum.Jobs) != 1 || sum.Jobs[0].Outcome != artparse.OutcomeComplete || sum.Jobs[0].Files != parse.MaxBatch {
+		t.Fatalf("jobs %+v, want one complete job of %d files", sum.Jobs, parse.MaxBatch)
+	}
+	v := measureHostileJob(t, c, sum.Jobs[0].IngestID)
+	if v.tallyWarn != parse.MaxBatch || v.jobWarn != v.tallyWarn || v.tallySupp != 0 {
+		t.Errorf("%d warnings in the log, %d in parse.job.end, %d suppressed; want %d for %d damaged files", v.tallyWarn, v.jobWarn, v.tallySupp, parse.MaxBatch, parse.MaxBatch)
+	}
+	raw, err := os.ReadFile(filepath.Join(c.Dir, "audit.jsonl"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := c.ReadAudit()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, line := range strings.Split(strings.TrimSuffix(string(raw), "\n"), "\n") {
+		bound := hostileLineBound
+		if a := entries[i].Action; a == artparse.ActionParseJobStart {
+			bound = parse.MaxBatch * 512
+		}
+		if len(line) > bound {
+			t.Errorf("audit line %d (%s) has %d bytes, bound %d", i, entries[i].Action, len(line), bound)
+		}
 	}
 }
 
