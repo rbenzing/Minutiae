@@ -3917,3 +3917,32 @@ and removes them; set `TMP` (or `TMPDIR`) to a project scratch directory to keep
   (`<variant>.residue.expect.json`, plan 4I6d Task 11: `tgios-main` and these five):
 
       py -3 -I tools/fixtures/telephony_gen.py --family telegram-ios --recover-oracle --out internal/parsers/iostelegram/testdata
+
+## Photo gallery fixtures (plan 4K1)
+
+### Android (`gallery-android`)
+
+`gallery_android.py` is the family `gallery-android` of `telephony_gen.py` (Python 3 and `sqlite3` only, no Docker, not part
+of `gen.sh all`). Its databases are built from the DDL snapshots of `schemas/gallery-android/`; `CROSSCHECK.md` there pins
+the sources. Regenerate with:
+
+```
+py -3 -B -I tools/fixtures/telephony_gen.py --family gallery-android --out internal/parsers/androidgallery/testdata \
+    --pins-go internal/parsers/androidgallery/pins_test.go --pins-package androidgallery_test
+py -3 -B -I tools/fixtures/telephony_gen.py --family gallery-android --recover-oracle --out internal/parsers/androidgallery/testdata
+```
+
+`gallery-1307` changes with every run, because SQLite salts its WAL at random; commit it together with its pin and oracle.
+The others are byte-identical. The expected records are written by the generator, which shares no code with the parser.
+
+| Variant (`internal/parsers/androidgallery/testdata/`) | DDL | Holds |
+|---|---|---|
+| `gallery-900`, `gallery-1023` | `900.sql`, `1023.sql` | the rows at the path of the old provider |
+| `gallery-1307` | `1307.sql`, with `-wal` | the rows at the path of the current provider, a part of them only in the WAL |
+| `gallery-1023-upgraded-1307` | `1023-upgraded-1307.sql` | rows written before the upgrade (short records) and after it |
+| `gallery-1506` | `1506.sql` | the rows of an Android 16 store |
+| `gallery-deleted` | 512-byte pages | live rows and deleted rows on free pages, for the recovery oracle |
+| `gallery-nofiles` | no table `files` | no record |
+
+The rows: image, video, audio, folder, playlist, an image the provider hides, trashed and pending items, absent, zero and
+negative capture times, positions south, west and at 0, 0, and a row whose type cannot be decided.

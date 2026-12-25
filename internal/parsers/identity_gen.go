@@ -14,6 +14,8 @@ var generated = map[string]identity{
 	"android.calllog@1.0.7":                   {Package: "github.com/rbenzing/minutiae/internal/parsers/androidcalllog", Hash: "src1:sha256:1025c31239299f431db642d3fbb2f8440f2f2ae1e6b4406606ebd772da648071"},
 	"android.contacts.recover@1.0.6":          {Package: "github.com/rbenzing/minutiae/internal/parsers/androidcontacts", Hash: "src1:sha256:fd5bcf42a4ceee057970818e7307fbe94d068a2bae1eb1e64b32d1536eb1e86e"},
 	"android.contacts@1.0.6":                  {Package: "github.com/rbenzing/minutiae/internal/parsers/androidcontacts", Hash: "src1:sha256:578b50eb66ca5a96ca27c3c746a07b6be87e878c0a32f6adf8ed49d0d035d96f"},
+	"android.gallery.recover@1.0.0":           {Package: "github.com/rbenzing/minutiae/internal/parsers/androidgallery", Hash: "src1:sha256:b0850ea6c8dbe8cd6963a67ee1fd2ef55d42ab1a3abf395ee49e08adf8ea5e9a"},
+	"android.gallery@1.0.0":                   {Package: "github.com/rbenzing/minutiae/internal/parsers/androidgallery", Hash: "src1:sha256:9ffe2985646e051eead7f5c021d02e65a636fb830d7201eb67af4e502e9d3afc"},
 	"android.googlemessages.recover@1.0.2":    {Package: "github.com/rbenzing/minutiae/internal/parsers/androidgooglemessages", Hash: "src1:sha256:acb5a96986bc00a772899945d4ea1c9101070873bae5034af3c3b4bacb2b1446"},
 	"android.googlemessages@1.0.2":            {Package: "github.com/rbenzing/minutiae/internal/parsers/androidgooglemessages", Hash: "src1:sha256:78aa8faf507e088825e69cc16202924ff9f64d4821cb0d49e8abd9dd1d4407f8"},
 	"android.mmssms.recover@1.0.8":            {Package: "github.com/rbenzing/minutiae/internal/parsers/androidmms", Hash: "src1:sha256:07cce1abbe79528f72bc7f85b322ad686d4cbd67ed5ec734887b67f905e92507"},

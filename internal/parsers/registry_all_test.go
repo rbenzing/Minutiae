@@ -6,6 +6,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/androidcalendar"
+	"github.com/rbenzing/minutiae/internal/parsers/androidgallery"
 	"github.com/rbenzing/minutiae/internal/parsers/androidgooglemessages"
 	"github.com/rbenzing/minutiae/internal/parsers/androidtelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/androidwacontacts"
@@ -49,6 +50,7 @@ var claimsOf = map[string][]string{
 	"android.telegram":          {"messages", "messages_v2", "users"},
 	"android.googlemessages":    {"messages", "parts"},
 	"ios.telegram":              {"t7", "t4", "ft41_content"},
+	"android.gallery":           {"files"},
 }
 
 // 4A's registry tests ranged over an empty registry; with the Android telephony parsers in it they are real
@@ -102,7 +104,7 @@ func TestRegisteredParsersClaimExactly(t *testing.T) {
 	}
 }
 
-// TestEveryFirstSetParserClaimsItsClaimableTables (PASSES ON ARRIVAL; mutation-checked, 4H-R7): for the fourteen
+// TestEveryFirstSetParserClaimsItsClaimableTables (PASSES ON ARRIVAL; mutation-checked, 4H-R7): for the
 // parsers that export ClaimableTables, Meta().Claims equals it in order, on the db role. The three Android
 // parsers are held by claimsOf alone.
 func TestEveryFirstSetParserClaimsItsClaimableTables(t *testing.T) {
@@ -121,6 +123,7 @@ func TestEveryFirstSetParserClaimsItsClaimableTables(t *testing.T) {
 		"ios.calendar":              ioscalendar.ClaimableTables,
 		"android.googlemessages":    androidgooglemessages.ClaimableTables,
 		"ios.telegram":              iostelegram.ClaimableTables,
+		"android.gallery":           androidgallery.ClaimableTables,
 		"android.telegram":          androidtelegram.ClaimableTables,
 	}
 	for name, fn := range claimable {

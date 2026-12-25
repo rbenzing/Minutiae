@@ -181,6 +181,7 @@ var hostileDirs = map[string]string{
 	"android.telegram":       "androidtelegram",
 	"android.googlemessages": "androidgooglemessages",
 	"ios.telegram":           "iostelegram",
+	"android.gallery":        "androidgallery",
 }
 
 // hostileBackupFiles are the parsers whose primary glob no generic device path matches (the iOS WhatsApp databases live in an

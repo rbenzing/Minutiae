@@ -30,6 +30,8 @@ func ValidPayload(typ string) map[string]any {
 		return map[string]any{"url": "https://example.test/f"}
 	case "calendar_event":
 		return map[string]any{"source": "android_calendar", "timing": "unknown"}
+	case "media":
+		return map[string]any{"source": "android_gallery", "kind": "unknown"}
 	}
 	return map[string]any{}
 }

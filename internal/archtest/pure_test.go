@@ -367,7 +367,7 @@ func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
 var recordTypePackages = map[string]bool{
 	"internal/recordtypes/message": true, "internal/recordtypes/call": true,
 	"internal/recordtypes/contact": true, "internal/recordtypes/web": true,
-	"internal/recordtypes/calendar": true,
+	"internal/recordtypes/calendar": true, "internal/recordtypes/media": true,
 }
 
 // thirdPartyAllowed lists the non-stdlib, non-module packages and where each may be imported.
@@ -1295,7 +1295,7 @@ func TestParserPackagesHaveNoSQL(t *testing.T) {
 // (the recordtypes packages are listed; the parsers and the others follow with their plans).
 var purityRequired = []string{
 	"internal/parse", "internal/recordtypes/common", "internal/recordtypes/message",
-	"internal/recordtypes/call", "internal/recordtypes/contact", "internal/recordtypes/web", "internal/recordtypes/calendar", "internal/recordtypes/all",
+	"internal/recordtypes/call", "internal/recordtypes/contact", "internal/recordtypes/web", "internal/recordtypes/calendar", "internal/recordtypes/media", "internal/recordtypes/all",
 	"internal/decode/sqlitedb",
 	"internal/decode/sqlitedb/rowrun", "internal/decode/sqlitedb/cellx", "internal/decode/sqlitedb/census", "internal/decode/sqlitedb/recrun", "internal/decode/sqlitedb/resrun", "internal/parsers/androidmms", "internal/parsers/androidcalllog", "internal/parsers/androidcontacts", "internal/parsers/androidwhatsapp", "internal/parsers/androidwacontacts", "internal/parsers/ioswhatsapp",
 	"internal/parsers/iossms", "internal/parsers/ioscalls", "internal/parsers/iosaddressbook", "internal/parsers/chromium", "internal/parsers/safari", "internal/decode/ts", "internal/decode/wajid", "internal/decode/plist", "internal/decode/typedstream", "internal/decode/iosbackup",
@@ -1309,6 +1309,7 @@ var purityRequired = []string{
 	"internal/parsers/androidtelegram",
 	"internal/parsers/androidgooglemessages",
 	"internal/parsers/iostelegram",
+	"internal/parsers/androidgallery",
 	"internal/carve",
 }
 
@@ -1998,6 +1999,7 @@ func TestPurityClassOf(t *testing.T) {
 
 		"internal/parsers/androidgooglemessages": pcParser, // plan 4I5
 		"internal/parsers/iostelegram":           pcParser, // plan 4I6
+		"internal/parsers/androidgallery":        pcParser, // plan 4K1
 	} {
 		if got, ok := classOf(rel); !ok || got != want {
 			t.Errorf("classOf(%s) = %v, %v; want %v", rel, got, ok, want)

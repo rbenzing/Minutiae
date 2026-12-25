@@ -84,14 +84,15 @@ var allowed = map[string][]string{
 	"internal/decode/iosbackup":            {"internal/decode/sqlitedb", "internal/decode/plist"},
 	"internal/records/recordstest":         {"internal/records", "internal/evidence"},
 	"internal/parse":                       {"internal/records"},
-	"internal/parsers":                     {"internal/parse", "internal/records", "internal/parsers/androidmms", "internal/parsers/androidcalllog", "internal/parsers/androidcontacts", "internal/parsers/iossms", "internal/parsers/ioscalls", "internal/parsers/iosaddressbook", "internal/parsers/chromium", "internal/parsers/safari", "internal/parsers/androidwhatsapp", "internal/parsers/androidwacontacts", "internal/parsers/ioswhatsapp", "internal/parsers/ioswacalls", "internal/parsers/ioswacontacts", "internal/parsers/androidcalendar", "internal/parsers/ioscalendar", "internal/parsers/androidtelegram", "internal/parsers/androidgooglemessages", "internal/parsers/iostelegram"},
+	"internal/parsers":                     {"internal/parse", "internal/records", "internal/parsers/androidmms", "internal/parsers/androidcalllog", "internal/parsers/androidcontacts", "internal/parsers/iossms", "internal/parsers/ioscalls", "internal/parsers/iosaddressbook", "internal/parsers/chromium", "internal/parsers/safari", "internal/parsers/androidwhatsapp", "internal/parsers/androidwacontacts", "internal/parsers/ioswhatsapp", "internal/parsers/ioswacalls", "internal/parsers/ioswacontacts", "internal/parsers/androidcalendar", "internal/parsers/ioscalendar", "internal/parsers/androidtelegram", "internal/parsers/androidgooglemessages", "internal/parsers/iostelegram", "internal/parsers/androidgallery"},
 	"internal/recordtypes/common":          {},
 	"internal/recordtypes/calendar":        {"internal/records", "internal/recordtypes/common"},
 	"internal/recordtypes/call":            {"internal/records", "internal/recordtypes/common"},
 	"internal/recordtypes/contact":         {"internal/records", "internal/recordtypes/common"},
+	"internal/recordtypes/media":           {"internal/records", "internal/recordtypes/common"},
 	"internal/recordtypes/message":         {"internal/records", "internal/recordtypes/common"},
 	"internal/recordtypes/web":             {"internal/records", "internal/recordtypes/common"},
-	"internal/recordtypes/all":             {"internal/recordtypes/message", "internal/recordtypes/call", "internal/recordtypes/contact", "internal/recordtypes/web", "internal/recordtypes/calendar"},
+	"internal/recordtypes/all":             {"internal/recordtypes/message", "internal/recordtypes/call", "internal/recordtypes/contact", "internal/recordtypes/web", "internal/recordtypes/calendar", "internal/recordtypes/media"},
 	"internal/parsers/parsertest":          {"internal/parse", "internal/records", "internal/evidence", "internal/recordtypes/common", "internal/recordtypes/message", "internal/recordtypes/call", "internal/recordtypes/contact", "internal/recordtypes/web", "internal/decode/sqlitedb", "internal/decode/sqlitedb/recrun", "internal/decode/sqlitedb/resrun", "internal/decode/sqlitedb/rowrun", "internal/sqlitefile"},
 	"internal/parsers/androidmms":          {"internal/decode/sqlitedb", "internal/decode/sqlitedb/rowrun", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/message"},
 	"internal/parsers/androidcalllog":      {"internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/parse", "internal/records", "internal/recordtypes/call", "internal/recordtypes/common"},
@@ -123,6 +124,7 @@ var allowed = map[string][]string{
 	// plan 4I5: the Google Messages parser (its imports are added as its code lands)
 	"internal/parsers/androidgooglemessages": {"internal/decode/sqlitedb", "internal/decode/sqlitedb/census", "internal/decode/sqlitedb/rowrun", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/message"},
 	"internal/parsers/iostelegram":           {"internal/decode/fts5", "internal/decode/plist", "internal/decode/postbox", "internal/decode/sqlitedb", "internal/decode/sqlitedb/census", "internal/decode/sqlitedb/rowrun", "internal/decode/ts", "internal/parse", "internal/records", "internal/recordtypes/call", "internal/recordtypes/common", "internal/recordtypes/contact", "internal/recordtypes/message", "internal/sqlitefile"},
+	"internal/parsers/androidgallery":        {"internal/decode/sqlitedb/cellx", "internal/decode/sqlitedb/rowrun", "internal/parse", "internal/records", "internal/recordtypes/common", "internal/recordtypes/media", "internal/recordtypes/message"}, // plan 4K1
 }
 
 // "internal/cli" may import anything.

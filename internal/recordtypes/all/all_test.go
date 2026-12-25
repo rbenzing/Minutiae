@@ -14,11 +14,12 @@ import (
 	_ "github.com/rbenzing/minutiae/internal/recordtypes/calendar"
 	_ "github.com/rbenzing/minutiae/internal/recordtypes/call"
 	_ "github.com/rbenzing/minutiae/internal/recordtypes/contact"
+	_ "github.com/rbenzing/minutiae/internal/recordtypes/media"
 	_ "github.com/rbenzing/minutiae/internal/recordtypes/message"
 	_ "github.com/rbenzing/minutiae/internal/recordtypes/web"
 )
 
-var validatedTypes = []string{"message", "call", "contact", "web_visit", "web_search", "download", "calendar_event"}
+var validatedTypes = []string{"message", "call", "contact", "web_visit", "web_search", "download", "calendar_event", "media"}
 
 // TestAllValidatedTypesHaveValidators: importing all installs exactly the
 // validators of the validated types, and no other core type gets one. (That the validators are set
