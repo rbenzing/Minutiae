@@ -27,6 +27,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
 	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 	"github.com/rbenzing/minutiae/internal/recordtypes/web"
 )
@@ -120,7 +121,7 @@ func auditActions(t *testing.T, c *evidence.Case) []string {
 	return out
 }
 
-var typed = []string{"message", "call", "contact", "calendar_event", "web_visit", "web_search", "download"}
+var typed = []string{"message", "call", "contact", "calendar_event", "media", "web_visit", "web_search", "download"}
 
 // Every type gives the same records in its pages, in its table and in the counts; a type without a layout too.
 func TestReportHoldsEveryRecord(t *testing.T) {
@@ -330,6 +331,15 @@ func TestLayoutValues(t *testing.T) {
 			Calendar: &calendar.CalendarRef{ID: "1", Title: "Home"}, Recurrence: &calendar.Recurrence{RRule: "FREQ=DAILY"},
 		}.Payload(), []string{
 			"T", "all_day", "2026-01-02", "2026-01-03", "Here (latitude 1.5, longitude 1.5)", "o@example.com", "accepted: Ann <a@example.com>", "confirmed", "Home", "FREQ=DAILY",
+		}},
+		media.Type: {media.Item{
+			Source: "ios_photos", Kind: media.KindImage, Subtype: "live_photo", Path: "DCIM/100APPLE/IMG_1.HEIC", Name: "IMG_1.HEIC",
+			OriginalName: "Holiday.HEIC", Size: ptr(9), Favorite: &yes, Hidden: new(bool), Trashed: &yes, CreatorApp: "com.example.camera",
+			Location: &media.Location{Latitude: &lat, Longitude: &lat}, File: &media.File{ArtifactID: "art1", SHA256: strings.Repeat("ab12", 16)},
+			Deleted: map[string]any{"source": "ZTRASHEDSTATE"},
+		}.Payload(), []string{
+			"IMG_1.HEIC\nat import: Holiday.HEIC", "image (live photo)", "DCIM/100APPLE/IMG_1.HEIC", "yes", "no", "yes", "latitude 1.5, longitude 1.5",
+			"com.example.camera", "", "9", "artifact art1, sha256 ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
 		}},
 		web.VisitType: {web.Visit{
 			URL: "http://example.com", Browser: "chrome", Title: "T", Profile: "P", Referrer: &web.Referrer{URL: "http://r"},
@@ -704,5 +714,18 @@ func TestCount(t *testing.T) {
 		if got := count(n); got != want {
 			t.Errorf("count(%d) = %q, want %q", n, got, want)
 		}
+	}
+}
+
+// A photo without a position or a linked file says so, with the reason the parser gives; what is not known is left empty.
+func TestPhotoWithoutPositionOrFile(t *testing.T) {
+	b, err := json.Marshal(media.Item{Source: "android_gallery", Kind: media.KindVideo, Path: "/a.mp4", Raw: map[string]any{"location_state": "not-indexed", "file_state": "missing"}}.Payload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := layoutOf(media.Type).values(media.PayloadVersion, b)
+	want := []string{"", "video", "/a.mp4", "", "", "", "none (not-indexed)", "", "", "", "no file linked (missing)"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v\n got %q\nwant %q", err, got, want)
 	}
 }

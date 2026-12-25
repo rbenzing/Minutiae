@@ -1,5 +1,5 @@
-// Package locations lists the positions the records of a case hold (plan 6E): those of messages (message.Location) and of
-// calendar entries. A position is what an app stored: it does not show where the device or a person was. The package reads
+// Package locations lists the positions the records of a case hold (plan 6E): those of messages (message.Location), of
+// calendar entries and of the photos and videos of a gallery. A position is what an app stored: it does not show where the device or a person was. The package reads
 // records and writes nothing.
 package locations
 
@@ -13,6 +13,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -24,12 +25,13 @@ type Location = message.Location
 
 // Totals counts what was read.
 type Totals struct {
-	Records               int64 // read: messages and calendar entries
+	Records               int64 // read: messages, calendar entries, photos and videos
 	WithLocation          int64 // of Records
 	Locations             int64
 	Missing, Partial, Bad int64 // of Locations, without coordinates: none read, only one read, a value that is no coordinate
 	Zero                  int64 // of Locations: exactly 0, 0, a place that programs also write for none
 	NotLifted             int64 // messages of an app that stores positions, read by a parser version that did not list them yet
+	NotIndexed            int64 // photos and videos of a gallery that stores no position: their files may hold one
 }
 
 // lifted is the first version of each parser that puts the positions it reads into message.locations.
@@ -87,6 +89,15 @@ func (t *Totals) Add(f records.Full) ([]Location, error) {
 			return nil, undecodable(f, err)
 		}
 		out = calendarLocation(e)
+	case media.Type:
+		i, err := media.Decode(f.PayloadV, f.Payload)
+		if err != nil {
+			return nil, undecodable(f, err)
+		}
+		out = photoLocation(i)
+		if i.Raw["location_state"] == "not-indexed" {
+			t.NotIndexed++
+		}
 	default:
 		return nil, nil
 	}
@@ -143,6 +154,17 @@ func calendarLocation(e calendar.Event) []Location {
 	return []Location{l}
 }
 
+// photoLocation is the position stored with a photo or video. One that is stored and could not be read is missing.
+func photoLocation(i media.Item) []Location {
+	switch {
+	case i.Location != nil:
+		return []Location{{Kind: message.LocationPhoto, Latitude: i.Location.Latitude, Longitude: i.Location.Longitude, State: i.Location.State}}
+	case i.Raw["location_state"] == "unreadable":
+		return []Location{message.NewLocation(message.LocationPhoto, nil, nil)}
+	}
+	return nil
+}
+
 func undecodable(f records.Full, err error) error {
 	return fmt.Errorf("%w: locations: record %d: the stored %s does not decode: %w", evidence.ErrIntegrity, f.ID, f.Type, err)
 }
@@ -150,7 +172,7 @@ func undecodable(f records.Full, err error) error {
 // Types narrows the types a filter names (none: all) to those that can hold a location, in a fixed order.
 func Types(named []string) []string {
 	var out []string
-	for _, t := range []string{calendar.Type, message.Type} {
+	for _, t := range []string{calendar.Type, media.Type, message.Type} {
 		if len(named) == 0 || slices.Contains(named, t) {
 			out = append(out, t)
 		}
@@ -205,4 +227,4 @@ func Degrees(v *float64) string {
 }
 
 // Note is what every list of locations says of itself.
-const Note = "A location is a position an app stored in a record: sent, received, or the place of an appointment. It does not show where the device or a person was."
+const Note = "A location is a position an app stored in a record: sent, received, kept with a photo, or the place of an appointment. It does not show where the device or a person was."

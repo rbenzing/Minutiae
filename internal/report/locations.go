@@ -46,6 +46,9 @@ func (w *writer) writeLocations(ov *overview) error {
 	if t.NotLifted > 0 {
 		note = "The locations are not complete: " + count(t.NotLifted) + " messages were read by a parser version that did not list positions yet. Parse their artifacts again to see theirs."
 	}
+	if t.NotIndexed > 0 {
+		note = strings.TrimSpace(note + " " + count(t.NotIndexed) + " photos or videos are from a gallery that stores no position for them: their files may hold one.")
+	}
 	l, err := writeEntries(w, "Locations", strings.TrimSpace(locations.Note+" "+note), "locations", "locations", "location", "csv/locations.csv", locationCols, locationTableCols, w.locs,
 		func(it locationItem) (any, []string) { return it, it.row })
 	if err != nil {
@@ -53,7 +56,7 @@ func (w *writer) writeLocations(ov *overview) error {
 	}
 	ov.Locations = []listed{l}
 	ov.LocationTotals = []field{
-		{"Messages and calendar entries read", n64(t.Records)},
+		{"Messages, calendar entries, photos and videos read", n64(t.Records)},
 		{"With a location", n64(t.WithLocation)},
 		{"Locations without coordinates", n64(t.Missing)},
 		{"Locations with one coordinate only", n64(t.Partial)},

@@ -7,9 +7,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/locations"
 	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
 	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 	"github.com/rbenzing/minutiae/internal/recordtypes/web"
 )
@@ -30,6 +32,9 @@ var layouts = map[string]layout{
 	calendar.Type: {"Calendar", []string{
 		"title", "timing", "start date", "end date", "location", "organizer", "attendees", "status", "calendar", "recurrence",
 	}, calendarValues},
+	media.Type: {"Photos and videos", []string{
+		"name", "kind", "path", "in the trash", "hidden", "favorite", "position", "creator app", "album", "bytes", "file",
+	}, mediaValues},
 	web.VisitType:    {"Web visits", []string{"url", "title", "browser", "profile", "referrer"}, visitValues},
 	web.SearchType:   {"Web searches", []string{"term", "engine", "url", "browser"}, searchValues},
 	web.DownloadType: {"Downloads", []string{"url", "target path", "download state", "mime type", "bytes", "browser"}, downloadValues},
@@ -46,7 +51,7 @@ func layoutOf(typ string) layout {
 
 // typeOrder puts the types with a layout first, in the order a reader looks for them, then the others by name.
 func typeOrder(a, b string) int {
-	order := []string{message.Type, call.Type, contact.Type, calendar.Type, web.VisitType, web.SearchType, web.DownloadType}
+	order := []string{message.Type, call.Type, contact.Type, calendar.Type, media.Type, web.VisitType, web.SearchType, web.DownloadType}
 	rank := func(s string) int {
 		if i := slices.Index(order, s); i >= 0 {
 			return i
@@ -149,6 +154,39 @@ func calendarValues(v int, p []byte) ([]string, error) {
 		people += "\nthe list is cut: the stored data says how many there are"
 	}
 	return []string{e.Title, e.Timing, e.StartDate, e.EndDate, where, organizer, people, e.Status, cal, rec}, nil
+}
+
+func mediaValues(v int, p []byte) ([]string, error) {
+	i, err := media.Decode(v, p)
+	if err != nil {
+		return nil, err
+	}
+	state := func(key string) string { s, _ := i.Raw[key].(string); return s }
+	name, kind, size := i.Name, i.Kind, ""
+	if i.OriginalName != "" && i.OriginalName != i.Name {
+		name = strings.TrimPrefix(name+"\nat import: "+i.OriginalName, "\n")
+	}
+	if i.Subtype != "" {
+		kind += " (" + strings.ReplaceAll(i.Subtype, "_", " ") + ")"
+	}
+	if i.Size != nil {
+		size = strconv.FormatInt(*i.Size, 10)
+	}
+	where := ""
+	switch l := i.Location; {
+	case l != nil:
+		where = locations.Coordinates(locations.Location{Latitude: l.Latitude, Longitude: l.Longitude, State: l.State})
+	case state("location_state") != "":
+		where = "none (" + state("location_state") + ")"
+	}
+	file := "no file linked (" + cmp.Or(state("file_state"), "see the stored data") + ")"
+	if f := i.File; f != nil {
+		file = "artifact " + f.ArtifactID
+		if f.SHA256 != "" {
+			file += ", sha256 " + f.SHA256
+		}
+	}
+	return []string{name, kind, i.Path, yesNo(i.Trashed), yesNo(i.Hidden), yesNo(i.Favorite), where, i.CreatorApp, i.Album, size, file}, nil
 }
 
 func visitValues(v int, p []byte) ([]string, error) {

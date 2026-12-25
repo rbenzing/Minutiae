@@ -13,6 +13,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -180,5 +181,34 @@ func TestDegreesKeepsEveryDigit(t *testing.T) {
 		if got := locations.Degrees(ptr(v)); got != want {
 			t.Errorf("%v: %s", v, got)
 		}
+	}
+}
+
+// The position of a photo is listed like any other. A photo of a gallery that stores no positions is counted apart: an empty
+// list does not mean that its file holds none. A stored position that could not be read is missing, not left out.
+func TestPhotoLocations(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	photo := func(l *media.Location, state string) records.Record {
+		it := media.Item{Source: "android_gallery", Kind: media.KindImage, Location: l}
+		if state != "" {
+			it.Raw = map[string]any{"location_state": state}
+		}
+		return records.Record{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}
+	}
+	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.0"}, []string{art.ID}, []records.Record{
+		photo(&media.Location{Latitude: ptr(-33.5), Longitude: ptr(-70.25)}, ""),
+		photo(&media.Location{State: "invalid"}, ""),
+		photo(nil, "not-indexed"),
+		photo(nil, "none-recorded"),
+		photo(nil, "unreadable"),
+	})
+	got, tot := walk(t, c, records.Filter{Types: []string{media.Type}})
+	want := []string{"1 photo latitude -33.5, longitude -70.25 ", "2 photo no coordinates (invalid) ", "5 photo no coordinates (missing) "}
+	if slices.Sort(got); !slices.Equal(got, want) {
+		t.Errorf("%q", got)
+	}
+	if w := (locations.Totals{Records: 5, WithLocation: 3, Locations: 3, Missing: 1, Bad: 1, NotIndexed: 1}); tot != w {
+		t.Errorf("totals %+v, want %+v", tot, w)
 	}
 }

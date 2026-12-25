@@ -7,6 +7,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -73,5 +74,22 @@ func TestReportLocationsOfAnOldParserVersionAreNotComplete(t *testing.T) {
 	dir, _ = mustCreate(t, locationsReportCase(t, "1.3.0"), Options{Filter: records.Filter{Types: []string{"call"}}})
 	if ov := read(t, dir, "report.html"); !strings.Contains(ov, "<td>Locations</td><td>0</td>") {
 		t.Error("the overview does not show the empty list as such")
+	}
+}
+
+// Photos of a gallery that stores no positions are not passed over: the first page and the list say that their files may hold one.
+func TestReportSaysThatPhotosHaveNoIndexedPosition(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	it := media.Item{Source: "android_gallery", Kind: media.KindImage, Raw: map[string]any{"location_state": "not-indexed"}}
+	at := media.Item{Source: "android_gallery", Kind: media.KindImage, Location: &media.Location{State: "invalid"}}
+	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.0"}, []string{art.ID}, []records.Record{
+		{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}, {Type: media.Type, ArtifactID: art.ID, Payload: at.Payload()},
+	})
+	dir, _ := mustCreate(t, c, Options{})
+	for _, page := range []string{"report.html", "locations/locations-0001.html"} {
+		if !strings.Contains(read(t, dir, page), "1 photos or videos are from a gallery that stores no position for them: their files may hold one.") {
+			t.Errorf("%s does not say so", page)
+		}
 	}
 }

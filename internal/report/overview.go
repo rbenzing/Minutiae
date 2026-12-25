@@ -31,7 +31,7 @@ type overview struct {
 	CommsNote         string   // why the communication summary was not made
 	Locations         []listed // the locations of the records
 	LocationTotals    []field
-	LocationNote      string   // that some records were read before positions were listed
+	LocationNote      string   // why the list of locations may lack some
 	Keywords          []listed // the terms, then the listed hits (none when no list was given)
 	KeywordsList      []field  // the list searched: its name, size, SHA-256, lines, terms and mode
 	KeywordsNote      string   // what a search of that mode ignores and misses

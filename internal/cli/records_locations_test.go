@@ -7,6 +7,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -39,7 +40,7 @@ func TestRecordsLocationsText(t *testing.T) {
 	}
 	for _, want := range []string{
 		"no time  venue  latitude 52.52, longitude 13.405  accuracy 15.5 m  ", "  shared  no coordinates (partial)  #2  message  [deleted",
-		"# messages and calendar entries read: 3\n", "# with a location: 2\n", "# locations: 2\n", "# with one coordinate only: 1\n",
+		"# messages, calendar entries, photos and videos read: 3\n", "# with a location: 2\n", "# locations: 2\n", "# with one coordinate only: 1\n",
 		"It does not show where the device or a person was.",
 	} {
 		if !strings.Contains(out, want) {
@@ -90,5 +91,23 @@ func TestRecordsLocationsJSON(t *testing.T) {
 	}
 	if b["latitude"] != nil || b["longitude"] != nil || b["coordinate_state"] != "partial" || !strings.HasPrefix(b["state"].(string), "deleted") {
 		t.Errorf("%v", b)
+	}
+}
+
+// Photos of a gallery that stores no positions are not passed over in silence.
+func TestRecordsLocationsCountsPhotosWithoutAnIndexedPosition(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	it := media.Item{Source: "android_gallery", Kind: media.KindImage, Raw: map[string]any{"location_state": "not-indexed"}}
+	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.0"}, []string{art.ID}, []records.Record{{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}})
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	code, out := run(t, Deps{}, "records", "locations", "--case", c.Dir)
+	if code != 0 || !strings.Contains(out, "# NOT INDEXED: 1 photo(s) or video(s)") {
+		t.Errorf("exit %d:\n%s", code, out)
+	}
+	if _, out = run(t, Deps{}, "records", "locations", "--json", "--case", c.Dir); !strings.Contains(out, `"not_indexed": 1`) {
+		t.Errorf("%s", out)
 	}
 }
