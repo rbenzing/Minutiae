@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
@@ -341,11 +342,13 @@ func degrees(v any) *float64 {
 func (i Item) Live() bool { return common.IsLive(i.Recovery, i.Snapshot, i.Deleted) }
 
 // Summary builds the record summary "<kind>[ <taken>][ <name>][ [trashed]][ [hidden]]", one line, through
-// common.Summarize. The name is the first known of the name, the name at import and the path.
+// common.Summarize. The time is to the second and says when it is a local one. The name is the first known of the name, the name at import and the path.
 func Summary(i Item, taken *records.Time) string {
 	parts := []string{i.Kind}
 	if taken != nil {
-		parts = append(parts, taken.T.UTC().Format("2006-01-02T15:04:05Z"))
+		second := *taken
+		second.T = second.T.Truncate(time.Second)
+		parts = append(parts, second.Display())
 	}
 	for _, name := range []string{i.Name, i.OriginalName, i.Path} {
 		if s := common.Summarize(name, summaryName); s != "" {

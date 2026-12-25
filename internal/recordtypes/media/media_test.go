@@ -163,6 +163,9 @@ func TestMediaSummary(t *testing.T) {
 		{media.Item{Kind: "video", Path: "/a/b.mp4", Hidden: ptr(true)}, nil, "video /a/b.mp4 [hidden]"},
 		{media.Item{Kind: "unknown", OriginalName: "o\n\u202e.jpg"}, nil, "unknown o <U+202E>.jpg"},
 		{media.Item{Kind: "image"}, nil, "image"},
+		// a local time is never shown as UTC
+		{media.Item{Kind: "image"}, &records.Time{T: at.T, Basis: records.BasisLocalUnknown}, "image 2024-05-06T07:08:09~local"},
+		{media.Item{Kind: "image"}, &records.Time{T: at.T.Add(5e8), Basis: records.BasisLocalOffset, OffsetMin: -300}, "image 2024-05-06T02:08:09~local-05:00"},
 	} {
 		if got := media.Summary(c.item, c.at); got != c.want {
 			t.Errorf("Summary = %q, want %q", got, c.want)
