@@ -15,7 +15,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "android.gallery"
-	Version = "1.0.0"
+	Version = "1.0.1"
 )
 
 const table = "files"

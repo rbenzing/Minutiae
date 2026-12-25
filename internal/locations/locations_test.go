@@ -196,7 +196,7 @@ func TestPhotoLocations(t *testing.T) {
 		}
 		return records.Record{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}
 	}
-	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.0"}, []string{art.ID}, []records.Record{
+	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.1"}, []string{art.ID}, []records.Record{
 		photo(&media.Location{Latitude: ptr(-33.5), Longitude: ptr(-70.25)}, ""),
 		photo(&media.Location{State: "invalid"}, ""),
 		photo(nil, "not-indexed"),

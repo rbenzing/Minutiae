@@ -5,12 +5,12 @@ package androidgallery_test
 // fixturePins is the SHA-256 of every decompressed fixture file, by "<variant>.<role>". A changed fixture
 // changes this file in the same commit, so a silent regeneration shows in review.
 var fixturePins = map[string]string{
-	"gallery-1023-upgraded-1307.db": "ce1e48bb5674b3024ae591150e690c9ae29736c8a15579f1f914482489ffb60e",
-	"gallery-1023.db":               "aca90be9100ac19499db86317d875e2b9f95cf8bda49f2cd67efdded3e5ab2c3",
-	"gallery-1307.db":               "bc25764d980ef991bf0880b6d023d28d5cebcd1aece21f3f40a6f0ee87548fd3",
-	"gallery-1307.wal":              "deaa83204d2716c23f83330629349e2c5004b715c60e1c9a935d5256ed2cf226",
-	"gallery-1506.db":               "847bb40588baabfc9fb044ceeeef8afbc16dde58e99e3c71fd0ca4beaf443de8",
-	"gallery-900.db":                "d1b4ee66a15125d3179049faac0678061957207dd4daa241fdc39510f55640fd",
+	"gallery-1023-upgraded-1307.db": "9f85f6c3b5d8671fc616cf8f290d4f26ce6e5d2301029439961e1acad28b3e2c",
+	"gallery-1023.db":               "fe93c2027e8e24cb84caddababe1b814e9d94ae9a7672adf833c73934aea0d34",
+	"gallery-1307.db":               "4d4177133db83a00d0a6a387d26e390793972fefe912872be980df5a6cf7bda1",
+	"gallery-1307.wal":              "99a0ff336375824bdcfd91380195b3d73b9c4c57939d72fca39644021dc4efe4",
+	"gallery-1506.db":               "810879b77ea4b0b3a54383923a12c80dbaa810e808e51dd3012796f42068d2d4",
+	"gallery-900.db":                "6791e37859534295cb329a0699aa86f5ad57fb3720ade2939e5ee88152107896",
 	"gallery-deleted.db":            "e9ad565c2db04fabe1fc002c5b025d13bcee7a18404e41f75eefbc0936ffd22d",
 	"gallery-nofiles.db":            "2f298025b6003debaca461d3c714f0f7e44f869d12db0d130f7992e49ca0ed53",
 }

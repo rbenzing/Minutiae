@@ -31,7 +31,7 @@ NOT_MEDIA = {0: "none", 2: "audio", 4: "playlist", 5: "subtitle", 6: "document"}
 MAPPED = ["_data", "_display_name", "_size", "mime_type", "media_type", "date_added", "date_modified", "datetaken", "duration",
           "width", "height", "latitude", "longitude", "bucket_display_name", "owner_package_name", "is_favorite", "is_trashed",
           "is_pending", "date_expires", "orientation", "volume_name", "relative_path", "download_uri", "referer_uri",
-          "generation_added", "generation_modified", "_user_id"]
+          "generation_added", "generation_modified", "_user_id", "format"]
 RAW_INT = ("media_type", "date_expires", "orientation", "generation_added", "generation_modified", "_user_id")
 RAW_TEXT = ("volume_name", "relative_path", "download_uri", "referer_uri")
 # The files of the case, by the path the case knows them under: /data/media/<user> is /storage/emulated/<user>.
@@ -86,6 +86,8 @@ def kind_of(r):
         return by_mime, None
     if is_text(mime):
         return "other"
+    if mt is None and mime is None and is_int(r.get("format")) and r["format"] == 0x3001:  # FORMAT_ASSOCIATION
+        return "folder"
     return None
 
 
@@ -244,6 +246,8 @@ def rows():
         row(23, _data="/storage/1A2B-3C4D/DCIM/" + "x" * 5000 + ".jpg", _display_name="card.jpg", volume_name="1a2b-3c4d"),
         row(24, media_type=6, mime_type="application/pdf", _data="/storage/emulated/0/a.pdf", _display_name="a.pdf"),
         row(25, media_type=9, mime_type="text/plain", _data="/storage/emulated/0/b.txt", _display_name="b.txt"),
+        row(26, _data="/storage/emulated/0/Pictures", _display_name="Pictures", mime_type=None, media_type=None, format=12289,
+            _size=None, date_added=None, datetaken=None, width=None, height=None),  # as insertDirectory writes it
     ]
 
 

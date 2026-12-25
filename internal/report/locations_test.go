@@ -83,7 +83,7 @@ func TestReportSaysThatPhotosHaveNoIndexedPosition(t *testing.T) {
 	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
 	it := media.Item{Source: "android_gallery", Kind: media.KindImage, Raw: map[string]any{"location_state": "not-indexed"}}
 	at := media.Item{Source: "android_gallery", Kind: media.KindImage, Location: &media.Location{State: "invalid"}}
-	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.0"}, []string{art.ID}, []records.Record{
+	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.1"}, []string{art.ID}, []records.Record{
 		{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}, {Type: media.Type, ArtifactID: art.ID, Payload: at.Payload()},
 	})
 	dir, _ := mustCreate(t, c, Options{})

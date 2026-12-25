@@ -99,7 +99,7 @@ func TestRecordsLocationsCountsPhotosWithoutAnIndexedPosition(t *testing.T) {
 	c := recordstest.NewCase(t)
 	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
 	it := media.Item{Source: "android_gallery", Kind: media.KindImage, Raw: map[string]any{"location_state": "not-indexed"}}
-	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.0"}, []string{art.ID}, []records.Record{{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}})
+	recordstest.Ingest(t, c, records.Parser{Name: "android.gallery", Version: "1.0.1"}, []string{art.ID}, []records.Record{{Type: media.Type, ArtifactID: art.ID, Payload: it.Payload()}})
 	if err := c.Close(); err != nil {
 		t.Fatal(err)
 	}

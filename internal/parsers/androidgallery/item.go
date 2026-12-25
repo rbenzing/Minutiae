@@ -32,7 +32,7 @@ func columns() []parse.ColumnSpec {
 	add("text", "bucket_display_name", "owner_package_name")
 	add("integer", "is_favorite", "is_trashed", "is_pending", "date_expires", "orientation")
 	add("text", "volume_name", "relative_path", "download_uri", "referer_uri")
-	add("integer", "generation_added", "generation_modified", "_user_id")
+	add("integer", "generation_added", "generation_modified", "_user_id", "format")
 	return specs
 }
 
@@ -42,6 +42,9 @@ func mapping(e *env) parse.TableMapping {
 		return mapRow(e, m, row)
 	}}
 }
+
+// folder is the format of a folder (MtpConstants.FORMAT_ASSOCIATION). The provider gives a folder it adds itself no media_type.
+const folder = 0x3001
 
 // notMediaTypes are the media_type values that are no photo or video, by the names of MediaStore.
 func notMediaTypes(v int64) (string, bool) {
@@ -191,6 +194,10 @@ func (r *reader) kind() (kind string, hidden *bool, other string) {
 		return kind, nil, ""
 	case mk == rowrun.CellValue:
 		return "", nil, "other"
+	case k == rowrun.CellNull && mk == rowrun.CellNull:
+		if f, fk := rowrun.IntCell(r.row, r.cols.At("format")); fk == rowrun.CellValue && f == folder {
+			return "", nil, "folder"
+		}
 	}
 	return "", nil, ""
 }

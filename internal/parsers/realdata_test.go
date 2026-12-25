@@ -313,19 +313,19 @@ func TestRealDataParsers(t *testing.T) {
 				k := strings.ToLower(tb)
 				got := perTableRecords[k] + perTableWarnings[k]
 				var folded int64
-				if noteKey, ok := noteRows[p.Meta().Name][tb]; ok { // a row folded into another record is counted by its note (B6)
-					n, err := strconv.ParseInt(res.Notes[noteKey], 10, 64)
+				if noteKey, ok := noteRows[p.Meta().Name][tb]; ok { // a row without a record of its own is counted by its note (B6)
+					n, err := notedRows(res.Notes[noteKey])
 					if err != nil {
-						t.Errorf("table %s: note %s = %q is missing or not an integer: %v", tb, noteKey, res.Notes[noteKey], err)
+						t.Errorf("table %s: note %s = %q is missing or not a count: %v", tb, noteKey, res.Notes[noteKey], err)
 						continue
 					}
 					folded = n
 					got += n
 				}
 				if want, ok := counts[tb]; ok && got != want {
-					t.Errorf("table %s: %d records + %d row warnings + %d folded into another record != %d rows counted by the independent engine", tb, perTableRecords[k], perTableWarnings[k], folded, want)
+					t.Errorf("table %s: %d records + %d row warnings + %d counted in a note != %d rows counted by the independent engine", tb, perTableRecords[k], perTableWarnings[k], folded, want)
 				} else if ok {
-					t.Logf("table %s: %d rows = %d records + %d row warnings + %d folded into another record", tb, want, perTableRecords[k], perTableWarnings[k], folded)
+					t.Logf("table %s: %d rows = %d records + %d row warnings + %d counted in a note", tb, want, perTableRecords[k], perTableWarnings[k], folded)
 				}
 			}
 
@@ -444,5 +444,19 @@ func TestRealDataTypedRecovery(t *testing.T) {
 
 // noteRows names, per parser and claimed table, the run note that counts the rows of that table which have no record
 // of their own because the parser folded them into another record: android.googlemessages joins a text part into its
-// message, so parts: joined + orphan records + row warnings = rows (4I5, B6).
-var noteRows = map[string]map[string]string{"android.googlemessages": {"parts": "parts.joined"}}
+// message, so parts: joined + orphan records + row warnings = rows (4I5, B6). android.gallery counts the files that are no
+// photo or video by their kind (4K1).
+var noteRows = map[string]map[string]string{"android.googlemessages": {"parts": "parts.joined"}, "android.gallery": {"files": "not_media"}}
+
+// notedRows is the number of rows a note counts: one integer, or a list like audio:3,none:77, which is added up.
+func notedRows(note string) (int64, error) {
+	var sum int64
+	for _, part := range strings.Split(note, ",") {
+		n, err := strconv.ParseInt(part[strings.LastIndexByte(part, ':')+1:], 10, 64)
+		if err != nil {
+			return 0, err
+		}
+		sum += n
+	}
+	return sum, nil
+}
