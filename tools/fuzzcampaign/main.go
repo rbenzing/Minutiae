@@ -55,7 +55,7 @@ func newFlags(name string, stderr io.Writer, o *cliOpts) *flag.FlagSet {
 	fs.Var(&o.pkgs, "pkg", "package path prefix narrowing the profile (repeatable)")
 	fs.DurationVar(&o.fuzztime, "fuzztime", 120*time.Second, "fuzz time per target (10s to 15m)")
 	fs.DurationVar(&o.minimize, "minimize", 10*time.Second, "minimisation time (0 to 60s)")
-	fs.DurationVar(&o.total, "total", 90*time.Minute, "cap on the whole campaign (10m to 240m)")
+	fs.DurationVar(&o.total, "total", 120*time.Minute, "cap on the whole campaign (10m to 240m)")
 	fs.IntVar(&o.parallel, "parallel", 2, "fuzz workers per target (1 to 4)")
 	fs.StringVar(&o.src, "src", ".", "the source tree (default the current directory)")
 	return fs

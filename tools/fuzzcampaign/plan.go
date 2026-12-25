@@ -48,7 +48,7 @@ type PlanOptions struct {
 // DefaultOptions returns the defaults for a profile: 120 s per target, 10 s of minimisation,
 // a 90 minute cap and two in parallel.
 func DefaultOptions(profile string) PlanOptions {
-	return PlanOptions{Profile: profile, PerTarget: 120 * time.Second, Minimize: 10 * time.Second, Total: 90 * time.Minute, Parallel: 2}
+	return PlanOptions{Profile: profile, PerTarget: 120 * time.Second, Minimize: 10 * time.Second, Total: 120 * time.Minute, Parallel: 2}
 }
 
 // Item is one target with its time allowance.

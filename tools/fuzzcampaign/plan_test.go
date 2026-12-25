@@ -118,7 +118,7 @@ func TestBuildPlanEmptySelectionIsAnError(t *testing.T) {
 
 func TestDefaultOptions(t *testing.T) {
 	got := DefaultOptions("decoders")
-	want := PlanOptions{Profile: "decoders", PerTarget: 120 * time.Second, Minimize: 10 * time.Second, Total: 90 * time.Minute, Parallel: 2}
+	want := PlanOptions{Profile: "decoders", PerTarget: 120 * time.Second, Minimize: 10 * time.Second, Total: 120 * time.Minute, Parallel: 2}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("DefaultOptions = %+v, want %+v", got, want)
 	}

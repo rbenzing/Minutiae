@@ -161,16 +161,20 @@ func TestIOSBackupEndToEnd(t *testing.T) {
 	if first.Code != 0 || first.Summary.Class != "ok" {
 		t.Fatalf("exit %d class %q:\n%s\n%s", first.Code, first.Summary.Class, first.Out, first.Err)
 	}
-	wantJobs := map[string]int64{"ios.sms": int64(len(nanos.Expect.Records)) + int64(len(walfx.Expect.Records)), "ios.calls": int64(len(calls.Expect.Records)), "ios.addressbook": int64(len(ab.Expect.Records))}
+	wantJobs := map[string]int64{"ios.sms": int64(len(nanos.Expect.Records)) + int64(len(walfx.Expect.Records)), "ios.calls": int64(len(calls.Expect.Records)), "ios.addressbook": int64(len(ab.Expect.Records)), "media.files": 0}
 	gotJobs := map[string]int64{}
 	for _, j := range first.Summary.Jobs {
-		if j.Outcome != "complete" {
+		want := "complete"
+		if j.Parser == "media.files" {
+			want = "skipped" // the attachment has a photo's name and dummy bytes
+		}
+		if j.Outcome != want {
 			t.Errorf("job %s on %s: outcome %q (%s)", j.Parser, j.Logical, j.Outcome, j.Reason)
 		}
 		gotJobs[j.Parser] += j.Records
 	}
-	if len(first.Summary.Jobs) != 4 || !maps.Equal(gotJobs, wantJobs) {
-		t.Errorf("%d jobs, records by parser %v, want 4 jobs and %v", len(first.Summary.Jobs), gotJobs, wantJobs)
+	if len(first.Summary.Jobs) != 5 || !maps.Equal(gotJobs, wantJobs) {
+		t.Errorf("%d jobs, records by parser %v, want 5 jobs and %v", len(first.Summary.Jobs), gotJobs, wantJobs)
 	}
 
 	// the records, read back from the case
@@ -293,8 +297,8 @@ func TestIOSBackupEndToEnd(t *testing.T) {
 			}
 		}
 	}
-	if starts != 4 {
-		t.Errorf("%d parse.job.start entries, want 4", starts)
+	if starts != 5 {
+		t.Errorf("%d parse.job.start entries, want 5", starts)
 	}
 	if err := rc.Close(); err != nil {
 		t.Fatal(err)
@@ -302,7 +306,7 @@ func TestIOSBackupEndToEnd(t *testing.T) {
 
 	// a second run: everything skipped
 	second := parseRunReal(t, dir)
-	if second.Code != 0 || len(second.Summary.Jobs) != 4 {
+	if second.Code != 0 || len(second.Summary.Jobs) != 5 {
 		t.Fatalf("second run: exit %d, %d jobs:\n%s\n%s", second.Code, len(second.Summary.Jobs), second.Out, second.Err)
 	}
 	for _, j := range second.Summary.Jobs {
@@ -340,7 +344,7 @@ func TestIOSBackupEndToEnd(t *testing.T) {
 			t.Errorf("third run: job %s on %s is %q: the first acquisition's jobs must be unaffected", j.Parser, j.Logical, j.Outcome)
 		}
 	}
-	if unparsed != 1 || len(third.Summary.Jobs) != 5 {
-		t.Errorf("third run: %d jobs, %d unparsed for the encrypted backup, want 5 and 1", len(third.Summary.Jobs), unparsed)
+	if unparsed != 1 || len(third.Summary.Jobs) != 6 {
+		t.Errorf("third run: %d jobs, %d unparsed for the encrypted backup, want 6 and 1", len(third.Summary.Jobs), unparsed)
 	}
 }
