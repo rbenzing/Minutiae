@@ -17,6 +17,8 @@ type JobResult struct {
 	Job                           int
 	Parser, Version, Hash         string
 	ArtifactID, Logical, Platform string
+	Files                         int // files the job reads: its bundle, or every file of a batch
+	Batch                         bool
 	Outcome, Reason               string
 	IngestID                      string
 	Records                       int64

@@ -24,6 +24,7 @@ func WithNewWriter(o *Options, f func(*evidence.Case, records.Parser, records.Wr
 	o.newWriter = f
 }
 func WithOnOpen(o *Options, f func(string)) { o.onOpen = f }
+func WithBatchBytes(o *Options, n int64)    { o.batchBytes = n }
 func WithAfterStart(o *Options, f func())   { o.afterStart = f }
 
 // SetMetaTimeout shortens the Meta() bound of Register; call the result to restore it.

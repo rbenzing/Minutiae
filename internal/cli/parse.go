@@ -404,8 +404,10 @@ func writePlanText(w io.Writer, p artparse.Plan) error {
 			status += ":" + j.Reason
 		}
 		var bundle []string
-		for _, b := range j.Bundle[1:] {
-			bundle = append(bundle, b.Role+"="+printable(b.ArtifactID))
+		if !r.Job.Batch { // the reason of a batch says how many files it has, and --json lists them
+			for _, b := range j.Bundle[1:] {
+				bundle = append(bundle, b.Role+"="+printable(b.ArtifactID))
+			}
 		}
 		logical := printable(j.Logical) + " (" + printable(j.Platform) + ", " + printable(j.Namer) + ")"
 		if j.Snapshot != nil {
@@ -632,6 +634,7 @@ type jobJSON struct {
 	ArtifactID         string            `json:"artifact_id"`
 	Logical            string            `json:"logical_path"`
 	Platform           string            `json:"platform"`
+	Files              int               `json:"files"`
 	Outcome            string            `json:"outcome"`
 	Reason             string            `json:"reason"`
 	IngestID           string            `json:"ingest_id"`
@@ -655,7 +658,7 @@ type panicJSON struct {
 func jobToJSON(event string, r artparse.JobResult) jobJSON {
 	j := jobJSON{
 		Event: event, Job: r.Job, Parser: r.Parser, Version: r.Version, Hash: r.Hash, ArtifactID: r.ArtifactID, Logical: r.Logical,
-		Platform: r.Platform, Outcome: r.Outcome, Reason: r.Reason, IngestID: r.IngestID, Records: r.Records, Rejected: r.Rejected,
+		Platform: r.Platform, Files: r.Files, Outcome: r.Outcome, Reason: r.Reason, IngestID: r.IngestID, Records: r.Records, Rejected: r.Rejected,
 		Warnings: r.Warnings, WarningsSuppressed: r.WarningsSuppressed, DurationMS: r.Duration.Milliseconds(), Notes: r.Notes,
 		Abandoned: r.Abandoned, TimedOut: r.TimedOut, Integrity: r.Integrity,
 	}
@@ -746,6 +749,9 @@ func writeRunSummaryText(w io.Writer, sum artparse.RunSummary, verbose bool) {
 			continue
 		}
 		fmt.Fprintf(w, "  [%s] %s %s %s %s", escapeText(j.Outcome), printable(j.Parser), printable(j.Version), printable(j.ArtifactID), printable(j.Logical))
+		if j.Batch {
+			fmt.Fprintf(w, " (the first of %d files)", j.Files)
+		}
 		if j.Reason != "" {
 			fmt.Fprintf(w, ": %s", escapeText(j.Reason))
 		}

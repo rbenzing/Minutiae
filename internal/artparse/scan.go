@@ -94,7 +94,11 @@ func (h *Host) scan(ctx context.Context, snap *Snapshot, sel Selection, d *disco
 	if err != nil {
 		return err
 	}
-	s.parsers = parsers
+	for _, r := range parsers {
+		if r.meta.Inputs[0].Batch == 0 { // a parser of single files would list every picture of every app cache
+			s.parsers = append(s.parsers, r)
+		}
+	}
 	covered, err := h.globCovered(d, snap.env)
 	if err != nil {
 		return err

@@ -133,6 +133,7 @@ func newResult(j Job) JobResult {
 	res := JobResult{
 		Job: j.N, Parser: id.Name, Version: id.Version, Hash: id.Hash,
 		ArtifactID: j.Primary.Artifact.ID, Logical: cleanAuditText(j.Primary.Logical, maxPathText), Platform: j.Primary.Platform,
+		Files: 1 + len(j.Others), Batch: j.Batch,
 	}
 	if j.Parser.asRecover {
 		res.Claims = claimTables(j.Parser)

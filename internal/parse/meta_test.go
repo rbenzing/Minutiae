@@ -249,3 +249,31 @@ func TestValidateMetaCompanionsHostileSizes(t *testing.T) {
 		t.Errorf("5,000 unique roles refused: %v", err)
 	}
 }
+
+func TestBatchMetaRules(t *testing.T) {
+	meta := func(batch int) Meta {
+		return Meta{
+			Name: "b", Version: "1.0.0", Title: "b", Platforms: []string{PlatformAndroid}, Emits: []Emit{{Type: "message", PayloadVersion: 1}},
+			Inputs: []InputSpec{{Role: "file", Required: true, Globs: []string{"android:**/*.jpg"}, Batch: batch}},
+		}
+	}
+	for batch, ok := range map[int]bool{0: true, 2: true, MaxBatch: true, 1: false, -1: false, MaxBatch + 1: false} {
+		if err := ValidateMeta(meta(batch)); (err == nil) != ok {
+			t.Errorf("batch %d: %v", batch, err)
+		}
+	}
+	two := meta(2)
+	two.Inputs = append(two.Inputs, InputSpec{Role: "wal", Companions: []string{"-wal"}})
+	if ValidateMeta(two) == nil {
+		t.Error("a batch beside a second input is accepted")
+	}
+	claims := meta(2)
+	claims.Claims = []TableClaim{{Role: "db", Table: "t"}}
+	claims.Inputs[0].Role = "db"
+	if ValidateMeta(claims) == nil {
+		t.Error("a batch parser with claims is accepted")
+	}
+	if r := BatchRole(MaxBatch); !validRole(r) {
+		t.Errorf("role %q is not a valid role", r)
+	}
+}

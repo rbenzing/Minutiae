@@ -1168,3 +1168,16 @@ Machine and settings as in plan 6A, run on 2026-12-21. "Before" is commit 3fcbec
 | 6 | after, 8 named times | (busy) | 197.3 | 981 | 908,109,072 | 18,427,904 B |
 
 The summary adds two files (the two tables; with no address it writes no page) and about 12 seconds to the plain report (runs 3 and 4; run 1 shows how much a busy machine moves a single run). The live heap grows by about 3 MB, most likely the chunk of whole records, payloads included, that the walk holds (not profiled). With 8 named times the heap stayed at 18.4 MB, under the 64 MiB the test asserts. Not measured: a case whose messages and calls have parties (the work per address and per conversation, bounded by the limits in `docs/limitations/records.md`), and a run with `--pdf`.
+
+## Batches of small files (plan 4K2)
+
+One ingest reads the whole manifest and the audit log, so a job per file costs more with every file the case holds. Measured on 2026-12-25 on the machine above (go1.26.8, `GOMAXPROCS=2`) with a parser that writes one record per file of a few bytes; the times are of `Host.Run` alone:
+
+| Files | Files per job | Jobs | Seconds | Per file |
+|---|---|---|---|---|
+| 150 | 1 | 150 | 6.4 | 43 ms |
+| 300 | 1 | 300 | 17.6 | 59 ms |
+| 1,000 | 200 | 5 | 1.6 | 1.6 ms |
+| 2,000 | 200 | 10 | 3.5 | 1.8 ms |
+
+Reading and hashing the files themselves comes on top: every file is read in full before and after its job.

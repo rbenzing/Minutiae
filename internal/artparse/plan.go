@@ -66,6 +66,11 @@ func (h *Host) Plan(ctx context.Context, sel Selection) (Plan, error) {
 		return p, err
 	}
 	for _, j := range jobs {
+		if j.Batch { // a phone holds more photos than a plan can read; the run probes and hashes them
+			p.Rows = append(p.Rows, PlanRow{Job: j, Status: j.Status, Reason: fmt.Sprintf("%d files, not opened by a plan", 1+len(j.Others)), Incomplete: jobIncomplete(j)})
+			p.ByStatus[j.Status]++
+			continue
+		}
 		pr, err := h.prepareJob(ctx, snap, j, "plan")
 		if err != nil {
 			return p, err

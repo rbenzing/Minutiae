@@ -45,6 +45,7 @@ type Options struct {
 	scanMaxSize       int64                                       // lowers ScanMaxSize (0 = the default)
 	maxScanFindings   int                                         // lowers MaxScanFindings (0 = the default)
 
+	batchBytes        int64                           // lowers maxBatchBytes (0 = the default)
 	maxFilesRows      int                             // iosbackup.Options.MaxRows of a Manifest.db read (0 = the default cap)
 	resolveBudget     func(limit int64) *parse.Budget // replaces parse.NewBudget for backup resolution
 	afterManifestRead func()                          // called after a Manifest.db was read, before it is used
@@ -72,6 +73,7 @@ type Host struct {
 	scanMaxSize     int64 // test seam: the size above which --scan counts an artifact (0 = ScanMaxSize)
 	maxScanFindings int   // test seam: the findings a scan keeps (0 = MaxScanFindings)
 
+	batchBytes        int64
 	maxFilesRows      int
 	resolveBudget     func(limit int64) *parse.Budget
 	afterManifestRead func()
@@ -131,7 +133,7 @@ func New(c *evidence.Case, ps []Registered, opt Options) (*Host, error) {
 		c: c, registry: slices.Clone(ps), namers: opt.Namers, limits: opt.Limits,
 		src: opt.source, newWriter: opt.newWriter, onOpen: opt.onOpen, afterSize: opt.afterSize, afterSt: opt.afterStart, wrapFile: opt.wrapFile,
 		batchRows: opt.batchRows, auditHook: opt.auditHook, relaxed: opt.RelaxedSync, maxUnmapped: opt.maxUnmapped, typedRun: opt.typedRun, residueRun: opt.residueRun, scanMaxSize: opt.scanMaxSize, maxScanFindings: opt.maxScanFindings,
-		maxFilesRows: opt.maxFilesRows, resolveBudget: opt.resolveBudget, afterManifestRead: opt.afterManifestRead,
+		batchBytes: opt.batchBytes, maxFilesRows: opt.maxFilesRows, resolveBudget: opt.resolveBudget, afterManifestRead: opt.afterManifestRead,
 	}
 	if h.src == nil {
 		h.src = c
@@ -206,7 +208,10 @@ type Job struct {
 	Explicit bool   // the primary was named with --artifact (no glob match, Probe decides)
 	Status   string // new | already-parsed | stale-bundle | unparsed | skipped | refused
 	Reason   string
+	// Batch: the primary and the Others are files the parser reads each on its own (parse.InputSpec.Batch), not one bundle.
+	Batch bool
 
+	group    string  // the candidate group of the primary: a batch never crosses it
 	borrowed *source // a scan job: the primary source the scan already loaded (the bundle uses it and never closes it)
 }
 
@@ -367,14 +372,60 @@ func (h *Host) discoverFull(ctx context.Context, snap *Snapshot, sel Selection, 
 		}
 	}
 	for i := range jobs {
-		jobs[i].N = i + 1
 		if jobs[i].Status == "" {
 			if err := h.statusFromRuns(ctx, &jobs[i]); err != nil {
 				return nil, counts, nil, err
 			}
 		}
 	}
+	jobs = h.batch(jobs, snap)
+	for i := range jobs {
+		jobs[i].N = i + 1
+	}
 	return jobs, counts, &discovered{cands: cands, groups: groups}, nil
+}
+
+// maxBatchBytes bounds the files of one batch together: they are hashed again within recheckTimeout after the job. A larger
+// file is a job of its own.
+const maxBatchBytes = 4 << 30
+
+// batch joins the one-file jobs of a parser that reads batches: files of one group, platform and status, in the order of the
+// jobs. An ingest costs a read of the manifest and of the audit log, so one per file would cost the square of their number.
+// A recovered file stays alone, because its state holds for every record of its job, and so does a file the examiner named,
+// whose own Probe decides.
+func (h *Host) batch(jobs []Job, snap *Snapshot) []Job {
+	type key struct{ parser, group, platform, status string }
+	type fill struct {
+		job   int
+		bytes int64
+	}
+	limit := int64(maxBatchBytes)
+	if h.batchBytes > 0 {
+		limit = h.batchBytes
+	}
+	open := map[key]fill{}
+	out := make([]Job, 0, len(jobs))
+	for _, j := range jobs {
+		most := j.Parser.meta.Inputs[0].Batch
+		if most == 0 || j.Explicit || j.Status == StatusUnparsed || snap.recoveredInput(j.Primary.Artifact.ID) != nil {
+			out = append(out, j)
+			continue
+		}
+		k, size := key{j.Parser.meta.Name, j.group, j.Primary.Platform, j.Status}, j.Primary.Artifact.Size
+		if f, ok := open[k]; ok && len(out[f.job].Others)+1 < most && size <= limit-f.bytes {
+			role := parse.BatchRole(len(out[f.job].Others) + 1)
+			m := j.Primary
+			m.Role = role
+			out[f.job].Others[role] = m
+			f.bytes += size
+			open[k] = f
+			continue
+		}
+		j.Batch = true
+		open[k] = fill{len(out), size}
+		out = append(out, j)
+	}
+	return out
 }
 
 // name gives a record its logical path: the first namer that answers.
@@ -487,7 +538,7 @@ func matchesAny(gs []*parse.Glob, logical string) bool {
 // its relative globs or companion suffixes. ok is false when a required role has
 // no match (and the job is not explicit).
 func (h *Host) bundle(r Registered, p *candidate, groups map[string][]*candidate, env Env, explicit bool) (Job, bool) {
-	job := Job{Parser: r, Primary: p.member(r.meta.Inputs[0].Role, env), Others: map[string]Member{}, Explicit: explicit}
+	job := Job{Parser: r, Primary: p.member(r.meta.Inputs[0].Role, env), Others: map[string]Member{}, Explicit: explicit, group: p.group}
 	if !p.layoutOK {
 		job.Status = StatusUnparsed
 		job.Reason = reasonOutsideLayout

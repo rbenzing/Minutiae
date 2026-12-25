@@ -32,7 +32,17 @@ type InputSpec struct {
 	// check that the primary is a database.
 	Companions []string
 	Required   bool // the primary role is always required
+	// Batch is the most files of this role one job may read, 2 to MaxBatch; 0 is one primary per job. It is for a parser that
+	// reads many small files, each on its own: only on the single input of a parser without claims. The files after the first
+	// have roles the host makes (BatchRole), and the parser reads every entry of Input.Artifacts.
+	Batch int
 }
+
+// MaxBatch is the highest InputSpec.Batch.
+const MaxBatch = 200
+
+// BatchRole is the role of file n (from 1) of a batch, after its primary.
+func BatchRole(n int) string { return fmt.Sprintf("item%04d", n) }
 
 // TableClaim says a parser handles one table of a database role. Role is
 // "db"; Table is matched the way SQLite does, ASCII case-insensitively.
@@ -215,6 +225,9 @@ func validateInputs(m Meta, platforms map[string]bool) error {
 			return fmt.Errorf("parse: meta %s: role %q is declared twice", m.Name, in.Role)
 		}
 		roles[in.Role] = true
+		if in.Batch != 0 && (in.Batch < 2 || in.Batch > MaxBatch || len(m.Inputs) > 1 || len(m.Claims) > 0) {
+			return fmt.Errorf("parse: meta %s: role %q: batch %d must be 2 to %d, on the only input of a parser without claims", m.Name, in.Role, in.Batch, MaxBatch)
+		}
 		if i == 0 && len(in.Companions) > 0 {
 			return fmt.Errorf("parse: meta %s: the primary role %q must not declare companions: they are suffixes of the primary's own path", m.Name, in.Role)
 		}
