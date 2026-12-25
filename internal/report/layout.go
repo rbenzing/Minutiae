@@ -156,6 +156,17 @@ func calendarValues(v int, p []byte) ([]string, error) {
 	return []string{e.Title, e.Timing, e.StartDate, e.EndDate, where, organizer, people, e.Status, cal, rec}, nil
 }
 
+// noFile is what the raw.file_state of a photo without a linked file means.
+var noFile = map[string]string{
+	"missing":              "the case holds no file at this path",
+	"other-source":         "the file at this path is from another device or acquisition",
+	"ambiguous":            "several files are at this path",
+	"user-undecided":       "the file at this path may be another user's",
+	"not-searchable":       "the stored path cannot be searched for",
+	"no-path":              "no path is stored",
+	"not-joined-recovered": "not looked for: the record is recovered",
+}
+
 func mediaValues(v int, p []byte) ([]string, error) {
 	i, err := media.Decode(v, p)
 	if err != nil {
@@ -179,14 +190,24 @@ func mediaValues(v int, p []byte) ([]string, error) {
 	case state("location_state") != "":
 		where = "none (" + state("location_state") + ")"
 	}
-	file := "no file linked (" + cmp.Or(state("file_state"), "see the stored data") + ")"
+	file := "no file linked (" + cmp.Or(noFile[state("file_state")], state("file_state"), "see the stored data") + ")"
 	if f := i.File; f != nil {
 		file = "artifact " + f.ArtifactID
+		if i.Raw["file_incomplete"] == true {
+			file += " (incomplete: only a part of the file was copied)"
+		}
 		if f.SHA256 != "" {
 			file += ", sha256 " + f.SHA256
 		}
 	}
-	return []string{name, kind, i.Path, yesNo(i.Trashed), yesNo(i.Hidden), yesNo(i.Favorite), where, i.CreatorApp, i.Album, size, file}, nil
+	from, hidden := i.Path, yesNo(i.Hidden)
+	if state("store_state") == "successor-from-another-source" {
+		from = strings.TrimPrefix(from+"\nfrom the gallery database that Android 11 replaced; the case holds the newer one from another source", "\n")
+	}
+	if i.Source == "android_gallery" && i.Hidden != nil && *i.Hidden {
+		hidden += " (the gallery does not index it as a photo)" // no act of the user: a .nomedia folder is enough
+	}
+	return []string{name, kind, from, yesNo(i.Trashed), hidden, yesNo(i.Favorite), where, i.CreatorApp, i.Album, size, file}, nil
 }
 
 func visitValues(v int, p []byte) ([]string, error) {

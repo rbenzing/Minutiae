@@ -62,6 +62,7 @@ type env struct {
 	in              *parse.Input
 	place           place
 	stale           bool // a store of the provider's successor is beside this one
+	elsewhere       bool // the case holds one of this device and user, from another acquisition, partition or snapshot
 	oneUser         bool // no store of another Android user, or of an unknown one, is in the case for this device
 	notMedia, files map[string]int64
 }
@@ -79,12 +80,35 @@ func newEnv(in *parse.Input) *env {
 			}
 			p := placeOf(a.Logical)
 			e.oneUser = e.oneUser && p.user == e.place.user
-			if e.place.pkg == pkgLegacy && p.pkg != pkgLegacy && p.user == e.place.user && sameSource(a, in.Primary) {
-				e.stale = true
+			if e.place.pkg == pkgLegacy && p.pkg != pkgLegacy && p.user == e.place.user {
+				if sameSource(a, in.Primary) {
+					e.stale = true
+				} else if a.Source.DeviceID != "" {
+					e.elsewhere = true
+				}
 			}
 		}
 	}
 	return e
+}
+
+// successorElsewhere is raw.store_state of a row of the old store when only another source of the device holds the newer store:
+// the row may be an old copy, which is not decided.
+const successorElsewhere = "successor-from-another-source"
+
+// storeNote says what the old provider's store is worth, "" for any other store.
+func (e *env) storeNote() string {
+	switch {
+	case e.place.pkg != pkgLegacy:
+		return ""
+	case e.stale:
+		return "a stale copy: the case holds the store of the provider that replaced this one"
+	case e.elsewhere:
+		return "the store of the provider that Android 11 replaced; the case holds the newer store from another source, so these rows may be old copies"
+	case e.place.user == "" || e.in.Lookup == nil:
+		return "the store of the provider that Android 11 replaced; its Android user is not known, so a newer store was not looked for"
+	}
+	return "the store of the provider that Android 11 replaced; no newer store of this Android user is in the case"
 }
 
 // States of the lookup of a photo's file (raw.file_state).

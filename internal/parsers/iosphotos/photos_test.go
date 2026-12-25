@@ -53,6 +53,82 @@ func extra(domain, path, device string) parsertest.ExtraFile {
 	return parsertest.ExtraFile{Domain: domain, RelativePath: path, Device: device, ContentB64: base64.StdEncoding.EncodeToString([]byte(path))}
 }
 
+// edited is the lookup of the case with every artifact at path changed by edit, for the facts an ExtraFile cannot state.
+type edited struct {
+	parse.Lookuper
+	path string
+	edit func([]parse.Artifact) []parse.Artifact
+}
+
+func (e edited) Find(glob string) []parse.Artifact {
+	got := e.Lookuper.Find(glob)
+	if len(got) > 0 && got[0].Logical == e.path {
+		return e.edit(got)
+	}
+	return got
+}
+
+func each(f func(*parse.Artifact)) func([]parse.Artifact) []parse.Artifact {
+	return func(in []parse.Artifact) []parse.Artifact {
+		for i := range in {
+			f(&in[i])
+		}
+		return in
+	}
+}
+
+// The link needs the same acquisition, partition, snapshot and backup folder and exactly one file; a partly copied one is said to be so.
+func TestPhotoFileMustBeOfTheSameSource(t *testing.T) {
+	const path = "Media/DCIM/100APPLE/IMG_0001.HEIC"
+	for label, c := range map[string]struct {
+		edit  func([]parse.Artifact) []parse.Artifact
+		state string
+	}{
+		"unchanged":           {each(func(*parse.Artifact) {}), "linked"},
+		"another acquisition": {each(func(a *parse.Artifact) { a.Acquisition = "other" }), "other-source"},
+		"unknown acquisition": {each(func(a *parse.Artifact) { a.Acquisition = "" }), "other-source"},
+		"another partition":   {each(func(a *parse.Artifact) { a.Source.Partition = "p9" }), "other-source"},
+		"a snapshot":          {each(func(a *parse.Artifact) { a.Source.Snapshot = &parse.SnapshotInfo{} }), "other-source"},
+		"incomplete":          {each(func(a *parse.Artifact) { a.Incomplete = true }), "linked"},
+		"another backup folder": {each(func(a *parse.Artifact) {
+			a.Source.RemotePath = "UDID1-old" + strings.TrimPrefix(a.Source.RemotePath, "UDID1")
+		}), "other-source"},
+		"two files": {func(in []parse.Artifact) []parse.Artifact { return append(in, in[0]) }, "ambiguous"},
+	} {
+		fx := parsertest.LoadFixture(t, "testdata", "photos-15")
+		fx.Expect.ExtraFiles = []parsertest.ExtraFile{extra(domain, path, "")}
+		r := linked(t, fx, nil, edited{nil, "ios:" + domain + "/" + path, c.edit})
+		if got := raw(r)["file_state"]; got != c.state || (r.Payload["file"] != nil) != (c.state == "linked") {
+			t.Errorf("%s: file_state %v, file %v, want %s", label, got, r.Payload["file"], c.state)
+		}
+		if got := raw(r)["file_incomplete"]; (got == true) != (label == "incomplete") {
+			t.Errorf("%s: file_incomplete %v", label, got)
+		}
+		if label == "unchanged" {
+			r = linked(t, fx, &parse.SnapshotInfo{Name: "a"}, edited{nil, "ios:" + domain + "/" + path, each(func(a *parse.Artifact) { a.Source.Snapshot = &parse.SnapshotInfo{Name: "b"} })})
+			if got := raw(r)["file_state"]; got != "other-source" {
+				t.Errorf("a file of another snapshot: %v", got)
+			}
+		}
+	}
+}
+
+// linked is record 1 of a library whose lookup is changed by e.
+func linked(t *testing.T, fx parsertest.Fixture, snap *parse.SnapshotInfo, e edited) rec.Record {
+	t.Helper()
+	h := parsertest.NewHarness(t)
+	p := iosphotos.Parser{}
+	in := inBackup(h, fx).Input(h, p, false)
+	in.Primary.Source.Snapshot = snap
+	e.Lookuper = in.Lookup
+	in.Lookup = e
+	res := h.RunLenient(p, in)
+	if res.Err != nil || len(res.Violations) != 0 {
+		t.Fatalf("err %v, violations %v", res.Err, res.Violations)
+	}
+	return byID(res)["1"]
+}
+
 // Only a file of the library's own backup at the stored folder and name is the photo.
 func TestPhotoIsLinkedToExactlyOneFile(t *testing.T) {
 	for label, c := range map[string]struct {

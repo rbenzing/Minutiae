@@ -188,10 +188,10 @@ func (r *reader) kind() (kind string, hidden *bool, other string) {
 	switch {
 	case kind != "" && typed && mt == 0:
 		return kind, &yes, ""
+	case kind != "":
+		return kind, nil, "" // also when media_type says audio or document: the MIME type is not dropped, raw keeps both
 	case known:
 		return "", nil, name
-	case kind != "":
-		return kind, nil, ""
 	case mk == rowrun.CellValue:
 		return "", nil, "other"
 	case k == rowrun.CellNull && mk == rowrun.CellNull:
@@ -246,7 +246,7 @@ func mapRow(e *env, m parse.MapContext, row parse.Row) ([]records.Record, error)
 		}
 	}
 	rec := records.Record{Type: media.Type, ArtifactID: at.ArtifactID, SourcePath: at.SourcePath, Locator: at.Locator, Range: &at.Range}
-	rec.Time = r.time("datetaken", rowrun.Millis)
+	rec.Time = r.time("datetaken", rowrun.MillisFrom1973) // an app that wrote seconds would give a day in 1970
 	for _, t := range []struct{ kind, col string }{{media.Added, "date_added"}, {media.Modified, "date_modified"}} {
 		if v := r.time(t.col, rowrun.Seconds); v != nil {
 			rec.Times = append(rec.Times, records.NamedTime{Kind: t.kind, Time: *v})
@@ -275,9 +275,15 @@ func (r *reader) link(e *env, it *media.Item) {
 	e.files[state]++
 	if a != nil {
 		it.File = &media.File{ArtifactID: a.ID, SHA256: a.SHA256}
+		if a.Incomplete {
+			r.raw["file_incomplete"] = true
+		}
 	}
 	if e.place.pkg == pkgLegacy {
 		r.raw["store"] = "legacy"
+	}
+	if e.elsewhere && !e.stale {
+		r.raw["store_state"] = successorElsewhere
 	}
 	if e.stale {
 		it.Deleted = map[string]any{"source": "store", "relation": "pre-upgrade-copy"}

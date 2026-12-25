@@ -2,6 +2,7 @@ package androidgallery_test
 
 import (
 	"encoding/base64"
+	"strings"
 	"testing"
 
 	"github.com/rbenzing/minutiae/internal/parse"
@@ -17,12 +18,46 @@ func extra(path, device, acquisition string) parsertest.ExtraFile {
 
 func parseWith(t *testing.T, variant, remote string, files ...parsertest.ExtraFile) map[string]records.Record {
 	t.Helper()
+	recs, _ := parseEdited(t, variant, remote, nil, files...)
+	return recs
+}
+
+// edited is the lookup of the case with every artifact at path changed by edit, for the facts an ExtraFile cannot state.
+type edited struct {
+	parse.Lookuper
+	path string
+	edit func([]parse.Artifact) []parse.Artifact
+}
+
+func (e edited) Find(glob string) []parse.Artifact {
+	got := e.Lookuper.Find(glob)
+	if len(got) > 0 && got[0].Logical == e.path {
+		return e.edit(got)
+	}
+	return got
+}
+
+func each(f func(*parse.Artifact)) func([]parse.Artifact) []parse.Artifact {
+	return func(in []parse.Artifact) []parse.Artifact {
+		for i := range in {
+			f(&in[i])
+		}
+		return in
+	}
+}
+
+func parseEdited(t *testing.T, variant, remote string, edit func(*parse.Input), files ...parsertest.ExtraFile) (map[string]records.Record, parsertest.Result) {
+	t.Helper()
 	fx := parsertest.LoadFixture(t, "testdata", variant)
 	fx.Expect.ExtraFiles = files
 	h := parsertest.NewHarness(t)
 	b := fx.Bundle(h, remote)
 	p := androidgallery.Parser{}
-	res := h.RunLenient(p, b.Input(h, p, false))
+	in := b.Input(h, p, false)
+	if edit != nil {
+		edit(in)
+	}
+	res := h.RunLenient(p, in)
 	if res.Err != nil || len(res.Violations) != 0 {
 		t.Fatalf("err %v, violations %v", res.Err, res.Violations)
 	}
@@ -30,7 +65,7 @@ func parseWith(t *testing.T, variant, remote string, files ...parsertest.ExtraFi
 	for _, r := range res.Records {
 		out[r.Payload["source_id"].(string)] = r
 	}
-	return out
+	return out, res
 }
 
 func raw(r records.Record) map[string]any { return r.Payload["raw"].(map[string]any) }
@@ -89,6 +124,74 @@ func TestPhotoIsLinkedToExactlyOneFile(t *testing.T) {
 	}
 }
 
+// The link needs the same acquisition, partition and snapshot, and a file that was only partly copied is said to be so.
+func TestPhotoFileMustBeOfTheSameSource(t *testing.T) {
+	const at = "/data/media/0/DCIM/Camera/IMG_1.jpg"
+	for label, c := range map[string]struct {
+		edit  func([]parse.Artifact) []parse.Artifact
+		state string
+	}{
+		"unchanged":           {each(func(*parse.Artifact) {}), "linked"},
+		"another acquisition": {each(func(a *parse.Artifact) { a.Acquisition = "other" }), "other-source"},
+		"unknown acquisition": {each(func(a *parse.Artifact) { a.Acquisition = "" }), "other-source"},
+		"another partition":   {each(func(a *parse.Artifact) { a.Source.Partition = "p9" }), "other-source"},
+		"a snapshot":          {each(func(a *parse.Artifact) { a.Source.Snapshot = &parse.SnapshotInfo{} }), "other-source"},
+		"incomplete":          {each(func(a *parse.Artifact) { a.Incomplete = true }), "linked"},
+	} {
+		recs, _ := parseEdited(t, "gallery-1506", remoteModule, func(in *parse.Input) {
+			in.Lookup = edited{in.Lookup, "android:" + at, c.edit}
+		}, extra(at, "", ""))
+		r := recs["1"]
+		if got := raw(r)["file_state"]; got != c.state || (r.Payload["file"] != nil) != (c.state == "linked") {
+			t.Errorf("%s: file_state %v, file %v, want %s", label, got, r.Payload["file"], c.state)
+		}
+		if got := raw(r)["file_incomplete"]; (got == true) != (label == "incomplete") {
+			t.Errorf("%s: file_incomplete %v", label, got)
+		}
+	}
+	recs, _ := parseEdited(t, "gallery-1506", remoteModule, func(in *parse.Input) {
+		in.Primary.Source.Snapshot = &parse.SnapshotInfo{Name: "a"}
+		in.Lookup = edited{in.Lookup, "android:" + at, each(func(a *parse.Artifact) { a.Source.Snapshot = &parse.SnapshotInfo{Name: "b"} })}
+	}, extra(at, "", ""))
+	if got := raw(recs["1"])["file_state"]; got != "other-source" {
+		t.Errorf("a file of another snapshot: %v", got)
+	}
+}
+
+// The alias paths name no user: a store of user 0 never takes one for the path of user 10.
+func TestAliasIsNotAnotherUsersPath(t *testing.T) {
+	recs := parseWith(t, "gallery-1506", "/data/user/10/com.android.providers.media.module/databases/external.db", extra("/sdcard/DCIM/Camera/IMG_1.jpg", "", ""))
+	if r := recs["1"]; r.Payload["file"] != nil || raw(r)["file_state"] != "user-undecided" {
+		t.Errorf("file %v, state %v", r.Payload["file"], raw(r)["file_state"])
+	}
+}
+
+// An old store is never silent about itself: alone, beside its successor, or with a successor whose source is another one, which
+// proves no copy and is said in every record and in a warning.
+func TestLegacyStoreIsStated(t *testing.T) {
+	for label, c := range map[string]struct {
+		files       []parsertest.ExtraFile
+		state, note string
+		warned      bool
+	}{
+		"alone":                                {nil, "", "no newer store", false},
+		"beside its successor":                 {[]parsertest.ExtraFile{extra(remoteModule, "", "")}, "", "a stale copy", false},
+		"with one of another acquisition":      {[]parsertest.ExtraFile{extra(remoteModule, "", "acq9")}, "successor-from-another-source", "another source", true},
+		"with one of another device":           {[]parsertest.ExtraFile{extra(remoteModule, "SER2", "")}, "", "no newer store", false},
+		"with one of another user of the case": {[]parsertest.ExtraFile{extra("/data/user/10/com.android.providers.media.module/databases/external.db", "", "acq9")}, "", "no newer store", false},
+	} {
+		recs, res := parseEdited(t, "gallery-900", remoteLegacy, nil, c.files...)
+		got, _ := raw(recs["1"])["store_state"].(string)
+		warned := false
+		for _, w := range res.Warnings {
+			warned = warned || strings.Contains(w.Reason, "gallery-successor-elsewhere")
+		}
+		if got != c.state || !strings.Contains(res.Notes["store"], c.note) || warned != c.warned {
+			t.Errorf("%s: store_state %q, note %q, warned %v", label, got, res.Notes["store"], warned)
+		}
+	}
+}
+
 // What a reader of the gallery must not get wrong, each on one row.
 func TestGalleryStates(t *testing.T) {
 	old, now := parseWith(t, "gallery-900", remoteLegacy), parseWith(t, "gallery-1506", remoteModule)
@@ -111,6 +214,12 @@ func TestGalleryStates(t *testing.T) {
 	}
 	if l, _ := now["13"].Payload["location"].(map[string]any); l["latitude"] != -33.8567844 || l["longitude"] != -70.6482709 {
 		t.Errorf("a position in the south west: %v", l)
+	}
+	if r := now["27"]; r.Time != nil || raw(r)["datetaken_status"] != "invalid" {
+		t.Errorf("seconds in the milliseconds column: time %v, status %v", r.Time, raw(r)["datetaken_status"])
+	}
+	if r := now["28"]; r.Payload["kind"] != "video" || r.Payload["hidden"] != nil {
+		t.Errorf("a video typed as audio: %v", r.Payload)
 	}
 	if _, ok := now["17"]; ok {
 		t.Error("a row that does not say what it is became a record")

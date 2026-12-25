@@ -724,7 +724,23 @@ func TestPhotoWithoutPositionOrFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := layoutOf(media.Type).values(media.PayloadVersion, b)
-	want := []string{"", "video", "/a.mp4", "", "", "", "none (not-indexed)", "", "", "", "no file linked (missing)"}
+	want := []string{"", "video", "/a.mp4", "", "", "", "none (not-indexed)", "", "", "", "no file linked (the case holds no file at this path)"}
+	if err != nil || !slices.Equal(got, want) {
+		t.Errorf("%v\n got %q\nwant %q", err, got, want)
+	}
+	yes := true
+	b, err = json.Marshal(media.Item{
+		Source: "android_gallery", Kind: media.KindImage, Path: "/a.jpg", Hidden: &yes, File: &media.File{ArtifactID: "art1", SHA256: strings.Repeat("ab", 32)},
+		Raw: map[string]any{"file_state": "linked", "file_incomplete": true, "store_state": "successor-from-another-source"},
+	}.Payload())
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err = layoutOf(media.Type).values(media.PayloadVersion, b)
+	want = []string{
+		"", "image", "/a.jpg\nfrom the gallery database that Android 11 replaced; the case holds the newer one from another source", "",
+		"yes (the gallery does not index it as a photo)", "", "", "", "", "", "artifact art1 (incomplete: only a part of the file was copied), sha256 " + strings.Repeat("ab", 32),
+	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("%v\n got %q\nwant %q", err, got, want)
 	}

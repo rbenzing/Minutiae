@@ -26,8 +26,10 @@ android.contacts.recover 1.0.5 src1:sha256:9562382204fde88a5d2d1f82162ec1b29aec3
 android.contacts.recover 1.0.6 src1:sha256:fd5bcf42a4ceee057970818e7307fbe94d068a2bae1eb1e64b32d1536eb1e86e
 android.gallery 1.0.0 src1:sha256:9ffe2985646e051eead7f5c021d02e65a636fb830d7201eb67af4e502e9d3afc
 android.gallery 1.0.1 src1:sha256:cb6eae460f99ddda2e5bcfcd03cb58673027baa74a0f23b8c688b4d68cf3eedb
+android.gallery 1.0.2 src1:sha256:682f9b04397d23a9adff08cd250bc92f55d8031050397503ee2738829976cf01
 android.gallery.recover 1.0.0 src1:sha256:b0850ea6c8dbe8cd6963a67ee1fd2ef55d42ab1a3abf395ee49e08adf8ea5e9a
 android.gallery.recover 1.0.1 src1:sha256:3db5095b28eedeff83d5d9e3299da717f4492ad8cff210524b0dc2144f89bb14
+android.gallery.recover 1.0.2 src1:sha256:7c08957b3d9456e7f087ee9761b5e815951143bca2bdc7f2c7ecac89493744bc
 android.googlemessages 1.0.0 src1:sha256:1afc99b0901c8aa04a09e7c54117a0037d639310bba605027f6f90336a21fabc
 android.googlemessages 1.0.1 src1:sha256:2bff77f7f2fbd5c89fa29f309f1f9bd054d2527802414d96f2e16650f481791a
 android.googlemessages 1.0.2 src1:sha256:78aa8faf507e088825e69cc16202924ff9f64d4821cb0d49e8abd9dd1d4407f8
@@ -122,7 +124,9 @@ ios.calls 1.0.4 src1:sha256:1350a6dacedacb8712f028bfa75e56529cc00bd803e0afdea440
 ios.calls.recover 1.0.3 src1:sha256:e10a601feaaad195130c978374dec8ce7a44d42f769c65c55922bf1d7277f298
 ios.calls.recover 1.0.4 src1:sha256:56c3016587763b8503727644eb19a78e377be1eaf1f6e8d563de47cef7fbca92
 ios.photos 1.0.0 src1:sha256:265f09ab37210d4a2ab8d74743be6ad5f20224b6623406709b3a28aad49f83ab
+ios.photos 1.0.1 src1:sha256:662a60918c0219f29eaf4d63f62efda28974f069d78a10c3714d296895b66bb9
 ios.photos.recover 1.0.0 src1:sha256:fea327f5fe619348f43f40e5c98f6e2e1d9b770a6d8b959744b6aef3df237bdc
+ios.photos.recover 1.0.1 src1:sha256:c8c00e66fd27acd1cdeb49f24ae1564f9839bd1b80a41247544f9870116d63f1
 ios.sms 1.0.0 src1:sha256:fa9ae375044b18e716af1daa50fbccd79a62ca5d01764a6ebcebe027ba0da859
 ios.sms 1.0.1 src1:sha256:3558f4df0e18e02f72d6c44a74ea93d22c5d54255c7b7a26cf2de50db4c63b89
 ios.sms 1.0.2 src1:sha256:57ca101b1d972d4795a901d23e162e00c8fdebede2d531a5f05fb0ea2ee4739e

@@ -363,6 +363,9 @@ func (r *reader) link(e *env, it *media.Item, folder string, whole bool) {
 	e.files[state]++
 	if a != nil {
 		it.File = &media.File{ArtifactID: a.ID, SHA256: a.SHA256}
+		if a.Incomplete {
+			r.raw["file_incomplete"] = true
+		}
 	}
 }
 

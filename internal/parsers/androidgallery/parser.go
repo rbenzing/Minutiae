@@ -15,7 +15,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "android.gallery"
-	Version = "1.0.1"
+	Version = "1.0.2"
 )
 
 const table = "files"
@@ -77,8 +77,11 @@ func (Parser) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) err
 			out.Note(name, countList(counts))
 		}
 	}
-	if e.stale {
-		out.Note("store", "a stale copy: the case holds the store of the provider that replaced this one")
+	if note := e.storeNote(); note != "" {
+		out.Note("store", note)
+	}
+	if err == nil && e.elsewhere && !e.stale {
+		return out.Warn(ctx, "sqlite:table="+table, "gallery-successor-elsewhere: the case holds the newer gallery store of this device and user from another acquisition, partition or snapshot; these rows may be old copies")
 	}
 	return err
 }

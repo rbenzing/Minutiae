@@ -80,10 +80,10 @@ def kind_of(r):
         by_mime = "image" if low.startswith(b"image/") else "video" if low.startswith(b"video/") else None
     if by_mime and mt == 0 and is_int(mt):
         return by_mime, True
-    if is_int(mt) and mt in NOT_MEDIA:
-        return NOT_MEDIA[mt]
     if by_mime:
         return by_mime, None
+    if is_int(mt) and mt in NOT_MEDIA:
+        return NOT_MEDIA[mt]
     if is_text(mime):
         return "other"
     if mt is None and mime is None and is_int(r.get("format")) and r["format"] == 0x3001:  # FORMAT_ASSOCIATION
@@ -149,6 +149,8 @@ def expect_file(r, remote, file, recovered=False):
         v = r.get(col)
         if is_int(v):
             t = number_status(raw, col, v, unit)
+            if t and unit == "ms" and v < 10**11:  # seconds in a milliseconds column, or before 1973-03-03: not told apart
+                t, raw[col + "_status"] = None, "invalid"
             if t and kind_t:
                 times[kind_t] = t
             elif t:
@@ -248,6 +250,8 @@ def rows():
         row(25, media_type=9, mime_type="text/plain", _data="/storage/emulated/0/b.txt", _display_name="b.txt"),
         row(26, _data="/storage/emulated/0/Pictures", _display_name="Pictures", mime_type=None, media_type=None, format=12289,
             _size=None, date_added=None, datetaken=None, width=None, height=None),  # as insertDirectory writes it
+        row(27, datetaken=T),
+        row(28, media_type=2, mime_type="video/mp4", _display_name="VID_28.mp4"),
     ]
 
 
@@ -273,6 +277,8 @@ def oracle(files, ddl, variant, remote):
     for name, counts in (("not_media", not_media), ("files", states)):
         if counts:
             notes[name] = ",".join("%s:%d" % kv for kv in sorted(counts.items()))
+    if "/com.android.providers.media/" in remote:
+        notes["store"] = "the store of the provider that Android 11 replaced; no newer store of this Android user is in the case"
     if exp["warnings"]:
         notes["unmapped_rows.files"] = str(len(exp["warnings"]))
     C.note_columns(list(view["files"][0])[1:], [(n, n in ("_data", "media_type")) for n in MAPPED], "files", notes)
