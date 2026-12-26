@@ -110,8 +110,8 @@ func TestProbeSaysWhatToDo(t *testing.T) {
 	}{
 		{"android", "android-10", fixture(t, "android-10").Files["db"], parse.Applicable, ""},
 		{"ios", "ios-17", fixture(t, "ios-17").Files["db"], parse.Applicable, ""},
-		{"the other platform", "ios-17", fixture(t, "android-10").Files["db"], parse.UnsupportedSchema, "messages"},
-		{"another layout", "android-10", fixture(t, "other").Files["db"], parse.UnsupportedSchema, "messages"},
+		{"the other platform", "ios-17", fixture(t, "android-10").Files["db"], parse.UnsupportedSchema, "threads"},
+		{"another layout", "android-10", fixture(t, "other").Files["db"], parse.UnsupportedSchema, "threads"},
 		{"text", "android-10", []byte(strings.Repeat("not a database ", 500)), parse.UnsupportedSchema, "not a SQLite file"},
 		{"encrypted", "ios-17", noise, parse.Encrypted, ""},
 	} {

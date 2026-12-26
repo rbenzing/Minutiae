@@ -255,34 +255,15 @@ func (cv conversation) state(base chat.Base) {
 const (
 	tblMessages = "messages"
 	tblThreads  = "threads"
-
-	maxMemo      = 1024    // conversations kept between rows
-	maxMemoBytes = 8 << 20 // and about what they hold
 )
 
-// memo keeps the conversations that were read, for the job whose input is in.
-type memo struct {
-	in      *parse.Input
-	threads map[string]conversation
-	bytes   int
-}
-
-func (e *memo) of(m parse.MapContext) *memo {
-	if e.threads == nil || e.in != m.Input() {
-		e.in, e.threads, e.bytes = m.Input(), map[string]conversation{}, 0
-	}
-	return e
-}
+// memo keeps the conversations that were read.
+type memo struct{ chat.Cache[conversation] }
 
 // keep returns cv with what the records of its messages need, and remembers it.
 func (e *memo) keep(key string, cv conversation) conversation {
 	cv.Thread, cv.People = cv.Thread.Clean(), chat.Roster{}
-	n := len(key) + len(cv.Owner) + cv.Thread.Size()
-	if len(e.threads) >= maxMemo || e.bytes+n > maxMemoBytes {
-		e.threads, e.bytes = map[string]conversation{}, 0
-	}
-	e.threads[key] = cv
-	e.bytes += n
+	e.Put(key, cv, len(cv.Owner)+cv.Thread.Size())
 	return cv
 }
 

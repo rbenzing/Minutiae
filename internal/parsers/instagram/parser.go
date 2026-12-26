@@ -2,7 +2,6 @@ package instagram
 
 import (
 	"context"
-	"fmt"
 
 	"github.com/rbenzing/minutiae/internal/decode/chat"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
@@ -31,38 +30,30 @@ var _, _ parse.RowMapper = Android{}, IOS{}
 // ClaimableTables are the tables whose deleted rows the typed recovery maps.
 func ClaimableTables() []string { return []string{tblMessages, tblThreads} }
 
-func meta(name, version, title, platform string, globs ...string) parse.Meta {
-	m := parse.Meta{
-		Name: name, Version: version, Title: title, Platforms: []string{platform},
-		Emits: []parse.Emit{
-			{Type: message.Type, PayloadVersion: message.PayloadVersion},
-			{Type: call.Type, PayloadVersion: call.PayloadVersion},
-			{Type: contact.Type, PayloadVersion: contact.PayloadVersion},
-		},
-		Inputs: []parse.InputSpec{
-			{Role: "db", Required: true, Globs: globs},
-			{Role: "wal", Companions: []string{"-wal"}},
-			{Role: "journal", Companions: []string{"-journal"}},
-		},
+func store(name, version, title, platform string, globs ...string) chat.Store {
+	return chat.Store{
+		Name: name, Version: version, Title: title, Platforms: []string{platform}, Globs: globs,
+		Emits: []string{message.Type, call.Type, contact.Type}, Claims: ClaimableTables(), Unmapped: []string{"mutations"},
 	}
-	for _, t := range ClaimableTables() {
-		m.Claims = append(m.Claims, parse.TableClaim{Role: "db", Table: t})
-	}
-	return m
 }
 
-// Meta describes the parser.
-func (Android) Meta() parse.Meta {
-	return meta(AndroidName, AndroidVersion, "Android Instagram direct messages, calls and contacts (direct.db)", parse.PlatformAndroid,
+func androidStore() chat.Store {
+	return store(AndroidName, AndroidVersion, "Android Instagram direct messages, calls and contacts (direct.db)", parse.PlatformAndroid,
 		"android:**/com.instagram.android/databases/direct.db")
 }
 
-// Meta describes the parser. The app has one database for each account, named after the number of the account.
-func (IOS) Meta() parse.Meta {
+// The app has one database for each account, named after the number of the account.
+func iosStore() chat.Store {
 	const dir = "Library/Application Support/DirectSQLiteDatabase/*.db"
-	return meta(IOSName, IOSVersion, "iOS Instagram direct messages, calls and contacts (DirectSQLiteDatabase)", parse.PlatformIOS,
+	return store(IOSName, IOSVersion, "iOS Instagram direct messages, calls and contacts (DirectSQLiteDatabase)", parse.PlatformIOS,
 		"ios:HomeDomain/Containers/Data/Application/*/"+dir, "ios:AppDomain-com.burbn.instagram/"+dir)
 }
+
+// Meta describes the parser.
+func (Android) Meta() parse.Meta { return androidStore().Meta() }
+
+// Meta describes the parser.
+func (IOS) Meta() parse.Meta { return iosStore().Meta() }
 
 // Mappings are the mappings of the claimed tables.
 func (Android) Mappings() []parse.TableMapping {
@@ -74,62 +65,39 @@ func (IOS) Mappings() []parse.TableMapping {
 	return []parse.TableMapping{iosMessages(&memo{}), iosThreads()}
 }
 
-func required(specs []parse.ColumnSpec) (out []string) {
-	for _, s := range specs {
-		if s.Required {
-			out = append(out, s.Name)
-		}
-	}
-	return out
-}
-
-func reqs(ms []parse.TableMapping) []rowrun.Req {
-	out := make([]rowrun.Req, len(ms))
-	for i, m := range ms {
-		out[i] = rowrun.Req{Table: m.Table, Need: required(m.Columns)}
-	}
-	return out
+// steps maps the people before the messages.
+func steps(ms []parse.TableMapping) []rowrun.Step {
+	return []rowrun.Step{{Mapping: ms[1]}, {Mapping: ms[0]}}
 }
 
 // Probe decides from the main file only.
 func (p Android) Probe(ctx context.Context, in *parse.Input) (parse.Applicability, error) {
-	return chat.Probe(ctx, in, reqs(p.Mappings()))
+	return chat.Probe(ctx, in, chat.Reqs(steps(p.Mappings())))
 }
 
 // Probe decides from the main file only.
 func (p IOS) Probe(ctx context.Context, in *parse.Input) (parse.Applicability, error) {
-	return chat.Probe(ctx, in, reqs(p.Mappings()))
+	return chat.Probe(ctx, in, chat.Reqs(steps(p.Mappings())))
 }
+
+const coverage = "the app keeps only the last messages of each conversation"
 
 // Parse maps the people, messages and calls.
 func (p Android) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) error {
-	return run(ctx, in, out, AndroidName, p.Mappings(), func() { out.Note("database_user", chat.DatabaseUser(in.Primary.Logical)) })
+	return androidStore().Parse(ctx, in, out, steps(p.Mappings()), nil, func() {
+		out.Note("database_user", chat.DatabaseUser(in.Primary.Logical))
+		out.Note("coverage", coverage)
+	})
 }
 
 // Parse maps the people, messages and calls.
 func (p IOS) Parse(ctx context.Context, in *parse.Input, out parse.Emitter) error {
-	return run(ctx, in, out, IOSName, p.Mappings(), func() {
+	return iosStore().Parse(ctx, in, out, steps(p.Mappings()), nil, func() {
 		owner := fileOwner(in)
 		if owner == "" {
 			owner = "unknown: the database is not named after an account"
 		}
 		out.Note("account", owner)
+		out.Note("coverage", coverage)
 	})
-}
-
-func run(ctx context.Context, in *parse.Input, out parse.Emitter, name string, ms []parse.TableMapping, note func()) error {
-	if in == nil || out == nil || in.Primary.R == nil {
-		return rowrun.ErrNilInput
-	}
-	if err := chat.CheckStore(ctx, in, out, reqs(ms), []string{"mutations"}); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	note()
-	out.Note("coverage", "the app keeps only the last messages of each conversation")
-	e := chat.NewEmitter(out)
-	_, err := rowrun.Run(ctx, in, e, []rowrun.Step{{Mapping: ms[1]}, {Mapping: ms[0]}})
-	if err = e.Close(ctx, err); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	return nil
 }

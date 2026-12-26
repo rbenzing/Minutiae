@@ -26,6 +26,7 @@ const (
 // Person is an account of the application. ID is its stable identifier: a user name can be changed and given away.
 type Person struct {
 	ID, Name, Username string
+	Phones             []string       // as stored; only a contact record has them
 	Raw                map[string]any // further values, as stored
 
 	owner, clean, altered, long bool
@@ -55,7 +56,7 @@ func (p Person) Clean() Person {
 	id, ok := ident(p.ID)
 	name, a := text(p.Name)
 	user, b := text(p.Username)
-	return Person{ID: id, Name: name, Username: user, Raw: p.Raw, owner: p.owner, clean: true, altered: a || b, long: !ok}
+	return Person{ID: id, Name: name, Username: user, Phones: p.Phones, Raw: p.Raw, owner: p.owner, clean: true, altered: a || b, long: !ok}
 }
 
 // Address is the address of a person in records: "<app>:<id>", because the bare numbers of two applications, or a
@@ -408,6 +409,14 @@ func Contact(b Base, p Person) (rec records.Record, ok bool) {
 	}
 	if p.Name != "" && p.Name != p.Username {
 		lines = append([]string{p.Name}, lines...)
+	}
+	for _, v := range p.Phones {
+		if n, ok := ident(v); ok && n != "" && len(ct.Phones) < maxPeople {
+			ct.Phones, lines = append(ct.Phones, contact.Value{Value: n}), append(lines, n)
+		}
+	}
+	if len(ct.Phones) < len(p.Phones) {
+		b.Raw["phones_total"] = int64(len(p.Phones))
 	}
 	rec = b.record(contact.Type)
 	rec.Body, rec.Summary, rec.Payload = strings.Join(lines, "\n"), contact.Summary(ct), ct.Payload()

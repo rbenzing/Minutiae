@@ -141,7 +141,7 @@ func androidConversation(m parse.MapContext, c rowcell.Cells) conversation {
 // androidThread is the conversation of a message: two accounts of one phone can have the same thread id.
 func (e *memo) androidThread(m parse.MapContext, owner, id string) (conversation, error) {
 	key := owner + "\x00" + id
-	if cv, ok := e.of(m).threads[key]; ok {
+	if cv, ok := e.Get(m.Input(), key); ok {
 		return cv, nil
 	}
 	cv := conversation{Owner: owner, Thread: chat.Thread{ID: id}}

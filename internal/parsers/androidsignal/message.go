@@ -504,7 +504,7 @@ func (r *messageRow) readBody(msg *message.Message, longText bool) {
 	case r.typ.Class == classMessage && (story == 3 || story == 4): // a text story: StoryTextPost, whose field 1 is the text
 		fs, ok := encodedBody(body)
 		for _, f := range fs {
-			if f.N == 1 && f.Data != nil {
+			if f.Num == 1 && f.Data != nil {
 				text, raw["body_format"] = f.Data, "story-text"
 			}
 		}
@@ -547,10 +547,10 @@ func (r *messageRow) extras() []fact {
 	var facts []fact
 	seen := map[uint64]bool{}
 	for _, f := range fs {
-		if f.N <= 64 { // the format has seven; a hostile value cannot grow the list
-			seen[f.N] = true
+		if f.Num <= 64 { // the format has seven; a hostile value cannot grow the list
+			seen[f.Num] = true
 		}
-		if sub, ok := readFields(f.Data); ok && f.N == 3 && f.Data != nil {
+		if sub, ok := readFields(f.Data); ok && f.Num == 3 && f.Data != nil {
 			facts = profileFacts(sub)
 		}
 	}

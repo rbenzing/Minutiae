@@ -104,7 +104,7 @@ func iosConversation(m parse.MapContext, c rowcell.Cells) conversation {
 }
 
 func (e *memo) iosThread(m parse.MapContext, id string) (conversation, error) {
-	if cv, ok := e.of(m).threads[id]; ok {
+	if cv, ok := e.Get(m.Input(), id); ok {
 		return cv, nil
 	}
 	cv := conversation{Owner: fileOwner(m.Input()), Thread: chat.Thread{ID: id}}

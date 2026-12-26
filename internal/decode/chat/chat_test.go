@@ -331,3 +331,43 @@ func TestDatabaseUser(t *testing.T) {
 		}
 	}
 }
+
+func TestPhonesOfAContact(t *testing.T) {
+	p := ann
+	p.Phones = []string{"+1 555 0100", "", strings.Repeat("9", 2000)}
+	r, ok := chat.Contact(base("l", 0), p)
+	phones, _ := r.Payload["phones"].([]any)
+	if err := contact.Validate(r.Payload); err != nil || !ok || len(phones) != 1 || !strings.Contains(r.Body, "+1 555 0100") || r.Payload["raw"].(map[string]any)["phones_total"] != int64(3) {
+		t.Errorf("%v %v: %v", ok, err, r.Payload)
+	}
+}
+
+// What is kept between rows is bounded in bytes too, and belongs to one job.
+func TestTheCacheIsBounded(t *testing.T) {
+	var c chat.Cache[int]
+	in := &parse.Input{}
+	kept := func(n int) (out int) {
+		for i := range n {
+			if _, ok := c.Get(in, strconv.Itoa(i)); ok {
+				out++
+			}
+		}
+		return out
+	}
+	for i := range 1025 {
+		c.Get(in, "")
+		c.Put(strconv.Itoa(i), i, 0)
+	}
+	if n := kept(1025); n != 1 {
+		t.Errorf("%d values kept after the limit", n)
+	}
+	for i := range 9 {
+		c.Put(strconv.Itoa(i), i, 1<<20)
+	}
+	if n := kept(9); n != 2 {
+		t.Errorf("%d values of 1 MiB kept", n)
+	}
+	if _, ok := c.Get(&parse.Input{}, "8"); ok {
+		t.Error("a value of another job")
+	}
+}

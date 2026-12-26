@@ -28,7 +28,7 @@ func TestReadFieldsRefusesWhatIsNoMessage(t *testing.T) {
 		}
 	}
 	fs, ok := readFields([]byte{0x08, 0x96, 0x01, 0x12, 0x02, 'h', 'i', 0x18, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x01})
-	if !ok || len(fs) != 3 || fs[0].Num != 150 || string(fs[1].Data) != "hi" || fs[2].Num != -1 {
+	if !ok || len(fs) != 3 || fs[0].Int != 150 || string(fs[1].Data) != "hi" || fs[2].Int != 1<<64-1 {
 		t.Errorf("fields %v, %v", fs, ok)
 	}
 }

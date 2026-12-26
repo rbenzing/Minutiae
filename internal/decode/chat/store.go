@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
@@ -11,6 +12,9 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/census"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
+	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
 // ReasonNotSQLite is the reason of Probe for a file that is no database.
@@ -37,6 +41,66 @@ func Probe(ctx context.Context, in *parse.Input, reqs []rowrun.Req) (parse.Appli
 		db.Release()
 	}
 	return got, nil
+}
+
+// Store is what the parsers of all messaging applications state in the same way: one database at the path of the
+// application, with its log or journal.
+type Store struct {
+	Name, Version, Title    string
+	Platforms, Globs, Emits []string
+	Claims                  []string // the tables whose deleted rows the typed recovery maps
+	Unmapped                []string // tables with content that gives no record
+}
+
+// Meta describes the parser.
+func (s Store) Meta() parse.Meta {
+	m := parse.Meta{
+		Name: s.Name, Version: s.Version, Title: s.Title, Platforms: s.Platforms,
+		Inputs: []parse.InputSpec{
+			{Role: "db", Required: true, Globs: s.Globs},
+			{Role: "wal", Companions: []string{"-wal"}},
+			{Role: "journal", Companions: []string{"-journal"}},
+		},
+	}
+	versions := map[string]int{message.Type: message.PayloadVersion, call.Type: call.PayloadVersion, contact.Type: contact.PayloadVersion}
+	for _, t := range s.Emits {
+		m.Emits = append(m.Emits, parse.Emit{Type: t, PayloadVersion: versions[t]})
+	}
+	for _, t := range s.Claims {
+		m.Claims = append(m.Claims, parse.TableClaim{Role: "db", Table: t})
+	}
+	return m
+}
+
+// Reqs is what the steps need of a database.
+func Reqs(steps []rowrun.Step) []rowrun.Req {
+	out := make([]rowrun.Req, len(steps))
+	for i, s := range steps {
+		out[i] = rowrun.Req{Table: s.Mapping.Table, Optional: s.Optional}
+		for _, c := range s.Mapping.Columns {
+			if c.Required {
+				out[i].Need = append(out[i].Need, c.Name)
+			}
+		}
+	}
+	return out
+}
+
+// Parse checks the store, with the tables that are only joined, and maps the steps. note adds the parser's own notes.
+func (s Store) Parse(ctx context.Context, in *parse.Input, out parse.Emitter, steps []rowrun.Step, joins []rowrun.Req, note func()) error {
+	if in == nil || out == nil || in.Primary.R == nil {
+		return rowrun.ErrNilInput
+	}
+	if err := CheckStore(ctx, in, out, slices.Concat(Reqs(steps), joins), s.Unmapped); err != nil {
+		return fmt.Errorf("%s: %w", s.Name, err)
+	}
+	note()
+	e := NewEmitter(out)
+	_, err := rowrun.Run(ctx, in, e, steps)
+	if err = e.Close(ctx, err); err != nil {
+		return fmt.Errorf("%s: %w", s.Name, err)
+	}
+	return nil
 }
 
 func filesOf(in *parse.Input) sqlitedb.Files {

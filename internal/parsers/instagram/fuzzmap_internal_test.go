@@ -7,7 +7,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/rbenzing/minutiae/internal/decode/chat"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
@@ -354,17 +353,5 @@ func TestReactionsAreBoundedAndCounted(t *testing.T) {
 	}
 	if first, _ := list[0].(map[string]any); first["time_status"] != "invalid" || first["time"] != nil {
 		t.Errorf("time %v, status %v", first["time"], first["time_status"])
-	}
-}
-
-// What is kept of conversations is bounded in bytes too.
-func TestTheMemoIsBounded(t *testing.T) {
-	e := &memo{}
-	m := ctxOf(nil)
-	for i := range 3000 {
-		e.of(m).keep(strconv.Itoa(i), conversation{Thread: chat.Thread{Title: strings.Repeat("t", 256<<10), People: []chat.Person{{ID: "1", Name: strings.Repeat("n", 64<<10)}}}})
-		if len(e.threads) > maxMemo || e.bytes > maxMemoBytes {
-			t.Fatalf("%d conversations, %d bytes", len(e.threads), e.bytes)
-		}
 	}
 }
