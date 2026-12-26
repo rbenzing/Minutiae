@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 
 	"github.com/spf13/cobra"
@@ -31,6 +32,8 @@ type sqliteDecryptJSON struct {
 	Artifacts  []decryptedJSON   `json:"artifacts"`
 	Log        sqliteSiblingJSON `json:"log"`
 	Journal    sqliteSiblingJSON `json:"journal"`
+	// BackupSiblings is null for a database that is not a file of an iOS backup.
+	BackupSiblings *backupSiblingsJSON `json:"backup_siblings"`
 }
 
 func newSQLiteDecryptCmd(d Deps, opts *rootOptions) *cobra.Command {
@@ -67,7 +70,7 @@ func newSQLiteDecryptCmd(d Deps, opts *rootOptions) *cobra.Command {
 			if ctx == nil {
 				ctx = context.Background()
 			}
-			in, _, err := pairBackupSiblings(ctx, d, c, dbrecover.Inputs{DB: args[0], WAL: wal, NoSiblings: noWAL})
+			in, bsib, err := pairBackupSiblings(ctx, d, c, dbrecover.Inputs{DB: args[0], WAL: wal, NoSiblings: noWAL})
 			if err != nil {
 				return err
 			}
@@ -75,11 +78,11 @@ func newSQLiteDecryptCmd(d Deps, opts *rootOptions) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			sum, err := examine.DecryptDatabase(ctx, c, res.DB, res.WAL, key)
+			sum, err := examine.DecryptDatabase(ctx, c, res.DB, res.WAL, logSearch(res, bsib), key)
 			if len(sum.Artifacts) == 0 && err != nil {
 				return err
 			}
-			return errors.Join(err, printDecrypted(d.Out, sum, res, opts.json))
+			return errors.Join(err, printDecrypted(d.Out, sum, res, bsib, opts.json))
 		},
 	}
 	fl := cmd.Flags()
@@ -92,11 +95,30 @@ func newSQLiteDecryptCmd(d Deps, opts *rootOptions) *cobra.Command {
 	return cmd
 }
 
-// readKeyFile reads the key. No error quotes what the file holds.
+// logSearch says in a word how the search for the write-ahead log ended. For a file of an iOS backup its Manifest.db
+// decides: a log it lists and the case lacks, or a backup that names nothing, is not "none".
+func logSearch(res dbrecover.Resolved, bsib *backupSiblingsJSON) string {
+	if res.WAL == "" && bsib != nil {
+		switch {
+		case !bsib.Named:
+			return "undecided"
+		case bsib.WALListedNotHeld:
+			return "listed-not-held"
+		}
+	}
+	return string(res.Siblings.WAL.Status)
+}
+
+// readKeyFile reads the key. No error quotes what the file holds, or its name: that may be the key, typed in the wrong
+// place.
 func readKeyFile(stdin io.Reader, name string) (sqlcipher.Key, error) {
 	r := stdin
 	if name != "-" {
 		f, err := os.Open(name)
+		var pe *fs.PathError
+		if errors.As(err, &pe) {
+			err = pe.Err
+		}
 		if err != nil {
 			return sqlcipher.Key{}, usageErrorf("--key-file: %w", err)
 		}
@@ -104,17 +126,22 @@ func readKeyFile(stdin io.Reader, name string) (sqlcipher.Key, error) {
 		r = f
 	}
 	b, err := io.ReadAll(io.LimitReader(r, sqlcipher.MaxKeyFile+1))
+	var pe *fs.PathError
+	if errors.As(err, &pe) {
+		err = pe.Err
+	}
 	if err != nil {
 		return sqlcipher.Key{}, usageErrorf("--key-file: %w", err)
 	}
 	return sqlcipher.ParseKey(b)
 }
 
-func printDecrypted(w io.Writer, sum examine.Summary, res dbrecover.Resolved, asJSON bool) error {
+func printDecrypted(w io.Writer, sum examine.Summary, res dbrecover.Resolved, bsib *backupSiblingsJSON, asJSON bool) error {
 	if asJSON {
 		out := sqliteDecryptJSON{
 			AnalysisID: sum.AnalysisID, Artifacts: []decryptedJSON{},
 			Log: siblingJSON("write-ahead log", res.Siblings.WAL), Journal: siblingJSON("rollback journal", res.Siblings.Journal),
+			BackupSiblings: bsib,
 		}
 		for _, a := range sum.Artifacts {
 			d := a.Source.Derived
@@ -135,6 +162,7 @@ func printDecrypted(w io.Writer, sum examine.Summary, res dbrecover.Resolved, as
 			fmt.Fprintf(w, "  INCOMPLETE: %s\n", printable(a.Error))
 		}
 	}
+	printBackupSiblings(w, bsib)
 	fmt.Fprintln(w, res.Siblings.WAL.Text("write-ahead log"))
 	if j := res.Siblings.Journal; j.ArtifactID != "" {
 		fmt.Fprintf(w, "%s: a rollback journal is not decrypted; the copy may show a transaction that was never finished\n", j.Text("rollback journal"))

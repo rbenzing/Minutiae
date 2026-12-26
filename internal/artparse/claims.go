@@ -221,7 +221,8 @@ func (h *Host) ClaimedTables(ctx context.Context, artifactID string) ([]Claimed,
 	// tampered Manifest.db of the artifact's own backup is an integrity failure, not a missing claim, and
 	// a cancel never hides it.
 	rs, rerr := h.ResolveBackups(ctx, snap)
-	if acq, dir, ok := backupOf(rec); ok {
+	named := snap.namedBy(rec)
+	if acq, dir, ok := backupOf(named); ok {
 		for _, r := range rs {
 			if r.Acquisition == acq && r.Dir == dir && r.Integrity {
 				return nil, fmt.Errorf("claims of artifact %s: %w", artifactID, integrityf("%s", strings.TrimPrefix(r.Reason, "integrity: ")))
@@ -232,7 +233,7 @@ func (h *Host) ClaimedTables(ctx context.Context, artifactID string) ([]Claimed,
 		return nil, rerr
 	}
 	// A backup file no Manifest.db could name may still be a claimed table: say so (unparsed), never "no claim".
-	if reason := unnamedBackupFileReason(snap, rec); reason != "" {
+	if reason := unnamedBackupFileReason(snap, named); reason != "" {
 		var out []Claimed
 		// A backup is an iOS acquisition: only the claims of parsers of that platform are its claims (4I-R23).
 		for _, r := range h.registry {

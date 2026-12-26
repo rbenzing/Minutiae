@@ -3,6 +3,8 @@ package artparse_test
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -315,4 +317,55 @@ func TestManifestPlistBytesCountTowardMemInputTotal(t *testing.T) {
 	if b := first(t, p.Backups); b.Status != "refused" {
 		t.Errorf("Backups[0] = %+v, want the Manifest.db streamed (and so re-hashed and refused)", b)
 	}
+}
+
+// addDecryptedCopy adds a decrypted copy of a file, holding content.
+func addDecryptedCopy(t *testing.T, c *evidence.Case, of evidence.ManifestRecord, content []byte) evidence.ManifestRecord {
+	t.Helper()
+	w, err := c.NewArtifact(of.Source.DeviceID, "run1", "copy.db", evidence.Source{Kind: evidence.KindDecrypt, DeviceID: of.Source.DeviceID, Derived: &evidence.Derivation{
+		ParentID: of.ID, ParentSHA256: of.SHA256, Decryption: &evidence.Decryption{Role: evidence.DecryptedDatabase, Database: of.ID},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write(content); err != nil {
+		t.Fatal(err)
+	}
+	rec, err := w.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return rec
+}
+
+// A decrypted copy is named by its encrypted original, so what stops the naming of the original is said of the copy too.
+func TestClaimedTablesOfADecryptedCopyFollowItsBackup(t *testing.T) {
+	ctx := context.Background()
+	t.Run("tampered Manifest.db", func(t *testing.T) {
+		bc := newBackupCase(t)
+		r := bc.add(stdSpec())
+		of := r.file(smsDomain, smsRel)
+		b, err := os.ReadFile(filepath.Join(bc.c.Dir, filepath.FromSlash(of.Path)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		rec := addDecryptedCopy(t, bc.c, of, b)
+		h := bc.host(nil, regFake(t, smsMapper{}, "ios-sms-claim"))
+		if got, err := h.ClaimedTables(ctx, rec.ID); err != nil || len(got) != 1 || got[0].Unparsed {
+			t.Fatalf("claims = %+v, %v, want the claim of the original", got, err)
+		}
+		tamper(t, bc.c, r.db)
+		if got, err := h.ClaimedTables(ctx, rec.ID); !errors.Is(err, evidence.ErrIntegrity) {
+			t.Errorf("claims = %+v, %v, want evidence.ErrIntegrity", got, err)
+		}
+	})
+	t.Run("encrypted backup", func(t *testing.T) {
+		bc := newBackupCase(t)
+		r := bc.add(bspec{files: stdFiles(), plist: plistYes, manifest: randomBytes(4096)})
+		rec := addDecryptedCopy(t, bc.c, r.file(smsDomain, smsRel), []byte("x"))
+		got, err := bc.host(nil, regFake(t, smsMapper{}, "ios-sms-claim")).ClaimedTables(ctx, rec.ID)
+		if err != nil || len(got) != 1 || !got[0].Unparsed || !strings.Contains(got[0].Reason, "backup unparsed: ") {
+			t.Errorf("claims = %+v, %v, want one unparsed claim with the backup's reason", got, err)
+		}
+	})
 }

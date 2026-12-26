@@ -164,7 +164,9 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 	backup.Source.Kind = "backup"
 	parent := art("parent", "parent")
 	parent.Source = evidence.Source{Kind: "extract", Derived: &evidence.Derivation{ParentIncomplete: true}}
-	man := []evidence.ManifestRecord{art("whole", "whole"), cut, carved, gaps, enc, art("empty", ""), backup, parent}
+	copied := art("copied", "copied")
+	copied.Source = evidence.Source{Kind: evidence.KindDecrypt, Derived: &evidence.Derivation{Decryption: &evidence.Decryption{}}}
+	man := []evidence.ManifestRecord{art("whole", "whole"), cut, carved, gaps, enc, art("empty", ""), backup, parent, copied}
 	res := compare(t, man, src(Known, s256("nothing")+"\n"))
 	want := []struct {
 		state     string
@@ -178,8 +180,9 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 		{"complete, empty file", false},
 		{"backup file, encryption not checked", true},
 		{"complete, from an incomplete image", false},
+		{"decrypted copy, not the hash of the original file", true},
 	}
-	if len(res.Unmatched) != len(want) || res.Undecided != 5 || res.Artifacts != 8 {
+	if len(res.Unmatched) != len(want) || res.Undecided != 6 || res.Artifacts != 9 {
 		t.Fatalf("result %+v", res)
 	}
 	for i, w := range want {
@@ -189,7 +192,7 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 	}
 	// a match of a part of a file is a match of the bytes held, and keeps its state
 	res = compare(t, man, src(Known, s256("cut")+"\n"))
-	if m := res.Matches; len(m) != 1 || m[0].Artifact.State != "INCOMPLETE" || res.Undecided != 4 {
+	if m := res.Matches; len(m) != 1 || m[0].Artifact.State != "INCOMPLETE" || res.Undecided != 5 {
 		t.Fatalf("result %+v", res)
 	}
 }

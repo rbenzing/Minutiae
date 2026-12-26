@@ -90,15 +90,15 @@ func printProvHop(w io.Writer, p records.Provenance, i int, h records.Hop) {
 	if d := a.Source.Derived; d != nil {
 		text := fmt.Sprintf("%s of partition %d (%s) at image offset %d, fs path %s, fs id %s",
 			printable(a.Source.Kind), d.Partition, printable(d.FSType), d.PartitionOffset, printable(d.FSPath), printable(d.FSID))
+		if x := d.Decryption; x != nil {
+			text = fmt.Sprintf("decrypted %s of %s (%s, profile %s): %d pages, %d empty, %d failed their check", printable(x.Role), printable(d.ParentID),
+				printable(x.Scheme), printable(x.Profile), x.Pages, x.ZeroPages, x.FailedPages)
+		}
 		if d.Snapshot != nil {
 			text += fmt.Sprintf(", snapshot \"%s\" (xid %d)", escapeText(d.Snapshot.Name), d.Snapshot.Xid)
 		}
 		if d.Encrypted {
 			text += ", encrypted"
-		}
-		if x := d.Decryption; x != nil {
-			text = fmt.Sprintf("decrypted %s of %s (%s, profile %s): %d pages, %d failed their check", printable(x.Role), printable(d.ParentID),
-				printable(x.Scheme), printable(x.Profile), x.Pages, x.FailedPages)
 		}
 		sub("derived:", "%s", text)
 		switch {

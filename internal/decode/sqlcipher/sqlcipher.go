@@ -65,6 +65,9 @@ type Stats struct {
 	TailBytes           int64
 	FailedRuns          []PageRun
 	RunsCut             bool
+	// BadHeader: the bytes of page 1 that are stored plain, which no MAC covers, are not those of such a database. They
+	// are copied as they are.
+	BadHeader bool
 }
 
 func (s *Stats) fail(n int64) {
@@ -87,6 +90,8 @@ type DB struct {
 	p     profile
 	block cipher.Block
 	mac   hash.Hash
+	// badHeader: see Stats.BadHeader.
+	badHeader bool
 }
 
 // Profile names the settings the database was written with.
@@ -135,12 +140,28 @@ func Open(r io.ReaderAt, size int64, k Key) (*DB, error) {
 	}
 	d.mac = hmac.New(d.p.newMAC, macKey)
 	if !d.macFits(page, 1) {
-		if string(page[:len(dbMagic)]) == dbMagic && (page[100] == 0x05 || page[100] == 0x0d) {
+		if isPlain(page) {
 			return nil, ErrNotEncrypted
 		}
 		return nil, ErrKeyMismatch
 	}
+	d.badHeader = d.p.plain > 0 && !d.plainHeaderFits(page)
 	return d, nil
+}
+
+// isPlain reports whether page 1 is that of a database without encryption. The magic alone does not say so: rawkey-v4
+// stores it plain. What decides are the fields behind the plain bytes, which ciphertext does not produce: the text
+// encoding and the 20 bytes the format reserves as zeros.
+func isPlain(page []byte) bool {
+	return string(page[:len(dbMagic)]) == dbMagic && (page[100] == 0x05 || page[100] == 0x0d) &&
+		binary.BigEndian.Uint32(page[56:]) <= 3 && isZero(page[72:92])
+}
+
+// plainHeaderFits checks the fixed values among the plain bytes of page 1: the magic, the page size, the reserve and
+// the payload fractions. The other plain bytes cannot be checked.
+func (d *DB) plainHeaderFits(page []byte) bool {
+	return string(page[:len(dbMagic)]) == dbMagic && binary.BigEndian.Uint16(page[16:]) == PageSize &&
+		int(page[20]) == d.p.reserve && page[21] == 64 && page[22] == 32 && page[23] == 32
 }
 
 // start is where the ciphertext of a page begins.
@@ -212,7 +233,7 @@ func (s *Stats) count(st pageState, n int64) {
 
 // DecryptMain writes the whole database decrypted, the size of the input.
 func (d *DB) DecryptMain(ctx context.Context, w io.Writer) (Stats, error) {
-	var s Stats
+	s := Stats{BadHeader: d.badHeader}
 	page := make([]byte, PageSize)
 	pages := d.size / PageSize
 	if pages > math.MaxUint32 {

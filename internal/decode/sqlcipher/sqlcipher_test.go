@@ -180,6 +180,14 @@ func TestWrongKeyGivesNothing(t *testing.T) {
 		if _, err := Open(bytes.NewReader(plain), int64(len(plain)), k); !errors.Is(err, ErrNotEncrypted) {
 			t.Errorf("%s: a plain database: %v", name, err)
 		}
+		// byte 100 is ciphertext and may look like a b-tree page: that says nothing about encryption
+		for _, b := range []byte{0x05, 0x0d} {
+			odd := bytes.Clone(f.db)
+			odd[100] = b
+			if _, err := Open(bytes.NewReader(odd), int64(len(odd)), k); !errors.Is(err, ErrKeyMismatch) {
+				t.Errorf("%s: byte 100 is %#x: %v", name, b, err)
+			}
+		}
 	}
 }
 
@@ -351,4 +359,20 @@ func FuzzDecrypt(f *testing.F) {
 			t.Fatalf("log of %d bytes from %d", out.Len(), len(wal))
 		}
 	})
+}
+
+// The plain header of rawkey-v4 is outside every MAC: damage there is reported, not repaired and not hidden.
+func TestDamagedPlainHeaderIsReported(t *testing.T) {
+	f := fixtures(t)["rawkey-v4"]
+	if _, st := decryptMain(t, mustOpen(t, f.db, f.Key)); st.BadHeader {
+		t.Error("a sound header is reported")
+	}
+	for _, at := range []int{0, 16, 20, 21} {
+		bad := bytes.Clone(f.db)
+		bad[at] ^= 0xff
+		got, st := decryptMain(t, mustOpen(t, bad, f.Key))
+		if !st.BadHeader || st.Failed != 0 || got[at] != bad[at] {
+			t.Errorf("byte %d: %+v, copied as %#x", at, st, got[at])
+		}
+	}
 }

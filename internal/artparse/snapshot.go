@@ -75,6 +75,17 @@ func (s *Snapshot) Record(id string) (evidence.ManifestRecord, bool) {
 	return s.records[i], true
 }
 
+// namedBy returns the record that gives m its logical path: for a decrypted copy the encrypted database it belongs to
+// (see nameDecrypted), for anything else m itself.
+func (s *Snapshot) namedBy(m evidence.ManifestRecord) evidence.ManifestRecord {
+	if d := m.Source.Derived; m.Source.Kind == evidence.KindDecrypt && d != nil && d.Decryption != nil {
+		if db, ok := s.Record(d.Decryption.Database); ok {
+			return db
+		}
+	}
+	return m
+}
+
 // Matches reports whether m equals the snapshot's record of the same id in id,
 // path, size, SHA-256, incomplete flag and source.
 func (s *Snapshot) Matches(m evidence.ManifestRecord) bool {

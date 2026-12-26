@@ -37,6 +37,15 @@ func (in *decryptInput) check(ctx context.Context) error {
 	return nil
 }
 
+// blame returns err, joined with an integrity failure when the held file no longer has its recorded hash: a file that
+// changed under the run is never reported as a wrong key or a short read only. A cancel is returned as it is.
+func (in *decryptInput) blame(ctx context.Context, err error) error {
+	if err == nil || ctx.Err() != nil {
+		return err
+	}
+	return errors.Join(err, in.check(ctx))
+}
+
 func openDecryptInput(ctx context.Context, c *evidence.Case, id string) (*decryptInput, error) {
 	f, rec, err := c.OpenArtifact(id)
 	if err != nil {
@@ -61,14 +70,15 @@ type decryptPass func(io.Writer) (sqlcipher.Stats, error)
 
 // DecryptDatabase writes the decrypted copy of the encrypted database dbID, and of its write-ahead log walID when that
 // is not empty, as new artifacts. Both are read whole and checked with the key before the first artifact is created: a
-// key that does not fit, or a log that does not belong, writes nothing. The key reaches no output.
-func DecryptDatabase(ctx context.Context, c *evidence.Case, dbID, walID string, key sqlcipher.Key) (Summary, error) {
+// key that does not fit, or a log that does not belong, writes nothing. logSearch says in a word how the log was looked
+// for (evidence.Decryption.LogSearch); the audit log and the copy keep it. The key reaches no output.
+func DecryptDatabase(ctx context.Context, c *evidence.Case, dbID, walID, logSearch string, key sqlcipher.Key) (Summary, error) {
 	db, err := openDecryptInput(ctx, c, dbID)
 	if err != nil {
 		return Summary{}, err
 	}
 	defer func() { _ = db.f.Close() }()
-	details := map[string]any{"parent_id": db.rec.ID, "parent_sha256": db.rec.SHA256}
+	details := map[string]any{"parent_id": db.rec.ID, "parent_sha256": db.rec.SHA256, "log_search": logSearch}
 	var wal *decryptInput
 	if walID != "" {
 		if walID == db.rec.ID {
@@ -83,31 +93,31 @@ func DecryptDatabase(ctx context.Context, c *evidence.Case, dbID, walID string, 
 	return runAnalysis(c, db.rec.Source.DeviceID, "sqlite-decrypt", details, func(a *analysis) error {
 		d, err := sqlcipher.Open(db.f, db.rec.Size, key)
 		if err != nil {
-			return err
+			return db.blame(ctx, err)
 		}
 		a.setEnd("profile", d.Profile())
 		mainPass := func(w io.Writer) (sqlcipher.Stats, error) { return d.DecryptMain(ctx, w) }
 		mainStats, err := mainPass(io.Discard)
 		if err != nil {
-			return err
+			return db.blame(ctx, err)
 		}
 		var walStats sqlcipher.Stats
 		var walPass decryptPass
 		if wal != nil {
 			walPass = func(w io.Writer) (sqlcipher.Stats, error) { return d.DecryptWAL(ctx, wal.f, wal.rec.Size, w) }
 			if walStats, err = walPass(io.Discard); err != nil {
-				return err
+				return wal.blame(ctx, err)
 			}
 		}
 		name := decryptedName(db.rec)
-		note := evidence.Decryption{Scheme: "sqlcipher", Profile: d.Profile(), Role: evidence.DecryptedDatabase, Database: db.rec.ID, PageSize: sqlcipher.PageSize}
+		note := evidence.Decryption{Scheme: "sqlcipher", Profile: d.Profile(), Role: evidence.DecryptedDatabase, Database: db.rec.ID, PageSize: sqlcipher.PageSize, LogSearch: logSearch}
 		if err := a.writeDecrypted(ctx, db, name, note, mainStats, mainPass); err != nil {
 			return err
 		}
 		if wal == nil {
 			return nil
 		}
-		note.Role = evidence.DecryptedLog
+		note.Role, note.LogSearch = evidence.DecryptedLog, ""
 		return a.writeDecrypted(ctx, wal, name+"-wal", note, walStats, walPass)
 	})
 }
@@ -139,10 +149,18 @@ func (a *analysis) writeDecrypted(ctx context.Context, in *decryptInput, name st
 		sn := *p.Snapshot
 		d.Snapshot = &sn
 	}
-	var failed error
+	var lacks []error // why the copy is not whole
+	if in.rec.Incomplete {
+		lacks = append(lacks, fmt.Errorf("the encrypted original is incomplete: %s", in.rec.Error))
+	}
 	if st.Failed > 0 {
-		failed = fmt.Errorf("%d of %d pages failed their check and are zeros in this copy", st.Failed, max(st.Pages, st.Failed))
-		if err := a.warn(in.rec.Path, failed.Error()); err != nil {
+		lacks = append(lacks, fmt.Errorf("%d of %d pages failed their check and are zeros in this copy", st.Failed, max(st.Pages, st.Failed)))
+	}
+	if st.BadHeader {
+		lacks = append(lacks, errors.New("the plain header of page 1 is damaged and is copied as it is"))
+	}
+	for _, l := range lacks {
+		if err := a.warn(in.rec.Path, l.Error()); err != nil {
 			return err
 		}
 	}
@@ -157,10 +175,12 @@ func (a *analysis) writeDecrypted(ctx context.Context, in *decryptInput, name st
 	}
 	if err == nil {
 		err = in.check(ctx) // what was decrypted is what the manifest records
+	} else if !errors.Is(err, evidence.ErrIntegrity) {
+		err = in.blame(ctx, err)
 	}
 	var rec evidence.ManifestRecord
 	var cerr error
-	if cause := errors.Join(err, failed); cause != nil {
+	if cause := errors.Join(append(lacks, err)...); cause != nil {
 		rec, cerr = w.Abort(cause)
 	} else {
 		rec, cerr = w.Close()

@@ -31,7 +31,10 @@ type Decryption struct {
 	Role     string `json:"role"`
 	Database string `json:"database"` // the id of the ENCRYPTED database; for the role database that is the parent
 	PageSize int64  `json:"page_size"`
-	Pages    int64  `json:"pages"` // whole pages, or log frames, of the input
+	// LogSearch says, for the role database, how the search for its write-ahead log ended: "found" and "explicit" mean
+	// that the log was decrypted with it; any other word means that this copy was made without a log.
+	LogSearch string `json:"log_search,omitempty"`
+	Pages     int64  `json:"pages"` // whole pages, or log frames, of the input
 	// ZeroPages were all zeros in the input too.
 	ZeroPages int64 `json:"zero_pages,omitempty"`
 	// FailedPages failed their check and are zeros in this artifact: their content is unknown.
@@ -44,7 +47,7 @@ type Decryption struct {
 func isDecrypted(src Source) bool { return src.Derived != nil && src.Derived.Decryption != nil }
 
 // checkDecryptions requires that a decrypted artifact and its description belong together, that it has the size of its
-// parent, that failed pages make it incomplete, and that a log names the database it was decrypted with. The content
+// parent and counts its pages, that failed pages or an incomplete parent make it incomplete, and that a log names the database it was decrypted with. The content
 // cannot be recomputed: the case holds no key.
 func checkDecryptions(rep *VerifyReport, recs []ManifestRecord) {
 	byID := make(map[string]ManifestRecord, len(recs))
@@ -71,6 +74,32 @@ func checkDecryptions(rep *VerifyReport, recs []ManifestRecord) {
 	}
 }
 
+// The headers of a write-ahead log and of each of its frames.
+const (
+	walHeaderSize   = 32
+	frameHeaderSize = 24
+)
+
+// split says how many whole pages, or frames of a log, and how many further bytes an input of size bytes has.
+func (x *Decryption) split(size int64) (pages, tail int64) {
+	unit := x.PageSize
+	if x.Role == DecryptedLog {
+		if size == 0 {
+			return 0, 0
+		}
+		unit += frameHeaderSize
+		size = max(size-walHeaderSize, 0)
+	}
+	return size / unit, size % unit
+}
+
+func completeness(incomplete bool) string {
+	if incomplete {
+		return "incomplete"
+	}
+	return "complete"
+}
+
 func decryptionProblems(r ManifestRecord, byID map[string]ManifestRecord) (out []string) {
 	add := func(format string, a ...any) { out = append(out, fmt.Sprintf(format, a...)) }
 	if !isDecrypted(r.Source) {
@@ -88,6 +117,19 @@ func decryptionProblems(r ManifestRecord, byID map[string]ManifestRecord) (out [
 	switch {
 	case known && r.Size > parent.Size, known && r.Size < parent.Size && !r.Incomplete:
 		add("holds %d bytes, its encrypted original %d", r.Size, parent.Size)
+	}
+	if known && parent.Incomplete && !r.Incomplete {
+		add("its encrypted original is incomplete but it is not flagged incomplete")
+	}
+	if known && parent.Incomplete != d.ParentIncomplete {
+		add("records its original as %s, the manifest as %s", completeness(d.ParentIncomplete), completeness(parent.Incomplete))
+	}
+	if x.PageSize < 1 || x.PageSize > 65536 {
+		add("has an impossible page size")
+	} else if known {
+		if pages, tail := x.split(parent.Size); x.Pages != pages || x.TailBytes != tail {
+			add("counts %d pages and %d further bytes, its original has %d and %d", x.Pages, x.TailBytes, pages, tail)
+		}
 	}
 	if x.FailedPages > 0 && !r.Incomplete {
 		add("%d pages failed their check but it is not flagged incomplete", x.FailedPages)

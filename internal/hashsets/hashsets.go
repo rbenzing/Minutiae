@@ -211,6 +211,9 @@ func artifactOf(m evidence.ManifestRecord) Artifact {
 	if m.Source.Kind == "backup" { // the manifest does not say whether the device encrypted its backup
 		why = append(why, "backup file, encryption not checked")
 	}
+	if m.Source.Kind == evidence.KindDecrypt { // this tool wrote it: the device held the ciphertext
+		why = append(why, "decrypted copy, not the hash of the original file")
+	}
 	a.Undecided = len(why) > 0
 	if !a.Undecided {
 		why = append(why, "complete")
