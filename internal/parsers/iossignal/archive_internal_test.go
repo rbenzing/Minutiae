@@ -358,25 +358,6 @@ func TestAListInAnArchiveIsCutWithItsTotal(t *testing.T) {
 	}
 }
 
-func TestReadJSON(t *testing.T) {
-	for in, want := range map[string]any{
-		`{"a":[1,-2,true,null,"x\u00e9\/\n"]}`: map[string]any{"a": []any{int64(1), int64(-2), true, nil, "xé/\n"}},
-		` [ ] `:                                []any{},
-		`{}`:                                   map[string]any{},
-		`[1.5e3]`:                              []any{jsonOther{}},
-	} {
-		if got, ok := readJSON([]byte(in)); !ok || !reflect.DeepEqual(got, want) {
-			t.Errorf("%s: %#v, %v", in, got, ok)
-		}
-	}
-	deep := slices.Repeat([]byte("["), 1<<20)
-	for _, in := range []string{"", "[", "[1", "[1,]", "{", `{"a"}`, `{"a":1,}`, `"a`, `"\ud800"`, `"\u12"`, "tru", "[] x", "-", "{\"a\":1,\"a\":2}", "\"\n\"", string(deep)} {
-		if got, ok := readJSON([]byte(in)); ok {
-			t.Errorf("%.20q: read as %v", in, got)
-		}
-	}
-}
-
 func FuzzArchives(f *testing.F) {
 	f.Add(keyed(array("a", "b")))
 	f.Add(keyed(inst{"TSGroupModelV2", map[string]any{"groupName": "g", "membership": membership(`[{"backingUuid":"` + aci1 + `"},{"typeKey":0,"role":1}]`)}}))
@@ -392,6 +373,6 @@ func FuzzArchives(f *testing.F) {
 		readPreview(b, v)
 		readSticker(b, v)
 		readStrings(b, v)
-		readJSON(b)
+		(&group{}).addJSON(b)
 	})
 }

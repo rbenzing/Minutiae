@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/jsontext"
 	"github.com/rbenzing/minutiae/internal/decode/plist"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
@@ -366,7 +367,7 @@ func (a *archive) members(g *group, v any) {
 	part := group{Known: true}
 	if a.get(o.F["memberStates"]) != nil {
 		b := a.data(o.F["memberStates"])
-		if a.m.Alloc(int64(len(b))*jsonCost) != nil || !part.addJSON(b) {
+		if a.m.Alloc(int64(len(b))*jsontext.Cost) != nil || !part.addJSON(b) {
 			a.damaged = true
 			return
 		}
@@ -394,12 +395,15 @@ func (a *archive) members(g *group, v any) {
 	g.Members, g.Invited, g.Requesting, g.Known = part.Members, part.Invited, part.Requesting, true
 }
 
+// maxJSONDepth is ample for a flat list of small objects.
+const maxJSONDepth = 8
+
 // addJSON adds the members in the flat list address, state, address, state. A list with one entry that is not
 // understood is refused whole: a shorter list would look like a smaller group.
 func (g *group) addJSON(b []byte) bool {
-	v, ok := readJSON(b)
+	v, altered, err := jsontext.Read(b, maxJSONDepth)
 	list, isList := v.([]any)
-	if !ok || !isList || len(list)%2 != 0 {
+	if err != nil || altered || !isList || len(list)%2 != 0 {
 		return false
 	}
 	for i := 0; i < len(list); i += 2 {
