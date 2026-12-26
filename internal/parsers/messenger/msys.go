@@ -367,19 +367,18 @@ func attachments(m parse.MapContext, base *chat.Base, id string, ct *content) er
 	if st == rowcell.Undecided {
 		rowcell.UndecidedJoin(base.Raw, tblAttachments)
 	}
-	var links map[string]position
+	var links map[string][]link
 	for i, row := range rows {
 		if i == maxFiles { // each message with this id reads them again
 			ct.cards.Total += len(rows) - i
 			break
 		}
 		c := chat.JoinedCells(m, row, base.Unknown, "attachment_type", "attachment_fbid", "filename", "filesize", "playable_url_mime_type", "preview_url_mime_type",
-			"playable_duration_ms", "preview_width", "preview_height", "default_cta_type", "title_text", "subtitle_text", "description_text")
+			"playable_duration_ms", "preview_width", "preview_height", "default_cta_type", "default_cta_id", "title_text", "subtitle_text", "description_text")
 		d := map[string]any{}
 		typ, _ := card(base.Raw, c, d, "attachment_type", "default_cta_type", "title_text", "subtitle_text", "description_text")
-		link := d["default_cta_type"]
 		if typ == attachmentCard {
-			kind, _ := link.(string)
+			kind, _ := d["default_cta_type"].(string)
 			switch {
 			case strings.HasPrefix(kind, "xma_rtc_"):
 				ct.calls = true
@@ -389,7 +388,11 @@ func attachments(m parse.MapContext, base *chat.Base, id string, ct *content) er
 						return err
 					}
 				}
-				at := links[string(c.Bytes("attachment_fbid"))]
+				want, named := c.Int("default_cta_id")
+				at, ok := positionOf(links[string(c.Bytes("attachment_fbid"))], want, named)
+				if !ok {
+					rowcell.UndecidedJoin(base.Raw, tblLinks)
+				}
 				address, _ := d["subtitle_text"].(string)
 				ct.place(message.LocationUnknown, at.lat, at.lon, address) // the app calls a pinned place and a live one the same
 			default: // also "Location sharing ended"
@@ -437,8 +440,39 @@ func numbers(c rowcell.Cells, d map[string]any, cols ...string) {
 // position is a latitude and a longitude as the arguments of message.NewLocation.
 type position struct{ lat, lon any }
 
+// link is what the link with a number opens.
+type link struct {
+	id int64
+	at position
+}
+
+// positionOf is the position the link want of a card opens. A card that names none of its links has a position when they
+// do not differ in it; ok is false when they do.
+func positionOf(links []link, want int64, named bool) (at position, ok bool) {
+	for _, l := range links {
+		if named && l.id == want {
+			return l.at, true
+		}
+	}
+	for _, l := range links {
+		_, lat := l.at.lat.(float64)
+		_, lon := l.at.lon.(float64)
+		switch {
+		case !lat || !lon:
+			if at.lat == nil {
+				at = l.at // no position, and said to be none
+			}
+		case isPosition(at) && at != l.at:
+			return position{}, false
+		default:
+			at = l.at
+		}
+	}
+	return at, true
+}
+
 // linkedPlaces reads the positions the links of the message id open, "<latitude>,<longitude>", by the id of their card.
-func linkedPlaces(m parse.MapContext, base *chat.Base, id string) (map[string]position, error) {
+func linkedPlaces(m parse.MapContext, base *chat.Base, id string) (map[string][]link, error) {
 	rows, st, err := rowcell.MatchText(m, tblLinks, "message_id", []byte(id))
 	if err != nil {
 		return nil, err
@@ -446,13 +480,13 @@ func linkedPlaces(m parse.MapContext, base *chat.Base, id string) (map[string]po
 	if st == rowcell.Undecided || len(rows) > maxFiles {
 		rowcell.UndecidedJoin(base.Raw, tblLinks)
 	}
-	out := map[string]position{}
+	out := map[string][]link{}
 	for _, row := range rows[:min(len(rows), maxFiles)] {
-		c := chat.JoinedCells(m, row, base.Unknown, "attachment_fbid", "native_url")
+		c := chat.JoinedCells(m, row, base.Unknown, "cta_id", "attachment_fbid", "native_url")
 		card := string(c.Bytes("attachment_fbid"))
-		if lat, lon := pair(string(c.Bytes("native_url"))); lat != nil && out[card].lat == nil {
-			out[card] = position{lat, lon}
-		}
+		lat, lon := pair(string(c.Bytes("native_url")))
+		pk, _ := c.Int("cta_id")
+		out[card] = append(out[card], link{pk, position{lat, lon}})
 	}
 	return out, nil
 }
@@ -520,6 +554,8 @@ func callMapping() parse.TableMapping {
 			return nil, err
 		}
 		cv.state(&base)
+		two := cv.Thread.Group != nil && !*cv.Thread.Group
+		cv.Thread.Known = cv.Thread.Known && two // the one other member of a group is not all who could call
 		cl := chat.Call{Base: base, Event: chat.EventCall, Kind: call.KindUnknown, Outcome: call.OutcomeUnknown, Thread: cv.Thread}
 		number := func(col string) int64 {
 			v, ok := c.Int(col)

@@ -123,6 +123,24 @@ func pair(s string) (lat, lon any) {
 	return degrees(a), degrees(b)
 }
 
+// isPosition says that both parts are numbers a place on earth has.
+func isPosition(p position) bool {
+	lat, ok := p.lat.(float64)
+	lon, ok2 := p.lon.(float64)
+	return ok && ok2 && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180
+}
+
+// onMap is the position a link to a map shows. An address, or a search for two words, is none.
+func onMap(link string) (position, bool) {
+	_, host, _ := strings.Cut(link, "://")
+	if !strings.HasPrefix(host, "maps.") {
+		return position{}, false
+	}
+	lat, lon := pair(query(link, "q"))
+	at := position{lat, lon}
+	return at, isPosition(at)
+}
+
 func degrees(s string) any {
 	if len(s) > 64 {
 		return s[:64]

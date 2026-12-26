@@ -24,7 +24,7 @@ T = 1700000000000  # 2023-11-14T22:13:20Z
 NEVER = -(2**63)
 KEY = "KEY-MATERIAL-NEVER-IN-A-RECORD.."  # wherever the application stores a key, a token or a signed address
 SIGNED = "https://media.invalid/p.jpg?oh=" + KEY
-GROUP, LOST, SAFE = 2001, 999, 3001
+GROUP, LOST, SAFE, LEFT = 2001, 999, 3001, 2002  # LEFT: a group all but one other left
 
 
 def b2s(v):
@@ -82,8 +82,9 @@ def msys_rows():
             dict(id=ANN, name="Ann \u202eExample", username="ann.ex", profile_picture_url=SIGNED, contact_type=1, phone_number="+15550100", email_address="ann@example.invalid"),
             dict(id=BOB, name="Bob", profile_picture_url=SIGNED, contact_type=2, blocked_by_viewer_status=1, blocked_since_timestamp_ms=T),
         ],
-        "threads": [dict(thread_key=ANN, thread_type=1), dict(thread_key=GROUP, thread_type=2, thread_name="Weekend"), dict(thread_key=SAFE, thread_type=15)],
-        "participants": [dict(thread_key=t, contact_id=c) for t, c in ((ANN, OWNER), (ANN, ANN), (GROUP, OWNER), (GROUP, ANN), (GROUP, BOB), (SAFE, OWNER), (SAFE, BOB))],
+        "threads": [dict(thread_key=ANN, thread_type=1), dict(thread_key=GROUP, thread_type=2, thread_name="Weekend"), dict(thread_key=SAFE, thread_type=15),
+                    dict(thread_key=LEFT, thread_type=2)],
+        "participants": [dict(thread_key=t, contact_id=c) for t, c in ((ANN, OWNER), (ANN, ANN), (GROUP, OWNER), (GROUP, ANN), (GROUP, BOB), (SAFE, OWNER), (SAFE, BOB), (LEFT, OWNER), (LEFT, ANN))],
         "messages": [
             msg(1, ANN, ANN, "hello from Ann", device_received_timestamp_ms=T + 60500),
             msg(2, ANN, OWNER, "hello Ann", edit_count=1),
@@ -106,11 +107,12 @@ def msys_rows():
         "attachments": [
             att(4, ANN, 2, filename="image-90.jpg", filesize=52000, preview_url_mime_type="image/jpeg", preview_width=1080, preview_height=1920),
             att(5, ANN, 7, default_cta_type="xma_rtc_ended_audio", title_text="Audio call", subtitle_text="2 mins"),
-            att(6, ANN, 7, default_cta_type="xma_live_location_sharing", title_text="Pinned location", subtitle_text="1 Example Street"),
+            att(6, ANN, 7, default_cta_type="xma_live_location_sharing", default_cta_id=6, title_text="Pinned location", subtitle_text="1 Example Street"),
             att(7, ANN, 7, title_text="Location sharing ended"),
             att(17, ANN, 4, filename="clip.mp4", playable_url_mime_type="video/mp4", preview_url_mime_type="image/jpeg", playable_duration_ms=7000),
         ],
-        "attachment_ctas": [cta(5, ANN, "xma_rtc_ended_audio", None), cta(6, ANN, "xma_live_location_sharing", "52.5,-13.25")],
+        "attachment_ctas": [cta(5, ANN, "xma_rtc_ended_audio", None), dict(cta(6, ANN, "other", "1,1"), cta_id=2),
+                            cta(6, ANN, "xma_live_location_sharing", "52.5,-13.25")],
         "reactions": [
             dict(thread_key=ANN, message_id="mid.1", actor_id=OWNER, reaction="\U0001f44d", timestamp_ms=T + 60000, reaction_creation_timestamp_ms=T + 70000),
             dict(thread_key=GROUP, message_id="mid.77", actor_id=ANN, reaction="\u2764", timestamp_ms=T + 60000),
@@ -118,7 +120,7 @@ def msys_rows():
         "reactions_v2": [dict(thread_key=ANN, message_id="mid.1", message_timestamp=T, reaction_fbid=1, count=1, viewer_is_reactor=1)],
         "call_log": [
             call(1, ANN, 1, 1, 1, 65), call(2, ANN, 2, 2, 2, 0), call(3, ANN, 1, 3, 1, None), call(4, SAFE, 2, 5, 2, 12, thread_type=15),
-            call(5, GROUP, 1, 1, 2, 30, thread_type=2), call(6, LOST, 9, 9, 9, 5),
+            call(5, GROUP, 1, 1, 2, 30, thread_type=2), call(6, LOST, 9, 9, 9, 5), call(7, LEFT, 1, 2, 2, 0, thread_type=2), call(8, LEFT, 1, 1, 1, 9, thread_type=2),
         ],
         "pending_tasks": [dict(task_id=1, queue_name="q", task_value=KEY)],
     })
@@ -212,7 +214,7 @@ def expect_message(r, env, path, file):
         elif "rtc" in link:
             is_call = True
         elif "location" in link:
-            c = next(c for c in env["attachment_ctas"] if c["attachment_fbid"] == a["attachment_fbid"])
+            c = next(c for c in env["attachment_ctas"] if c["cta_id"] == a["default_cta_id"])
             lat, lon = b2s(c["native_url"]).split(",")
             places.append(place("unknown", float(lat), float(lon), a["subtitle_text"]))
         else:
@@ -286,6 +288,7 @@ def expect_call(r, env, path, file):
     if seconds:
         raw["time_of"] = "end"
     out, state = r["call_direction"] == 1, r["call_state"]
+    t["known"] = t["known"] and t["group"] is False  # a group does not say who called
     sender = {"id": owner, "local": True} if out else t["people"][0] if r["call_direction"] == 2 and t["known"] and len(t["people"]) == 1 else None
     outcome = "answered" if state in (1, 5) and seconds else "missed" if state == 2 and r["call_direction"] == 2 else "unknown"
     altered(raw, [sender] if sender and not out else [], "from")
@@ -314,6 +317,7 @@ def client_rows():
     react = [
         dict(thread_pk=1, message_pk=2, reactor_contact_pk=2, reaction="\U0001f600", authoritative_ts_ms=T + 9000000, display_ts_ms=T + 9000000, has_pending_optimistic_reaction=0),
         dict(thread_pk=1, message_pk=88, reactor_contact_pk=1, reaction="\u2764", display_ts_ms=T + 9100000, has_pending_optimistic_reaction=0),
+        dict(thread_pk=9, message_pk=89, reactor_contact_pk=2, authoritative_reaction="\u2764", display_ts_ms=T + 9200000, has_pending_optimistic_reaction=1),
     ]
     return {
         "fb_transport_contacts": [dict(pk=i, client_contact_pk=i, server_contact_id=u) for i, u in ((1, OWNER), (2, ANN), (3, CAT))],
@@ -336,6 +340,7 @@ def client_rows():
             enc(13, 1, 2, "only a shown time", authoritative_ts_ms=None),
             enc(14, 1, 2, "a new kind", 77),
             enc(15, 1, 2, "an answer to what is gone", reply_message_pk=88),
+            enc(16, 1, 2, "a caption without its picture", 2, is_reply_only=1),
         ],
         "client_attachments": [eatt(1, 5, 2, filename="photo.jpg", mime_type="image/jpeg", filesize=4096, width=800, height=600), eatt(2, 6, 7), eatt(3, 7, 7), eatt(4, 8, 7)],
         "client_xmas": [
@@ -356,6 +361,7 @@ def safe_thread(env, pk, raw):
     H.put(raw, "owner", owner)
     if pk is None:
         return dict(people=[], known=False), owner
+    raw["thread_pk"] = pk
     row = next((r for r in env["client_threads"] if r["pk"] == pk), None)
     ids = [account_of(env, r["contact_pk"]) for r in env["client_participants"] if r["thread_pk"] == pk]
     t = dict(id=None, title=None, group=None, people=[person(i, owner) for i in ids if str(i) != owner], known=owner in map(str, ids) and len(ids) > 1)
@@ -392,7 +398,7 @@ def expect_client(r, env, path, file):
     stamp(raw, r, "message_expire_authoritative_ts_ms")
     if r["message_expire_authoritative_ts_ms"]:
         times["expires"] = when(r["message_expire_authoritative_ts_ms"])
-    kept(raw, r, "message_content_subtype", "is_hidden", "is_tombstoned", "is_edited", "edit_count", "is_forwarded")
+    kept(raw, r, "message_content_subtype", "is_hidden", "is_tombstoned", "is_edited", "edit_count", "is_forwarded", "is_reply_only")
     texts(raw, r, "reply_message_text")
     more, text = {"status": way_status(raw, r, "send_status", sender, owner)}, r["text"]
     if r["reply_message_pk"] is not None:
@@ -428,7 +434,7 @@ def expect_client(r, env, path, file):
         if typ == 4:
             raw["item_type"] = "conversation-start"
     else:
-        other = other or typ not in (0, 2, 3) or kind == "unknown"
+        other = other or typ not in (0, 2, 3) or kind == "unknown" or typ in (2, 3) and not (files or places or is_call)
         if is_call:
             raw["item_type"] = "call"
     return finish(rec, raw, t, owner, sender, kind, b2s(r["persistent_id"]), text, files, places, cards, other, more)
@@ -445,8 +451,13 @@ def target_of(env, pk, raw):
 def expect_client_reaction(table, r, env, path, file):
     raw = {"source_table": table, "message_pk": r["message_pk"]}
     target, thread = target_of(env, r["message_pk"], raw)
-    t, owner = safe_thread(env, thread, raw)
+    t, owner = safe_thread(env, r.get("thread_pk", thread), raw)
     sender = safe_person(env, raw, r, "reactor_contact_pk", owner)
+    kept(raw, r, "has_pending_optimistic_reaction")
+    if r["authoritative_reaction"] != r["reaction"]:
+        texts(raw, r, "authoritative_reaction")
+    if not r["reaction"]:
+        raw["content_state"] = "not-read"
     rec = H.base(table, r["rowid"], file, path, "message", sent_at(raw, r))
     return message(rec, "reaction", None, sender, owner, t, r["reaction"], raw, target_guid=target)
 
@@ -472,7 +483,10 @@ def event(video, seconds):
 
 
 MAPS = "https://maps.invalid/?q=" + urllib.parse.quote("52.25,-7.5") + "&key=" + KEY
-SHARED = "https://l.invalid/l.php?u=" + urllib.parse.quote(MAPS, safe="") + "&h=" + KEY
+
+
+def link(to):
+    return "https://l.invalid/l.php?u=" + urllib.parse.quote(to, safe="") + "&h=" + KEY
 
 
 def old_rows():
@@ -487,7 +501,7 @@ def old_rows():
             om(7, PAIR, ANN, "The theme was changed", 9, generic_admin_message_extensible_data=json.dumps({"event": "change_theme", "x": KEY})),
             om(8, PAIR, ANN, None, attachments=json.dumps([{"id": "att_1", "fbid": "901", "mime_type": "image/jpeg", "filename": "image-1", "file_size": 2048, "image_data_width": 640,
                                                            "image_data_height": 480, "urls": SIGNED}])),
-            om(9, PAIR, ANN, None, shares=json.dumps([{"name": "Ann's location", "caption": "live", "href": SHARED}])),
+            om(9, PAIR, ANN, None, shares=json.dumps([{"name": "Example Town", "description": "Sharing for 60 minutes.", "href": link(MAPS)}])),
             om(10, PAIR, OWNER, "see this", shares=json.dumps([{"name": "A page", "description": "about it", "href": "https://l.invalid/l.php?u=https%3A%2F%2Fexample.invalid&h=" + KEY}])),
             om(11, CLUB, BOB, "in the group"),
             om(12, GONE, CAT, "a lost conversation", message_replied_to_id="m_2"),
@@ -497,6 +511,8 @@ def old_rows():
             om(16, PAIR, ANN, "a new kind", 1234),
             om(17, PAIR, ANN, "where?", coordinates="{}"),
             om(18, PAIR, None, "nobody wrote this"),
+            om(19, PAIR, ANN, "look", shares=json.dumps([{"name": "Search", "href": link("https://www.invalid/search?q=cats%2Cdogs")}])),
+            om(20, PAIR, ANN, "here", shares=json.dumps([{"name": "Map", "href": link("https://maps.invalid/?q=1%20Example%20Street%2C%20Town")}])),
         ],
         "threads": [dict(_id=1, thread_key=PAIR), dict(_id=2, thread_key=CLUB, name="Weekend")],
         "thread_participants": [dict(_id=i, thread_key=t, user_key=u, type=k) for i, (t, u, k) in enumerate((
@@ -562,7 +578,7 @@ def expect_old(r, env, path, file):
         e = json.loads(r["generic_admin_message_extensible_data"])
         if e["event"] == "one_on_one_call_ended":
             raw.update(event_caller_id=e["caller_id"], event_callee_id=e["callee_id"], text=b2s(text))
-            seconds = e["call_duration"] or None
+            raw["call_duration"], seconds = e["call_duration"], e["call_duration"] or None
             if seconds:
                 raw["time_of"] = "end"
             rec = H.base("messages", r["rowid"], file, path, "call", when(r["timestamp_ms"]), times)
@@ -577,8 +593,8 @@ def expect_old(r, env, path, file):
         cards.append({k: s[k] for k in ("name", "caption", "description") if k in s})
         inner = urllib.parse.parse_qs(urllib.parse.urlsplit(s["href"]).query)["u"][0]
         at = urllib.parse.parse_qs(urllib.parse.urlsplit(inner).query).get("q")
-        if at:
-            places.append(place("live", *map(float, at[0].split(",")), None))
+        if at and "//maps." in inner and at[0].replace(",", "").replace(".", "").replace("-", "").isdigit():
+            places.append(place("unknown", *map(float, at[0].split(",")), None))
         else:
             other = True
     if r["coordinates"]:
@@ -621,7 +637,7 @@ def ordered(spec):
     return [(c.rstrip("*"), not c.endswith("*")) for c in spec.split()]
 
 
-REACT = ordered("message_pk reactor_contact_pk reaction authoritative_ts_ms* display_ts_ms*")
+REACT = ordered("message_pk reactor_contact_pk reaction authoritative_ts_ms* display_ts_ms* thread_pk* authoritative_reaction* has_pending_optimistic_reaction*")
 NEW = H.Store({
     "messages": ordered("thread_key timestamp_ms message_id text sender_id offline_threading_id* sticker_id* is_admin_message* is_unsent* unsent_timestamp_ms* send_status_v2* "
                         "reply_source_id* reply_message_text* edit_count* is_forwarded* device_received_timestamp_ms*"),
@@ -629,7 +645,7 @@ NEW = H.Store({
     "contacts": ordered("id name username* phone_number* email_address* contact_type* blocked_by_viewer_status* blocked_since_timestamp_ms*"),
     "call_log": ordered("thread_key call_media_type call_state call_direction call_timestamp_ms call_duration call_type* call_encryption_type* has_been_seen*"),
     "client_messages": ordered("thread_pk authoritative_ts_ms display_ts_ms text sender_contact_pk persistent_id message_content_type message_content_subtype* send_status* "
-                               "reply_message_pk* reply_message_text* is_hidden* is_tombstoned* is_edited* edit_count* is_forwarded* message_expire_authoritative_ts_ms*"),
+                               "reply_message_pk* reply_message_text* is_hidden* is_tombstoned* is_edited* edit_count* is_forwarded* is_reply_only* message_expire_authoritative_ts_ms*"),
     "client_reactions": REACT, "client_reactions_v2": REACT,
 }, {"messages": "rowid", "reactions": "rowid", "contacts": "id", "call_log": "pk", "client_messages": "pk", "client_reactions": "rowid", "client_reactions_v2": "rowid"},
     ("_user_info", "threads", "participants", "attachments", "attachment_ctas", "client_threads", "client_participants", "fb_transport_contacts", "client_attachments", "client_xmas"),

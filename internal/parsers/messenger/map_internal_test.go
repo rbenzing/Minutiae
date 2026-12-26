@@ -29,9 +29,9 @@ func newColumns() map[string][]string {
 		tblUser: {"id", "facebook_user_id"}, tblThreads: {"thread_key", "thread_name", "thread_type"}, tblMembers: {"thread_key", "contact_id"},
 		tblAttachments: {
 			"message_id", "attachment_type", "attachment_fbid", "filename", "filesize", "playable_url_mime_type", "preview_url_mime_type", "playable_duration_ms", "preview_width",
-			"preview_height", "default_cta_type", "title_text", "subtitle_text", "description_text",
+			"preview_height", "default_cta_type", "default_cta_id", "title_text", "subtitle_text", "description_text",
 		},
-		tblLinks: {"message_id", "attachment_fbid", "native_url"}, tblClientThreads: {"pk", "persistent_id", "thread_name", "default_thread_name", "is_group_thread"},
+		tblLinks: {"cta_id", "message_id", "attachment_fbid", "native_url"}, tblClientThreads: {"pk", "persistent_id", "thread_name", "default_thread_name", "is_group_thread"},
 		tblClientMembers: {"thread_pk", "contact_pk"}, tblClientAccounts: {"client_contact_pk", "server_contact_id"},
 		tblClientAttachments: {"pk", "message_pk", "attachment_type", "persistent_id", "filename", "mime_type", "filesize", "width", "height", "playable_duration_ms"},
 		tblClientCards:       {"attachment_pk", "target_type", "default_cta", "title_text", "subtitle_text"},

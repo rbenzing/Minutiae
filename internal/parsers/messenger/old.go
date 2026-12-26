@@ -114,10 +114,11 @@ func (e *oldStore) conversation(m parse.MapContext, key string) (conversation, e
 		cv.Undecided = append(cv.Undecided, tblOldMembers)
 	}
 	var people chat.Roster
-	own, undecided := false, false
+	own, undecided, whole := false, false, true
 	for _, row := range rows {
 		c := chat.JoinedCells(m, row, cv.Unknown, "user_key", "type")
-		if c.Text("type") != "PARTICIPANT" { // also people who asked to join, or who only gave a name
+		if typ := c.Text("type"); typ != "PARTICIPANT" { // also people who asked to join, or who only gave a name
+			whole = whole && typ != ""
 			continue
 		}
 		user := c.Bytes("user_key")
@@ -141,7 +142,7 @@ func (e *oldStore) conversation(m parse.MapContext, key string) (conversation, e
 	if undecided {
 		cv.Undecided = append(cv.Undecided, tblUsers)
 	}
-	cv.members(people, own, true)
+	cv.members(people, own, whole)
 	cv.Thread = cv.Thread.Clean()
 	e.conversations.Put(key, cv, cv.Thread.Size()+len(cv.Owner))
 	return cv, nil
@@ -155,6 +156,16 @@ func document(m parse.MapContext, c rowcell.Cells, col string) any {
 	v, state := chat.JSON(m, c, col)
 	rowcell.PutText(c.Raw, col+"_state", state)
 	return v
+}
+
+// object is a document that is one; raw states a document of another form.
+func object(m parse.MapContext, c rowcell.Cells, col string) map[string]any {
+	v := document(m, c, col)
+	o, ok := v.(map[string]any)
+	if v != nil && !ok {
+		c.Raw[col+"_state"] = stateNotRead
+	}
+	return o
 }
 
 func oldMapping() parse.TableMapping {
@@ -181,7 +192,7 @@ func oldMapping() parse.TableMapping {
 			cv = conversation{Undecided: []string{tblThreads}}
 		}
 		msg := chat.Message{Kind: message.KindUnknown, GUID: string(c.Bytes("msg_id")), Text: c.Bytes("text")}
-		if sender, ok := document(m, c, "sender").(map[string]any); ok {
+		if sender := object(m, c, "sender"); sender != nil {
 			msg.From = cv.from(keyed(chat.Person{Name: chat.Str(sender, "name")}, chat.Str(sender, "user_key")))
 		}
 		cv.state(&base)
@@ -192,7 +203,7 @@ func oldMapping() parse.TableMapping {
 			raw["msg_type"] = typ
 		}
 		if typed && typ == oldEvent {
-			event, _ := document(m, c, "generic_admin_message_extensible_data").(map[string]any)
+			event := object(m, c, "generic_admin_message_extensible_data")
 			if chat.Str(event, "event") == "one_on_one_call_ended" {
 				return []records.Record{oldCall(msg, event).Record()}, nil
 			}
@@ -242,6 +253,11 @@ func oldCall(m chat.Message, event map[string]any) chat.Call {
 			cl.Kind = call.KindVideo
 		}
 	}
+	if v, ok := event["call_duration"].(int64); ok {
+		raw["call_duration"] = v
+	} else if event["call_duration"] != nil {
+		raw["call_duration_state"] = stateNotRead
+	}
 	if cl.DurationS = ended(raw, chat.Integer(event, "call_duration")); cl.DurationS != nil {
 		cl.Outcome = call.OutcomeAnswered
 	}
@@ -287,9 +303,8 @@ func oldFiles(m parse.MapContext, c rowcell.Cells, ct *content) {
 		}
 		ct.cards.Add(d)
 		// The link goes over a page of the server and is signed: only the position in it is taken.
-		if place := query(query(chat.Str(o, "href"), "u"), "q"); strings.Contains(place, ",") || strings.Contains(place, "%2C") {
-			lat, lon := pair(unescape(place))
-			ct.place(message.LocationLive, lat, lon, "")
+		if at, ok := onMap(query(chat.Str(o, "href"), "u")); ok {
+			ct.place(message.LocationUnknown, at.lat, at.lon, "") // shared live or sent as a link: only words in the texts tell
 			continue
 		}
 		ct.other = true

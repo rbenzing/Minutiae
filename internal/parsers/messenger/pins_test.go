@@ -5,12 +5,12 @@ package messenger_test
 // fixturePins is the SHA-256 of every decompressed fixture file, by "<variant>.<role>". A changed fixture
 // changes this file in the same commit, so a silent regeneration shows in review.
 var fixturePins = map[string]string{
-	"msys-android.db":    "cda41662e073532c24787d593b04b3de478d2d52e1c86f51f2e3b4fe30779407",
-	"msys-android.wal":   "a68534d1d072521ace3350b04dc1d92423e8f9be6b6201ecea14f90e6bddb6e7",
-	"msys-deleted.db":    "93f94b20d009d498e456301e68fdb0b6e246e89a383ce484ee94dba01c91dd22",
-	"msys-ios.db":        "8425388d68b6970e674bc3c294fcecaf6c715b85260731c3f8dcab1ac69c03c7",
-	"msys-ios15.db":      "95994f0178f8687addbf87be0adc93dfd59e3ec540ad7e96f816aa4ecd50d608",
+	"msys-android.db":    "83d12f435a11736c8ccf8a1d58ebe26c182e3618581c53285e928f2d6865faa9",
+	"msys-android.wal":   "c0197a857f5486c458a1d1923378064ce9d9d11921b328f0edea88790841ac72",
+	"msys-deleted.db":    "b6ddee67fc07c4d9f16b32a1cc41b514bfd1623a1f13fe410cbd2f4ceed4a622",
+	"msys-ios.db":        "ea31a4194becbfd03b284b31b478deca7c5ff44da514de39bf44942641fa164d",
+	"msys-ios15.db":      "6fa9cbb2c66099069b1c733b90c09698b12e4b1f75f672888c4e54537f5d7063",
 	"other.db":           "ce4efa6ca8fb40940a6f0a71c6bfa78872c8d0eee719473d71ce32e0acf49381",
 	"threads-deleted.db": "19b6f2bdeba4a637ed93df5e65ec42899b585a8c0008a786af0716dbfa8f2438",
-	"threads.db":         "7295e7478f8b3b7b5ad9f9f34654d412c640620f2916d3c6ab0bc085e7bd3097",
+	"threads.db":         "6eddef84ce8626c00c4433a36fd0538a4f95648da856fdd4e3e7e89c1a929d4f",
 }

@@ -45,7 +45,7 @@ func clientSpecs() []parse.ColumnSpec {
 		rowcell.Column("message_content_type", "integer", true), rowcell.Column("message_content_subtype", "integer", false), rowcell.Column("send_status", "integer", false),
 		rowcell.Column("reply_message_pk", "integer", false), rowcell.Column("reply_message_text", "text", false), rowcell.Column("is_hidden", "integer", false),
 		rowcell.Column("is_tombstoned", "integer", false), rowcell.Column("is_edited", "integer", false), rowcell.Column("edit_count", "integer", false),
-		rowcell.Column("is_forwarded", "integer", false), rowcell.Column("message_expire_authoritative_ts_ms", "integer", false),
+		rowcell.Column("is_forwarded", "integer", false), rowcell.Column("is_reply_only", "integer", false), rowcell.Column("message_expire_authoritative_ts_ms", "integer", false),
 	}
 }
 
@@ -132,15 +132,23 @@ func (e *store) encrypted(m parse.MapContext, pk int64) (conversation, error) {
 	return cv, nil
 }
 
-// inThread is the conversation and the sender of an encrypted row: contact is the column with the number of the person.
+// inThread is the conversation and the sender of an encrypted row: contact is the column with the number of the person,
+// and thread is the conversation when the row does not name it itself.
 func (e *store) inThread(m parse.MapContext, c rowcell.Cells, base chat.Base, thread *int64, contact string) (cv conversation, from *chat.Person, err error) {
+	if v, ok := c.Int("thread_pk"); ok {
+		thread = &v
+	}
 	if thread != nil {
+		base.Raw["thread_pk"] = *thread // without the row of the conversation it is all that groups its messages
 		cv, err = e.encrypted(m, *thread)
 	} else {
 		cv, err = e.start(m)
 	}
 	if err != nil {
 		return cv, nil, err
+	}
+	if thread == nil && base.Unknown["thread_pk"] != nil {
+		cv.Undecided = append(cv.Undecided[:len(cv.Undecided):len(cv.Undecided)], tblClientThreads)
 	}
 	pk, ok := c.Int(contact)
 	if !ok {
@@ -177,18 +185,11 @@ func clientMapping() parse.TableMapping {
 		c := base.CellsOf(m, clientSpecs())
 		sentAt(&base, c)
 		stamp(&base, c, "message_expire_authoritative_ts_ms", "expires")
-		c.Kept("message_content_subtype", "is_hidden", "is_tombstoned", "is_edited", "edit_count", "is_forwarded")
+		c.Kept("message_content_subtype", "is_hidden", "is_tombstoned", "is_edited", "edit_count", "is_forwarded", "is_reply_only")
 		rowcell.PutText(raw, "reply_message_text", c.Text("reply_message_text"))
-		var thread *int64
-		if v, ok := c.Int("thread_pk"); ok {
-			thread = &v
-		}
-		cv, from, err := e.inThread(m, c, base, thread, "sender_contact_pk")
+		cv, from, err := e.inThread(m, c, base, nil, "sender_contact_pk")
 		if err != nil {
 			return nil, err
-		}
-		if base.Unknown["thread_pk"] != nil {
-			cv.Undecided = append(cv.Undecided[:len(cv.Undecided):len(cv.Undecided)], tblClientThreads)
 		}
 		cv.state(&base)
 		msg := chat.Message{Base: base, Kind: message.KindUnknown, GUID: string(c.Bytes("persistent_id")), Thread: cv.Thread, From: from, Text: c.Bytes("text")}
@@ -224,7 +225,8 @@ func clientMapping() parse.TableMapping {
 			raw["item_type"] = "conversation-start"
 		default:
 			special = false
-			ct.other = ct.other || ok && (typ < clientText || typ > clientUnsent)
+			missing := (typ == clientMedia || typ == clientCard) && !ct.media && !ct.calls && len(ct.places) == 0
+			ct.other = ct.other || missing || ok && (typ < clientText || typ > clientUnsent)
 		}
 		ct.fill(&msg, special)
 		return []records.Record{msg.Record()}, nil
@@ -259,6 +261,7 @@ func clientTarget(m parse.MapContext, pk int64, base *chat.Base) (guid string, t
 func clientFiles(m parse.MapContext, base *chat.Base, ct *content) error {
 	pk, ok := base.Row.Rowid()
 	if !ok {
+		rowcell.UndecidedJoin(base.Raw, tblClientAttachments) // they are found by the number the row has lost
 		return nil
 	}
 	rows, st, err := rowcell.MatchInt(m, tblClientAttachments, "message_pk", pk)
@@ -308,8 +311,10 @@ func clientCards(m parse.MapContext, base *chat.Base, row parse.Row, d map[strin
 		return nil
 	}
 	c := chat.JoinedCells(m, rows[0], base.Unknown, "target_type", "default_cta", "title_text", "subtitle_text")
-	target, _ := c.Int("target_type")
-	d["target_type"] = target
+	target, ok := c.Int("target_type")
+	if ok {
+		d["target_type"] = target
+	}
 	for _, col := range []string{"title_text", "subtitle_text"} {
 		rowcell.PutText(d, col, chat.Short(base.Raw, "attachments", c.Bytes(col), maxField))
 	}
@@ -336,7 +341,8 @@ func clientCards(m parse.MapContext, base *chat.Base, row parse.Row, d map[strin
 func clientReactionSpecs() []parse.ColumnSpec {
 	return []parse.ColumnSpec{
 		rowcell.Column("message_pk", "integer", true), rowcell.Column("reactor_contact_pk", "integer", true), rowcell.Column("reaction", "text", true),
-		rowcell.Column("authoritative_ts_ms", "integer", false), rowcell.Column("display_ts_ms", "integer", false),
+		rowcell.Column("authoritative_ts_ms", "integer", false), rowcell.Column("display_ts_ms", "integer", false), rowcell.Column("thread_pk", "integer", false),
+		rowcell.Column("authoritative_reaction", "text", false), rowcell.Column("has_pending_optimistic_reaction", "integer", false),
 	}
 }
 
@@ -362,7 +368,14 @@ func clientReactionMapping(table string) parse.TableMapping {
 			return nil, err
 		}
 		cv.state(&base)
+		c.Kept("has_pending_optimistic_reaction")
+		if server := c.Text("authoritative_reaction"); server != c.Text("reaction") {
+			rowcell.PutText(base.Raw, "authoritative_reaction", server)
+		}
 		msg := chat.Message{Base: base, Kind: message.KindReaction, TargetGUID: target, Thread: cv.Thread, From: from, Text: c.Bytes("reaction")}
+		if len(msg.Text) == 0 {
+			base.Raw["content_state"] = stateNotRead // perhaps a reaction that was taken back
+		}
 		return []records.Record{msg.Record()}, nil
 	}}
 }
