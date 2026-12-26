@@ -19,8 +19,8 @@ type inst struct {
 
 func dict(kv ...any) inst {
 	k, v := []any{}, []any{}
-	for i := 0; i < len(kv); i += 2 {
-		k, v = append(k, kv[i]), append(v, kv[i+1])
+	for i := 1; i < len(kv); i += 2 {
+		k, v = append(k, kv[i-1]), append(v, kv[i])
 	}
 	return inst{"NSDictionary", map[string]any{"NS.keys": k, "NS.objects": v}}
 }
@@ -213,8 +213,8 @@ func TestReadGroup(t *testing.T) {
 func TestReadRecipients(t *testing.T) {
 	state := func(kv ...any) inst {
 		f := map[string]any{}
-		for i := 0; i < len(kv); i += 2 {
-			f[kv[i].(string)] = kv[i+1]
+		for i := 1; i < len(kv); i += 2 {
+			f[kv[i-1].(string)] = kv[i]
 		}
 		return inst{"SignalServiceKit.TSOutgoingMessageRecipientState", f}
 	}

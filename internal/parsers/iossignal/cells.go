@@ -74,8 +74,12 @@ type undecidedHits interface {
 	UndecidedHits(table, col string) int64
 }
 
-// matchText is matchInt for a TEXT key.
+// matchText is matchInt for a TEXT key, matchKey for any.
 func matchText(m parse.MapContext, table, col string, key []byte) ([]parse.Row, joinState, error) {
+	return matchKey(m, table, col, sqlitedb.LiteralTextKey(key))
+}
+
+func matchKey(m parse.MapContext, table, col string, key parse.JoinKey) ([]parse.Row, joinState, error) {
 	j, _ := m.(undecidedHits)
 	hits := func() int64 {
 		if j == nil {
@@ -84,7 +88,7 @@ func matchText(m parse.MapContext, table, col string, key []byte) ([]parse.Row, 
 		return j.UndecidedHits(table, col)
 	}
 	before := hits()
-	rows, err := m.Match(table, col, sqlitedb.LiteralTextKey(key))
+	rows, err := m.Match(table, col, key)
 	if err != nil {
 		st, ferr := joinFailure(err)
 		return nil, st, ferr
@@ -124,6 +128,27 @@ func (c cells) bytes(name string) []byte {
 func (c cells) text(name string) string { return c.textAs(name, c.prefix+name) }
 
 func (c cells) textAs(name, field string) string { return cleanField(c.raw, field, c.bytes(name)) }
+
+const stateTooLong = "too-long"
+
+// ident is the text of an identifier. One over the contract's limit is not returned: a cut one would name another thing.
+func ident(b []byte) (id string, ok bool) {
+	id = common.CleanText(b, maxText).Text
+	if len(b) > maxAddr || len(id) > maxAddr {
+		return "", false
+	}
+	return id, true
+}
+
+// idText is ident of a column; raw states one that is too long under key.
+func (c cells) idText(name, key string) string {
+	b := c.bytes(name)
+	id, ok := ident(b)
+	if !ok {
+		c.raw[key+"_state"], c.raw[key+"_len"] = stateTooLong, int64(len(b))
+	}
+	return id
+}
 
 func (c cells) blob(name string) []byte {
 	col := c.cols.At(name)

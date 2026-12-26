@@ -14,6 +14,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
 
 const signalPath = "/data/user/10/org.thoughtcrime.securesms/databases/signal.db"
@@ -52,6 +53,21 @@ func androidCase(t *testing.T, db, wal string) (dir, dbID string) {
 	return dir, dbID
 }
 
+// iosSignalCase is a case with one backup that holds Signal's database and its log.
+func iosSignalCase(t *testing.T, db, wal string) (dir, dbID string) {
+	t.Helper()
+	const domain, rel = "AppDomainGroup-group.org.whispersystems.signal.group", "grdb/signal.sqlite"
+	c := recordstest.NewCase(t)
+	recs := (&iosBackupBuilder{t: t, c: c, acq: "acq"}).backup("DEV", cliPlistNo, map[iosE2EFile][]byte{
+		{domain, rel}: unpacked(t, db), {domain, rel + "-wal"}: unpacked(t, wal),
+	})
+	dir = c.Dir
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return dir, recs["ios:"+domain+"/"+rel].ID
+}
+
 // recordTexts is every live record of the case without what names the artifact or the place in the file.
 func recordTexts(t *testing.T, dir string) []string {
 	t.Helper()
@@ -83,14 +99,26 @@ func recordTexts(t *testing.T, dir string) []string {
 // A Signal database the real library encrypted gives, once decrypted, the records of the plain database. The message
 // bodies reach their final values only in the encrypted log.
 func TestSignalFromTheEncryptedDatabaseToRecords(t *testing.T) {
-	const plainDir = "../parsers/androidsignal/testdata/signal-333"
-	plain, _ := androidCase(t, plainDir+".db.gz", plainDir+".db-wal.gz")
-	if code, out := run(t, Deps{}, "parse", "run", "--case", plain, "--parser", "android.signal"); code != 0 {
+	for _, tc := range []struct {
+		parser, plain, profile string
+		caseOf                 func(t *testing.T, db, wal string) (dir, dbID string)
+	}{
+		{"android.signal", "../parsers/androidsignal/testdata/signal-333", "passphrase-v3", androidCase},
+		{"ios.signal", "../parsers/iossignal/testdata/signal-ios-new", "rawkey-v4", iosSignalCase},
+	} {
+		t.Run(tc.parser, func(t *testing.T) { signalEndToEnd(t, tc.parser, tc.plain, tc.profile, tc.caseOf) })
+	}
+}
+
+func signalEndToEnd(t *testing.T, parser, plainFile, profile string, caseOf func(t *testing.T, db, wal string) (dir, dbID string)) {
+	plain, _ := caseOf(t, plainFile+".db.gz", plainFile+".db-wal.gz")
+	if code, out := run(t, Deps{}, "parse", "run", "--case", plain, "--parser", parser); code != 0 {
 		t.Fatalf("parse the plain database: %d %s", code, out)
 	}
 
-	dir, db := androidCase(t, "testdata/signal-333.encrypted.db.gz", "testdata/signal-333.encrypted.db-wal.gz")
-	code, out := run(t, Deps{}, "parse", "run", "--case", dir, "--parser", "android.signal")
+	encrypted := "testdata/" + filepath.Base(plainFile) + ".encrypted.db"
+	dir, db := caseOf(t, encrypted+".gz", encrypted+"-wal.gz")
+	code, out := run(t, Deps{}, "parse", "run", "--case", dir, "--parser", parser)
 	if code != 1 || !strings.Contains(out, "sqlite decrypt") {
 		t.Errorf("the encrypted database does not name the next step: exit %d %s", code, out)
 	}
@@ -98,14 +126,14 @@ func TestSignalFromTheEncryptedDatabaseToRecords(t *testing.T) {
 		t.Fatalf("%d records out of an encrypted database", len(got))
 	}
 	keyFile := filepath.Join(t.TempDir(), "key.txt")
-	if err := os.WriteFile(keyFile, []byte(cipherKey(t, "passphrase-v3")), 0o600); err != nil {
+	if err := os.WriteFile(keyFile, []byte(cipherKey(t, profile)), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if code, out = run(t, Deps{}, "sqlite", "decrypt", "--case", dir, "--key-file", keyFile, db); code != 0 {
 		t.Fatalf("decrypt: %d %s", code, out)
 	}
 	// The original stays in the case and stays unreadable: that is still reported, beside the copy's records.
-	if code, out = run(t, Deps{}, "parse", "run", "--case", dir, "--parser", "android.signal"); code != 1 || !strings.Contains(out, "complete 1, unparsed 1") {
+	if code, out = run(t, Deps{}, "parse", "run", "--case", dir, "--parser", parser); code != 1 || !strings.Contains(out, "complete 1, unparsed 1") {
 		t.Fatalf("parse the copy: %d %s", code, out)
 	}
 	want, got := recordTexts(t, plain), recordTexts(t, dir)

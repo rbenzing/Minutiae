@@ -3982,7 +3982,7 @@ its SHA-256 is pinned in `internal/parsers/mediafiles/mediafiles_test.go`. Regen
 py -3 -B -I tools/fixtures/media_files.py internal/parsers/mediafiles/testdata/files.json
 ```
 
-## Encrypted databases (plans 10A and 4L1)
+## Encrypted databases (plans 10A, 4L1 and 4L2)
 
 `sqlcipher.py` (Python 3.13, no Docker, not part of `gen.sh all`) has the real SQLCipher library write one database for each
 supported set of settings, with its write-ahead log, and records what the library itself reads back. It needs the wheel
@@ -3996,10 +3996,12 @@ python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out intern
 
 With `--encrypt` the same library encrypts a plain fixture and stops if the copy does not hold the same rows. The message
 bodies reach their final values only in the log, so a reader that drops the log is noticed (plan 4L1, the test
-`TestSignalFromTheEncryptedDatabaseToRecords` of `internal/cli`). Regenerate it whenever `signal-333` changes:
+`TestSignalFromTheEncryptedDatabaseToRecords` of `internal/cli`). `--text` names the
+column whose texts change in the log. Regenerate the files whenever `signal-333` or `signal-ios-new` changes:
 
 ```
 python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/cli/testdata --encrypt internal/parsers/androidsignal/testdata/signal-333.db.gz --profile passphrase-v3
+python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/cli/testdata --encrypt internal/parsers/iossignal/testdata/signal-ios-new.db.gz --profile rawkey-v4 --text model_TSInteraction.body
 ```
 
 ## Signal for Android (plan 4L1)
@@ -4011,4 +4013,14 @@ name the source commit; the statements are written from facts, no code is copied
 ```
 python -B -I tools/fixtures/telephony_gen.py --family signal-android --out internal/parsers/androidsignal/testdata --pins-go internal/parsers/androidsignal/pins_test.go --pins-package androidsignal_test
 python -B -I tools/fixtures/telephony_gen.py --family signal-android --recover-oracle --out internal/parsers/androidsignal/testdata
+```
+
+## Signal for iOS (plan 4L2)
+
+`signal_ios.py` (family `signal-ios`) builds six variants from `schemas/signal-ios/{first-v2,head}.sql` in the same way. It writes
+the archived objects of the app itself, so the parser's reader is checked against an independent writer:
+
+```
+python -B -I tools/fixtures/telephony_gen.py --family signal-ios --out internal/parsers/iossignal/testdata --pins-go internal/parsers/iossignal/pins_test.go --pins-package iossignal_test
+python -B -I tools/fixtures/telephony_gen.py --family signal-ios --recover-oracle --out internal/parsers/iossignal/testdata
 ```

@@ -40,7 +40,7 @@ def load_optional():
                  "ios_sms", "ios_calls", "ios_addressbook", "whatsapp_gen", "whatsapp_wadb",
                  "whatsapp_ios_chats", "whatsapp_ios_calls", "whatsapp_ios_contacts", "calendar_android", "calendar_ios",
                  "telegram_android", "google_messages", "telegram_ios", "gallery_android", "photos_ios",
-                 "signal_android"):
+                 "signal_android", "signal_ios"):
         try:
             mod = __import__(name)
         except ImportError:

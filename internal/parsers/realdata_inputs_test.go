@@ -61,6 +61,7 @@ var realDataInputs = map[string]realDataInput{
 	"android.gallery":        {Platform: "android", Logical: "android:/data/data/com.google.android.providers.media.module/databases/external.db", File: "external.db"},
 	"ios.photos":             {Platform: "ios", Logical: "ios:CameraRollDomain/Media/PhotoData/Photos.sqlite", File: "Photos.sqlite"},
 	"android.signal":         {Platform: "android", Logical: "android:/data/data/org.thoughtcrime.securesms/databases/signal.db", File: "signal.db"},
+	"ios.signal":             {Platform: "ios", Logical: "ios:HomeDomain/Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/grdb/signal.sqlite", File: "signal.sqlite"},
 	"media.files":            {Platform: "android", Logical: "android:/data/media/0/DCIM/Camera/photo.jpg", File: "photo.jpg"},
 }
 

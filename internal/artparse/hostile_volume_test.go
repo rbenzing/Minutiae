@@ -185,6 +185,7 @@ var hostileDirs = map[string]string{
 	"android.gallery":        "androidgallery",
 	"ios.photos":             "iosphotos",
 	"android.signal":         "androidsignal",
+	"ios.signal":             "iossignal",
 }
 
 // hostileBackupFiles are the parsers whose primary glob no generic device path matches (the iOS WhatsApp databases live in an
@@ -196,6 +197,7 @@ var hostileBackupFiles = map[string][2]string{
 	"ios.calendar":          {"HomeDomain", "Library/Calendar/Calendar.sqlitedb"},
 	"ios.telegram":          {"HomeDomain", "Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/telegram-data/account-1000000000/postbox/db/db_sqlite"},
 	"ios.photos":            {"CameraRollDomain", "Media/PhotoData/Photos.sqlite"},
+	"ios.signal":            {"HomeDomain", "Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/grdb/signal.sqlite"},
 }
 
 // hostileLivePaths are device paths for parsers that parse only the app's live database (R7): the generic

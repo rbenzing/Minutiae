@@ -232,3 +232,14 @@ What the current build does not do, does approximately, or has validated only on
   12. Lists of one message (attachments, mentions, poll options) are cut at 1,000 entries and at 2 MiB of text, with the number stated. A quote whose sent time more than 1,000 messages share names no target (`too-many-candidates`).
   13. The picture of a link preview or a shared contact is marked `part_of`; the key that names it in the stored JSON (`rowId`) is from memory, and with another key the picture counts as one the sender attached.
   14. A recovered row is joined to the live tables: a recovered earlier version of a message shows the people and attachments the database holds now.
+- Signal iOS parser (plan 4L2; `ios.signal` over the decrypted `signal.sqlite`). Items 2, 4, 5, 6, 11, 12 and 14 of the Android parser hold here too; besides:
+  1. No real Signal database was available. The layout is from the published source of the app at one commit. A database is refused unless it has the tables `Attachment`, `MessageAttachmentReference` and `CallRecord`; older ones are not read.
+  2. The database can lie in `grdb/` and, after a transfer to another phone, in `grdb_<time>_<number>/`. Both are parsed; the note `database_directory` says which one a job read, not which one was in use.
+  3. Group members come from the archived group, up to 64 are listed with the total, and they are the present ones. The older form of the list is read; a list with one entry that cannot be read is stated as unknown. What changed in a group is not decoded, only that it changed.
+  4. An outgoing group message names up to 64 recipients as participants. `delivered` means that at least one recipient's state says delivered, read or viewed; each state is in `raw.recipients`.
+  5. A call states its end but no duration: its start is when the ringing began, and the times of a group call are those of the call, not of the phone's owner. An outgoing group call that rang others proves no answer.
+  6. A payment is told as an event; its amount and receipt are not read. Stories and deleted call records are counted in the notes, not turned into records.
+  7. The name of a person is the first one stored of: nickname, address book, profile, user name, contact card somebody sent; `raw.names` holds them all.
+  8. Files of a message the app has not moved to its present tables are described with `raw.attachments[].file` = `unknown-form`: the source does not say whether they are encrypted.
+  9. The place of a mention in a text uses archive keys from memory; without them the person is stated and the place is not.
+  10. A deleted contact on a freed page is not recovered as a contact: a row of `model_SignalRecipient` has the shape of a row of `CallLink`, so its table is unknown. The generic recovery still shows it. Messages and calls are not affected.

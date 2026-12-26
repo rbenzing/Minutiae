@@ -20,6 +20,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalendar"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalls"
 	"github.com/rbenzing/minutiae/internal/parsers/iosphotos"
+	"github.com/rbenzing/minutiae/internal/parsers/iossignal"
 	"github.com/rbenzing/minutiae/internal/parsers/iossms"
 	"github.com/rbenzing/minutiae/internal/parsers/iostelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacalls"
@@ -59,5 +60,6 @@ func All() []parse.Parser {
 		iosphotos.Parser{},
 		mediafiles.Parser{},
 		androidsignal.Parser{},
+		iossignal.Parser{},
 	}
 }

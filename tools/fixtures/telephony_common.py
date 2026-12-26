@@ -292,16 +292,16 @@ def expect_header(family, variant, ddl):
             "notes": {}, "records": [], "warnings": [], "extra_files": []}
 
 
-def note_columns(con_cols, mapped, table, notes):
+def note_columns(con_cols, mapped, table, notes, alias="_id"):
     """The notes rowrun writes: schema.<t> and unmapped_columns.<t>. mapped is [(name, required)] in
-    the Go mapping's order; the rowid alias _id is never reported unmapped."""
+    the Go mapping's order; the rowid alias is never reported unmapped."""
     names = [n for n, _ in mapped]
     opt = [n for n, req in mapped if not req and n.lower() in [c.lower() for c in con_cols]]
     v = "columns:%d" % len(con_cols)
     if opt:
         v += ";optional:" + ",".join(opt)
     notes["schema." + table] = v
-    un = [c for c in con_cols if c.lower() not in [n.lower() for n in names] and c != "_id"]
+    un = [c for c in con_cols if c.lower() not in [n.lower() for n in names] and c != alias]
     if un:
         notes["unmapped_columns." + table] = ",".join(un)
     return notes

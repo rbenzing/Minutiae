@@ -2,10 +2,10 @@
 """Encrypted database fixtures written by the real SQLCipher library (plans 10A and 4L).
 
 Usage: python -B sqlcipher.py --module-dir DIR --out internal/decode/sqlcipher/testdata
-       python -B sqlcipher.py --module-dir DIR --out OUT --encrypt PLAIN.db.gz --profile NAME
+       python -B sqlcipher.py --module-dir DIR --out OUT --encrypt PLAIN.db.gz --profile NAME --text TABLE.COLUMN
 
 The second form writes OUT/PLAIN.encrypted.db.gz and its log from a plain fixture (and its .db-wal.gz): the
-library copies every table, and the message bodies reach their final values only in the log.
+library copies every table, and the texts of TABLE.COLUMN reach their final values only in the log.
 
 DIR holds the unpacked wheel sqlcipher3 0.7.0 (see tools/fixtures/README.md for its SHA-256).
 The library makes random salts and IVs, so the files are not byte-reproducible; expect.json is
@@ -101,7 +101,8 @@ def dump(con, schema):
     return {n: con.execute(f'SELECT rowid, * FROM {schema}."{n}" ORDER BY rowid').fetchall() for n in names}
 
 
-def encrypt(sqlite, source, profile, out, tmp):
+def encrypt(sqlite, source, profile, text, out, tmp):
+    table, column = text.split(".")
     name = source.name.removesuffix(".db.gz")
     plain = tmp / "plain.db"
     for suffix in ("", "-wal"):
@@ -114,9 +115,9 @@ def encrypt(sqlite, source, profile, out, tmp):
     con.execute("SELECT sqlcipher_export('main', 'plain')").fetchall()
     version = con.execute("PRAGMA plain.user_version").fetchone()[0]
     con.execute(f"PRAGMA main.user_version = {version}")
-    con.execute("UPDATE main.message SET body = 'only before the log' WHERE body IS NOT NULL")
+    con.execute(f"UPDATE main.{table} SET {column} = 'only before the log' WHERE {column} IS NOT NULL")
     con.execute("PRAGMA main.wal_checkpoint(TRUNCATE)").fetchall()
-    con.execute("UPDATE main.message SET body = (SELECT p.body FROM plain.message p WHERE p._id = main.message._id)")
+    con.execute(f"UPDATE main.{table} SET {column} = (SELECT p.{column} FROM plain.{table} p WHERE p.rowid = main.{table}.rowid)")
     if dump(con, "main") != dump(con, "plain"):
         sys.exit("the encrypted copy does not hold the rows of the plain database")
     for suffix in ("", "-wal"):
@@ -131,6 +132,7 @@ def main():
     ap.add_argument("--out", required=True, type=pathlib.Path)
     ap.add_argument("--encrypt", type=pathlib.Path)
     ap.add_argument("--profile", choices=sorted(PROFILES))
+    ap.add_argument("--text", default="message.body")
     args = ap.parse_args()
     if bool(args.encrypt) != bool(args.profile):
         ap.error("--encrypt and --profile go together")
@@ -139,7 +141,7 @@ def main():
 
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         if args.encrypt:
-            encrypt(sqlite, args.encrypt, PROFILES[args.profile], args.out, pathlib.Path(tmp))
+            encrypt(sqlite, args.encrypt, PROFILES[args.profile], args.text, args.out, pathlib.Path(tmp))
             return
         expect = {n: build(sqlite, n, p, args.out, pathlib.Path(tmp)) for n, p in PROFILES.items()}
     (args.out / "expect.json").write_text(json.dumps(expect, indent=1) + "\n", encoding="utf-8", newline="\n")

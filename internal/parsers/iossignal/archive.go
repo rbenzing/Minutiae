@@ -9,6 +9,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/decode/plist"
 	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 )
 
 // The app stores most structured values as NSKeyedArchiver archives. The readers here follow a few fixed paths through
@@ -212,6 +213,11 @@ func (a *archive) pairs(o object) (keys, vals []any) {
 type address struct{ ID, Phone string }
 
 func (p address) none() bool { return p == address{} }
+
+// clean is p as text that can stand in a record: an archive can hold any text.
+func (p address) clean() address {
+	return address{common.CleanText([]byte(p.ID), maxText).Text, common.CleanText([]byte(p.Phone), maxText).Text}
+}
 
 func (a *archive) address(v any) address {
 	o, ok := a.object(v, "SignalServiceAddress")
@@ -618,4 +624,57 @@ func readStrings(blob []byte, bud *parse.BudgetView) (out []string, total int64,
 		return true
 	})
 	return out, total, state
+}
+
+// readBookName is the name of an address book entry in the older form.
+func readBookName(blob []byte, bud *parse.BudgetView) (name, state string) {
+	state = readArchive(blob, bud, func(a *archive, root any) bool {
+		o, ok := root.(object)
+		if !ok || o.Class != "Contact" {
+			return false
+		}
+		if name = a.text(o.F["fullName"]); name == "" {
+			name = joined2(a.text(o.F["firstName"]), a.text(o.F["lastName"]))
+		}
+		if name == "" {
+			name = a.text(o.F["nickname"])
+		}
+		return true
+	})
+	return name, state
+}
+
+// detail is one text of the details of an event.
+type detail struct{ Key, Text string }
+
+// readDetails reads the texts of infoMessageUserInfo that are phone numbers and names. The rest of it (group models, lists
+// of changes) is not read.
+func readDetails(blob []byte, bud *parse.BudgetView) (out []detail, state string) {
+	state = readArchive(blob, bud, func(a *archive, root any) bool {
+		o, ok := root.(object)
+		if !ok || (o.Class != "NSDictionary" && o.Class != "NSMutableDictionary") {
+			return false
+		}
+		keys, vals := a.pairs(o)
+		for _, d := range []detail{
+			{"previous_phone", "ChangePhoneNumberOld"},
+			{"new_phone", "ChangePhoneNumberNew"},
+			{"merged_phone", "ThreadMergePhoneNumber"},
+			{"session_phone", "SessionSwitchoverPhoneNumber"},
+			{"known_as_phone", "PhoneNumberDisplayNameBeforeLearningProfileName"},
+			{"known_as_username", "UsernameDisplayNameBeforeLearningProfileName"},
+			{"known_as", "SharedNameDisplayNameBeforeLearningProfileName"},
+		} {
+			for i, k := range keys[:min(len(keys), maxMembers)] {
+				if a.get(k) == "InfoMessageUserInfoKey"+d.Text {
+					if s := a.text(vals[i]); s != "" {
+						out = append(out, detail{d.Key, s})
+					}
+					break
+				}
+			}
+		}
+		return true
+	})
+	return out, state
 }

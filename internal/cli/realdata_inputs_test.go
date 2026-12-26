@@ -49,6 +49,7 @@ var realCLIInputs = map[string]realCLIInput{
 	"android.gallery":        {logical: "android:/data/data/com.google.android.providers.media.module/databases/external.db", file: "external.db"},
 	"ios.photos":             {logical: "ios:CameraRollDomain/Media/PhotoData/Photos.sqlite", file: "Photos.sqlite"},
 	"android.signal":         {logical: "android:/data/data/org.thoughtcrime.securesms/databases/signal.db", file: "signal.db"},
+	"ios.signal":             {logical: "ios:HomeDomain/Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/grdb/signal.sqlite", file: "signal.sqlite"},
 	"media.files":            {logical: "android:/data/media/0/DCIM/Camera/photo.jpg", file: "photo.jpg"},
 }
 
