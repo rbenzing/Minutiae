@@ -513,6 +513,12 @@ func TestClaimUniquenessAllowsDisjointFiles(t *testing.T) {
 	if _, err := artparse.New(c, []artparse.Registered{a, b, gm, gmp}, opts); err != nil {
 		t.Fatalf("disjoint literal file names refused: %v", err)
 	}
+	// Plan 4M3: two patterns for the name, and a fixed directory at the same distance from the file that differs.
+	ig := globClaimer(t, "ig", "messages", "android:Data/*/Library/DirectSQLiteDatabase/*.db", "android:**/DirectSQLiteDatabase/*.db")
+	fb := globClaimer(t, "fb", "messages", "android:**/com.facebook.orca/databases/msys_database_*", "android:Shared/*/Library/lightspeed-userDatabases/*.db")
+	if _, err := artparse.New(c, []artparse.Registered{a, ig, fb}, opts); err != nil {
+		t.Fatalf("files in different directories refused: %v", err)
+	}
 }
 
 // 4I4-T10: a pattern that matches the other final segment, two patterns, or equal literals (also across case) may meet
@@ -521,13 +527,16 @@ func TestClaimUniquenessRefusesFilesThatMayMeet(t *testing.T) {
 	c := newCase(t)
 	opts := artparse.Options{Limits: parse.DefaultLimits()}
 	for name, pair := range map[string][2]string{
-		"wildcard":     {"android:**/x/*.db", "android:**/y/cache4.db"},
-		"equal":        {"android:**/x/cache4.db", "android:**/y/cache4.db"},
-		"equal-fold":   {"android:**/x/Cache4.db", "android:**/y/cache4.db"},
-		"star-literal": {"android:**/x/cache*.db", "android:**/y/cache4.db"},
-		"brace":        {"android:**/x/{a,b}.db", "android:**/y/c.db"},
+		"wildcard":     {"android:**/x/*.db", "android:**/x/cache4.db"},
+		"equal":        {"android:**/x/cache4.db", "android:**/*/cache4.db"},
+		"equal-fold":   {"android:**/x/Cache4.db", "android:**/x/cache4.db"},
+		"star-literal": {"android:**/x/cache*.db", "android:**/cache4.db"},
+		"brace":        {"android:**/x/{a,b}.db", "android:**/x/c.db"},
 		"double-star":  {"android:x/**", "android:y/cache4.db"},
-		"two-patterns": {"android:**/x/msgstore*.db", "android:**/y/cache*.db"},
+		"two-patterns": {"android:**/x/msgstore*.db", "android:**/x/cache*.db"},
+		"other-depth":  {"android:**/x/a/*.db", "android:**/x/*/*.db"},
+		"fold-dir":     {"android:**/x/*.db", "android:**/X/*.db"},
+		"behind-stars": {"android:x/**/*.db", "android:y/**/*.db"},
 		"second-pair":  {"android:**/x/a.db", "android:**/x/b.db"},
 	} {
 		a := globClaimer(t, "pa", "messages", pair[0])

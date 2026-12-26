@@ -65,9 +65,8 @@ func foldTable(s string) string {
 // considers only the jobs whose primary glob matched it, and a primary glob lies inside Meta.Platforms, so parsers of
 // different platforms never claim on one artifact. A parser declaring both platforms counts on both. As amended by
 // 4I4-T10 the rule is also per possible artifact: two claims on one table of one platform do not collide when their
-// files can never be one artifact, decided conservatively from the final segments of the globs of the claims' roles
-// (claimsDisjoint); equal names, a pattern that can match the other's name, two patterns or a role without globs
-// still collide. checkArtifactClaims backs this up per artifact, unchanged.
+// files can never be one artifact, decided conservatively from the last segments of the globs of the claims' roles
+// (claimsDisjoint, globsDisjoint); paths that may be one, or a role without globs, still collide. checkArtifactClaims backs this up per artifact, unchanged.
 func checkClaimUniqueness(regs []Registered) error {
 	type key struct{ platform, table string }
 	type claimant struct {
@@ -92,8 +91,8 @@ func checkClaimUniqueness(regs []Registered) error {
 }
 
 // claimsDisjoint says the files parser a reads in the role of its claim (roleA) and the files parser b reads in the role
-// of its claim (roleB) can never be one artifact: for every pair of globs (one from each side) the final path segments
-// are provably different under foldTable (segmentsDisjoint). A role either parser lacks, or one without globs, is not
+// of its claim (roleB) can never be one artifact: every pair of globs (one from each side) is provably disjoint
+// (globsDisjoint). A role either parser lacks, or one without globs, is not
 // provably disjoint (4I4-T10).
 func claimsDisjoint(a Registered, roleA string, b Registered, roleB string) bool {
 	ga, gb := roleGlobs(a.meta, roleA), roleGlobs(b.meta, roleB)
@@ -102,7 +101,7 @@ func claimsDisjoint(a Registered, roleA string, b Registered, roleB string) bool
 	}
 	for _, x := range ga {
 		for _, y := range gb {
-			if !segmentsDisjoint(finalSegment(x), finalSegment(y)) {
+			if !globsDisjoint(x, y) {
 				return false
 			}
 		}
@@ -119,18 +118,33 @@ func roleGlobs(m parse.Meta, role string) []string {
 	return nil
 }
 
-// finalSegment is the part of glob after its last '/' (after the scheme's ':' when there is no '/').
-func finalSegment(glob string) string {
-	if i := strings.LastIndexByte(glob, '/'); i >= 0 {
-		return glob[i+1:]
+// globsDisjoint says that no path matches both globs: at one distance from the end of the path their segments are
+// provably different (segmentsDisjoint). A segment matches exactly one element of a path; from the first "**", counted
+// from the end, or the "." or ".." of a relative glob, the distance is not known any more (plan 4M3; before it only the last segments were compared).
+func globsDisjoint(x, y string) bool {
+	segments := func(glob string) []string {
+		_, rest, ok := strings.Cut(glob, ":")
+		if !ok {
+			rest = glob
+		}
+		return strings.Split(rest, "/")
 	}
-	if i := strings.IndexByte(glob, ':'); i >= 0 {
-		return glob[i+1:]
+	a, b := segments(x), segments(y)
+	for i := 1; i <= min(len(a), len(b)); i++ {
+		s, t := a[len(a)-i], b[len(b)-i]
+		for _, e := range []string{s, t} {
+			if e == "**" || e == "." || e == ".." {
+				return false
+			}
+		}
+		if segmentsDisjoint(s, t) {
+			return true
+		}
 	}
-	return glob
+	return false
 }
 
-// segmentsDisjoint is true only when no file name can match both final segments. Two literals (no glob
+// segmentsDisjoint is true only when no element of a path can match both segments. Two literals (no glob
 // metacharacter) are disjoint when they differ under foldTable; a literal and a pattern when the pattern does not match
 // the literal (folded). Two patterns, an empty segment and any brace or escape syntax are not decided: they collide.
 // path.Match is not the project's glob (parse/glob.go treats only '*' as special) and over-approximates it, which is sound
