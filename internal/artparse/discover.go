@@ -307,7 +307,7 @@ func (h *Host) discoverFull(ctx context.Context, snap *Snapshot, sel Selection, 
 	for _, m := range snap.records {
 		counts.ByKind[m.Source.Kind]++
 		ancestor := false
-		if m.Source.Kind == "extract" {
+		if m.Source.Kind == "extract" || m.Source.Kind == evidence.KindDecrypt {
 			_, ancestor = snap.recoveryTrail(m.ID)
 		}
 		ok, _, excl := classify(m, sel.IncludeSnapshots, sel.IncludeRecovered || explicit[m.ID] || sel.admitRecovered[m.ID], ancestor)
@@ -441,6 +441,10 @@ func (h *Host) name(m evidence.ManifestRecord, env Env) *candidate {
 		key = "\x02" + m.ID // alone in its group: it is never bundled with anything
 	}
 	c.group = key + "\x01" + snapshotKey(c.snapshot)
+	if m.Source.Kind == evidence.KindDecrypt {
+		h.nameDecrypted(c, env)
+		return c
+	}
 	for _, n := range h.namers {
 		if l, ok := n.Logical(m, env); ok {
 			c.logical, c.named = l, true
@@ -455,6 +459,27 @@ func (h *Host) name(m evidence.ManifestRecord, env Env) *candidate {
 		}
 	}
 	return c
+}
+
+// nameDecrypted gives a decrypted copy the logical path of the encrypted database it belongs to (a log: that path and
+// "-wal"). Its own file name is a label and is never read.
+func (h *Host) nameDecrypted(c *candidate, env Env) {
+	d := c.rec.Source.Derived
+	if d == nil || d.Decryption == nil || env.record == nil {
+		return
+	}
+	db, ok := env.record(d.Decryption.Database)
+	if !ok || db.Source.Kind == evidence.KindDecrypt {
+		return
+	}
+	p := h.name(db, env)
+	if !p.named {
+		return
+	}
+	c.logical, c.named, c.backup = p.logical, true, p.backup
+	if d.Decryption.Role == evidence.DecryptedLog {
+		c.logical.Path += "-wal"
+	}
 }
 
 func (h *Host) selectParsers(refs []ParserRef) ([]Registered, error) {

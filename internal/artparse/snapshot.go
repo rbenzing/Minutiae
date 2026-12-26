@@ -59,6 +59,7 @@ func (h *Host) TakeSnapshot() (*Snapshot, error) {
 		s.byID[m.ID], paths[m.Path] = i, m.ID
 	}
 	s.env = buildEnv(recs, audit)
+	s.env.record = s.Record
 	return s, nil
 }
 

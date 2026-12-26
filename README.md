@@ -198,6 +198,7 @@ minutiae image recover --case ./cases/CASE01 <ref> -p 1 --all            # recov
 minutiae image carve   --case ./cases/CASE01 <ref> -p 1                  # signature carving of the unallocated space (default scope)
 minutiae image carve   --case ./cases/CASE01 <ref> -p 1 --raw --types jpeg,sqlite   # the whole partition, only these types
 minutiae image slack   --case ./cases/CASE01 <ref> -p 1                  # file and volume slack as slack artifacts
+minutiae sqlite decrypt --case ./cases/CASE01 --key-file key.txt <id>     # decrypted copy of an SQLCipher database (Signal), with a key you have
 minutiae sqlite recover --case ./cases/CASE01 <artifact id>              # deleted, WAL and journal rows of a database artifact
 minutiae case verify   --case ./cases/CASE01                             # recomputes recovered files, carves, slack and rows
 ```

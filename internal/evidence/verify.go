@@ -152,6 +152,7 @@ func (c *Case) verifyRun(ctx context.Context, observe verifyChunkObserver, o Ver
 	doneArtifacts()
 
 	c.checkDerived(&rep, recs)
+	checkDecryptions(&rep, recs)
 	c.crossCheckAudit(&rep, recs, audited)
 	c.crossCheckDB(&rep, recs)
 	c.checkTmp(&rep)

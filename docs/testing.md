@@ -234,4 +234,4 @@ CGO_ENABLED=0 go build -ldflags "-X github.com/rbenzing/minutiae/internal/versio
 CGO_ENABLED=1 go build -ldflags "-X github.com/rbenzing/minutiae/internal/version.Version=v1.0.0 -X github.com/rbenzing/minutiae/internal/version.Commit=$(git rev-parse --short HEAD)" -o bin/minutiae-cgo.exe ./cmd/minutiae
 ```
 Run `go run ./tools/check` before a release build: it verifies the generated parser identities (`internal/parsers/identity_gen.go` against `parsers.lock`, `tools/parserhash -check`), which a plain `go build` does not.
-
+- SQLCipher fixtures (plan 10A): `internal/decode/sqlcipher/testdata` holds two databases with their `-wal`, written by the real library, and `expect.json`, the library's own reading of them (`tools/fixtures/sqlcipher.py`, see `tools/fixtures/README.md`). They are not byte-reproducible (random salts and IVs), so regenerate all of them together. Each log ends in frames of an older generation. Fuzz: `go test ./internal/decode/sqlcipher -run '^$' -fuzz '^FuzzDecrypt$' -fuzztime 60s -parallel 2`.

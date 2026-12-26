@@ -96,6 +96,10 @@ func printProvHop(w io.Writer, p records.Provenance, i int, h records.Hop) {
 		if d.Encrypted {
 			text += ", encrypted"
 		}
+		if x := d.Decryption; x != nil {
+			text = fmt.Sprintf("decrypted %s of %s (%s, profile %s): %d pages, %d failed their check", printable(x.Role), printable(d.ParentID),
+				printable(x.Scheme), printable(x.Profile), x.Pages, x.FailedPages)
+		}
 		sub("derived:", "%s", text)
 		switch {
 		case d.RunsArtifact != "":

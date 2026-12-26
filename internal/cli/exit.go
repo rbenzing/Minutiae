@@ -9,6 +9,7 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/artparse"
 	"github.com/rbenzing/minutiae/internal/dbrecover"
+	"github.com/rbenzing/minutiae/internal/decode/sqlcipher"
 	"github.com/rbenzing/minutiae/internal/device"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/examine"
@@ -101,7 +102,8 @@ func ExitCode(err error) int {
 		errors.Is(err, records.ErrInvalidFilter), errors.Is(err, records.ErrInvalidPage),
 		errors.Is(err, artparse.ErrSelection), errors.Is(err, artparse.ErrNotParserInput),
 		errors.Is(err, records.ErrInvalidQuery), errors.Is(err, records.ErrIndexNotCurrent), errors.Is(err, examine.ErrInvalidLimit),
-		errors.Is(err, examine.ErrInvalidCarveOption), errors.Is(err, keywords.ErrBadList), errors.Is(err, hashsets.ErrBadSet):
+		errors.Is(err, examine.ErrInvalidCarveOption), errors.Is(err, keywords.ErrBadList), errors.Is(err, hashsets.ErrBadSet),
+		errors.Is(err, sqlcipher.ErrBadKey), errors.Is(err, sqlcipher.ErrNotEncrypted), errors.Is(err, examine.ErrNotDecryptInput):
 		return ExitUsage
 	case isDBRecoverUsage(err):
 		return ExitUsage

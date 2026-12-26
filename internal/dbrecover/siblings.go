@@ -145,6 +145,8 @@ func kindClass(kind string) string {
 		return "pull"
 	case "extract", evidence.KindRecover:
 		return "fs"
+	case evidence.KindDecrypt:
+		return "decrypt"
 	}
 	return ""
 }
@@ -241,6 +243,27 @@ func scanOne(man []evidence.ManifestRecord, db evidence.ManifestRecord, suffix s
 			}
 			if rd.ParentID == d.ParentID && rd.Partition == d.Partition && sameSnapshot(rd.Snapshot, d.Snapshot) && rd.FSPath == want {
 				same = append(same, r.ID)
+			}
+		}
+	case "decrypt": // a copy names the encrypted database it belongs to; the logs of the same run are its companions
+		key, ok := acquisitionKey(db.Path)
+		if d := db.Source.Derived; d == nil || d.Decryption == nil || d.Decryption.Role != evidence.DecryptedDatabase || !ok {
+			return noID("a decrypted artifact that is not described as a database")
+		}
+		enc := db.Source.Derived.Decryption.Database
+		by = fmt.Sprintf("decrypted %s of the encrypted database %s, acquisition %s", quoteCap(suffix), quoteCap(enc), quoteCap(key))
+		if suffix != "-wal" {
+			break // a rollback journal is never decrypted
+		}
+		for _, r := range man {
+			rd := r.Source.Derived
+			if r.ID == db.ID || !candidateOf(r, "decrypt") || rd == nil || rd.Decryption == nil || rd.Decryption.Role != evidence.DecryptedLog || rd.Decryption.Database != enc {
+				continue
+			}
+			if k, ok := acquisitionKey(r.Path); ok && k == key {
+				same = append(same, r.ID)
+			} else {
+				other = append(other, r.ID)
 			}
 		}
 	default:

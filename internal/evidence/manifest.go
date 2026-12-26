@@ -136,6 +136,9 @@ type Derivation struct {
 	// Recovery is set on artifacts of the recovered kinds (recover, carve, slack,
 	// journal, report): the class, method, confidence and allocation evidence.
 	Recovery *Recovery `json:"recovery,omitempty"`
+
+	// Decryption is set on artifacts of kind decrypt.
+	Decryption *Decryption `json:"decryption,omitempty"`
 }
 
 // SnapshotRef names the filesystem snapshot a derived artifact was read from:

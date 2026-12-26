@@ -3981,3 +3981,15 @@ its SHA-256 is pinned in `internal/parsers/mediafiles/mediafiles_test.go`. Regen
 ```
 py -3 -B -I tools/fixtures/media_files.py internal/parsers/mediafiles/testdata/files.json
 ```
+
+## Encrypted databases (plan 10A)
+
+`sqlcipher.py` (Python 3.13, no Docker, not part of `gen.sh all`) has the real SQLCipher library write one database for each
+supported set of settings, with its write-ahead log, and records what the library itself reads back. It needs the wheel
+`sqlcipher3-0.7.0-cp313-cp313-win_amd64.whl` from PyPI (SHA-256
+`63d5ea7d713d6ed69ff3e5cfb042b7350c4947e4c1b5faca5fd405250015cc8c`; SQLCipher 4.22.0 community), unpacked into a scratch
+directory. The keys are counting bytes and protect nothing.
+
+```
+python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/decode/sqlcipher/testdata
+```

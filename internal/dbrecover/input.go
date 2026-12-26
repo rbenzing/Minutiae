@@ -34,10 +34,10 @@ type sealedSet struct {
 // database input, with the reason when it may not.
 func eligibleKind(rec evidence.ManifestRecord) (bool, string) {
 	switch rec.Source.Kind {
-	case "file", "backup", "extract", evidence.KindRecover, evidence.KindCarve:
+	case "file", "backup", "extract", evidence.KindRecover, evidence.KindCarve, evidence.KindDecrypt:
 		return true, ""
 	}
-	return false, fmt.Sprintf("an artifact of kind %q is not database input (only file, backup, extract, recover and carve are)", rec.Source.Kind)
+	return false, fmt.Sprintf("an artifact of kind %q is not database input (only file, backup, extract, recover, carve and decrypt are)", rec.Source.Kind)
 }
 
 // ctxReader fails a read once ctx is done, so a long hash can be cancelled.

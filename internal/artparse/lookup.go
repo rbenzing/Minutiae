@@ -33,7 +33,7 @@ var _ parse.Lookuper = (*lookuper)(nil)
 // lookupEligible: live artifacts only (the F6 allowlist without snapshots, and nothing with a recovered
 // ancestor), plus the artifacts of the job's own snapshot when the job is snapshot-derived.
 func (b *bundle) lookupEligible(m evidence.ManifestRecord) bool {
-	if m.Source.Kind == "extract" {
+	if m.Source.Kind == "extract" || m.Source.Kind == evidence.KindDecrypt {
 		if _, recovered := b.snap.recoveryTrail(m.ID); recovered {
 			return false
 		}

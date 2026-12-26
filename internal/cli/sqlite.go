@@ -24,8 +24,8 @@ import (
 // them per recovery method with their confidence, and `records list` marks them [recovered:...].
 
 func newSQLiteCmd(d Deps, opts *rootOptions) *cobra.Command {
-	cmd := newGroupCmd("sqlite", "Recover deleted rows from SQLite artifacts")
-	cmd.AddCommand(newSQLiteRecoverCmd(d, opts))
+	cmd := newGroupCmd("sqlite", "Decrypt SQLite artifacts and recover their deleted rows")
+	cmd.AddCommand(newSQLiteRecoverCmd(d, opts), newSQLiteDecryptCmd(d, opts))
 	return cmd
 }
 

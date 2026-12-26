@@ -20,6 +20,9 @@ type Env struct {
 	// nil for a snapshot that was never passed to ResolveBackups (4E-R40): that is "not resolved",
 	// never "no backup".
 	Backups map[string]*BackupMap
+	// record is the manifest record of an id in the snapshot (nil outside one): a decrypted copy is named by the
+	// encrypted database it belongs to.
+	record func(id string) (evidence.ManifestRecord, bool)
 }
 
 // Namer derives a logical path from a manifest record.
@@ -66,6 +69,17 @@ func classify(m evidence.ManifestRecord, includeSnapshots, includeRecovered, rec
 		switch {
 		case d == nil:
 			return false, "extract artifact without a derivation", exclNone
+		case d.Snapshot != nil && !includeSnapshots:
+			return false, reasonSnapshot, exclSnapshot
+		case recoveredAncestor && !includeRecovered:
+			return false, reasonRecovered, exclRecovered
+		}
+		return true, "", exclNone
+	case evidence.KindDecrypt: // live, of a snapshot or recovered as its encrypted parent is
+		d := m.Source.Derived
+		switch {
+		case d == nil || d.Decryption == nil:
+			return false, "decrypted artifact without a decryption description", exclNone
 		case d.Snapshot != nil && !includeSnapshots:
 			return false, reasonSnapshot, exclSnapshot
 		case recoveredAncestor && !includeRecovered:
@@ -163,6 +177,8 @@ func WhyNoLogical(m evidence.ManifestRecord, env Env) string {
 		return "remote path is not a usable path"
 	case "extract", "recover":
 		return "filesystem type or path has no platform mapping"
+	case evidence.KindDecrypt:
+		return "the encrypted database it was decrypted from has no logical path"
 	case "carve":
 		return "carved data has no filesystem path"
 	case "backup":
