@@ -3993,3 +3993,11 @@ directory. The keys are counting bytes and protect nothing.
 ```
 python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/decode/sqlcipher/testdata
 ```
+
+With `--encrypt` the same library encrypts a plain fixture and stops if the copy does not hold the same rows. The message
+bodies reach their final values only in the log, so a reader that drops the log is noticed (plan 4L1, the test
+`TestSignalFromTheEncryptedDatabaseToRecords` of `internal/cli`). Regenerate it whenever `signal-333` changes:
+
+```
+python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/cli/testdata --encrypt internal/parsers/androidsignal/testdata/signal-333.db.gz --profile passphrase-v3
+```
