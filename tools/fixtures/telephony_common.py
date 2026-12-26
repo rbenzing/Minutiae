@@ -435,8 +435,20 @@ class Unmapped:
         self.reason = reason
 
 
+def _recovered(out, scen, h, rec):
+    """Adds the expected record rec of the history row h to the recover oracle out."""
+    table, cell = h["table"], h["cell"]
+    out["digests"].append({"table": table, "rowid": h["rowid"], "file": cell["file"], "page": cell["page"],
+                           "offset": cell["offset"], "length": cell["length"], "digest": record_digest(rec)})
+    if scen.full is None or scen.full(table, h["rowid"]):
+        out["records"].append({
+            "table": table, "rowid": h["rowid"], "method": h["method"], "relation": h["relation"], "basis": h["basis"],
+            "origin": h["origin"], "confidence": h["confidence"], "notes": h["notes"], "file": cell["file"],
+            "page": cell["page"], "offset": cell["offset"], "length": cell["length"], "record": rec})
+
+
 def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies nobody", with_relation=False):
-    """The <variant>.recover.expect.json content. expect_fn(table, d, env, file) returns the expected record, or None
+    """The <variant>.recover.expect.json content. expect_fn(table, d, env, file) returns the expected record, a list of them, or None
     for a row the mapping cannot make a record of (it identifies nobody): the oracle then lists it under unmapped with
     the reason nobody (a string, or a dict {table: string} when the tables give different reasons), or Unmapped(reason)
     to list it with that reason. with_relation: expect_fn is called with the history row's relation as a fifth
@@ -483,13 +495,8 @@ def recover_oracle(variant, files, scen, make_env, expect_fn, nobody="identifies
                 u.update((k, cell[k]) for k in ("file", "page", "offset", "length"))
             out["unmapped"].append(u)
             continue
-        out["digests"].append({"table": table, "rowid": h["rowid"], "file": cell["file"], "page": cell["page"],
-                               "offset": cell["offset"], "length": cell["length"], "digest": record_digest(rec)})
-        if scen.full is None or scen.full(table, h["rowid"]):
-            out["records"].append({
-                "table": table, "rowid": h["rowid"], "method": h["method"], "relation": h["relation"], "basis": h["basis"],
-                "origin": h["origin"], "confidence": h["confidence"], "notes": h["notes"], "file": cell["file"],
-                "page": cell["page"], "offset": cell["offset"], "length": cell["length"], "record": rec})
+        for one in rec if isinstance(rec, list) else [rec]:  # a row can give several records, in this order
+            _recovered(out, scen, h, one)
     # Written: the versions the scenario stored (and the live ones at the end) that occur in some history page image.
     # A typed record may carry only such a version: anything else was invented or misread.
     # A history row of basis schema that equals a live row is dropped as a duplicate of live (relation absent from

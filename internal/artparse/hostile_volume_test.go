@@ -90,11 +90,11 @@ func hostilePageSize(t *testing.T, b []byte) int {
 	return ps
 }
 
-// largestFixture returns the name and decompressed bytes of the largest <name>.db.gz of dir (a parser's
+// largestFixture returns the name and decompressed bytes of the largest <prefix>*.db.gz of dir (a parser's
 // images database is not its primary).
-func largestFixture(t *testing.T, dir string) (string, []byte) {
+func largestFixture(t *testing.T, dir, prefix string) (string, []byte) {
 	t.Helper()
-	paths, err := filepath.Glob(filepath.Join(dir, "testdata", "*.db.gz"))
+	paths, err := filepath.Glob(filepath.Join(dir, "testdata", prefix+"*.db.gz"))
 	if err != nil || len(paths) == 0 {
 		t.Fatalf("no fixtures in %s: %v", dir, err)
 	}
@@ -171,7 +171,8 @@ func hostileRegistry(t *testing.T) []artparse.Registered {
 	return out
 }
 
-// hostileDirs maps a parser name to its package directory under internal/parsers.
+// hostileDirs maps a parser name to its package directory under internal/parsers, with ":<prefix>" of its fixtures when
+// the package holds two parsers.
 var hostileDirs = map[string]string{
 	"android.mmssms": "androidmms", "android.calllog": "androidcalllog", "android.contacts": "androidcontacts",
 	"ios.sms": "iossms", "ios.calls": "ioscalls", "ios.addressbook": "iosaddressbook",
@@ -186,6 +187,8 @@ var hostileDirs = map[string]string{
 	"ios.photos":             "iosphotos",
 	"android.signal":         "androidsignal",
 	"ios.signal":             "iossignal",
+	"android.instagram":      "instagram:android-",
+	"ios.instagram":          "instagram:ios-",
 }
 
 // hostileBackupFiles are the parsers whose primary glob no generic device path matches (the iOS WhatsApp databases live in an
@@ -198,6 +201,7 @@ var hostileBackupFiles = map[string][2]string{
 	"ios.telegram":          {"HomeDomain", "Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/telegram-data/account-1000000000/postbox/db/db_sqlite"},
 	"ios.photos":            {"CameraRollDomain", "Media/PhotoData/Photos.sqlite"},
 	"ios.signal":            {"HomeDomain", "Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/grdb/signal.sqlite"},
+	"ios.instagram":         {"HomeDomain", "Containers/Data/Application/1A2B0000-0000-4000-8000-000000000001/Library/Application Support/DirectSQLiteDatabase/1001.db"},
 }
 
 // hostileLivePaths are device paths for parsers that parse only the app's live database (R7): the generic
@@ -303,7 +307,8 @@ func TestHostileAuditVolumeIsBounded(t *testing.T) {
 		if !ok {
 			t.Fatalf("parser %s has no fixture directory in hostileDirs", meta.Name)
 		}
-		fixName, fixture := largestFixture(t, filepath.Join("..", "parsers", dir))
+		dir, prefix, _ := strings.Cut(dir, ":")
+		fixName, fixture := largestFixture(t, filepath.Join("..", "parsers", dir), prefix)
 		backupFile, inBackup := hostileBackupFiles[meta.Name]
 		var remote, acqType string
 		if !inBackup {

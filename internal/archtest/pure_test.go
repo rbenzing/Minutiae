@@ -99,6 +99,7 @@ const (
 	dirDecodeSQL    = "internal/decode/sqlitedb"
 	dirDecodeRec    = "internal/decode/sqlitedb/recrun"
 	dirDecodeCell   = "internal/decode/sqlitedb/rowcell"
+	dirDecodeChat   = "internal/decode/chat"
 	dirDecodeCensus = "internal/decode/sqlitedb/census"
 	dirDecodeCipher = "internal/decode/sqlcipher"
 	dirRTAll        = "internal/recordtypes/all"
@@ -357,6 +358,8 @@ func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
 	case rel == dirParse: // the contract
 		return setOf(pcDecode, pcSqlitefile, pcParser).has(class)
 	case dirRel == dirDecodeCell && (rel == dirRTCommon || rel == dirRecordtype+"/message"): // cleaned texts and message bodies, for the parsers that share it
+		return true
+	case dirRel == dirDecodeChat && (rel == dirRTCommon || recordTypePackages[rel]): // it writes the records of the messaging applications for their parsers
 		return true
 	case rel == dirRTCommon: // payload helpers
 		return setOf(pcRTType, pcParser).has(class)
@@ -1314,6 +1317,7 @@ var purityRequired = []string{
 	"internal/decode/postbox",
 	"internal/decode/fts5",
 	"internal/decode/sqlcipher",
+	"internal/decode/chat",
 	"internal/decode/jsontext",
 	"internal/decode/plist/keyed",
 	"internal/decode/sqlitedb/rowcell",
@@ -1329,6 +1333,7 @@ var purityRequired = []string{
 	"internal/parsers/iosphotos",
 	"internal/parsers/androidsignal",
 	"internal/parsers/iossignal",
+	"internal/parsers/instagram",
 	"internal/carve",
 }
 
@@ -1531,6 +1536,9 @@ func TestPurityAllowlistSelfTest(t *testing.T) {
 		{pcDecode, dirDecodeSQL, m + "internal/records", true},
 		{pcDecode, dirDecodeCell, m + "internal/recordtypes/message", true},
 		{pcDecode, dirDecodeCell, m + "internal/recordtypes/call", false},
+		{pcDecode, dirDecodeChat, m + "internal/recordtypes/call", true},
+		{pcDecode, dirDecodeChat, m + "internal/recordtypes/all", false},
+		{pcDecode, dirDecodeChat, m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL + "/rowrun", m + "internal/recordtypes/common", false},
 		{pcDecode, dirDecodeSQL, "sync", false},
 		{pcDecode, dirDecodeSQL, "os", false},
@@ -2009,6 +2017,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/decode/postbox":            pcDecode,
 		"internal/decode/fts5":               pcDecode,
 		"internal/decode/sqlcipher":          pcDecode,
+		"internal/decode/chat":               pcDecode,
 		"internal/decode/jsontext":           pcDecode,
 		"internal/decode/plist/keyed":        pcDecode,
 		"internal/decode/sqlitedb/rowcell":   pcDecode,
@@ -2033,6 +2042,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/parsers/androidgallery":        pcParser, // plan 4K1
 		"internal/parsers/androidsignal":         pcParser, // plan 4L1
 		"internal/parsers/iossignal":             pcParser, // plan 4L2
+		"internal/parsers/instagram":             pcParser, // plan 4M1
 		"internal/parsers/mediafiles":            pcParser, // plan 4K2
 		"internal/decode/photometa":              pcDecode, // plan 4K2
 		"internal/parsers/iosphotos":             pcParser, // plan 4K1

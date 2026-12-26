@@ -4024,3 +4024,14 @@ the archived objects of the app itself, so the parser's reader is checked agains
 python -B -I tools/fixtures/telephony_gen.py --family signal-ios --out internal/parsers/iossignal/testdata --pins-go internal/parsers/iossignal/pins_test.go --pins-package iossignal_test
 python -B -I tools/fixtures/telephony_gen.py --family signal-ios --recover-oracle --out internal/parsers/iossignal/testdata
 ```
+
+## Instagram (plan 4M1)
+
+`instagram.py` (family `instagram`) builds six variants from `schemas/instagram/{android-10,android-11,ios}.sql`, which are the
+schemas of real stores; every name, number and text in the rows is invented. `chat_common.py` holds the rules every messaging
+application shares:
+
+```
+python -B -I tools/fixtures/telephony_gen.py --family instagram --out internal/parsers/instagram/testdata --pins-go internal/parsers/instagram/pins_test.go --pins-package instagram_test
+python -B -I tools/fixtures/telephony_gen.py --family instagram --recover-oracle --out internal/parsers/instagram/testdata
+```

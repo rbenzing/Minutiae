@@ -16,6 +16,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/androidwacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/androidwhatsapp"
 	"github.com/rbenzing/minutiae/internal/parsers/chromium"
+	"github.com/rbenzing/minutiae/internal/parsers/instagram"
 	"github.com/rbenzing/minutiae/internal/parsers/iosaddressbook"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalendar"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalls"
@@ -61,5 +62,7 @@ func All() []parse.Parser {
 		mediafiles.Parser{},
 		androidsignal.Parser{},
 		iossignal.Parser{},
+		instagram.Android{},
+		instagram.IOS{},
 	}
 }

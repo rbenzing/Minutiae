@@ -13,6 +13,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/androidwacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/androidwhatsapp"
 	"github.com/rbenzing/minutiae/internal/parsers/chromium"
+	"github.com/rbenzing/minutiae/internal/parsers/instagram"
 	"github.com/rbenzing/minutiae/internal/parsers/iosaddressbook"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalendar"
 	"github.com/rbenzing/minutiae/internal/parsers/ioscalls"
@@ -57,6 +58,8 @@ var claimsOf = map[string][]string{
 	"ios.photos":                {"ZASSET", "ZGENERICASSET"},
 	"android.signal":            {"message", "call", "recipient"},
 	"ios.signal":                {"model_TSInteraction", "CallRecord", "model_SignalRecipient"},
+	"android.instagram":         {"messages", "threads"},
+	"ios.instagram":             {"messages", "threads"},
 }
 
 // 4A's registry tests ranged over an empty registry; with the Android telephony parsers in it they are real
@@ -141,6 +144,8 @@ func TestEveryFirstSetParserClaimsItsClaimableTables(t *testing.T) {
 		"android.telegram":          androidtelegram.ClaimableTables,
 		"android.signal":            androidsignal.ClaimableTables,
 		"ios.signal":                iossignal.ClaimableTables,
+		"android.instagram":         instagram.ClaimableTables,
+		"ios.instagram":             instagram.ClaimableTables,
 	}
 	for name, fn := range claimable {
 		var found parse.Parser

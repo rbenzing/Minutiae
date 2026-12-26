@@ -311,6 +311,19 @@ func TestRealDataParsers(t *testing.T) {
 			counts := engineCounts(t, s, t.TempDir(), claimed)
 			for _, tb := range claimed {
 				k := strings.ToLower(tb)
+				if want, ok := counts[tb]; ok && severalPerRow[p.Meta().Name] == tb { // people met before are counted by a note
+					rows := map[string]bool{}
+					for _, l := range recLocs {
+						if strings.HasPrefix(l, "sqlite:table="+tb+";") {
+							rows[l] = true
+						}
+					}
+					if int64(len(rows))+perTableWarnings[k] > want {
+						t.Errorf("table %s: records of %d rows, %d row warnings, but only %d rows", tb, len(rows), perTableWarnings[k], want)
+					}
+					t.Logf("table %s: %d records of %d of %d rows, %s people repeated", tb, perTableRecords[k], len(rows), want, res.Notes["repeated_contacts"])
+					continue
+				}
 				got := perTableRecords[k] + perTableWarnings[k]
 				var folded int64
 				if noteKey, ok := noteRows[p.Meta().Name][tb]; ok { // a row without a record of its own is counted by its note (B6)
@@ -445,8 +458,14 @@ func TestRealDataTypedRecovery(t *testing.T) {
 // noteRows names, per parser and claimed table, the run note that counts the rows of that table which have no record
 // of their own because the parser folded them into another record: android.googlemessages joins a text part into its
 // message, so parts: joined + orphan records + row warnings = rows (4I5, B6). android.gallery counts the files that are no
-// photo or video by their kind (4K1).
-var noteRows = map[string]map[string]string{"android.googlemessages": {"parts": "parts.joined"}, "android.gallery": {"files": "not_media"}}
+// photo or video by their kind (4K1). The messaging parsers over decode/chat join the end of a call to its start (4M1).
+var noteRows = map[string]map[string]string{
+	"android.googlemessages": {"parts": "parts.joined"}, "android.gallery": {"files": "not_media"},
+	"android.instagram": {"messages": "joined_call_ends"}, "ios.instagram": {"messages": "joined_call_ends"},
+}
+
+// severalPerRow names the table of a parser whose rows give a record for each person they name, once for the whole store.
+var severalPerRow = map[string]string{"android.instagram": "threads", "ios.instagram": "threads"}
 
 // notedRows is the number of rows a note counts: one integer, or a list like audio:3,none:77, which is added up.
 func notedRows(note string) (int64, error) {
