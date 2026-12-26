@@ -1321,6 +1321,7 @@ var purityRequired = []string{
 	"internal/parsers/androidgallery",
 	"internal/parsers/mediafiles", "internal/decode/photometa",
 	"internal/parsers/iosphotos",
+	"internal/parsers/androidsignal",
 	"internal/carve",
 }
 
@@ -2017,6 +2018,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/parsers/androidgooglemessages": pcParser, // plan 4I5
 		"internal/parsers/iostelegram":           pcParser, // plan 4I6
 		"internal/parsers/androidgallery":        pcParser, // plan 4K1
+		"internal/parsers/androidsignal":         pcParser, // plan 4L1
 		"internal/parsers/mediafiles":            pcParser, // plan 4K2
 		"internal/decode/photometa":              pcDecode, // plan 4K2
 		"internal/parsers/iosphotos":             pcParser, // plan 4K1

@@ -11,6 +11,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/androidgallery"
 	"github.com/rbenzing/minutiae/internal/parsers/androidgooglemessages"
 	"github.com/rbenzing/minutiae/internal/parsers/androidmms"
+	"github.com/rbenzing/minutiae/internal/parsers/androidsignal"
 	"github.com/rbenzing/minutiae/internal/parsers/androidtelegram"
 	"github.com/rbenzing/minutiae/internal/parsers/androidwacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/androidwhatsapp"
@@ -57,5 +58,6 @@ func All() []parse.Parser {
 		androidgallery.Parser{},
 		iosphotos.Parser{},
 		mediafiles.Parser{},
+		androidsignal.Parser{},
 	}
 }

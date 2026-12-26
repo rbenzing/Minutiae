@@ -1,0 +1,1 @@
+{"ddl":"","extra_files":[],"family":"signal-android","generator":{"files":{"db":"b177a12589c96df3facb195fbf4d1dad057de49007857b91f5e8e1c6a4e6c641"},"python":"3.13.17","sqlite":"3.50.4","tool":"tools/fixtures/telephony_gen.py"},"notes":{},"records":[],"variant":"signal-other","warnings":[]}
