@@ -150,41 +150,6 @@ func (c *countingCtx) Match(_, _ string, _ parse.JoinKey) ([]parse.Row, error) {
 	return nil, nil
 }
 
-// cells is a row of a table with these values; a column that is not named is NULL.
-func cells(table string, names []string, vals map[string]any) parsertest.FakeRow {
-	r := parsertest.FakeRow{Name: table, ID: 1, Cells: make([]parsertest.FakeCell, len(names))}
-	for i, n := range names {
-		switch v := vals[n].(type) {
-		case string:
-			r.Cells[i] = parsertest.FakeCell{Kind: parsertest.CellText, B: []byte(v)}
-		case []byte:
-			r.Cells[i] = parsertest.FakeCell{Kind: parsertest.CellBlob, B: v}
-		case int64:
-			r.Cells[i] = parsertest.FakeCell{Kind: parsertest.CellInt, I: v}
-		}
-	}
-	return r
-}
-
-// rowsCtx answers every join by text with its rows.
-type rowsCtx struct {
-	parse.MapContext
-	in   *parse.Input
-	cols map[string][]string
-	rows []parse.Row
-}
-
-func (c *rowsCtx) Input() *parse.Input          { return c.in }
-func (c *rowsCtx) Column(table, col string) int { return slices.Index(c.cols[table], col) }
-func (c *rowsCtx) Match(_, _ string, _ parse.JoinKey) ([]parse.Row, error) {
-	return c.rows, nil
-}
-
-func ctxOf(cols map[string][]string, rows ...parse.Row) *rowsCtx {
-	art := parse.Artifact{ID: "a1", Size: 100, Logical: fakePath}
-	return &rowsCtx{in: &parse.Input{Primary: art, Artifacts: map[string]parse.Artifact{"db": art}, Budget: parse.NewBudget(256 << 20).View()}, cols: cols, rows: rows}
-}
-
 func columnsOf(ios bool) map[string][]string {
 	if ios {
 		return map[string][]string{tblMessages: rowcell.Names(iosMessageSpecs()), tblThreads: rowcell.Names(iosThreadSpecs())}
@@ -193,66 +158,56 @@ func columnsOf(ios bool) map[string][]string {
 }
 
 // mapOne maps a message row beside these thread rows.
-func mapOne(t *testing.T, ios bool, msg map[string]any, threads ...map[string]any) records.Record {
+func mapOne(t *testing.T, ios bool, msg parsertest.Vals, threads ...parsertest.Vals) records.Record {
 	t.Helper()
-	cols := columnsOf(ios)
 	mp := androidMessages(&memo{})
 	if ios {
 		mp = iosMessages(&memo{})
 	}
-	var rows []parse.Row
-	for _, th := range threads {
-		rows = append(rows, cells(tblThreads, cols[tblThreads], th))
-	}
-	recs, err := mp.Map(ctxOf(cols, rows...), cells(tblMessages, cols[tblMessages], msg))
-	if err != nil || len(recs) != 1 {
-		t.Fatalf("%d records, %v", len(recs), err)
+	recs := parsertest.OneRow{Logical: fakePath, Columns: columnsOf(ios)}.Map(t, mp, msg, parsertest.Joins{tblThreads: threads})
+	if len(recs) != 1 {
+		t.Fatalf("%d records", len(recs))
 	}
 	return recs[0]
 }
 
-func rawOf(r records.Record) map[string]any {
-	raw, _ := r.Payload["raw"].(map[string]any)
-	return raw
-}
-
-func androidMessage(more map[string]any) map[string]any {
-	m := map[string]any{"user_id": "1001", "server_item_id": "1", "thread_id": "501", "timestamp": int64(1700000000000000), "message_type": "text", "text": "hi", "message": []byte(jsonMessage)}
+func androidMessage(more parsertest.Vals) parsertest.Vals {
+	m := parsertest.Vals{"user_id": "1001", "server_item_id": "1", "thread_id": "501", "timestamp": int64(1700000000000000), "message_type": "text", "text": "hi", "message": []byte(jsonMessage)}
 	maps.Copy(m, more)
 	return m
 }
 
-func androidThreadRow(owner any) map[string]any {
-	return map[string]any{"user_id": owner, "thread_id": "501", "thread_info": `{"recipients":[{"id":"2002","full_name":"Ann"}],"canonical":true}`}
+func androidThreadRow(owner any) parsertest.Vals {
+	return parsertest.Vals{"user_id": owner, "thread_id": "501", "thread_info": `{"recipients":[{"id":"2002","full_name":"Ann"}],"canonical":true}`}
 }
 
 // Which conversation a message is in is decided by one readable row of its account, and otherwise not at all.
 func TestAThreadIsDecidedOrNot(t *testing.T) {
 	own, blob := androidThreadRow("1001"), []byte{1}
-	many := slices.Repeat([]map[string]any{androidThreadRow("9")}, rowcell.MaxList+1)
+	many := slices.Repeat([]parsertest.Vals{androidThreadRow("9")}, rowcell.MaxList+1)
 	for _, tc := range []struct {
 		name      string
-		msg       map[string]any
-		threads   []map[string]any
+		msg       parsertest.Vals
+		threads   []parsertest.Vals
 		undecided bool
 		state     any
 	}{
-		{"one", nil, []map[string]any{own, androidThreadRow("9")}, false, nil},
+		{"one", nil, []parsertest.Vals{own, androidThreadRow("9")}, false, nil},
 		{"none", nil, nil, false, stateNoThread},
-		{"another account's", nil, []map[string]any{androidThreadRow("9")}, false, stateNoThread},
-		{"two of the account", nil, []map[string]any{own, own}, true, nil},
-		{"one whose account cannot be read", nil, []map[string]any{own, androidThreadRow(blob)}, true, nil},
+		{"another account's", nil, []parsertest.Vals{androidThreadRow("9")}, false, stateNoThread},
+		{"two of the account", nil, []parsertest.Vals{own, own}, true, nil},
+		{"one whose account cannot be read", nil, []parsertest.Vals{own, androidThreadRow(blob)}, true, nil},
 		{"more than are read", nil, many, true, nil},
-		{"thread id unreadable", map[string]any{"thread_id": blob}, []map[string]any{own}, true, nil},
-		{"account unreadable", map[string]any{"user_id": blob}, []map[string]any{own}, true, nil},
-		{"no thread id", map[string]any{"thread_id": nil}, []map[string]any{own}, false, stateNoThread},
+		{"thread id unreadable", parsertest.Vals{"thread_id": blob}, []parsertest.Vals{own}, true, nil},
+		{"account unreadable", map[string]any{"user_id": blob}, []parsertest.Vals{own}, true, nil},
+		{"no thread id", parsertest.Vals{"thread_id": nil}, []parsertest.Vals{own}, false, stateNoThread},
 	} {
-		raw := rawOf(mapOne(t, false, androidMessage(tc.msg), tc.threads...))
+		raw := parsertest.RawOf(mapOne(t, false, androidMessage(tc.msg), tc.threads...))
 		if (raw["join_undecided"] != nil) != tc.undecided || raw["thread_state"] != tc.state {
 			t.Errorf("%s: undecided %v, state %v", tc.name, raw["join_undecided"], raw["thread_state"])
 		}
 	}
-	if raw := rawOf(mapOne(t, true, map[string]any{"message_id": "1", "thread_id": blob, "archive": []byte(textMessage())})); raw["join_undecided"] == nil || raw["thread_state"] != nil {
+	if raw := parsertest.RawOf(mapOne(t, true, parsertest.Vals{"message_id": "1", "thread_id": blob, "archive": []byte(textMessage())})); raw["join_undecided"] == nil || raw["thread_state"] != nil {
 		t.Errorf("iOS: %v", raw)
 	}
 }
@@ -261,9 +216,9 @@ func TestAThreadIsDecidedOrNot(t *testing.T) {
 func TestAReadableMessageHasADirection(t *testing.T) {
 	for name, r := range map[string]records.Record{
 		"android": mapOne(t, false, androidMessage(nil), androidThreadRow("1001")),
-		"ios":     mapOne(t, true, map[string]any{"message_id": "1", "thread_id": "501", "archive": []byte(textMessage())}),
+		"ios":     mapOne(t, true, parsertest.Vals{"message_id": "1", "thread_id": "501", "archive": []byte(textMessage())}),
 	} {
-		if r.Payload["direction"] != "out" || r.Body != "hi" || rawOf(r)["message_state"] != nil {
+		if r.Payload["direction"] != "out" || r.Body != "hi" || parsertest.RawOf(r)["message_state"] != nil {
 			t.Errorf("%s: %v", name, r.Payload)
 		}
 	}
@@ -271,26 +226,26 @@ func TestAReadableMessageHasADirection(t *testing.T) {
 
 // A key an archive lacks is not known: it is neither false nor an empty list.
 func TestAMissingKeyIsNotAnAnswer(t *testing.T) {
-	msg := map[string]any{"message_id": "1", "thread_id": "501", "archive": []byte(textMessage())}
-	th := func(f map[string]any) map[string]any {
-		return map[string]any{"thread_id": "501", "viewer_id": "1001", "metadata": []byte(threadArchive(f))}
+	msg := parsertest.Vals{"message_id": "1", "thread_id": "501", "archive": []byte(textMessage())}
+	th := func(f map[string]any) parsertest.Vals {
+		return parsertest.Vals{"thread_id": "501", "viewer_id": "1001", "metadata": []byte(threadArchive(f))}
 	}
 	users := array(user("2002", "Ann"))
 	for name, f := range map[string]map[string]any{"no group flag": {"NSArray<IGUser *>*users": users}, "no users": {"BOOLisGroup": 0}} {
 		r := mapOne(t, true, msg, th(f))
 		thread, _ := r.Payload["thread"].(map[string]any)
-		if rawOf(r)["thread_state"] != statePartly || (thread["group"] != nil) != (name == "no users") || (r.Payload["participants_unknown"] == true) != (name == "no users") {
+		if parsertest.RawOf(r)["thread_state"] != statePartly || (thread["group"] != nil) != (name == "no users") || (r.Payload["participants_unknown"] == true) != (name == "no users") {
 			t.Errorf("%s: %v", name, r.Payload)
 		}
 	}
 	msg["archive"] = []byte(voip(map[string]any{"NSString*videoCallId": "c", "IGDirectVideoCallEventTypevoipEventType": 1}))
 	r := mapOne(t, true, msg, th(map[string]any{"BOOLisGroup": 0, "NSArray<IGUser *>*users": users}))
-	raw := rawOf(r)
+	raw := parsertest.RawOf(r)
 	if r.Payload["kind"] != "unknown" || raw["did_join"] != nil || raw["audio_only"] != nil || raw["message_state"] != statePartly {
 		t.Errorf("call: %v", r.Payload)
 	}
 	msg["archive"] = []byte(messageArchive(content("SUBTYPE_TEXT", nil), nil))
-	if raw := rawOf(mapOne(t, true, msg)); raw["content_state"] != stateNoText {
+	if raw := parsertest.RawOf(mapOne(t, true, msg)); raw["content_state"] != stateNoText {
 		t.Errorf("text: %v", raw)
 	}
 }
@@ -300,14 +255,14 @@ func TestASharedNameStaysSmall(t *testing.T) {
 	huge := strings.Repeat("n", 256<<10)
 	var js strings.Builder
 	js.WriteString(`{"recipients":[{"id":"1"}],"left_users":7,"inviter":{"full_name":"no id"},"thread_title":"` + huge + `"}`)
-	cols := columnsOf(false)
+	one := parsertest.OneRow{Logical: fakePath, Columns: columnsOf(false)}
 	row := androidThreadRow("1001")
 	row["thread_info"] = js.String()
-	recs, err := androidThreads().Map(ctxOf(cols), cells(tblThreads, cols[tblThreads], row))
-	if err != nil || len(recs) != 1 {
-		t.Fatalf("%d records, %v", len(recs), err)
+	recs := one.Map(t, androidThreads(), row, nil)
+	if len(recs) != 1 {
+		t.Fatalf("%d records", len(recs))
 	}
-	if raw := rawOf(recs[0]); raw["unnamed_people"] != int64(1) || raw["thread_state"] != statePartly {
+	if raw := parsertest.RawOf(recs[0]); raw["unnamed_people"] != int64(1) || raw["thread_state"] != statePartly {
 		t.Errorf("%v", raw)
 	}
 
@@ -315,30 +270,30 @@ func TestASharedNameStaysSmall(t *testing.T) {
 	for i := range 1500 {
 		shared = append(shared, user(strconv.Itoa(i+1), huge[:5<<10]))
 	}
-	cols = columnsOf(true)
-	recs, err = iosThreads().Map(ctxOf(cols), cells(tblThreads, cols[tblThreads], map[string]any{
+	one.Columns = columnsOf(true)
+	recs = one.Map(t, iosThreads(), parsertest.Vals{
 		"thread_id": "501", "viewer_id": "1001", "metadata": []byte(threadArchive(map[string]any{"BOOLisGroup": 1, "NSArray<IGUser *>*users": array(shared...)})),
-	}))
-	if err != nil || len(recs) != 1000 {
-		t.Fatalf("%d records, %v", len(recs), err)
+	}, nil)
+	if len(recs) != 1000 {
+		t.Fatalf("%d records", len(recs))
 	}
 	name, _ := recs[0].Payload["display_name"].(string)
-	if rawOf(recs[0])["people_total"] != int64(1500) || len(name) != 4<<10 {
-		t.Errorf("%d bytes of name, total %v", len(name), rawOf(recs[0])["people_total"])
+	if parsertest.RawOf(recs[0])["people_total"] != int64(1500) || len(name) != 4<<10 {
+		t.Errorf("%d bytes of name, total %v", len(name), parsertest.RawOf(recs[0])["people_total"])
 	}
 }
 
 // What the columns and the JSON text say of one thing is kept from both when it differs, and an event of a call that is
 // not known by name keeps its name.
 func TestConflictsAndUnknownEventsAreStated(t *testing.T) {
-	raw := rawOf(mapOne(t, false, androidMessage(map[string]any{"text": "other", "message_type": "media"}), androidThreadRow("1001")))
+	raw := parsertest.RawOf(mapOne(t, false, androidMessage(parsertest.Vals{"text": "other", "message_type": "media"}), androidThreadRow("1001")))
 	if raw["json_text"] != "hi" || raw["json_item_type"] != "text" || raw["content_state"] != stateNotRead {
 		t.Errorf("%v", raw)
 	}
 	js := `{"user_id":18446744073709551615,"item_type":"video_call_event","video_call_event":{"action":"video_call_paused","vc_id":"c4"}}`
-	r := mapOne(t, false, androidMessage(map[string]any{"text": nil, "message_type": "video_call_event", "message": js}), androidThreadRow("1001"))
-	from, _ := rawOf(r)["from"].(map[string]any)
-	if raw := rawOf(r); raw["call_action"] != "video_call_paused" || raw["call_id"] != "c4" || from["id"] != "18446744073709551615" {
+	r := mapOne(t, false, androidMessage(parsertest.Vals{"text": nil, "message_type": "video_call_event", "message": js}), androidThreadRow("1001"))
+	from, _ := parsertest.RawOf(r)["from"].(map[string]any)
+	if raw := parsertest.RawOf(r); raw["call_action"] != "video_call_paused" || raw["call_id"] != "c4" || from["id"] != "18446744073709551615" {
 		t.Errorf("%v", raw)
 	}
 }
@@ -346,7 +301,7 @@ func TestConflictsAndUnknownEventsAreStated(t *testing.T) {
 func TestReactionsAreBoundedAndCounted(t *testing.T) {
 	bad := parsertest.Inst{Class: "IGDirectMessageReaction", F: map[string]any{"USER_BASED_REACTION_USER_ID": "7", "USER_BASED_REACTION_EMOJI_UNICODE": strings.Repeat("e", 200<<10), "USER_BASED_REACTION_SERVER_TIMESTAMP": date(1e300)}}
 	msg := messageArchive(content("SUBTYPE_TEXT", map[string]any{"NSString*string": "hi"}), map[string]any{"NSArray<IGDirectMessageReaction *>*reactions": array(slices.Repeat([]any{bad}, 20)...)})
-	raw := rawOf(mapOne(t, true, map[string]any{"message_id": "1", "thread_id": "501", "archive": []byte(msg)}))
+	raw := parsertest.RawOf(mapOne(t, true, parsertest.Vals{"message_id": "1", "thread_id": "501", "archive": []byte(msg)}))
 	list, _ := raw["reactions"].([]any)
 	if len(list) != 10 || raw["reactions_total"] != int64(20) {
 		t.Fatalf("%d reactions of %v", len(list), raw["reactions_total"])

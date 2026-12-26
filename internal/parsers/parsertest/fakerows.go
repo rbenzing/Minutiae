@@ -148,13 +148,17 @@ func (c fakeRowsCtx) Match(table, _ string, _ parse.JoinKey) ([]parse.Row, error
 	return out, nil
 }
 
+func fakeInput(logical string) *parse.Input {
+	art := parse.Artifact{ID: "a1", Size: 100, Source: parse.SourceInfo{RemotePath: logical}, Logical: logical}
+	return &parse.Input{Primary: art, Artifacts: map[string]parse.Artifact{"db": art}, Budget: parse.NewBudget(256 << 20).View()}
+}
+
 // AssertMapsAnyRow gives mp a row, and joined rows, made of f. The mapping must keep its contract: no panic, and a typed
 // row error or records that validate, carry their place and claim no recovery. It returns the row and the records.
 // cols are the columns of every table the mapping reads.
 func AssertMapsAnyRow(t testing.TB, mp parse.TableMapping, logical string, cols map[string][]string, f FakeRows) (FakeRow, []records.Record) {
 	t.Helper()
-	art := parse.Artifact{ID: "a1", Size: 100, Source: parse.SourceInfo{RemotePath: logical}, Logical: logical}
-	in := &parse.Input{Primary: art, Artifacts: map[string]parse.Artifact{"db": art}, Budget: parse.NewBudget(256 << 20).View()}
+	in := fakeInput(logical)
 	row := f.row(mp.Table, len(cols[mp.Table]), 0)
 	recs, err := mp.Map(fakeRowsCtx{in: in, cols: cols, f: f}, row)
 	if err != nil {

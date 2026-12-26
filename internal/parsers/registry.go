@@ -29,6 +29,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/ioswhatsapp"
 	"github.com/rbenzing/minutiae/internal/parsers/mediafiles"
 	"github.com/rbenzing/minutiae/internal/parsers/safari"
+	"github.com/rbenzing/minutiae/internal/parsers/snapchat"
 )
 
 // claimsEnabled allows table claims in Meta (plan 4G). A claiming parser also needs a
@@ -64,5 +65,8 @@ func All() []parse.Parser {
 		iossignal.Parser{},
 		instagram.Android{},
 		instagram.IOS{},
+		snapchat.Messages{},
+		snapchat.Android{},
+		snapchat.IOS{},
 	}
 }

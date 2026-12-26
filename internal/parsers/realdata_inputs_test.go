@@ -64,6 +64,9 @@ var realDataInputs = map[string]realDataInput{
 	"ios.signal":             {Platform: "ios", Logical: "ios:HomeDomain/Containers/Shared/AppGroup/00000000-0000-4000-8000-000000000000/grdb/signal.sqlite", File: "signal.sqlite"},
 	"android.instagram":      {Platform: "android", Logical: "android:/data/data/com.instagram.android/databases/direct.db", File: "direct.db"},
 	"ios.instagram":          {Platform: "ios", Logical: "ios:HomeDomain/Containers/Data/Application/1A2B0000-0000-4000-8000-000000000001/Library/Application Support/DirectSQLiteDatabase/1001.db", File: "1001.db"},
+	"snapchat.messages":      {Platform: "android", Logical: "android:/data/data/com.snapchat.android/databases/arroyo.db", File: "arroyo.db"},
+	"android.snapchat":       {Platform: "android", Logical: "android:/data/data/com.snapchat.android/databases/main.db", File: "main.db"},
+	"ios.snapchat":           {Platform: "ios", Logical: "ios:HomeDomain/Containers/Data/Application/1A2B0000-0000-4000-8000-000000000001/Documents/user_scoped/0a1b2c3d/DocObjects/primary.docobjects", File: "primary.docobjects"},
 	"media.files":            {Platform: "android", Logical: "android:/data/media/0/DCIM/Camera/photo.jpg", File: "photo.jpg"},
 }
 

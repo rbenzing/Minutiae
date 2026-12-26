@@ -4035,3 +4035,13 @@ application shares:
 python -B -I tools/fixtures/telephony_gen.py --family instagram --out internal/parsers/instagram/testdata --pins-go internal/parsers/instagram/pins_test.go --pins-package instagram_test
 python -B -I tools/fixtures/telephony_gen.py --family instagram --recover-oracle --out internal/parsers/instagram/testdata
 ```
+
+## Snapchat (plan 4M2)
+
+`snapchat.py` (family `snapchat`) builds ten variants of three stores from `schemas/snapchat/*.sql`, which are the schemas of real
+stores without their comments; every name, number, key and text in the rows is invented:
+
+```
+python -B -I tools/fixtures/telephony_gen.py --family snapchat --out internal/parsers/snapchat/testdata --pins-go internal/parsers/snapchat/pins_test.go --pins-package snapchat_test
+python -B -I tools/fixtures/telephony_gen.py --family snapchat --recover-oracle --out internal/parsers/snapchat/testdata
+```
