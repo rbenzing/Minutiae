@@ -127,10 +127,8 @@ func run(ctx context.Context, in *parse.Input, out parse.Emitter, name string, m
 	note()
 	out.Note("coverage", "the app keeps only the last messages of each conversation")
 	e := chat.NewEmitter(out)
-	if _, err := rowrun.Run(ctx, in, e, []rowrun.Step{{Mapping: ms[1]}, {Mapping: ms[0]}}); err != nil {
-		return fmt.Errorf("%s: %w", name, err)
-	}
-	if err := e.Close(ctx); err != nil {
+	_, err := rowrun.Run(ctx, in, e, []rowrun.Step{{Mapping: ms[1]}, {Mapping: ms[0]}})
+	if err = e.Close(ctx, err); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
 	return nil

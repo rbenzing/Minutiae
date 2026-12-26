@@ -70,6 +70,8 @@ def android_rows(new):
           amsg(11, ANN, js=b"{\"text\": "), amsg(12, ANN, text="no conversation row", thread="999"),
           amsg(13, BOB, text="in the group", thread="502"), amsg(14, OWNER, text="to the group", thread="502"),
           amsg(15, OWNER, text="from the other account", owner=OTHER), amsg(16, ANN, text="seconds, not microseconds", at=T // 1000000)]
+    film = {"id": "556", "media_type": 2, "original_width": 800, "original_height": 600, "image_versions2": pic["image_versions2"]}
+    ms += [amsg(18, ANN, "media", media=film), amsg(19, ANN)]  # a video, and a text message without its text
     if new:
         ms += [amsg(17, ANN, text="hidden", hide_in_thread=True, is_shh_mode=True, edit_count=2, is_sent_by_viewer=False, user_based_emoji_reactions={"a": 1})]
     ts = [athread(1, "501", [ANN], thread_title="Ann Example"), athread(2, "502", [ANN, BOB, CAT], thread_title="Weekend", left_users=[user(OTHER)], **({"is_group": True} if new else {})),
@@ -243,11 +245,17 @@ def expect_android(r, env, remote, file):
     if ev and ev["action"] in ("video_call_started", "video_call_ended"):
         rec["type"] = "call"
         return event(raw, rec, guid, who, owner, t, ev["vc_id"], ev["action"][11:], ev.get("thread_has_audio_only_call"), ev["did_join"], ev["description"], ev.get("call_end_time"))
+    if ev:
+        raw["call_action"], raw["call_id"] = ev["action"], ev["vc_id"]
     att = None
-    if typ == "media":
+    if typ == "media" and o["media"]["media_type"] == 1:
         att = media_of(raw, "555", "1", {"width": 800, "height": 600})
+    elif typ == "media":
+        raw["media"], raw["content_state"] = {"id": o["media"]["id"], "type": str(o["media"]["media_type"])}, "not-read"
     elif typ != "text":
         raw["content_state"] = "not-read"
+    elif not r["text"]:
+        raw["content_state"] = "no-text"
     return H.message("instagram", rec, typ if typ in ("text", "media") else "unknown", guid, who, owner, t, r["text"], raw, attachments=att)
 
 
@@ -303,6 +311,7 @@ def expect_ios(r, env, remote, file):
                 rec["type"] = "call"
                 return event(raw, rec, guid, who, owner, t, act["NSString*videoCallId"], "started" if n == 1 else "ended", act["BOOLthreadHasAudioOnlyCall"],
                              act["BOOLdidJoin"], act["NSString*voipTitle"], None)
+            raw["call_id"] = act["NSString*videoCallId"]
         else:
             raw["item_type"], raw["activity_type"] = sub, act["codedSubtype"]
     else:
@@ -314,9 +323,9 @@ def expect_ios(r, env, remote, file):
 
 COLUMNS = {}
 MAPPED = {False: {"messages": ["user_id", "server_item_id", "client_item_id", "thread_id", "recipient_ids", "timestamp", "message_type", "text", "message"],
-                  "threads": ["user_id", "thread_id", "thread_info", "recipient_ids", "last_activity_time"]},
-          True: {"messages": ["message_id", "thread_id", "archive", "class_name"], "threads": ["thread_id", "viewer_id", "metadata", "thread_id_v2"]}}
-OPTIONAL = ("client_item_id", "recipient_ids", "text", "last_activity_time", "class_name", "thread_id_v2")
+                  "threads": ["user_id", "thread_id", "thread_info"]},
+          True: {"messages": ["message_id", "thread_id", "archive"], "threads": ["thread_id", "viewer_id", "metadata"]}}
+OPTIONAL = ("client_item_id", "recipient_ids", "text")
 
 
 def env_of(files):

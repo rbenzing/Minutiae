@@ -5,9 +5,9 @@ package instagram_test
 // fixturePins is the SHA-256 of every decompressed fixture file, by "<variant>.<role>". A changed fixture
 // changes this file in the same commit, so a silent regeneration shows in review.
 var fixturePins = map[string]string{
-	"android-10.db":      "feafa070a14911790e643fb7cacc3fb5a4c05b49dd413012b122cc991d426c60",
-	"android-11.db":      "bfaff336c8e25153129999aa240cde45e0b6c6e42bcd229082e1460692afc12c",
-	"android-11.wal":     "8e6c7a44840acdeaa87972c541ca4cda0908d27adc9529b015e172cf3dd1ca93",
+	"android-10.db":      "f2ce23d94e26111b96c034dd8baa3f0ebb9fe3551999833f62babe3b7bb514d3",
+	"android-11.db":      "038effc1bfa4536f59c59b863f364196c0f033296b318cac81538771b1685783",
+	"android-11.wal":     "5661c2c2fd896d15e54869ca8bca035e8b95738d97832b3fe824be15b51db599",
 	"android-deleted.db": "25014ee9a824c6737ef5fcb43a5b90144617f5990becef3f3a2e26ac171f15f6",
 	"ios-17.db":          "0b32f3447d877919b60962e2c4e7b4d89003f9e7df0d7109c8face957e4df738",
 	"ios-deleted.db":     "d3d7295155ffc1b9d7d797f92073f94fa1743c75c3fe696a0c8433f3705633f6",

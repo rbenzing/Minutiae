@@ -3,6 +3,8 @@
 It restates the rules of that package for the fixture oracles and shares no code with it. A person is a dict with id,
 name, username, local and raw; a thread is a dict with id, title, group, people and known.
 """
+import json
+
 import telephony_common as C
 
 MAX_TEXT, MAX_PEOPLE = 256 << 10, 64
@@ -62,7 +64,7 @@ def message(app, rec, kind, guid, sender, owner, t, text, raw, **more):
         e = {"role": role, "address": address(app, who), "kind": "unknown"}
         put(e, "name", shown(who))
         p["participants"].append(e)
-    unknown = way == "unknown"
+    unknown = way == "unknown" or not t["known"] or len(t["people"]) > MAX_PEOPLE
     if sender:
         add("from", sender)
         raw["from"] = raw_person(sender)
@@ -71,7 +73,6 @@ def message(app, rec, kind, guid, sender, owner, t, text, raw, **more):
     if way == "out":
         for who in t["people"][:MAX_PEOPLE]:
             add("to", who)
-        unknown = not t["known"] or len(t["people"]) > MAX_PEOPLE
     if len(t["people"]) > MAX_PEOPLE:
         raw["thread_people_total"] = len(t["people"])
     if unknown:
@@ -119,7 +120,31 @@ def contact(app, rec, p, raw):
     return rec
 
 
-END_KEYS = ("did_join", "call_end_time", "timestamp", "description", "guid")
+def joined(s, e):
+    """The record of a call from its start s and its end e, None when they are not one."""
+    sr, er = s["payload"]["raw"], dict(e["payload"]["raw"])
+    if not s["time"] or not e["time"]:
+        return None
+    same_second = "." not in e["time"] and s["time"][:19] == e["time"][:19]
+    before = e["time"][:19] < s["time"][:19] or (e["time"][:19] == s["time"][:19] and frac(e["time"]) < frac(s["time"]))
+    if before and not same_second:
+        return None
+    st, et = sr.get("thread") or {}, er.get("thread") or {}
+    if st.get("id") and et.get("id") and st["id"] != et["id"]:
+        return None
+    if st == et:
+        er.pop("thread", None)
+    raw = dict(sr, end=er, end_locator="sqlite:table=%s;rowid=%d" % (e["table"], e["rowid"]))
+    pay = dict(s["payload"], raw=raw)
+    if "audio_only" not in sr and "audio_only" in er:
+        pay["kind"] = e["payload"]["kind"]
+    if er.get("did_join") and pay["direction"] == "in" and not er.get("message_state"):
+        pay["outcome"] = "answered"
+    return dict(s, payload=pay, time_end=None if before else e["time"])
+
+
+def frac(t):
+    return float("0" + t[19:].rstrip("Z") if "." in t else 0)
 
 
 def finish(recs, notes):
@@ -129,30 +154,23 @@ def finish(recs, notes):
     for r in recs:
         raw = r["payload"]["raw"]
         if r["type"] == "contact":
-            key = (r["body"], raw.get("local_user"), raw.get("owner"))
+            key = json.dumps(r["payload"], sort_keys=True)
             if key in seen:
                 repeated += 1
                 continue
             seen.add(key)
-        (calls if r["type"] == "call" and raw["event"] in ("started", "ended") and raw.get("call_id") else out).append(r)
+        held = r["type"] == "call" and raw["event"] in ("started", "ended") and raw.get("call_id") and raw.get("owner")
+        (calls if held else out).append(r)
     by = {}
-    for r in calls:
+    for i, r in enumerate(calls):
         raw = r["payload"]["raw"]
-        by.setdefault((raw.get("owner"), raw["call_id"]), {"started": [], "ended": []})[raw["event"]].append(r)
-    gone = []
+        by.setdefault((raw["owner"], raw["call_id"]), {"started": [], "ended": []})[raw["event"]].append(i)
+    gone = set()
     for ev in by.values():
-        if len(ev["started"]) != 1 or len(ev["ended"]) != 1:
-            continue
-        s, e = ev["started"][0], ev["ended"][0]
-        if not s["time"] or not e["time"] or e["time"] < s["time"]:
-            continue
-        s["time_end"] = e["time"]
-        s["payload"]["raw"]["end_locator"] = "sqlite:table=%s;rowid=%d" % (e["table"], e["rowid"])
-        for k in END_KEYS:
-            if k in e["payload"]["raw"]:
-                s["payload"]["raw"]["end_" + k] = e["payload"]["raw"][k]
-        if e["payload"]["raw"].get("did_join") and s["payload"]["direction"] == "in":
-            s["payload"]["outcome"] = "answered"
-        gone.append(id(e))
+        if len(ev["started"]) == 1 and len(ev["ended"]) == 1:
+            one = joined(calls[ev["started"][0]], calls[ev["ended"][0]])
+            if one:
+                calls[ev["started"][0]] = one
+                gone.add(ev["ended"][0])
     notes["joined_call_ends"], notes["repeated_contacts"] = str(len(gone)), str(repeated)
-    return out + [r for r in calls if id(r) not in gone]
+    return out + [r for i, r in enumerate(calls) if i not in gone]

@@ -234,7 +234,7 @@ func residueProblems(want ResidueExpect, b Bundle, recs []recoverEmitted, un []r
 	return out
 }
 
-func sortedKeys(m map[string]string) []string {
+func sortedKeys[V any](m map[string]V) []string {
 	ks := make([]string, 0, len(m))
 	for k := range m {
 		ks = append(ks, k)

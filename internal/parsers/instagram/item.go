@@ -1,11 +1,13 @@
 package instagram
 
 import (
+	"maps"
 	"math"
-	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/chat"
+	"github.com/rbenzing/minutiae/internal/decode/plist/keyed"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/decode/ts"
@@ -27,7 +29,9 @@ const (
 )
 
 const (
-	stateNotRead    = "not-read"      // the content is there and this parser does not know its form
+	stateNotRead    = "not-read" // the content is there and this parser does not know its form
+	stateNoText     = "no-text"  // a text message or a notice without its text
+	statePartly     = keyed.StateDamaged
 	stateUnreadable = "unreadable"    // the text or archive of the item cannot be decoded
 	stateNoThread   = "no-thread-row" // the conversation of a message is not in the database
 )
@@ -39,7 +43,8 @@ type item struct {
 	Text       string
 	Media      *media
 	Call       *event
-	Reactions  []reaction
+	Reactions  []reaction // the first of them
+	Reacted    int
 	Quote      *quote
 	ContentOff bool // the type is not one this parser reads
 }
@@ -51,14 +56,15 @@ type media struct {
 }
 
 type event struct {
-	ID, Event, Description string
-	AudioOnly, DidJoin     *bool
-	EndTime                int64 // Unix seconds, 0 for none
+	ID, Event, Kind, Description string
+	AudioOnly, DidJoin           *bool
+	EndTime                      int64 // Unix seconds, 0 for none
 }
 
 type reaction struct {
 	User, Emoji string
 	At          *records.Time
+	Invalid     bool // the time is none
 }
 
 type quote struct{ ID, Sender, Text string }
@@ -88,23 +94,14 @@ func cocoa(sec float64) (*records.Time, bool) {
 }
 
 // build turns the item of a row into its record. base holds what the columns say.
-func (it item) build(base chat.Base, guid, owner string, th chat.Thread) records.Record {
+func (it item) build(base chat.Base, guid string, th chat.Thread) records.Record {
 	raw := base.Raw
-	rowcell.PutText(raw, "owner", cleanID(owner))
 	rowcell.PutText(raw, "item_type", rowcell.CleanField(raw, "item_type", []byte(it.Type)))
-	local := chat.Person{ID: owner, IsOwner: true}
-	var from *chat.Person
-	if it.Sender != "" {
-		p := chat.Person{ID: it.Sender, IsOwner: it.Sender == owner}
-		if i := slices.IndexFunc(th.People, func(q chat.Person) bool { return q.ID == it.Sender }); i >= 0 {
-			p = th.People[i]
-		}
-		from = &p
-	}
+	from := th.Sender(it.Sender)
 	if it.Call != nil {
-		return it.Call.build(base, guid, from, local, th)
+		return it.Call.build(base, guid, from, th)
 	}
-	m := chat.Message{Base: base, Kind: message.KindUnknown, GUID: guid, From: from, Owner: local, Thread: th, Text: []byte(it.Text)}
+	m := chat.Message{Base: base, Kind: message.KindUnknown, GUID: guid, From: from, Thread: th, Text: []byte(it.Text)}
 	switch it.Type {
 	case typeText:
 		m.Kind = message.KindText
@@ -113,8 +110,11 @@ func (it item) build(base chat.Base, guid, owner string, th chat.Thread) records
 	case typeAction:
 		m.Kind = message.KindSystem
 	}
-	if it.ContentOff {
+	switch {
+	case it.ContentOff:
 		raw["content_state"] = stateNotRead
+	case raw[chat.RawState] == nil && it.Text == "" && (it.Type == typeText || it.Type == typeAction):
+		raw["content_state"] = stateNoText
 	}
 	if md := it.Media; md != nil {
 		d := map[string]any{}
@@ -129,18 +129,24 @@ func (it item) build(base chat.Base, guid, owner string, th chat.Thread) records
 		}
 		raw["media"] = d
 	}
-	if len(it.Reactions) > 0 {
-		list := make([]any, 0, min(len(it.Reactions), rowcell.MaxList))
-		for _, r := range it.Reactions[:min(len(it.Reactions), rowcell.MaxList)] {
+	if it.Reacted > 0 {
+		list, held := []any{}, 0
+		for _, r := range it.Reactions {
 			d := map[string]any{}
 			rowcell.PutText(d, "user_id", rowcell.CleanField(raw, "reactions", []byte(r.User)))
 			rowcell.PutText(d, "emoji", rowcell.CleanField(raw, "reactions", []byte(r.Emoji)))
+			if held += rowcell.TextLen(d); held > rowcell.MaxListText {
+				break
+			}
 			if r.At != nil {
 				d["time"] = r.At.T.Format("2006-01-02T15:04:05.999999Z")
 			}
+			if r.Invalid {
+				d["time_status"] = ts.StatusInvalid.String()
+			}
 			list = append(list, d)
 		}
-		raw["reactions"], raw["reactions_total"] = list, int64(len(it.Reactions))
+		raw["reactions"], raw["reactions_total"] = list, int64(it.Reacted)
 	}
 	if q := it.Quote; q != nil {
 		d := map[string]any{}
@@ -155,16 +161,13 @@ func (it item) build(base chat.Base, guid, owner string, th chat.Thread) records
 
 // build is the record of one event of a call. Who took part is known of the local user only: an incoming call they
 // joined was answered.
-func (ev event) build(base chat.Base, guid string, from *chat.Person, local chat.Person, th chat.Thread) records.Record {
+func (ev event) build(base chat.Base, guid string, from *chat.Person, th chat.Thread) records.Record {
 	raw := base.Raw
 	rowcell.PutText(raw, "guid", cleanID(guid))
 	rowcell.PutText(raw, "description", rowcell.CleanField(raw, "description", []byte(ev.Description)))
-	c := chat.Call{Base: base, ID: ev.ID, Event: ev.Event, Kind: call.KindVideo, Outcome: call.OutcomeUnknown, From: from, Owner: local, Thread: th}
+	c := chat.Call{Base: base, ID: ev.ID, Event: ev.Event, Kind: ev.Kind, Outcome: call.OutcomeUnknown, From: from, Thread: th}
 	if ev.AudioOnly != nil {
 		raw["audio_only"] = *ev.AudioOnly
-		if *ev.AudioOnly {
-			c.Kind = call.KindVoice
-		}
 	}
 	if ev.DidJoin != nil {
 		raw["did_join"] = *ev.DidJoin
@@ -187,37 +190,41 @@ func cleanID(s string) string {
 type conversation struct {
 	Thread    chat.Thread
 	Owner     string
-	Inviter   *chat.Person
-	Left      []chat.Person
-	State     string // why it is not all known
-	Undecided bool   // the join has no answer
+	People    chat.Roster    // everyone the row names: the members, who left, who invited
+	State     string         // why it is not all known
+	Unknown   map[string]any // the columns of the row that could not be read
+	Undecided bool           // the join has no answer
 	NoRow     bool
 }
 
-// people are everyone the conversation names, each once.
-func (cv conversation) people() []chat.Person {
-	out := slices.Concat(cv.Thread.People, cv.Left)
-	if cv.Inviter != nil {
-		out = append(out, *cv.Inviter)
+// named collects the people of a conversation.
+type named struct{ members, all chat.Roster }
+
+// finish puts what was read into cv. ok says that every part had its form.
+func (n named) finish(cv *conversation, listed, ok bool) {
+	cv.Thread.People, cv.Thread.Total, cv.Thread.Known = n.members.People, n.members.Total+n.members.Unnamed, listed && n.members.Unnamed == 0
+	cv.People = n.all
+	if cv.State == "" && (!listed || !ok || n.all.Unnamed > 0) {
+		cv.State = statePartly
 	}
-	seen := map[string]bool{}
-	return slices.DeleteFunc(out, func(p chat.Person) bool {
-		dup := seen[p.ID] || p.ID == ""
-		seen[p.ID] = true
-		return dup
-	})
 }
 
 // contacts are the records of the people of a thread row.
-func (cv conversation) contacts(newBase func() (chat.Base, error)) ([]records.Record, error) {
+func (cv conversation) contacts(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 	var out []records.Record
-	for _, p := range cv.people() {
-		base, err := newBase()
+	for _, p := range cv.People.People {
+		base, err := newBase(m, row, tblThreads)
 		if err != nil {
 			return nil, err
 		}
-		base.Raw["owner"] = cleanID(cv.Owner)
-		p.IsOwner = p.IsOwner || p.ID == cv.Owner
+		base.Owner = cv.Owner
+		cv.state(base)
+		if cv.People.Total > len(cv.People.People) {
+			base.Raw["people_total"] = int64(cv.People.Total)
+		}
+		if cv.People.Unnamed > 0 {
+			base.Raw["unnamed_people"] = int64(cv.People.Unnamed)
+		}
 		if rec, ok := chat.Contact(base, p); ok {
 			out = append(out, rec)
 		}
@@ -231,8 +238,10 @@ func (cv conversation) contacts(newBase func() (chat.Base, error)) ([]records.Re
 	return nil, rowrun.Unmappable("the thread names nobody")
 }
 
-// state states in raw what is not known of the conversation of a message.
-func (cv conversation) state(raw map[string]any) {
+// state states in the record what is not known of the conversation.
+func (cv conversation) state(base chat.Base) {
+	raw := base.Raw
+	maps.Copy(base.Unknown, cv.Unknown)
 	switch {
 	case cv.Undecided:
 		rowcell.UndecidedJoin(raw, tblThreads)
@@ -247,20 +256,34 @@ const (
 	tblMessages = "messages"
 	tblThreads  = "threads"
 
-	maxMemo = 1024 // conversations kept between rows
+	maxMemo      = 1024    // conversations kept between rows
+	maxMemoBytes = 8 << 20 // and about what they hold
 )
 
 // memo keeps the conversations that were read, for the job whose input is in.
 type memo struct {
 	in      *parse.Input
 	threads map[string]conversation
+	bytes   int
 }
 
 func (e *memo) of(m parse.MapContext) *memo {
-	if e.threads == nil || e.in != m.Input() || len(e.threads) >= maxMemo {
-		e.in, e.threads = m.Input(), map[string]conversation{}
+	if e.threads == nil || e.in != m.Input() {
+		e.in, e.threads, e.bytes = m.Input(), map[string]conversation{}, 0
 	}
 	return e
+}
+
+// keep returns cv with what the records of its messages need, and remembers it.
+func (e *memo) keep(key string, cv conversation) conversation {
+	cv.Thread, cv.People = cv.Thread.Clean(), chat.Roster{}
+	n := len(key) + len(cv.Owner) + cv.Thread.Size()
+	if len(e.threads) >= maxMemo || e.bytes+n > maxMemoBytes {
+		e.threads, e.bytes = map[string]conversation{}, 0
+	}
+	e.threads[key] = cv
+	e.bytes += n
+	return cv
 }
 
 func newBase(m parse.MapContext, row parse.Row, table string) (chat.Base, error) {
@@ -271,4 +294,21 @@ func newBase(m parse.MapContext, row parse.Row, table string) (chat.Base, error)
 func digits(s string) bool {
 	_, err := strconv.ParseUint(s, 10, 64)
 	return err == nil
+}
+
+// lost says that one of the columns holds something that could not be read: a join by it has no answer.
+func lost(unknown map[string]any, cols ...string) bool {
+	for _, c := range cols {
+		if unknown[c] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+// putInterop keeps the number of the person in Facebook's messaging, which ties the two apps together.
+func putInterop(p *chat.Person, id string) {
+	if digits(id) {
+		p.Raw = map[string]any{"interop_messaging_user_fbid": strings.Clone(id)}
+	}
 }

@@ -1,8 +1,6 @@
 package iossignal
 
 import (
-	"encoding/binary"
-	"fmt"
 	"reflect"
 	"slices"
 	"testing"
@@ -11,146 +9,34 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/plist/keyed"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 )
 
-// inst is an object of an archive built by archiveOf: F holds its fields.
-type inst struct {
-	Class string
-	F     map[string]any
-}
+// inst is an instance in an archive under test.
+type inst = parsertest.Inst
 
 func dict(kv ...any) inst {
 	k, v := []any{}, []any{}
 	for i := 1; i < len(kv); i += 2 {
 		k, v = append(k, kv[i-1]), append(v, kv[i])
 	}
-	return inst{"NSDictionary", map[string]any{"NS.keys": k, "NS.objects": v}}
+	return inst{Class: "NSDictionary", F: map[string]any{"NS.keys": k, "NS.objects": v}}
 }
 
 func array(v ...any) inst {
-	return inst{"NSArray", map[string]any{"NS.objects": slices.Concat([]any{}, v)}}
+	return inst{Class: "NSArray", F: map[string]any{"NS.objects": slices.Concat([]any{}, v)}}
 }
 
 func nsuuid(b ...byte) inst {
-	return inst{"NSUUID", map[string]any{"NS.uuidbytes": slices.Concat(b, make([]byte, 16-len(b)))}}
+	return inst{Class: "NSUUID", F: map[string]any{"NS.uuidbytes": slices.Concat(b, make([]byte, 16-len(b)))}}
 }
 
 func addr(id any) inst {
-	return inst{"SignalServiceKit.SignalServiceAddress", map[string]any{"backingUuid": id, "backingPhoneNumber": nil}}
+	return inst{Class: "SignalServiceKit.SignalServiceAddress", F: map[string]any{"backingUuid": id, "backingPhoneNumber": nil}}
 }
 
 func phone(p string) inst {
-	return inst{"SignalServiceKit.SignalServiceAddress", map[string]any{"backingUuid": nil, "backingPhoneNumber": p}}
-}
-
-// archiveOf is the NSKeyedArchiver document of root, as a binary plist.
-func archiveOf(root any) []byte {
-	objs := []any{"$null"}
-	var add func(v any) plist.UID
-	add = func(v any) plist.UID {
-		if v == nil {
-			return 0
-		}
-		at := len(objs)
-		objs = append(objs, nil)
-		o, ok := v.(inst)
-		if !ok {
-			objs[at] = v
-			return plist.UID(at) //nolint:gosec // an index
-		}
-		f := map[string]any{}
-		for _, k := range sortedKeys(o.F) {
-			switch x := o.F[k].(type) {
-			case []any:
-				refs := make([]any, len(x))
-				for i, e := range x {
-					refs[i] = add(e)
-				}
-				f[k] = refs
-			case plist.UID, int, []byte: // encodeBytes and encodeInteger store the value itself
-				f[k] = x
-			default:
-				f[k] = add(x)
-			}
-		}
-		f["$class"] = add(classRecord(o.Class))
-		objs[at] = f
-		return plist.UID(at) //nolint:gosec // an index
-	}
-	top := add(root)
-	return bplist(map[string]any{"$archiver": "NSKeyedArchiver", "$version": 100000, "$top": map[string]any{"root": top}, "$objects": objs})
-}
-
-func classRecord(name string) map[string]any { return map[string]any{"$classname": name} }
-
-func sortedKeys(m map[string]any) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	slices.Sort(out)
-	return out
-}
-
-func bplist(root any) []byte {
-	var objs [][]byte
-	head := func(t byte, n int) []byte {
-		if n < 15 {
-			return []byte{t<<4 | byte(n)} //nolint:gosec // below 15
-		}
-		return binary.BigEndian.AppendUint32([]byte{t<<4 | 15, 0x12}, uint32(n)) //nolint:gosec // small
-	}
-	var add func(v any) int
-	add = func(v any) int {
-		at := len(objs)
-		objs = append(objs, nil)
-		var b []byte
-		switch x := v.(type) {
-		case string:
-			b = append(head(5, len(x)), x...)
-		case []byte:
-			b = append(head(4, len(x)), x...)
-		case bool:
-			b = []byte{8}
-			if x {
-				b[0] = 9
-			}
-		case int:
-			b = binary.BigEndian.AppendUint64([]byte{0x13}, uint64(x)) //nolint:gosec // two's complement
-		case plist.UID:
-			b = binary.BigEndian.AppendUint32([]byte{0x83}, uint32(x)) //nolint:gosec // small
-		case []any:
-			b = head(10, len(x))
-			for _, e := range x {
-				b = binary.BigEndian.AppendUint32(b, uint32(add(e))) //nolint:gosec // small
-			}
-		case map[string]any:
-			b = head(13, len(x))
-			var vals []byte
-			for _, k := range sortedKeys(x) {
-				b = binary.BigEndian.AppendUint32(b, uint32(add(k)))          //nolint:gosec // small
-				vals = binary.BigEndian.AppendUint32(vals, uint32(add(x[k]))) //nolint:gosec // small
-			}
-			b = append(b, vals...)
-		default:
-			panic(fmt.Sprintf("bplist: %T", v))
-		}
-		objs[at] = b
-		return at
-	}
-	add(root)
-	out := []byte("bplist00")
-	var table []byte
-	for _, o := range objs {
-		table = binary.BigEndian.AppendUint32(table, uint32(len(out))) //nolint:gosec // small
-		out = append(out, o...)
-	}
-	at := len(out)
-	out = append(out, table...)
-	out = append(out, 0, 0, 0, 0, 0, 0, 4, 4)
-	out = binary.BigEndian.AppendUint64(out, uint64(len(objs)))
-	out = binary.BigEndian.AppendUint64(out, 0)
-	return binary.BigEndian.AppendUint64(out, uint64(at)) //nolint:gosec // small
+	return inst{Class: "SignalServiceKit.SignalServiceAddress", F: map[string]any{"backingUuid": nil, "backingPhoneNumber": p}}
 }
 
 func view(t testing.TB, limit int64) *parse.BudgetView {
@@ -169,7 +55,7 @@ const (
 )
 
 func membership(json string) inst {
-	return inst{"SignalServiceKit.GroupMembership", map[string]any{"memberStates": []byte(json), "bannedMembers": dict(nsuuid(9), 1)}}
+	return inst{Class: "SignalServiceKit.GroupMembership", F: map[string]any{"memberStates": []byte(json), "bannedMembers": dict(nsuuid(9), 1)}}
 }
 
 func TestReadGroup(t *testing.T) {
@@ -177,7 +63,7 @@ func TestReadGroup(t *testing.T) {
 		`{"backingUuid":null,"backingPhoneNumber":"+15550100"},{"role":0,"typeKey":0},` +
 		`{"backingUuid":"PNI:` + aci2 + `"},{"typeKey":1,"role":0,"addedByUuid":"` + aci1 + `"},{"backingUuid":"` + aci2 + `"},{"typeKey":2}]`
 	v2 := func(m any) inst {
-		return inst{"TSGroupModelV2", map[string]any{
+		return inst{Class: "TSGroupModelV2", F: map[string]any{
 			"groupId": []byte("0123456789abcdef0123456789abcdef"), "groupName": "Boat", "descriptionText": "about", "secretParamsData": []byte("secret"), "membership": m,
 		}}
 	}
@@ -190,27 +76,27 @@ func TestReadGroup(t *testing.T) {
 	}{
 		"version 2": {v2(membership(flat)), group{ID: id, Title: "Boat", About: "about", Members: two, Invited: 1, Requesting: 1, Known: true}, ""},
 		"legacy states": {
-			v2(inst{"GroupMembership", map[string]any{"memberStateMap": dict(
-				addr(nsuuid(1)), inst{"_TtCC16SignalServiceKit15GroupMembership11MemberState", map[string]any{"isPending": false, "role": 1}},
-				addr(nsuuid(2)), inst{"_TtCC16SignalServiceKit15GroupMembership11MemberState", map[string]any{"isPending": true, "role": 0}})}}),
+			v2(inst{Class: "GroupMembership", F: map[string]any{"memberStateMap": dict(
+				addr(nsuuid(1)), inst{Class: "_TtCC16SignalServiceKit15GroupMembership11MemberState", F: map[string]any{"isPending": false, "role": 1}},
+				addr(nsuuid(2)), inst{Class: "_TtCC16SignalServiceKit15GroupMembership11MemberState", F: map[string]any{"isPending": true, "role": 0}})}}),
 			group{ID: id, Title: "Boat", About: "about", Members: two[:1], Invited: 1, Known: true},
 			"",
 		},
-		"version 1":           {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": array(addr(nsuuid(1)), phone("+15550100"))}}, group{Title: "Old", Members: []member{{address{ID: aci1}, ""}, {address{Phone: "+15550100"}, ""}}, Known: true}, ""},
-		"version 1, phones":   {inst{"TSGroupModel", map[string]any{"groupMemberIds": array("+15550100")}}, group{Members: []member{{address{Phone: "+15550100"}, ""}}, Known: true}, ""},
-		"version 1, one bad":  {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": array(addr(nsuuid(1)), inst{"Other", nil})}}, group{Title: "Old"}, keyed.StateDamaged},
-		"version 1, no list":  {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": "x"}}, group{Title: "Old"}, keyed.StateDamaged},
-		"version 1, a bad id": {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMemberIds": array("+1", 5)}}, group{Title: "Old"}, keyed.StateDamaged},
-		"version 1, nobody":   {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": array()}}, group{Title: "Old", Known: true}, ""},
+		"version 1":           {inst{Class: "TSGroupModel", F: map[string]any{"groupName": "Old", "groupMembers": array(addr(nsuuid(1)), phone("+15550100"))}}, group{Title: "Old", Members: []member{{address{ID: aci1}, ""}, {address{Phone: "+15550100"}, ""}}, Known: true}, ""},
+		"version 1, phones":   {inst{Class: "TSGroupModel", F: map[string]any{"groupMemberIds": array("+15550100")}}, group{Members: []member{{address{Phone: "+15550100"}, ""}}, Known: true}, ""},
+		"version 1, one bad":  {inst{Class: "TSGroupModel", F: map[string]any{"groupName": "Old", "groupMembers": array(addr(nsuuid(1)), inst{Class: "Other", F: nil})}}, group{Title: "Old"}, keyed.StateDamaged},
+		"version 1, no list":  {inst{Class: "TSGroupModel", F: map[string]any{"groupName": "Old", "groupMembers": "x"}}, group{Title: "Old"}, keyed.StateDamaged},
+		"version 1, a bad id": {inst{Class: "TSGroupModel", F: map[string]any{"groupName": "Old", "groupMemberIds": array("+1", 5)}}, group{Title: "Old"}, keyed.StateDamaged},
+		"version 1, nobody":   {inst{Class: "TSGroupModel", F: map[string]any{"groupName": "Old", "groupMembers": array()}}, group{Title: "Old", Known: true}, ""},
 		"no membership":       {v2(nil), group{ID: id, Title: "Boat", About: "about"}, ""},
-		"no states":           {v2(inst{"GroupMembership", map[string]any{}}), group{ID: id, Title: "Boat", About: "about"}, ""},
+		"no states":           {v2(inst{Class: "GroupMembership", F: map[string]any{}}), group{ID: id, Title: "Boat", About: "about"}, ""},
 		"states are no JSON":  {v2(membership(`[{"backingUuid":`)), group{ID: id, Title: "Boat", About: "about"}, keyed.StateDamaged},
 		"an odd list":         {v2(membership(`[{"backingUuid":"` + aci1 + `"}]`)), group{ID: id, Title: "Boat", About: "about"}, keyed.StateDamaged},
 		"an unknown type key": {v2(membership(`[{"backingUuid":"` + aci1 + `"},{"typeKey":7}]`)), group{ID: id, Title: "Boat", About: "about"}, keyed.StateDamaged},
 		"an empty group":      {v2(membership(`[]`)), group{ID: id, Title: "Boat", About: "about", Known: true}, ""},
-		"another class":       {inst{"TSGroupModelV3", map[string]any{"groupName": "x"}}, group{}, keyed.StateOtherClass},
+		"another class":       {inst{Class: "TSGroupModelV3", F: map[string]any{"groupName": "x"}}, group{}, keyed.StateOtherClass},
 	} {
-		if got, st := readGroup(archiveOf(c.in), view(t, 1<<24)); !reflect.DeepEqual(got, c.want) || st != c.st {
+		if got, st := readGroup(parsertest.Archive(c.in), view(t, 1<<24)); !reflect.DeepEqual(got, c.want) || st != c.st {
 			t.Errorf("%s: %+v, %q; want %+v, %q", name, got, st, c.want, c.st)
 		}
 	}
@@ -222,7 +108,7 @@ func TestReadRecipients(t *testing.T) {
 		for i := 1; i < len(kv); i += 2 {
 			f[kv[i-1].(string)] = kv[i]
 		}
-		return inst{"SignalServiceKit.TSOutgoingMessageRecipientState", f}
+		return inst{Class: "SignalServiceKit.TSOutgoingMessageRecipientState", F: f}
 	}
 	in := dict(
 		addr(nsuuid(1)), state("state", 6, "statusTimestamp", 1700000000001, "wasSentByUD", true),
@@ -237,77 +123,77 @@ func TestReadRecipients(t *testing.T) {
 		{Who: address{ID: aci2}, State: 5, At: 1700000000003},
 		{Who: address{ID: "03000000-0000-0000-0000-000000000000"}, State: 3},
 	}
-	if got, total, st := readRecipients(archiveOf(in), view(t, 1<<24)); !reflect.DeepEqual(got, want) || total != 5 || st != "" {
+	if got, total, st := readRecipients(parsertest.Archive(in), view(t, 1<<24)); !reflect.DeepEqual(got, want) || total != 5 || st != "" {
 		t.Errorf("%+v, %d, %q", got, total, st)
 	}
-	got, total, st := readRecipients(archiveOf(dict(addr(nsuuid(1)), state(), "x", state("state", 3))), view(t, 1<<24))
+	got, total, st := readRecipients(parsertest.Archive(dict(addr(nsuuid(1)), state(), "x", state("state", 3))), view(t, 1<<24))
 	if len(got) != 0 || total != 2 || st != keyed.StateDamaged {
 		t.Errorf("without a state or an address: %+v, %d, %q", got, total, st)
 	}
-	if _, _, st := readRecipients(archiveOf(array()), view(t, 1<<24)); st != keyed.StateOtherClass {
+	if _, _, st := readRecipients(parsertest.Archive(array()), view(t, 1<<24)); st != keyed.StateOtherClass {
 		t.Errorf("an array: %q", st)
 	}
 }
 
 func nsrange(at, n int) inst {
-	return inst{"NSValue", map[string]any{"NS.special": 4, "NS.rangeval.location": at, "NS.rangeval.length": n}}
+	return inst{Class: "NSValue", F: map[string]any{"NS.special": 4, "NS.rangeval.location": at, "NS.rangeval.length": n}}
 }
 
 func TestReadQuoteRangesContactPreviewSticker(t *testing.T) {
-	ranges := inst{"SignalServiceKit.MessageBodyRanges", map[string]any{
+	ranges := inst{Class: "SignalServiceKit.MessageBodyRanges", F: map[string]any{
 		"mentionsCount": 1, "mentions.range.0": nsrange(3, 1), "mentions.uuid.0": nsuuid(2), "stylesCount": 1, "styles.range.0": nsrange(0, 2), "styles.style.0": 1,
 	}}
-	quoteIn := inst{"TSQuotedMessage", map[string]any{
+	quoteIn := inst{Class: "TSQuotedMessage", F: map[string]any{
 		"authorAddress": addr(nsuuid(1)), "body": "hi", "bodyRanges": ranges, "bodySource": 2, "timestamp": 1700000000000, "isPoll": true, "isGiftBadge": false,
-		"quotedAttachment": inst{"OWSAttachmentInfo", map[string]any{"contentType": "image/png", "sourceFilename": "a.png"}},
+		"quotedAttachment": inst{Class: "OWSAttachmentInfo", F: map[string]any{"contentType": "image/png", "sourceFilename": "a.png"}},
 	}}
-	q, st := readQuote(archiveOf(quoteIn), view(t, 1<<24))
+	q, st := readQuote(parsertest.Archive(quoteIn), view(t, 1<<24))
 	if want := (quote{Author: address{ID: aci1}, Body: "hi", Sent: 1700000000000, Source: "remote", Poll: true, FileType: "image/png", FileName: "a.png"}); q != want || st != "" {
 		t.Errorf("quote %+v, %q", q, st)
 	}
-	q, st = readQuote(archiveOf(inst{"TSQuotedMessage", map[string]any{"authorId": "+15550100", "quotedAttachments": array(inst{"OWSAttachmentInfo", map[string]any{"contentType": "x/y"}})}}), view(t, 1<<24))
+	q, st = readQuote(parsertest.Archive(inst{Class: "TSQuotedMessage", F: map[string]any{"authorId": "+15550100", "quotedAttachments": array(inst{Class: "OWSAttachmentInfo", F: map[string]any{"contentType": "x/y"}})}}), view(t, 1<<24))
 	if want := (quote{Author: address{Phone: "+15550100"}, FileType: "x/y"}); q != want || st != "" {
 		t.Errorf("legacy quote %+v, %q", q, st)
 	}
-	ms, total, st := readMentions(archiveOf(ranges), view(t, 1<<24))
+	ms, total, st := readMentions(parsertest.Archive(ranges), view(t, 1<<24))
 	if want := []mention{{ID: aci2, Start: 3, Length: 1, Placed: true}}; !reflect.DeepEqual(ms, want) || total != 1 || st != "" {
 		t.Errorf("mentions %+v, %d, %q", ms, total, st)
 	}
-	huge := inst{"MessageBodyRanges", map[string]any{"mentionsCount": 1 << 60, "mentions.uuid.0": nsuuid(2)}}
-	if ms, _, st := readMentions(archiveOf(huge), view(t, 1<<24)); !reflect.DeepEqual(ms, []mention{{ID: aci2}}) || st != keyed.StateDamaged {
+	huge := inst{Class: "MessageBodyRanges", F: map[string]any{"mentionsCount": 1 << 60, "mentions.uuid.0": nsuuid(2)}}
+	if ms, _, st := readMentions(parsertest.Archive(huge), view(t, 1<<24)); !reflect.DeepEqual(ms, []mention{{ID: aci2}}) || st != keyed.StateDamaged {
 		t.Errorf("a huge count: %+v, %q", ms, st)
 	}
-	card := inst{"OWSContact", map[string]any{
-		"name":         inst{"OWSContactName", map[string]any{"givenName": "Ann", "familyName": "Lee", "organizationName": "Org"}},
-		"phoneNumbers": array(inst{"OWSContactPhoneNumber", map[string]any{"phoneNumber": "+15550101"}}),
-		"emails":       array(inst{"OWSContactEmail", map[string]any{"email": "a@example.org"}}), "note": "n",
+	card := inst{Class: "OWSContact", F: map[string]any{
+		"name":         inst{Class: "OWSContactName", F: map[string]any{"givenName": "Ann", "familyName": "Lee", "organizationName": "Org"}},
+		"phoneNumbers": array(inst{Class: "OWSContactPhoneNumber", F: map[string]any{"phoneNumber": "+15550101"}}),
+		"emails":       array(inst{Class: "OWSContactEmail", F: map[string]any{"email": "a@example.org"}}), "note": "n",
 	}}
-	sc, st := readShared(archiveOf(card), view(t, 1<<24))
+	sc, st := readShared(parsertest.Archive(card), view(t, 1<<24))
 	if want := (shared{Name: "Ann Lee", Org: "Org", Note: "n", Phones: []string{"+15550101"}, Emails: []string{"a@example.org"}}); !reflect.DeepEqual(sc, want) || st != "" {
 		t.Errorf("shared contact %+v, %q", sc, st)
 	}
-	lp, st := readPreview(archiveOf(inst{"SignalServiceKit.OWSLinkPreview", map[string]any{"urlString": "https://example.org", "title": "T", "previewDescription": "D"}}), view(t, 1<<24))
+	lp, st := readPreview(parsertest.Archive(inst{Class: "SignalServiceKit.OWSLinkPreview", F: map[string]any{"urlString": "https://example.org", "title": "T", "previewDescription": "D"}}), view(t, 1<<24))
 	if want := (preview{URL: "https://example.org", Title: "T", About: "D"}); lp != want || st != "" {
 		t.Errorf("preview %+v, %q", lp, st)
 	}
-	if e, st := readSticker(archiveOf(inst{"MessageSticker", map[string]any{"emoji": "x", "info": inst{"StickerInfo", map[string]any{"packKey": []byte("k")}}}}), view(t, 1<<24)); e != "x" || st != "" {
+	if e, st := readSticker(parsertest.Archive(inst{Class: "MessageSticker", F: map[string]any{"emoji": "x", "info": inst{Class: "StickerInfo", F: map[string]any{"packKey": []byte("k")}}}}), view(t, 1<<24)); e != "x" || st != "" {
 		t.Errorf("sticker %q, %q", e, st)
 	}
 }
 
 func TestReadStrings(t *testing.T) {
-	got, total, st := readStrings(archiveOf(array("a", "b")), view(t, 1<<24))
+	got, total, st := readStrings(parsertest.Archive(array("a", "b")), view(t, 1<<24))
 	if !slices.Equal(got, []string{"a", "b"}) || total != 2 || st != "" {
 		t.Errorf("%q, %d, %q", got, total, st)
 	}
-	if got, _, st := readStrings(archiveOf("one"), view(t, 1<<24)); !slices.Equal(got, []string{"one"}) || st != "" {
+	if got, _, st := readStrings(parsertest.Archive("one"), view(t, 1<<24)); !slices.Equal(got, []string{"one"}) || st != "" {
 		t.Errorf("a string: %q, %q", got, st)
 	}
-	if got, _, st := readStrings(archiveOf(array("a", 5)), view(t, 1<<24)); !slices.Equal(got, []string{"a"}) || st != keyed.StateDamaged {
+	if got, _, st := readStrings(parsertest.Archive(array("a", 5)), view(t, 1<<24)); !slices.Equal(got, []string{"a"}) || st != keyed.StateDamaged {
 		t.Errorf("a number in it: %q, %q", got, st)
 	}
-	for name, in := range map[string]inst{"no entries": {"NSArray", map[string]any{}}, "a null entry": array("a", nil)} {
-		if _, _, st := readStrings(archiveOf(in), view(t, 1<<24)); st != keyed.StateDamaged {
+	for name, in := range map[string]inst{"no entries": {Class: "NSArray", F: map[string]any{}}, "a null entry": array("a", nil)} {
+		if _, _, st := readStrings(parsertest.Archive(in), view(t, 1<<24)); st != keyed.StateDamaged {
 			t.Errorf("%s: state %q, want %q", name, st, keyed.StateDamaged)
 		}
 	}
@@ -316,16 +202,16 @@ func TestReadStrings(t *testing.T) {
 func TestASharedContactIsCutWithItsRest(t *testing.T) {
 	var phones []any
 	for range maxMembers + 6 {
-		phones = append(phones, inst{"OWSContactPhoneNumber", map[string]any{"phoneNumber": "+1555"}})
+		phones = append(phones, inst{Class: "OWSContactPhoneNumber", F: map[string]any{"phoneNumber": "+1555"}})
 	}
-	c, st := readShared(archiveOf(inst{"OWSContact", map[string]any{"phoneNumbers": array(phones...)}}), view(t, 1<<24))
+	c, st := readShared(parsertest.Archive(inst{Class: "OWSContact", F: map[string]any{"phoneNumbers": array(phones...)}}), view(t, 1<<24))
 	if len(c.Phones) != maxMembers || c.Cut != 6 || st != "" {
 		t.Errorf("%d numbers, %d left out, %q", len(c.Phones), c.Cut, st)
 	}
 }
 
 func TestAnArchiveThatCannotBeReadIsNeverEmpty(t *testing.T) {
-	good := archiveOf(array("a"))
+	good := parsertest.Archive(array("a"))
 	for name, c := range map[string]struct {
 		in    []byte
 		limit int64
@@ -333,17 +219,17 @@ func TestAnArchiveThatCannotBeReadIsNeverEmpty(t *testing.T) {
 	}{
 		"no archive":   {[]byte("nothing"), 1 << 24, keyed.StateUndecodable},
 		"cut":          {good[:len(good)-1], 1 << 24, keyed.StateUndecodable},
-		"no archiver":  {bplist(map[string]any{"$top": map[string]any{"root": plist.UID(1)}, "$objects": []any{"$null", "a"}}), 1 << 24, keyed.StateUndecodable},
+		"no archiver":  {parsertest.BPlist(map[string]any{"$top": map[string]any{"root": plist.UID(1)}, "$objects": []any{"$null", "a"}}), 1 << 24, keyed.StateUndecodable},
 		"no budget":    {good, 10, keyed.StateBudget},
-		"root is gone": {bplist(map[string]any{"$archiver": "NSKeyedArchiver", "$top": map[string]any{"root": plist.UID(7)}, "$objects": []any{"$null"}}), 1 << 24, keyed.StateDamaged},
-		"root is null": {archiveOf(nil), 1 << 24, keyed.StateOtherClass},
+		"root is gone": {parsertest.BPlist(map[string]any{"$archiver": "NSKeyedArchiver", "$top": map[string]any{"root": plist.UID(7)}, "$objects": []any{"$null"}}), 1 << 24, keyed.StateDamaged},
+		"root is null": {parsertest.Archive(nil), 1 << 24, keyed.StateOtherClass},
 	} {
 		if got, _, st := readStrings(c.in, view(t, c.limit)); len(got) != 0 || st != c.want {
 			t.Errorf("%s: %q, %q, want %q", name, got, st, c.want)
 		}
 	}
-	cycle := bplist(map[string]any{"$archiver": "NSKeyedArchiver", "$top": map[string]any{"root": plist.UID(1)}, "$objects": []any{
-		"$null", map[string]any{"$class": plist.UID(2), "NS.objects": []any{plist.UID(1)}}, classRecord("NSArray"),
+	cycle := parsertest.BPlist(map[string]any{"$archiver": "NSKeyedArchiver", "$top": map[string]any{"root": plist.UID(1)}, "$objects": []any{
+		"$null", map[string]any{"$class": plist.UID(2), "NS.objects": []any{plist.UID(1)}}, parsertest.ClassRecord("NSArray"),
 	}})
 	if got, _, st := readStrings(cycle, view(t, 1<<24)); len(got) != 0 || st != keyed.StateDamaged {
 		t.Errorf("a cycle: %q, %q", got, st)
@@ -355,16 +241,16 @@ func TestAListInAnArchiveIsCutWithItsTotal(t *testing.T) {
 	for i := range v {
 		v[i] = "a"
 	}
-	if got, total, st := readStrings(archiveOf(array(v...)), view(t, 1<<26)); len(got) != rowcell.MaxList || total != rowcell.MaxList+5 || st != "" {
+	if got, total, st := readStrings(parsertest.Archive(array(v...)), view(t, 1<<26)); len(got) != rowcell.MaxList || total != rowcell.MaxList+5 || st != "" {
 		t.Errorf("%d of %d, %q", len(got), total, st)
 	}
 }
 
 func FuzzArchives(f *testing.F) {
-	f.Add(archiveOf(array("a", "b")))
-	f.Add(archiveOf(inst{"TSGroupModelV2", map[string]any{"groupName": "g", "membership": membership(`[{"backingUuid":"` + aci1 + `"},{"typeKey":0,"role":1}]`)}}))
-	f.Add(archiveOf(dict(addr(nsuuid(1)), inst{"TSOutgoingMessageRecipientState", map[string]any{"state": 3}})))
-	f.Add(archiveOf(inst{"MessageBodyRanges", map[string]any{"mentionsCount": 1, "mentions.range.0": nsrange(3, 1), "mentions.uuid.0": nsuuid(2)}}))
+	f.Add(parsertest.Archive(array("a", "b")))
+	f.Add(parsertest.Archive(inst{Class: "TSGroupModelV2", F: map[string]any{"groupName": "g", "membership": membership(`[{"backingUuid":"` + aci1 + `"},{"typeKey":0,"role":1}]`)}}))
+	f.Add(parsertest.Archive(dict(addr(nsuuid(1)), inst{Class: "TSOutgoingMessageRecipientState", F: map[string]any{"state": 3}})))
+	f.Add(parsertest.Archive(inst{Class: "MessageBodyRanges", F: map[string]any{"mentionsCount": 1, "mentions.range.0": nsrange(3, 1), "mentions.uuid.0": nsuuid(2)}}))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		v := view(t, 1<<24)
 		readGroup(b, v)

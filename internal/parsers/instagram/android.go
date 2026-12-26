@@ -9,6 +9,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 )
 
 // maxJSONDepth is ample for the objects of a message; deeper ones are not read.
@@ -25,7 +26,6 @@ func androidMessageSpecs() []parse.ColumnSpec {
 func androidThreadSpecs() []parse.ColumnSpec {
 	return []parse.ColumnSpec{
 		rowcell.Column("user_id", "text", true), rowcell.Column("thread_id", "text", true), rowcell.Column("thread_info", "text", true),
-		rowcell.Column("recipient_ids", "text", false), rowcell.Column("last_activity_time", "integer", false),
 	}
 }
 
@@ -54,7 +54,7 @@ func document(m parse.MapContext, c rowcell.Cells, name string) (o map[string]an
 	case err != nil || !ok:
 		return nil, stateUnreadable
 	case altered:
-		return o, "partly-decoded"
+		return o, statePartly
 	}
 	return o, ""
 }
@@ -65,6 +65,10 @@ func str(o map[string]any, key string) string {
 		return v
 	case int64:
 		return strconv.FormatInt(v, 10)
+	case jsontext.Number: // an identifier over the largest signed number
+		if digits(string(v)) {
+			return string(v)
+		}
 	}
 	return ""
 }
@@ -86,29 +90,26 @@ func integer(o map[string]any, key string) int64 {
 	return v
 }
 
-// androidPerson reads a user object; ok is false without an id, for then nobody is named.
-func androidPerson(v any) (p chat.Person, ok bool) {
+// androidPerson reads a user object; without an id it names nobody.
+func androidPerson(v any) (p chat.Person) {
 	o, _ := v.(map[string]any)
 	for _, key := range []string{"id", "pk"} {
 		if p.ID == "" {
 			p.ID = str(o, key)
 		}
 	}
-	p.Username, p.Name, p.Raw = str(o, "username"), str(o, "full_name"), map[string]any{}
-	putInterop(p.Raw, str(o, "interop_messaging_user_fbid"))
-	return p, p.ID != ""
+	p.Username, p.Name = str(o, "username"), str(o, "full_name")
+	putInterop(&p, str(o, "interop_messaging_user_fbid"))
+	return p.Clean()
 }
 
-// putInterop keeps the number of the person in Facebook's messaging, which ties the two apps together.
-func putInterop(raw map[string]any, id string) {
-	if digits(id) {
-		raw["interop_messaging_user_fbid"] = id
-	}
+func androidThreadCells(m parse.MapContext, row parse.Row, prefix string) rowcell.Cells {
+	return rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblThreads, rowcell.Names(androidThreadSpecs())...), Raw: map[string]any{}, Unknown: map[string]any{}, Prefix: prefix}
 }
 
 // androidConversation reads thread_info.
 func androidConversation(m parse.MapContext, c rowcell.Cells) conversation {
-	cv := conversation{Owner: string(c.Bytes("user_id")), Thread: chat.Thread{ID: string(c.Bytes("thread_id"))}}
+	cv := conversation{Owner: string(c.Bytes("user_id")), Thread: chat.Thread{ID: string(c.Bytes("thread_id"))}, Unknown: c.Unknown}
 	o, state := document(m, c, "thread_info")
 	cv.State = state
 	if o == nil {
@@ -119,24 +120,21 @@ func androidConversation(m parse.MapContext, c rowcell.Cells) conversation {
 		no := false
 		cv.Thread.Group = &no
 	}
-	people := func(key string) (out []chat.Person, all bool) {
-		list, ok := o[key].([]any)
-		for _, v := range list {
-			p, named := androidPerson(v)
-			if ok = ok && named; named {
-				out = append(out, p)
-			}
-		}
-		return out, ok
+	var n named
+	members, listed := o["recipients"].([]any)
+	for _, v := range members {
+		p := androidPerson(v)
+		n.members.Add(p)
+		n.all.Add(p)
 	}
-	cv.Thread.People, cv.Thread.Known = people("recipients")
-	if !cv.Thread.Known && cv.State == "" {
-		cv.State = "partly-decoded"
+	left, ok := o["left_users"].([]any)
+	for _, v := range left {
+		n.all.Add(androidPerson(v))
 	}
-	cv.Left, _ = people("left_users")
-	if p, ok := androidPerson(o["inviter"]); ok {
-		cv.Inviter = &p
+	if v := o["inviter"]; v != nil {
+		n.all.Add(androidPerson(v))
 	}
+	n.finish(&cv, listed, ok || o["left_users"] == nil)
 	return cv
 }
 
@@ -151,19 +149,26 @@ func (e *memo) androidThread(m parse.MapContext, owner, id string) (conversation
 	if err != nil {
 		return cv, err
 	}
-	cv.Undecided, cv.NoRow = st == rowcell.Undecided, st == rowcell.Joined
+	var own []rowcell.Cells
+	cv.Undecided = st == rowcell.Undecided || len(rows) > rowcell.MaxList
 	for _, row := range rows[:min(len(rows), rowcell.MaxList)] {
-		c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblThreads, rowcell.Names(androidThreadSpecs())...), Raw: map[string]any{}, Unknown: map[string]any{}}
-		if b := c.Bytes("user_id"); b == nil || string(b) == owner {
-			cv = androidConversation(m, c)
-			if b != nil {
-				break
-			}
-			cv = conversation{Owner: owner, Thread: chat.Thread{ID: id}, Undecided: true}
+		c := androidThreadCells(m, row, tblThreads+".")
+		switch b := c.Bytes("user_id"); {
+		case b == nil:
+			cv.Undecided = true // whose row this is cannot be read
+		case string(b) == owner:
+			own = append(own, c)
 		}
 	}
-	e.threads[key] = cv
-	return cv, nil
+	switch {
+	case cv.Undecided || len(own) > 1:
+		cv.Undecided = true
+	case len(own) == 0:
+		cv.NoRow = true
+	default:
+		cv = androidConversation(m, own[0])
+	}
+	return e.keep(key, cv), nil
 }
 
 func androidMessages(e *memo) parse.TableMapping {
@@ -177,31 +182,47 @@ func androidMessages(e *memo) parse.TableMapping {
 		if v, ok := c.Int("timestamp"); ok {
 			base.Time = micros(raw, "timestamp", v)
 		}
-		owner := string(c.Bytes("user_id"))
+		base.Owner = string(c.Bytes("user_id"))
 		o, state := document(m, c, "message")
-		rowcell.PutText(raw, "message_state", state)
+		rowcell.PutText(raw, chat.RawState, state)
 		it := androidItem(o, raw)
 		if t := c.Bytes("message_type"); len(t) > 0 {
-			it.Type = string(t)
+			it.Type = column(raw, "json_item_type", it.Type, t)
 		}
 		if t := c.Bytes("text"); len(t) > 0 {
-			it.Text = string(t)
+			it.Text = column(raw, "json_text", it.Text, t)
 		}
-		it.ContentOff = o != nil && it.Type != typeText && it.Media == nil && it.Call == nil
+		it.ContentOff = o != nil && it.Type != typeText && (it.Media == nil || it.Media.Kind != mediaPhoto) && it.Call == nil
 		rowcell.PutText(raw, "client_item_id", cleanID(string(c.Bytes("client_item_id"))))
-		cv, err := e.androidThread(m, owner, string(c.Bytes("thread_id")))
-		if err != nil {
-			return nil, err
+		id := string(c.Bytes("thread_id"))
+		cv := conversation{Thread: chat.Thread{ID: id}}
+		switch {
+		case lost(base.Unknown, "thread_id") || base.Owner == "": // whose conversation it is cannot be read
+			cv.Undecided = true
+		case id == "":
+			cv.NoRow = true
+		default:
+			if cv, err = e.androidThread(m, base.Owner, id); err != nil {
+				return nil, err
+			}
 		}
-		cv.state(raw)
+		cv.state(base)
 		if ids := string(c.Bytes("recipient_ids")); ids != "" {
 			raw["recipient_ids"] = rowcell.CleanField(raw, "recipient_ids", []byte(ids))
 			if len(cv.Thread.People) == 0 && digits(ids) { // one number names one person; no other form was seen
 				cv.Thread.People, cv.Thread.Known = []chat.Person{{ID: ids}}, true
 			}
 		}
-		return []records.Record{it.build(base, string(c.Bytes("server_item_id")), owner, cv.Thread)}, nil
+		return []records.Record{it.build(base, string(c.Bytes("server_item_id")), cv.Thread)}, nil
 	}}
+}
+
+// column is the value of a column that repeats one of the JSON text; raw states the other when they differ.
+func column(raw map[string]any, key, inJSON string, col []byte) string {
+	if inJSON != "" && inJSON != string(col) {
+		raw[key] = rowcell.CleanField(raw, key, []byte(inJSON))
+	}
+	return string(col)
 }
 
 // androidItem reads the JSON of a message; o is nil when it cannot be read.
@@ -222,7 +243,7 @@ func androidItem(o map[string]any, raw map[string]any) item {
 		raw["reactions_state"] = stateNotRead // no message with a reaction was seen
 	}
 	if v := obj(o, "video_call_event"); v != nil && it.Type == typeCall {
-		it.Call = androidCall(v)
+		it.Call = androidCall(v, raw)
 	}
 	if v := obj(o, "media"); v != nil && it.Type == typeMedia {
 		it.Media = androidMedia(v)
@@ -230,27 +251,38 @@ func androidItem(o map[string]any, raw map[string]any) item {
 	return it
 }
 
-// androidCall reads an event of a call, nil for one of another name.
-func androidCall(v map[string]any) *event {
+// androidCall reads an event of a call; one of another name is only stated. Only voice calls say what they are.
+func androidCall(v, raw map[string]any) *event {
 	ev := &event{
 		ID: str(v, "vc_id"), Description: str(v, "description"), AudioOnly: flag(v, "thread_has_audio_only_call"), DidJoin: flag(v, "did_join"),
-		EndTime: integer(v, "call_end_time"),
+		EndTime: integer(v, "call_end_time"), Kind: call.KindVideo,
 	}
-	switch str(v, "action") {
+	if ev.AudioOnly != nil && *ev.AudioOnly {
+		ev.Kind = call.KindVoice
+	}
+	switch action := str(v, "action"); action {
 	case "video_call_started":
 		ev.Event = chat.EventStart
 	case "video_call_ended":
 		ev.Event = chat.EventEnd
 	default:
+		rowcell.PutText(raw, "call_action", rowcell.CleanField(raw, "call_action", []byte(action)))
+		rowcell.PutText(raw, "call_id", cleanID(ev.ID))
 		return nil
 	}
 	return ev
 }
 
+// mediaPhoto is the media_type of a photo. Others were not seen: only their type and id are stated.
+const mediaPhoto = "1"
+
 func androidMedia(v map[string]any) *media {
 	md := &media{ID: str(v, "id"), Width: integer(v, "original_width"), Height: integer(v, "original_height")}
 	if n, ok := v["media_type"].(int64); ok {
 		md.Kind = strconv.FormatInt(n, 10)
+	}
+	if md.Kind != mediaPhoto {
+		return &media{ID: md.ID, Kind: md.Kind}
 	}
 	list, _ := obj(v, "image_versions2")["candidates"].([]any)
 	best := int64(-1)
@@ -273,7 +305,6 @@ func area(w, h int64) int64 {
 
 func androidThreads() parse.TableMapping {
 	return parse.TableMapping{Table: tblThreads, Columns: androidThreadSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblThreads, rowcell.Names(androidThreadSpecs())...), Raw: map[string]any{}, Unknown: map[string]any{}}
-		return androidConversation(m, c).contacts(func() (chat.Base, error) { return newBase(m, row, tblThreads) })
+		return androidConversation(m, androidThreadCells(m, row, "")).contacts(m, row)
 	}}
 }

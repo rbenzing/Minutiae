@@ -11,6 +11,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
@@ -190,8 +191,8 @@ func TestEveryTypeAndJoinStaysInTheContract(t *testing.T) {
 		types = append(types, v)
 	}
 	texts := [][]byte{
-		nil, []byte("text"), []byte("\xff\x00\xfe bad"), archiveOf(dict(phone("+1555"), inst{"X", map[string]any{"state": 4}})),
-		archiveOf(inst{"SignalServiceKit.TSGroupModelV2", map[string]any{"groupId": []byte("id"), "groupName": "G"}}),
+		nil, []byte("text"), []byte("\xff\x00\xfe bad"), parsertest.Archive(dict(phone("+1555"), inst{Class: "X", F: map[string]any{"state": 4}})),
+		parsertest.Archive(inst{Class: "SignalServiceKit.TSGroupModelV2", F: map[string]any{"groupId": []byte("id"), "groupName": "G"}}),
 	}
 	for which := range byte(5) {
 		for _, join := range []byte{0, 1 | 1<<3, 1 | 2<<3, 1 | 6<<3, 7 | 7<<3, 7 << 3} {
@@ -208,7 +209,7 @@ func TestEveryTypeAndJoinStaysInTheContract(t *testing.T) {
 // FuzzMapIOSSignalRows gives every column of a row and of every joined row any storage class and value.
 func FuzzMapIOSSignalRows(f *testing.F) {
 	f.Add(byte(0), byte(1|1<<3), false, []byte{cInt, cText, cInt, cText}, num(19, 1700000000000, 2, 1), []byte("hello"))
-	f.Add(byte(0), byte(1|2<<3), false, []byte{cInt, cText, cInt, cText, cBlob}, num(21, 1700000000000), archiveOf(dict(phone("+1555"), inst{"X", map[string]any{"state": 4}})))
+	f.Add(byte(0), byte(1|2<<3), false, []byte{cInt, cText, cInt, cText, cBlob}, num(21, 1700000000000), parsertest.Archive(dict(phone("+1555"), inst{Class: "X", F: map[string]any{"state": 4}})))
 	f.Add(byte(1), byte(7|7<<3), false, []byte{cInt}, num(0, 12, 4), []byte{})
 	f.Add(byte(2), byte(0), true, []byte{cText, cInt, cBlob}, num(0), []byte("\xff\x00name"))
 	f.Add(byte(3), byte(1), false, []byte{cInt, cInt, cText}, num(5, 1700000000000), []byte("\U0001F44D"))

@@ -162,7 +162,7 @@ func TestADamagedMessageKeepsItsColumns(t *testing.T) {
 			}
 		}
 	}
-	if res.Err != nil || n != 16 {
+	if res.Err != nil || n != 18 {
 		t.Errorf("%d messages, %v", n, res.Err)
 	}
 }

@@ -3,6 +3,7 @@
 package chat
 
 import (
+	"maps"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
@@ -15,32 +16,56 @@ import (
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
-// maxPeople bounds the people one record lists; the total is stated.
-const maxPeople = 64
+// The limits of what is kept of people: names are repeated in every record of a conversation.
+const (
+	maxPeople = 64      // people one message or call lists; the total is stated
+	maxRoster = 1000    // people kept of one conversation; the total is stated
+	maxName   = 4 << 10 // bytes of a name or title; a cut one is flagged
+)
 
 // Person is an account of the application. ID is its stable identifier: a user name can be changed and given away.
 type Person struct {
 	ID, Name, Username string
-	IsOwner            bool           // the owner of the database
 	Raw                map[string]any // further values, as stored
+
+	owner, clean, altered, long bool
+}
+
+// text is s as text of a record; altered says that it is not what was stored.
+func text(s string) (out string, altered bool) {
+	if len(s) > maxName+4 { // more than one character over the limit, so that the rest is not copied
+		s = s[:maxName+4]
+	}
+	cl := common.CleanText([]byte(s), maxName)
+	return cl.Text, len(cl.Flags) > 0
+}
+
+func ident(s string) (id string, ok bool) {
+	if len(s) > rowcell.MaxAddr {
+		return "", false
+	}
+	return rowcell.Ident([]byte(s))
+}
+
+// Clean is p with values a record can hold. An identifier over the contract's limit is none: a cut one names another.
+func (p Person) Clean() Person {
+	if p.clean {
+		return p
+	}
+	id, ok := ident(p.ID)
+	name, a := text(p.Name)
+	user, b := text(p.Username)
+	return Person{ID: id, Name: name, Username: user, Raw: p.Raw, owner: p.owner, clean: true, altered: a || b, long: !ok}
 }
 
 // Address is the address of a person in records: "<app>:<id>", because the bare numbers of two applications, or a
 // number and a phone number, can be equal. It is "" without a usable id.
 func (p Person) Address(app string) string {
-	id, ok := rowcell.Ident([]byte(p.ID))
-	if id == "" || !ok || len(app)+1+len(id) > rowcell.MaxAddr {
+	id := p.Clean().ID
+	if id == "" || len(app)+1+len(id) > rowcell.MaxAddr {
 		return ""
 	}
 	return app + ":" + id
-}
-
-func (p Person) clean(raw map[string]any, field string) Person {
-	if id, ok := rowcell.Ident([]byte(p.ID)); ok {
-		p.ID = id
-	}
-	p.Name, p.Username = rowcell.CleanField(raw, field, []byte(p.Name)), rowcell.CleanField(raw, field, []byte(p.Username))
-	return p
 }
 
 // Shown is the name of a person: the one they gave, else the user name.
@@ -53,20 +78,45 @@ func (p Person) Shown() string {
 
 func (p Person) raw() map[string]any {
 	out := map[string]any{}
-	for k, v := range p.Raw {
-		out[k] = v
-	}
-	id, ok := rowcell.Ident([]byte(p.ID))
-	rowcell.PutText(out, "id", id)
-	if !ok {
+	maps.Copy(out, p.Raw)
+	rowcell.PutText(out, "id", p.ID)
+	if p.long {
 		out["id_state"] = rowcell.StateTooLong
 	}
 	rowcell.PutText(out, "name", p.Name)
 	rowcell.PutText(out, "username", p.Username)
-	if p.IsOwner {
+	if p.owner {
 		out["local_user"] = true
 	}
 	return out
+}
+
+// Roster collects people, each once.
+type Roster struct {
+	People  []Person // the first of them, clean
+	Total   int      // different people with an id
+	Unnamed int      // entries without a usable id
+	seen    map[string]bool
+}
+
+// Add adds p.
+func (r *Roster) Add(p Person) {
+	p = p.Clean()
+	if p.ID == "" {
+		r.Unnamed++
+		return
+	}
+	if r.seen[p.ID] {
+		return
+	}
+	if r.seen == nil {
+		r.seen = map[string]bool{}
+	}
+	r.seen[p.ID] = true
+	r.Total++
+	if len(r.People) < maxRoster {
+		r.People = append(r.People, p)
+	}
 }
 
 // Thread is a conversation. Known says that People are all other members; without it the list is not stated as complete.
@@ -74,12 +124,56 @@ type Thread struct {
 	ID, Title string
 	Group     *bool
 	People    []Person
+	Total     int // the members there are, when People are not all of them
 	Known     bool
+
+	clean, altered, long bool
+}
+
+// Clean is t with values a record can hold: what a parser keeps between the messages of a conversation.
+func (t Thread) Clean() Thread {
+	if t.clean {
+		return t
+	}
+	var r Roster
+	for _, p := range t.People {
+		r.Add(p)
+	}
+	id, ok := ident(t.ID)
+	title, altered := text(t.Title)
+	return Thread{
+		ID: id, Title: title, Group: t.Group, People: r.People, Total: max(t.Total, r.Total+r.Unnamed), Known: t.Known,
+		clean: true, altered: altered, long: !ok,
+	}
+}
+
+// Size estimates the bytes t holds.
+func (t Thread) Size() int {
+	n := 256 + len(t.ID) + len(t.Title)
+	for _, p := range t.People {
+		n += 512 + len(p.ID) + len(p.Name) + len(p.Username)
+	}
+	return n
+}
+
+// Sender is the person with id: the member of t, else one of whom nothing more is known. It is nil without an id.
+func (t Thread) Sender(id string) *Person {
+	if id == "" {
+		return nil
+	}
+	p := Person{ID: id}.Clean()
+	for _, q := range t.People {
+		if q = q.Clean(); q.ID != "" && q.ID == p.ID {
+			return &q
+		}
+	}
+	return &p
 }
 
 // Base is what every record of a row has.
 type Base struct {
 	App          string // the channel, and the prefix of addresses
+	Owner        string // the id of the account the row belongs to; without one the direction is unknown
 	Place        rowrun.Place
 	Row          parse.Row
 	Time         *records.Time
@@ -100,13 +194,30 @@ func (b Base) record(typ string) records.Record {
 	}
 }
 
+// parties states the owner and the sender in raw, and returns them clean.
+func (b Base) parties(from *Person) (owner Person, sender *Person) {
+	owner = Person{ID: b.Owner, owner: true}.Clean()
+	rowcell.PutText(b.Raw, "owner", owner.ID)
+	if owner.long {
+		b.Raw["owner_state"] = rowcell.StateTooLong
+	}
+	if from != nil {
+		p := from.Clean()
+		p.owner = p.ID != "" && p.ID == owner.ID
+		b.Raw["from"], sender = p.raw(), &p
+		if p.altered {
+			rowcell.ListIn(b.Raw, "text_flags", "from")
+		}
+	}
+	return owner, sender
+}
+
 // Message is one message of a conversation. A nil From is a sender the store does not state or that cannot be read; then
 // the direction is unknown.
 type Message struct {
 	Base
 	Kind, Status, GUID, TargetGUID string
 	From                           *Person
-	Owner                          Person // the owner; without an id the direction is unknown
 	Thread                         Thread
 	Text                           []byte
 	Read                           *bool
@@ -115,11 +226,11 @@ type Message struct {
 	Deleted                        map[string]any
 }
 
-func direction(from *Person, local Person) string {
+func direction(from *Person, owner Person) string {
 	switch {
-	case from == nil || from.ID == "" || local.ID == "":
+	case from == nil || from.ID == "" || owner.ID == "":
 		return message.DirUnknown
-	case from.ID == local.ID:
+	case from.ID == owner.ID:
 		return message.DirOut
 	}
 	return message.DirIn
@@ -127,45 +238,45 @@ func direction(from *Person, local Person) string {
 
 // Record is the record of m.
 func (m Message) Record() records.Record {
+	owner, from := m.parties(m.From)
 	msg := message.Message{
-		Channel: m.App, Service: m.App, Kind: m.Kind, Status: m.Status, Direction: direction(m.From, m.Owner), TargetGUID: m.TargetGUID,
-		Read: m.Read, Attachments: m.Attachments, Locations: m.Locations, Deleted: m.Deleted, Raw: m.Raw,
+		Channel: m.App, Service: m.App, Kind: m.Kind, Status: m.Status, Direction: direction(from, owner), TargetGUID: m.TargetGUID,
+		Read: m.Read, Deleted: m.Deleted, Raw: m.Raw,
 	}
-	id, ok := rowcell.Ident([]byte(m.GUID))
+	msg.Attachments = fit(m.Raw, "attachments_total", m.Attachments, func(a message.Attachment) int { return len(a.SourceRef) + len(a.Name) + len(a.Mime) })
+	msg.Locations = fit(m.Raw, "locations_total", m.Locations, func(l message.Location) int { return len(l.Name) + len(l.Address) })
+	id, ok := ident(m.GUID)
 	if !ok {
 		m.Raw["guid_state"] = rowcell.StateTooLong
 	}
 	msg.GUID = id
 	add := func(role string, p Person) {
-		p = p.clean(m.Raw, role)
 		if a := p.Address(m.App); a != "" {
 			msg.Participants = append(msg.Participants, message.Participant{Role: role, Address: a, Name: p.Shown(), Kind: common.AddressUnknown})
 			return
 		}
 		msg.ParticipantsUnknown = true
 	}
+	th, people := m.Thread.typed(m.App, m.Raw)
+	msg.Thread = th
+	msg.ParticipantsUnknown = from == nil || msg.Direction == message.DirUnknown || !m.Thread.Known || m.Raw["thread_people_total"] != nil
 	other := ""
-	if m.From != nil {
-		from := m.From.clean(m.Raw, "from")
-		m.Raw["from"], other = from.raw(), from.Shown()
-		add(message.RoleFrom, from)
-	} else {
-		msg.ParticipantsUnknown = true
+	if from != nil {
+		other = from.Shown()
+		add(message.RoleFrom, *from)
 	}
-	people := m.Thread.clean(m.App, m.Raw)
 	switch msg.Direction {
 	case message.DirIn:
-		add(message.RoleTo, m.Owner)
+		add(message.RoleTo, owner)
 	case message.DirOut:
-		other = m.Thread.other()
+		other = th.Title
+		if other == "" && len(people) == 1 {
+			other = people[0].Shown()
+		}
 		for _, p := range people {
 			add(message.RoleTo, p)
 		}
-		msg.ParticipantsUnknown = msg.ParticipantsUnknown || !m.Thread.Known || len(people) < len(m.Thread.People)
-	default:
-		msg.ParticipantsUnknown = true
 	}
-	msg.Thread = m.Thread.typed(m.App, m.Raw, people)
 	rec := m.record(message.Type)
 	if len(m.Text) > 0 {
 		cl := common.CleanText(m.Text, rowcell.MaxText)
@@ -177,40 +288,41 @@ func (m Message) Record() records.Record {
 	return rec
 }
 
-func (t Thread) clean(app string, raw map[string]any) []Person {
-	out := make([]Person, 0, min(len(t.People), maxPeople))
-	for _, p := range t.People {
-		if len(out) == maxPeople {
-			raw["thread_people_total"] = int64(len(t.People))
+// fit cuts list to what one record may hold; raw states the length of one that was cut under key.
+func fit[T any](raw map[string]any, key string, list []T, size func(T) int) []T {
+	n, bytes := 0, 0
+	for ; n < min(len(list), rowcell.MaxList); n++ {
+		if bytes += size(list[n]); bytes > rowcell.MaxListText {
 			break
 		}
-		if p.Address(app) != "" {
-			out = append(out, p.clean(raw, "thread"))
-		}
 	}
-	return out
+	if n < len(list) {
+		raw[key] = int64(len(list))
+	}
+	return list[:n]
 }
 
-func (t Thread) other() string {
-	if t.Title != "" {
-		return common.CleanText([]byte(t.Title), rowcell.MaxText).Text
-	}
-	if len(t.People) == 1 {
-		return common.CleanText([]byte(t.People[0].Shown()), rowcell.MaxText).Text
-	}
-	return ""
-}
-
-func (t Thread) typed(app string, raw map[string]any, people []Person) *message.Thread {
-	id, ok := rowcell.Ident([]byte(t.ID))
-	if !ok {
+// typed is t as a record has it, and the people the record lists.
+func (t Thread) typed(app string, raw map[string]any) (*message.Thread, []Person) {
+	t = t.Clean()
+	if t.long {
 		raw["thread_id_state"] = rowcell.StateTooLong
 	}
-	out := &message.Thread{ID: id, Title: rowcell.CleanField(raw, "thread", []byte(t.Title)), Group: t.Group}
-	for _, p := range people {
-		out.Members = append(out.Members, p.Address(app))
+	altered := t.altered
+	out := &message.Thread{ID: t.ID, Title: t.Title, Group: t.Group}
+	var people []Person
+	for _, p := range t.People[:min(len(t.People), maxPeople)] {
+		if a := p.Address(app); a != "" {
+			people, out.Members, altered = append(people, p), append(out.Members, a), altered || p.altered
+		}
 	}
-	return out
+	if altered {
+		rowcell.ListIn(raw, "text_flags", "thread")
+	}
+	if len(people) < t.Total {
+		raw["thread_people_total"] = int64(t.Total)
+	}
+	return out, people
 }
 
 // The events of a call, in Base.Raw["event"].
@@ -225,7 +337,6 @@ type Call struct {
 	Base
 	ID, Event, Kind, Outcome string
 	From                     *Person
-	Owner                    Person
 	Thread                   Thread
 	End                      *records.Time // of a whole call
 	DurationS                *float64
@@ -235,30 +346,26 @@ type Call struct {
 // Record is the record of c. The end of a call alone does not say who called.
 func (c Call) Record() records.Record {
 	cl := call.Call{Direction: call.DirUnknown, Outcome: c.Outcome, Kind: c.Kind, Service: c.App, DurationS: c.DurationS, Deleted: c.Deleted, Raw: c.Raw}
-	id, ok := rowcell.Ident([]byte(c.ID))
+	id, ok := ident(c.ID)
 	rowcell.PutText(c.Raw, "call_id", id)
 	if !ok {
 		c.Raw["call_id_state"] = rowcell.StateTooLong
 	}
 	c.Raw["event"] = c.Event
-	people := c.Thread.clean(c.App, c.Raw)
+	owner, from := c.parties(c.From)
+	t, people := c.Thread.typed(c.App, c.Raw)
 	if c.Event == EventEnd {
 		c.Raw["time_of"] = "end" // a record has no end without a start
 	} else {
-		cl.Direction = direction(c.From, c.Owner)
+		cl.Direction = direction(from, owner)
 	}
-	if c.From != nil {
-		from := c.From.clean(c.Raw, "from")
-		c.Raw["from"] = from.raw()
-		if cl.Direction == call.DirIn {
-			cl.Address, cl.NameCached = from.Address(c.App), from.Shown()
-		}
-	}
-	if cl.Direction != call.DirIn && c.Thread.Known && len(c.Thread.People) == 1 && len(people) == 1 {
+	switch {
+	case cl.Direction == call.DirIn:
+		cl.Address, cl.NameCached = from.Address(c.App), from.Shown()
+	case c.Thread.Known && len(people) == 1 && c.Raw["thread_people_total"] == nil:
 		cl.Address, cl.NameCached = people[0].Address(c.App), people[0].Shown()
 	}
 	th := map[string]any{}
-	t := c.Thread.typed(c.App, c.Raw, people)
 	rowcell.PutText(th, "id", t.ID)
 	rowcell.PutText(th, "title", t.Title)
 	if t.Group != nil {
@@ -282,13 +389,16 @@ func (c Call) Record() records.Record {
 
 // Contact is the record of a person; ok is false for one without a usable id.
 func Contact(b Base, p Person) (rec records.Record, ok bool) {
+	p = p.Clean()
 	addr := p.Address(b.App)
 	if addr == "" {
 		return records.Record{}, false
 	}
-	p = p.clean(b.Raw, "contact")
-	for k, v := range p.raw() {
-		b.Raw[k] = v
+	owner, _ := b.parties(nil)
+	p.owner = p.ID == owner.ID
+	maps.Copy(b.Raw, p.raw())
+	if p.altered {
+		rowcell.ListIn(b.Raw, "text_flags", "contact")
 	}
 	ct := contact.Contact{DisplayName: p.Shown(), SourceID: p.ID, IMs: []contact.Value{{Value: addr, Kind: b.App}}, Raw: b.Raw}
 	lines := []string{addr}

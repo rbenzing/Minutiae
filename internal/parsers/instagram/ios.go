@@ -9,20 +9,19 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 )
 
 func iosMessageSpecs() []parse.ColumnSpec {
 	return []parse.ColumnSpec{
 		rowcell.Column("message_id", "text", true), rowcell.Column("thread_id", "text", true), rowcell.Column("archive", "blob", true),
-		rowcell.Column("class_name", "text", false),
 	}
 }
 
 func iosThreadSpecs() []parse.ColumnSpec {
 	return []parse.ColumnSpec{
 		rowcell.Column("thread_id", "text", true), rowcell.Column("viewer_id", "text", true), rowcell.Column("metadata", "blob", true),
-		rowcell.Column("thread_id_v2", "text", false),
 	}
 }
 
@@ -36,53 +35,71 @@ func fileOwner(in *parse.Input) string {
 	return name
 }
 
-func iosPerson(a *keyed.Archive, v any) (p chat.Person, ok bool) {
+// iosPerson reads a user; without an id it names nobody.
+func iosPerson(a *keyed.Archive, v any) (p chat.Person) {
 	o, ok := a.Object(v, "IGUser")
 	if !ok {
-		return p, false
+		return p
 	}
-	p = chat.Person{ID: a.Text(o.F["pk"]), Username: a.Text(o.F["userName"]), Name: a.Text(o.F["fullName"]), Raw: map[string]any{}}
-	putInterop(p.Raw, a.Text(o.F["interop_messaging_user_fbid"]))
-	return p, p.ID != ""
+	p = chat.Person{ID: a.Text(o.F["pk"]), Username: a.Text(o.F["userName"]), Name: a.Text(o.F["fullName"])}
+	putInterop(&p, a.Text(o.F["interop_messaging_user_fbid"]))
+	return p.Clean()
+}
+
+// must is the value of a key that every archive of these versions has: without it a part is missing, not empty.
+func must(a *keyed.Archive, o keyed.Object, key string) any {
+	v := o.F[key]
+	a.Damaged = a.Damaged || a.Get(v) == nil
+	return v
+}
+
+// truth is a truth value, nil when the archive has none.
+func truth(a *keyed.Archive, v any) *bool {
+	n, ok := a.Num(v)
+	if !ok {
+		return nil
+	}
+	b := n != 0
+	return &b
+}
+
+func iosThreadCells(m parse.MapContext, row parse.Row, prefix string) rowcell.Cells {
+	return rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblThreads, rowcell.Names(iosThreadSpecs())...), Raw: map[string]any{}, Unknown: map[string]any{}, Prefix: prefix}
 }
 
 // iosConversation reads the metadata of a thread row.
 func iosConversation(m parse.MapContext, c rowcell.Cells) conversation {
-	cv := conversation{Owner: string(c.Bytes("viewer_id")), Thread: chat.Thread{ID: string(c.Bytes("thread_id"))}}
+	cv := conversation{Owner: string(c.Bytes("viewer_id")), Thread: chat.Thread{ID: string(c.Bytes("thread_id"))}, Unknown: c.Unknown}
 	if cv.Owner == "" {
 		cv.Owner = fileOwner(m.Input())
 	}
-	people := func(a *keyed.Archive, v any) (out []chat.Person, all bool) {
-		if a.Get(v) == nil {
-			return nil, true
-		}
-		list, ok := a.List(v)
-		for _, e := range list {
-			p, named := iosPerson(a, e)
-			if ok = ok && named; named {
-				out = append(out, p)
-			}
-		}
-		a.Damaged = a.Damaged || !ok
-		return out, ok
-	}
+	var n named
+	listed := false
 	cv.State = keyed.Read(c.Blob("metadata"), m.Input().Budget, func(a *keyed.Archive, root any) bool {
 		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "IGDirectThreadMetadata" {
 			return false
 		}
 		cv.Thread.Title = a.Text(o.F["NSString*threadTitle"])
-		group := a.Flag(o.F["BOOLisGroup"])
-		cv.Thread.Group = &group
-		cv.Thread.People, cv.Thread.Known = people(a, o.F["NSArray<IGUser *>*users"])
-		cv.Left, _ = people(a, o.F["NSArray<IGUser *>*leftUsers"])
-		if v := o.F["IGUser*inviter"]; a.Get(v) != nil {
-			if p, ok := iosPerson(a, v); ok {
-				cv.Inviter = &p
+		cv.Thread.Group = truth(a, must(a, o, "BOOLisGroup"))
+		var users []any
+		users, listed = a.List(must(a, o, "NSArray<IGUser *>*users"))
+		for _, v := range users {
+			p := iosPerson(a, v)
+			n.members.Add(p)
+			n.all.Add(p)
+		}
+		if v := o.F["NSArray<IGUser *>*leftUsers"]; a.Get(v) != nil {
+			for _, e := range a.Items(v) {
+				n.all.Add(iosPerson(a, e))
 			}
+		}
+		if v := o.F["IGUser*inviter"]; a.Get(v) != nil {
+			n.all.Add(iosPerson(a, v))
 		}
 		return true
 	})
+	n.finish(&cv, listed, true)
 	return cv
 }
 
@@ -101,10 +118,9 @@ func (e *memo) iosThread(m parse.MapContext, id string) (conversation, error) {
 	case len(rows) == 0:
 		cv.NoRow = true
 	default:
-		cv = iosConversation(m, rowcell.Cells{Row: rows[0], Cols: rowrun.Resolve(m, tblThreads, rowcell.Names(iosThreadSpecs())...), Raw: map[string]any{}, Unknown: map[string]any{}})
+		cv = iosConversation(m, iosThreadCells(m, rows[0], tblThreads+"."))
 	}
-	e.threads[id] = cv
-	return cv, nil
+	return e.keep(id, cv), nil
 }
 
 func iosMessages(e *memo) parse.TableMapping {
@@ -124,23 +140,32 @@ func iosMessages(e *memo) parse.TableMapping {
 			it = iosItem(a, o, &base)
 			return true
 		})
-		rowcell.PutText(raw, "message_state", state)
-		cv, err := e.iosThread(m, string(c.Bytes("thread_id")))
-		if err != nil {
-			return nil, err
+		rowcell.PutText(raw, chat.RawState, state)
+		id := string(c.Bytes("thread_id"))
+		cv := conversation{Owner: fileOwner(m.Input()), Thread: chat.Thread{ID: id}}
+		switch {
+		case lost(base.Unknown, "thread_id"):
+			cv.Undecided = true
+		case id == "":
+			cv.NoRow = true
+		default:
+			if cv, err = e.iosThread(m, id); err != nil {
+				return nil, err
+			}
 		}
-		cv.state(raw)
-		return []records.Record{it.build(base, string(c.Bytes("message_id")), cv.Owner, cv.Thread)}, nil
+		cv.state(base)
+		base.Owner = cv.Owner
+		return []records.Record{it.build(base, string(c.Bytes("message_id")), cv.Thread)}, nil
 	}}
 }
 
 // iosItem reads the archive of a message.
 func iosItem(a *keyed.Archive, o keyed.Object, base *chat.Base) item {
 	raw, it := base.Raw, item{}
-	if md, ok := a.Object(o.F["IGDirectPublishedMessageMetadata*metadata"], "IGDirectPublishedMessageMetadata"); ok {
-		it.Sender = a.Text(md.F["NSString*senderPk"])
+	if md, ok := a.Object(must(a, o, "IGDirectPublishedMessageMetadata*metadata"), "IGDirectPublishedMessageMetadata"); ok {
+		it.Sender = a.Text(must(a, md, "NSString*senderPk"))
 		rowcell.PutText(raw, "client_item_id", cleanID(a.Text(md.F["NSString*clientContext"])))
-		if sec, ok := a.Date(md.F["NSDate*serverTimestamp"]); ok {
+		if sec, ok := a.Date(must(a, md, "NSDate*serverTimestamp")); ok {
 			if base.Time, ok = cocoa(sec); !ok {
 				raw["timestamp_status"] = "invalid"
 			}
@@ -152,13 +177,17 @@ func iosItem(a *keyed.Archive, o keyed.Object, base *chat.Base) item {
 	if a.Text(o.F["NSString*encryptedPayload"]) != "" {
 		raw["encrypted_payload_state"] = stateNotRead
 	}
-	iosContent(a, o.F["IGDirectPublishedMessageContent*content"], &it, raw)
+	iosContent(a, must(a, o, "IGDirectPublishedMessageContent*content"), &it, raw)
 	if v := o.F["NSArray<IGDirectMessageReaction *>*reactions"]; a.Get(v) != nil {
 		for _, e := range a.Items(v) {
-			if r, ok := a.Object(e, "IGDirectMessageReaction"); ok {
+			it.Reacted++
+			if r, ok := a.Object(e, "IGDirectMessageReaction"); ok && len(it.Reactions) < rowcell.MaxList {
 				x := reaction{User: a.Text(r.F["USER_BASED_REACTION_USER_ID"]), Emoji: a.Text(r.F["USER_BASED_REACTION_EMOJI_UNICODE"])}
 				if sec, ok := a.Date(r.F["USER_BASED_REACTION_SERVER_TIMESTAMP"]); ok {
-					x.At, _ = cocoa(sec)
+					at, ok := cocoa(sec)
+					if x.Invalid = !ok; ok {
+						x.At = at
+					}
 				}
 				it.Reactions = append(it.Reactions, x)
 			}
@@ -227,14 +256,20 @@ func iosCall(a *keyed.Archive, act keyed.Object, raw map[string]any) *event {
 	if ok {
 		raw["voip_event_type"] = n
 	}
-	joined, audio := a.Flag(act.F["BOOLdidJoin"]), a.Flag(act.F["BOOLthreadHasAudioOnlyCall"])
-	ev.DidJoin, ev.AudioOnly = &joined, &audio
+	ev.DidJoin, ev.AudioOnly, ev.Kind = truth(a, must(a, act, "BOOLdidJoin")), truth(a, must(a, act, "BOOLthreadHasAudioOnlyCall")), call.KindUnknown
+	if ev.AudioOnly != nil {
+		ev.Kind = call.KindVideo
+		if *ev.AudioOnly {
+			ev.Kind = call.KindVoice
+		}
+	}
 	switch {
 	case ok && n == 1:
 		ev.Event = chat.EventStart
 	case ok && n == 4:
 		ev.Event = chat.EventEnd
 	default:
+		rowcell.PutText(raw, "call_id", cleanID(ev.ID))
 		return nil
 	}
 	return ev
@@ -286,7 +321,6 @@ func length(a *keyed.Archive, v any) int64 {
 
 func iosThreads() parse.TableMapping {
 	return parse.TableMapping{Table: tblThreads, Columns: iosThreadSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblThreads, rowcell.Names(iosThreadSpecs())...), Raw: map[string]any{}, Unknown: map[string]any{}}
-		return iosConversation(m, c).contacts(func() (chat.Base, error) { return newBase(m, row, tblThreads) })
+		return iosConversation(m, iosThreadCells(m, row, "")).contacts(m, row)
 	}}
 }

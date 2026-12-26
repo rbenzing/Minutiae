@@ -154,7 +154,7 @@ func (c fakeRowsCtx) Match(table, _ string, _ parse.JoinKey) ([]parse.Row, error
 func AssertMapsAnyRow(t testing.TB, mp parse.TableMapping, logical string, cols map[string][]string, f FakeRows) (FakeRow, []records.Record) {
 	t.Helper()
 	art := parse.Artifact{ID: "a1", Size: 100, Source: parse.SourceInfo{RemotePath: logical}, Logical: logical}
-	in := &parse.Input{Primary: art, Artifacts: map[string]parse.Artifact{"db": art}}
+	in := &parse.Input{Primary: art, Artifacts: map[string]parse.Artifact{"db": art}, Budget: parse.NewBudget(256 << 20).View()}
 	row := f.row(mp.Table, len(cols[mp.Table]), 0)
 	recs, err := mp.Map(fakeRowsCtx{in: in, cols: cols, f: f}, row)
 	if err != nil {
