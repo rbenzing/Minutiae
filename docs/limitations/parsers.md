@@ -243,3 +243,6 @@ What the current build does not do, does approximately, or has validated only on
   8. Files of a message the app has not moved to its present tables are described with `raw.attachments[].file` = `unknown-form`: the source does not say whether they are encrypted.
   9. The place of a mention in a text uses archive keys from memory; without them the person is stated and the place is not.
   10. A deleted contact on a freed page is not recovered as a contact: a row of `model_SignalRecipient` has the shape of a row of `CallLink`, so its table is unknown. The generic recovery still shows it. Messages and calls are not affected.
+  11. The columns `sender` and `recipientAddress` of event rows are not read. An old message's `legacyMessageState` and `legacyWasDelivered` are in `raw` only and do not set its status.
+  12. A phone number stored beside an account id is `stored_phone` when the account has another number now, or none; it is not looked up as a person.
+  13. Limits: a key that should name one row and is shared by more than 64 is undecided; a long text that more than 64 messages point at is stated as `full_text_state` = `in-too-many-messages`, not repeated; a shared contact lists 64 numbers and 64 addresses, the rest is counted in `values_unlisted`.

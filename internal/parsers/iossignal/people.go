@@ -68,11 +68,38 @@ type memo struct {
 	byID    map[string]threadHit
 	quotes  map[quoteKey]quoteTarget
 	crowded map[int64]bool // sent times that more than maxList messages have
+	many    map[joinKey]bool
+	byGUID  map[string]threadHit // messages by their text id
+	targets map[int64]target
+	calls   map[int64]answer // what the row of a call in the conversation states
+}
+
+type joinKey struct{ Table, Col, Key string }
+
+// few is ask for a key that should name one row. A key more than maxSame rows share is undecided, and is asked once.
+func (e *memo) few(m parse.MapContext, k joinKey, ask func() ([]parse.Row, joinState, error)) ([]parse.Row, joinState, error) {
+	if _, err := e.of(m); err != nil {
+		return nil, joined, err
+	}
+	if e.many[k] {
+		return nil, undecided, nil
+	}
+	rows, st, err := ask()
+	if len(rows) > maxSame {
+		e.many[k] = true
+		return nil, undecided, err
+	}
+	return rows, st, err
+}
+
+func (e *memo) fewText(m parse.MapContext, table, col string, key []byte) ([]parse.Row, joinState, error) {
+	return e.few(m, joinKey{table, col, string(key)}, func() ([]parse.Row, joinState, error) { return matchText(m, table, col, key) })
 }
 
 func (e *memo) of(m parse.MapContext) (*memo, error) {
 	in := m.Input()
-	if e.in == in && e.people != nil && max(len(e.people), len(e.rows), len(e.threads), len(e.byID), len(e.quotes), len(e.crowded)) < maxMemo {
+	if e.in == in && e.people != nil && max(len(e.people), len(e.rows), len(e.threads), len(e.byID), len(e.quotes), len(e.crowded),
+		len(e.many), len(e.byGUID), len(e.targets), len(e.calls)) < maxMemo {
 		return e, nil
 	}
 	local := e.local
@@ -85,6 +112,7 @@ func (e *memo) of(m parse.MapContext) (*memo, error) {
 	*e = memo{
 		in: in, local: local, people: map[address]who{}, rows: map[int64]who{}, threads: map[int64]conversation{}, byID: map[string]threadHit{},
 		quotes: map[quoteKey]quoteTarget{}, crowded: map[int64]bool{},
+		many: map[joinKey]bool{}, byGUID: map[string]threadHit{}, targets: map[int64]target{}, calls: map[int64]answer{},
 	}
 	return e, nil
 }
@@ -160,7 +188,8 @@ func textOf(raw map[string]any, key string) string {
 	return s
 }
 
-// person is the person with that service id or phone number.
+// person is the person with that service id, else phone number. A number stored beside an id is the one of that time: it
+// can be another person's now, so it names nobody and is stated as stored_phone unless it is still theirs.
 func (e *memo) person(m parse.MapContext, p address) (who, error) {
 	if p.none() {
 		return who{Raw: map[string]any{"state": stateNoID}}, nil
@@ -181,8 +210,10 @@ func (e *memo) person(m parse.MapContext, p address) (who, error) {
 	default:
 		col, key = "recipientPhoneNumber", p.Phone
 	}
-	putText(d, "phone", p.Phone)
-	rows, st, err := matchText(m, tblRecipient, col, []byte(key))
+	if p.ID == "" {
+		d["phone"] = p.Phone
+	}
+	rows, st, err := e.fewText(m, tblRecipient, col, []byte(key))
 	if err != nil {
 		return who{}, err
 	}
@@ -203,6 +234,9 @@ func (e *memo) person(m parse.MapContext, p address) (who, error) {
 		return w, err
 	}
 	putText(w.Raw, "state", state)
+	if textOf(w.Raw, "phone") != p.Phone {
+		putText(w.Raw, "stored_phone", p.Phone)
+	}
 	e.people[p] = w
 	return w, nil
 }
@@ -364,9 +398,12 @@ func (e *memo) readNames(m parse.MapContext, w *who, rowID int64, hasRow bool, u
 		return err
 	}
 	if row == nil && w.Self {
-		rows, _, err := matchText(m, tblProfile, "recipientPhoneNumber", []byte(localProfile))
+		rows, st, err := e.fewText(m, tblProfile, "recipientPhoneNumber", []byte(localProfile))
 		if err != nil {
 			return err
+		}
+		if st == undecided {
+			undecidedJoin(w.Raw, tblProfile)
 		}
 		if len(rows) > 0 {
 			row = rows[0]
@@ -379,7 +416,9 @@ func (e *memo) readNames(m parse.MapContext, w *who, rowID int64, hasRow bool, u
 		putText(w.profile, "about_emoji", c.text("bioEmoji"))
 	}
 	if key := aciBytes(textOf(w.Raw, "aci")); key != nil {
-		rows, st, err := matchKey(m, tblUsername, "aci", sqlitedb.LiteralBlobKey(key))
+		rows, st, err := e.few(m, joinKey{tblUsername, "aci", string(key)}, func() ([]parse.Row, joinState, error) {
+			return matchKey(m, tblUsername, "aci", sqlitedb.LiteralBlobKey(key))
+		})
 		if err != nil {
 			return err
 		}
@@ -407,14 +446,15 @@ func aciBytes(s string) []byte {
 	return b
 }
 
-// ofPerson is the first row of table for a person: by account id, else by phone number.
+// ofPerson is the first row of table for a person: by account id, else by phone number, when that row is no other
+// account's: a number can move to another person.
 func (e *memo) ofPerson(m parse.MapContext, table string, d map[string]any) (parse.Row, error) {
 	for _, k := range []struct{ key, col string }{{"aci", "recipientUUID"}, {"phone", "recipientPhoneNumber"}} {
 		v := textOf(d, k.key)
 		if v == "" {
 			continue
 		}
-		rows, st, err := matchText(m, table, k.col, []byte(v))
+		rows, st, err := e.fewText(m, table, k.col, []byte(v))
 		if err != nil {
 			return nil, err
 		}
@@ -422,8 +462,15 @@ func (e *memo) ofPerson(m parse.MapContext, table string, d map[string]any) (par
 			undecidedJoin(d, table)
 			return nil, nil
 		}
-		if len(rows) > 0 {
-			return rows[0], nil
+		for _, row := range rows {
+			owner, kind := rowrun.TextCell(row, m.Column(table, "recipientUUID"))
+			switch {
+			case kind == rowrun.CellOther, kind == rowrun.CellUnknown:
+				undecidedJoin(d, table)
+				return nil, nil
+			case textOf(d, "aci") == "", len(owner) == 0, string(owner) == textOf(d, "aci"):
+				return row, nil
+			}
 		}
 	}
 	return nil, nil

@@ -124,13 +124,29 @@ func mapCall(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, erro
 	return []records.Record{rec}, nil
 }
 
-// readCallRow states the row of the call in the conversation.
+// readCallRow states the row of the call in the conversation. Many calls can name one row; it is read once.
 func (e *memo) readCallRow(m parse.MapContext, c cells) error {
 	id, ok := c.int("interactionRowId")
 	if !ok {
 		return nil
 	}
 	c.raw["interaction_id"] = id
+	if _, err := e.of(m); err != nil {
+		return err
+	}
+	a, hit := e.calls[id]
+	if !hit {
+		a = answer{raw: map[string]any{}, unknown: map[string]any{}}
+		if err := e.callRow(m, id, cells{raw: a.raw, unknown: a.unknown}); err != nil {
+			return err
+		}
+		e.calls[id] = a
+	}
+	merge(c.raw, c.unknown, a.raw, a.unknown)
+	return nil
+}
+
+func (e *memo) callRow(m parse.MapContext, id int64, c cells) error {
 	row, st, err := getRow(m, tblMessage, id)
 	switch {
 	case err != nil:

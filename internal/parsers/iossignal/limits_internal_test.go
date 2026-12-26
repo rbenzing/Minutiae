@@ -1,9 +1,11 @@
 package iossignal
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
@@ -12,6 +14,11 @@ import (
 type countingCtx struct {
 	fakeCtx
 	asked map[string]int
+}
+
+func (c countingCtx) Get(table string, id int64) (parse.Row, bool, error) {
+	c.asked[table]++
+	return c.fakeCtx.Get(table, id)
 }
 
 func (c countingCtx) Match(table, col string, k parse.JoinKey) ([]parse.Row, error) {
@@ -65,6 +72,29 @@ func TestARepeatedJoinIsAskedOnce(t *testing.T) {
 		}
 	}
 	c, e := limitsCtx(6, nil), &memo{}
+	for i := range 20 {
+		row := c.row(tblOldReaction, i)
+		row.cells = slices.Clone(row.cells)
+		row.cells[slices.Index(c.cols[tblOldReaction], "uniqueMessageId")] = cell{kind: cText, b: []byte("m")}
+		if _, _, err := readOldReaction(c, e, cells{row: row, cols: rowrun.Resolve(c, tblOldReaction, "uniqueMessageId"), raw: map[string]any{}, unknown: map[string]any{}}, &message.Message{}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.ofPerson(c, tblAccount, map[string]any{"phone": "+1"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := e.messageAt(c, 7); err != nil {
+			t.Fatal(err)
+		}
+		call := fakeRow{table: tblCall, id: int64(i + 1), cells: []cell{{kind: cInt, i: 8}}}
+		if err := e.readCallRow(c, cells{row: call, cols: rowrun.Resolve(fakeCtx{cols: map[string][]string{tblCall: {"interactionRowId"}}}, tblCall, "interactionRowId"), raw: map[string]any{}, unknown: map[string]any{}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for ask, want := range map[string]int{"model_TSInteraction.uniqueId": 1, "model_SignalAccount.recipientPhoneNumber": 1, tblMessage: 2} {
+		if c.asked[ask] != want {
+			t.Errorf("%s asked %d times, want %d", ask, c.asked[ask], want)
+		}
+	}
 	for author := range 20 { // another author every time
 		k := quoteKey{1700000000000, address{Phone: strings.Repeat("1", author+1)}}
 		if got, err := e.quoted(c, k); err != nil || got.State != "too-many-candidates" || got.GUID != "" {
@@ -73,6 +103,30 @@ func TestARepeatedJoinIsAskedOnce(t *testing.T) {
 	}
 	if c.asked["model_TSInteraction.timestamp"] != 1 {
 		t.Errorf("a crowded time was asked %d times, want once", c.asked["model_TSInteraction.timestamp"])
+	}
+}
+
+// A key that should name one row and is shared by very many names nobody, and a long text many messages point at is not
+// repeated in each.
+func TestACrowdedKeyIsUndecided(t *testing.T) {
+	c, e := limitsCtx(6, []byte("long")), &memo{}
+	w, err := e.person(c, address{ID: limitsID, Phone: "+1"})
+	if err != nil || w.Raw["state"] != stateUndecided || w.Raw["phone"] != nil || w.Raw["stored_phone"] != "+1" {
+		t.Errorf("person %v, %v", w.Raw, err)
+	}
+	row := c.row(tblReference, 0)
+	row.cells = slices.Clone(row.cells)
+	row.cells[slices.Index(c.cols[tblReference], "attachmentRowId")] = cell{kind: cInt, i: 5}
+	ref := cells{row: row, cols: rowrun.Resolve(c, tblReference, "attachmentRowId"), raw: map[string]any{}, unknown: map[string]any{}}
+	for range 3 {
+		r := &messageRow{m: c, e: e, id: 1, hasID: true}
+		r.row, r.raw, r.unknown = fakeRow{}, map[string]any{}, map[string]any{}
+		if err := r.readFile(ref, &file{raw: map[string]any{}}, true); err != nil || r.raw["full_text_state"] != "in-too-many-messages" || r.raw["full_text"] != nil {
+			t.Errorf("long text %v, %v", r.raw, err)
+		}
+	}
+	if n := c.asked[tblReference+".attachmentRowId"]; n != 1 || c.asked[tblLongText+".attachmentRowId"] != 0 {
+		t.Errorf("references asked %d times, texts %d; want 1 and 0", n, c.asked[tblLongText+".attachmentRowId"])
 	}
 }
 

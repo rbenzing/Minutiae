@@ -19,6 +19,7 @@ const (
 	maxAddr    = 1024      // the message contract's limit for an address
 	maxMembers = 64        // members of a group, or values of a shared contact, listed in one record
 
+	maxSame     = 64      // rows found by a key that should name one row; with more the join is undecided
 	maxListText = 2 << 20 // bytes of text in a list of one record; the entries left out are counted
 )
 

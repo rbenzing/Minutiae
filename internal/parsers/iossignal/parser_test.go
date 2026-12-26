@@ -86,8 +86,9 @@ func TestANeededTableWithoutItsColumnFails(t *testing.T) {
 		{"uniqueThreadId TEXT NOT NULL", "uniqueThreadXd TEXT NOT NULL"},
 		{"direction INTEGER NOT NULL", "dirextion INTEGER NOT NULL"}, // CallRecord
 		{"emoji TEXT NOT NULL", "emoxi TEXT NOT NULL"},
+		{"recipientRowID INTEGER ", "recipientRowID INTXXXX "}, // a join by rowid that is no longer the key
 	} {
-		db := patched(t, dbOf(t, "signal-ios-old"), tc[0], tc[1])
+		db := patched(t, dbOf(t, "signal-ios-new"), tc[0], tc[1])
 		if res := parseDB(t, db); res.Err == nil || len(res.Records) != 0 {
 			t.Errorf("%s: err %v, %d records; want an error and no record", tc[1], res.Err, len(res.Records))
 		}

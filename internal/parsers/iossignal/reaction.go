@@ -46,7 +46,7 @@ func oldReactionMapping(e *memo) parse.TableMapping {
 
 // mapReaction maps one reaction (R13). It went out when its author is the local user, and came in when it is known not to be.
 func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs []parse.ColumnSpec, sent, read string,
-	links func(parse.MapContext, *memo, cells, *message.Message) (who, parse.Row, error),
+	links func(parse.MapContext, *memo, cells, *message.Message) (who, *target, error),
 ) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
@@ -56,7 +56,7 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs
 	c := cells{row: row, cols: rowrun.Resolve(m, table, names(specs)...), raw: raw, unknown: unknown}
 	rec := records.Record{Type: message.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator, Range: &place.Range}
 	msg := message.Message{Channel: appSignal, Service: appSignal, Kind: message.KindReaction, Direction: message.DirUnknown, Raw: raw}
-	author, target, err := links(m, e, c, &msg)
+	author, to, err := links(m, e, c, &msg)
 	if err != nil {
 		return nil, err
 	}
@@ -80,9 +80,8 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs
 		raw["read"] = v
 	}
 	var cv conversation
-	if target != nil {
-		t := cells{row: target, cols: rowrun.Resolve(m, tblMessage, "uniqueThreadId"), raw: raw, unknown: unknown, prefix: tblMessage + "."}
-		cv, err = e.threadByID(m, string(t.bytes("uniqueThreadId")), raw, unknown)
+	if to != nil {
+		cv, err = e.threadByID(m, to.Thread, raw, unknown)
 	} else if id, ok := c.int("threadId"); ok {
 		cv, err = e.threadAt(m, id, raw, unknown)
 	}
@@ -104,7 +103,53 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs
 
 const stateNoMessage = "no-message-row"
 
-func readNewReaction(m parse.MapContext, e *memo, c cells, msg *message.Message) (author who, target parse.Row, err error) {
+// target is the message a reaction belongs to: its id, and the id of its thread as stored.
+type target struct {
+	GUID, Thread string
+	State        string // why there is none
+	answer
+}
+
+// messageAt is the message in row id, kept: many reactions can name one message.
+func (e *memo) messageAt(m parse.MapContext, id int64) (*target, error) {
+	if _, err := e.of(m); err != nil {
+		return nil, err
+	}
+	if t, hit := e.targets[id]; hit {
+		return &t, nil
+	}
+	t := target{answer: answer{raw: map[string]any{}, unknown: map[string]any{}}}
+	row, st, err := getRow(m, tblMessage, id)
+	switch {
+	case err != nil:
+		return nil, err
+	case st == undecided:
+		t.State = stateUndecided
+		undecidedJoin(t.raw, tblMessage)
+	case row == nil:
+		t.State = stateNoMessage
+	default:
+		c := cells{row: row, cols: rowrun.Resolve(m, tblMessage, "uniqueId", "uniqueThreadId"), raw: t.raw, unknown: t.unknown, prefix: tblMessage + "."}
+		if t.GUID = c.idText("uniqueId", "target"); t.GUID == "" && t.raw["target_state"] == nil {
+			t.raw["target_state"] = stateUnreadableID
+		}
+		t.Thread = string(c.bytes("uniqueThreadId"))
+	}
+	e.targets[id] = t
+	return &t, nil
+}
+
+// tell states the target in the record; nil when there is none.
+func (t *target) tell(c cells) *target {
+	merge(c.raw, c.unknown, t.raw, t.unknown)
+	if t.State != "" {
+		c.raw["target_state"] = t.State
+		return nil
+	}
+	return t
+}
+
+func readNewReaction(m parse.MapContext, e *memo, c cells, msg *message.Message) (author who, to *target, err error) {
 	if id, ok := c.row.Rowid(); ok {
 		msg.GUID = reactionGUID + rowText(id)
 	}
@@ -117,25 +162,14 @@ func readNewReaction(m parse.MapContext, e *memo, c cells, msg *message.Message)
 		return author, nil, nil
 	}
 	c.raw["message_row_id"] = id
-	target, st, err := getRow(m, tblMessage, id)
-	switch {
-	case err != nil:
+	if to, err = e.messageAt(m, id); err != nil {
 		return author, nil, err
-	case st == undecided:
-		undecidedJoin(c.raw, tblMessage)
-		c.raw["target_state"] = stateUndecided
-	case target == nil:
-		c.raw["target_state"] = stateNoMessage
-	default:
-		t := cells{row: target, cols: rowrun.Resolve(m, tblMessage, "uniqueId"), raw: c.raw, unknown: c.unknown, prefix: tblMessage + "."}
-		if msg.TargetGUID = t.idText("uniqueId", "target"); msg.TargetGUID == "" && c.raw["target_state"] == nil {
-			c.raw["target_state"] = stateUnreadableID
-		}
 	}
-	return author, target, nil
+	msg.TargetGUID = to.GUID
+	return author, to.tell(c), nil
 }
 
-func readOldReaction(m parse.MapContext, e *memo, c cells, msg *message.Message) (author who, target parse.Row, err error) {
+func readOldReaction(m parse.MapContext, e *memo, c cells, msg *message.Message) (author who, to *target, err error) {
 	if id := c.idText("uniqueId", "guid"); id != "" && len(reactionGUID+id) <= maxAddr {
 		msg.GUID = reactionGUID + id
 	}
@@ -148,17 +182,37 @@ func readOldReaction(m parse.MapContext, e *memo, c cells, msg *message.Message)
 		c.raw["target_state"] = stateUnreadableID
 		return author, nil, nil
 	}
-	rows, st, err := matchText(m, tblMessage, "uniqueId", id)
-	switch {
-	case err != nil:
+	if _, err := e.of(m); err != nil {
 		return author, nil, err
-	case st == undecided || len(rows) > 1:
-		undecidedJoin(c.raw, tblMessage)
-		c.raw["target_state"] = stateUndecided
-	case len(rows) == 0:
-		c.raw["target_state"] = stateNoMessage
-	default:
-		target = rows[0]
 	}
-	return author, target, nil
+	h, hit := e.byGUID[string(id)]
+	if !hit {
+		rows, st, err := e.fewText(m, tblMessage, "uniqueId", id)
+		if err != nil {
+			return author, nil, err
+		}
+		switch {
+		case st == undecided || len(rows) > 1:
+			h = threadHit{State: stateUndecided, Join: true}
+		case len(rows) == 0:
+			h.State = stateNoMessage
+		default:
+			var ok bool
+			if h.Row, ok = rows[0].Rowid(); !ok {
+				h.State = stateUndecided
+			}
+		}
+		e.byGUID[string(id)] = h
+	}
+	if h.State != "" {
+		if h.Join {
+			undecidedJoin(c.raw, tblMessage)
+		}
+		c.raw["target_state"] = h.State
+		return author, nil, nil
+	}
+	if to, err = e.messageAt(m, h.Row); err != nil {
+		return author, nil, err
+	}
+	return author, to.tell(c), nil
 }

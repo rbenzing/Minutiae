@@ -196,6 +196,10 @@ func TestReadGroup(t *testing.T) {
 		},
 		"version 1":           {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": array(addr(nsuuid(1)), phone("+15550100"))}}, group{Title: "Old", Members: []member{{address{ID: aci1}, ""}, {address{Phone: "+15550100"}, ""}}, Known: true}, ""},
 		"version 1, phones":   {inst{"TSGroupModel", map[string]any{"groupMemberIds": array("+15550100")}}, group{Members: []member{{address{Phone: "+15550100"}, ""}}, Known: true}, ""},
+		"version 1, one bad":  {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": array(addr(nsuuid(1)), inst{"Other", nil})}}, group{Title: "Old"}, stateDamaged},
+		"version 1, no list":  {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": "x"}}, group{Title: "Old"}, stateDamaged},
+		"version 1, a bad id": {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMemberIds": array("+1", 5)}}, group{Title: "Old"}, stateDamaged},
+		"version 1, nobody":   {inst{"TSGroupModel", map[string]any{"groupName": "Old", "groupMembers": array()}}, group{Title: "Old", Known: true}, ""},
 		"no membership":       {v2(nil), group{ID: id, Title: "Boat", About: "about"}, ""},
 		"no states":           {v2(inst{"GroupMembership", map[string]any{}}), group{ID: id, Title: "Boat", About: "about"}, ""},
 		"states are no JSON":  {v2(membership(`[{"backingUuid":`)), group{ID: id, Title: "Boat", About: "about"}, stateDamaged},
@@ -299,6 +303,22 @@ func TestReadStrings(t *testing.T) {
 	}
 	if got, _, st := readStrings(keyed(array("a", 5)), view(t, 1<<24)); !slices.Equal(got, []string{"a"}) || st != stateDamaged {
 		t.Errorf("a number in it: %q, %q", got, st)
+	}
+	for name, in := range map[string]inst{"no entries": {"NSArray", map[string]any{}}, "a null entry": array("a", nil)} {
+		if _, _, st := readStrings(keyed(in), view(t, 1<<24)); st != stateDamaged {
+			t.Errorf("%s: state %q, want %q", name, st, stateDamaged)
+		}
+	}
+}
+
+func TestASharedContactIsCutWithItsRest(t *testing.T) {
+	var phones []any
+	for range maxMembers + 6 {
+		phones = append(phones, inst{"OWSContactPhoneNumber", map[string]any{"phoneNumber": "+1555"}})
+	}
+	c, st := readShared(keyed(inst{"OWSContact", map[string]any{"phoneNumbers": array(phones...)}}), view(t, 1<<24))
+	if len(c.Phones) != maxMembers || c.Cut != 6 || st != "" {
+		t.Errorf("%d numbers, %d left out, %q", len(c.Phones), c.Cut, st)
 	}
 }
 

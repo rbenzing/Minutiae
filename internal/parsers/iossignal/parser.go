@@ -254,8 +254,8 @@ func noteStore(ctx context.Context, in *parse.Input, out parse.Emitter) error {
 	return nil
 }
 
-// checkSchema checks the live view: a table whose rows give records must be readable, a needed one with its key as the
-// rowid alias; a join table that is not is stated once, and its joins fail as undecided row by row.
+// checkSchema checks the live view: a table whose rows give records must be readable, and a key that is joined by
+// rowid must be the rowid alias, as in Probe; a join table that is not is stated once, and its joins fail as undecided row by row.
 func checkSchema(ctx context.Context, db *sqlitedb.DB, out parse.Emitter) error {
 	records := slices.Concat(needed(), rowTables())
 	for i, rq := range slices.Concat(records, joins()) {
@@ -265,7 +265,8 @@ func checkSchema(ctx context.Context, db *sqlitedb.DB, out parse.Emitter) error 
 		}
 		if err == nil && rq.Alias != "" {
 			if i := t.Col(rq.Alias); i < 0 || !t.Cols()[i].RowidAlias {
-				err = &sqlitedb.UnsupportedSchemaError{Table: rq.Table, Reason: "column " + rq.Alias + " is not the rowid alias"}
+				// read by rowid all the same it would attach the wrong rows
+				return &sqlitedb.UnsupportedSchemaError{Table: rq.Table, Reason: "column " + rq.Alias + " is not the rowid alias"}
 			}
 		}
 		var us *sqlitedb.UnsupportedSchemaError

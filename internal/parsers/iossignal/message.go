@@ -23,8 +23,13 @@ func messageKept() []string {
 	return []string{
 		"editState", "expireStartedAt", "expiresAt", "expiresInSeconds", "hasSyncedTranscript", "isGroupStoryReply", "isPoll",
 		"isSmsMessageRestoredFromBackup", "isViewOnceComplete", "isViewOnceMessage", "isVoiceMessage", "viewed", "wasNotCreatedLocally",
-		"isFromLinkedDevice", "wasRemotelyDeleted",
+		"isFromLinkedDevice", "wasRemotelyDeleted", "legacyMessageState", "legacyWasDelivered",
 	}
+}
+
+// messageEvent are the numbers of an event that mean something at 0 too: a timer that is off, a person no longer verified.
+func messageEvent() []string {
+	return []string{"configurationIsEnabled", "configurationDurationSeconds", "verificationState"}
 }
 
 func messageTexts() []string {
@@ -52,6 +57,7 @@ func messageSpecs() []parse.ColumnSpec {
 		columns("text", false, "storyReactionEmoji"),
 		columns("blob", false, "recipientAddressStates", "infoMessageUserInfo", "quotedMessage", "bodyRanges", "contactShare", "linkPreview",
 			"messageSticker", "giftBadge", "deprecated_attachmentIds", "attachmentIds", "joinedMemberUuids"),
+		columns("integer", false, messageEvent()...),
 	)
 }
 
@@ -318,6 +324,11 @@ func (r *messageRow) readEvent() string {
 				putText(r.raw, c.key+"_label", c.label(v))
 			}
 		}
+		for _, col := range messageEvent() {
+			if v, ok := r.int(col); ok {
+				r.raw[col] = v
+			}
+		}
 	}
 	b := r.blob("infoMessageUserInfo")
 	if len(b) == 0 {
@@ -503,6 +514,9 @@ func (r *messageRow) readParts() (name string) {
 			if len(out) > 0 {
 				d[key] = out
 			}
+		}
+		if c.Cut > 0 {
+			d["values_unlisted"] = c.Cut
 		}
 		name = textOf(d, "name")
 	}

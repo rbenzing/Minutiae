@@ -4,6 +4,7 @@ import (
 	"slices"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
+	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -190,6 +191,19 @@ func (r *messageRow) readFile(c cells, f *file, longText bool) error {
 	if !hasID {
 		return nil
 	}
+	// A forwarded text can belong to several messages, but a small file must not repeat a large one without end.
+	k := joinKey{tblReference, "attachmentRowId", rowText(id)}
+	_, st, err := r.e.few(r.m, k, func() ([]parse.Row, joinState, error) { return matchInt(r.m, k.Table, k.Col, id) })
+	if err != nil {
+		return err
+	}
+	if st == undecided {
+		r.raw["full_text_state"] = stateUndecided
+		if r.e.many[k] {
+			r.raw["full_text_state"] = "in-too-many-messages"
+		}
+		return nil
+	}
 	rows, st, err := matchInt(r.m, tblLongText, "attachmentRowId", id)
 	if err != nil {
 		return err
@@ -222,7 +236,7 @@ func (r *messageRow) oldFiles() (files []file, err error) {
 	}
 	var missing int64
 	for _, id := range ids {
-		rows, st, err := matchText(r.m, tblOldFile, "uniqueId", []byte(id))
+		rows, st, err := r.e.fewText(r.m, tblOldFile, "uniqueId", []byte(id))
 		if err != nil {
 			return nil, err
 		}

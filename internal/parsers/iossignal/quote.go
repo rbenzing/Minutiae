@@ -98,6 +98,9 @@ func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
 		num, kind := rowrun.IntCell(row, cols.At("recordType"))
 		typ := decodeRow(num)
 		if kind == rowrun.CellValue && typ.Class != classMessage {
+			if typ.Class == classUnknown { // it can be a message all the same
+				st = undecided
+			}
 			continue
 		}
 		by := address{ID: e.local.ACI, Phone: e.local.Phone}

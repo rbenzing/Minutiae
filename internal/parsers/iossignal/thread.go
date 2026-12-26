@@ -170,6 +170,15 @@ func (e *memo) readGroupModel(m parse.MapContext, c cells, cv *conversation) err
 	}
 	d["members_total"] = int64(len(g.Members))
 	var admins []any
+	var odd int64
+	for _, mb := range g.Members {
+		if mb.Role == "unknown" {
+			odd++
+		}
+	}
+	if odd > 0 {
+		d["roles_unknown"] = odd
+	}
 	for _, mb := range g.Members[:min(len(g.Members), maxMembers)] {
 		w, err := e.person(m, mb.Who.clean())
 		if err != nil {

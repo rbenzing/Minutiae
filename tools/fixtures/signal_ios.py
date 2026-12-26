@@ -179,10 +179,10 @@ def account_name(env, d, un, r):
 
 
 def of_person(env, table, d):
-    """The first row of table for the person: by account id, else by phone number."""
+    """The first row of table for the person: by account id, else by phone number, when that row is no other account's."""
     hits = env.rows(table, "recipientUUID", d["aci"].encode()) if d.get("aci") else []
     if not hits and d.get("phone"):
-        hits = env.rows(table, "recipientPhoneNumber", d["phone"].encode())
+        hits = [r for r in env.rows(table, "recipientPhoneNumber", d["phone"].encode()) if not d.get("aci") or not r["recipientUUID"]]
     return hits[:1]
 
 
@@ -254,7 +254,15 @@ def describe(env, d, r):
 
 
 def who(env, ident, phone):
-    """The person with that service id or phone number."""
+    """The person with that service id, else phone number. A number beside an id is what was stored then: it can be another
+    person's now, so it is told as stored_phone unless it is still the person's."""
+    w, d = who_by(env, ident, "" if ident else phone)
+    if ident and phone and d.get("phone") != phone:
+        d["stored_phone"] = phone
+    return w, d
+
+
+def who_by(env, ident, phone):
     d = {}
     if not ident and not phone:
         return Who(), {"state": "no-id"}
@@ -306,7 +314,9 @@ def group_of(env, b, th, raw):
     ms = f.get("membership")
     if o.cls == "TSGroupModel":
         if f.get("groupMembers"):
-            full = [(addr_of(a), None) for a in f["groupMembers"].f["NS.objects"]]
+            full = [(addr_of(a), None) for a in f["groupMembers"].f["NS.objects"] if a.cls.endswith("SignalServiceAddress")]
+            if len(full) != len(f["groupMembers"].f["NS.objects"]):
+                full, g["state"] = None, "partly-decoded"
         elif f.get("groupMemberIds"):
             full = [(("", p), None) for p in f["groupMemberIds"].f["NS.objects"]]
     elif ms is not None and ms.f.get("memberStates") is not None:
@@ -347,6 +357,9 @@ def group_of(env, b, th, raw):
         th["members"] = addrs
     if admins:
         g["admins"] = admins
+    odd = sum(role not in (0, 1, None) for _, role in full)
+    if odd:
+        g["roles_unknown"] = odd
 
 
 THREADS = {27: "contact", 26: "group", 72: "story_list", 80: "release_notes"}
@@ -384,12 +397,13 @@ MSG_REQ = ["recordType", "uniqueId", "timestamp", "uniqueThreadId"]
 MSG_TIMES = ["receivedAtTimestamp", "serverTimestamp", "serverDeliveryTimestamp"]
 MSG_KEPT = ["editState", "expireStartedAt", "expiresAt", "expiresInSeconds", "hasSyncedTranscript", "isGroupStoryReply", "isPoll",
             "isSmsMessageRestoredFromBackup", "isViewOnceComplete", "isViewOnceMessage", "isVoiceMessage", "viewed", "wasNotCreatedLocally",
-            "isFromLinkedDevice", "wasRemotelyDeleted"]
+            "isFromLinkedDevice", "wasRemotelyDeleted", "legacyMessageState", "legacyWasDelivered"]
+MSG_EVENT = ["configurationIsEnabled", "configurationDurationSeconds", "verificationState"]
 MSG_TEXTS = ["createdByRemoteName", "customMessage", "mostRecentFailureText", "serverGuid"]
 MSG_MAPPED = MSG_REQ + ["body", "authorUUID", "authorPhoneNumber"] + MSG_TIMES + MSG_KEPT + MSG_TEXTS + \
     ["read", "storedMessageState", "messageType", "errorType", "callType", "offerType", "eraId", "hasEnded", "creatorUuid", "storyAuthorUuidString",
      "storyTimestamp", "storyReactionEmoji", "recipientAddressStates", "infoMessageUserInfo", "quotedMessage", "bodyRanges", "contactShare",
-     "linkPreview", "messageSticker", "giftBadge", "deprecated_attachmentIds", "attachmentIds", "joinedMemberUuids"]
+     "linkPreview", "messageSticker", "giftBadge", "deprecated_attachmentIds", "attachmentIds", "joinedMemberUuids"] + MSG_EVENT
 MESSAGES = {19: ("in", None), 21: ("out", None), 68: ("out", "payment"), 75: ("in", "payment"), 78: ("in", "archived_payment"), 79: ("out", "archived_payment")}
 CALLROWS = {20: "call", 65: "group_call"}
 SCREEN = {4: "unread_marker", 5: "block_offer", 7: "profile_offer", 25: "contact_offer"}
@@ -496,6 +510,7 @@ def quote_of(env, c, raw):
     for r in there:
         t = r["recordType"]
         if t not in MESSAGES:
+            open_ = open_ or not (t in CALLROWS or t in SYSTEM or t in SCREEN)
             continue
         by = ((r["authorUUID"] or b"").decode(), (r["authorPhoneNumber"] or b"").decode()) if MESSAGES[t][0] == "in" else (lo.get("aci", ""), lo.get("phone", ""))
         s = same_person(author, by)
@@ -679,6 +694,10 @@ def expect_message(r, env, remote, file, recovered=False):
             if v is not None:
                 raw[k] = v
                 put(raw, k + "_label", label(names, v))
+        for col in MSG_EVENT:
+            v = c.int(col)
+            if v is not None:
+                raw[col] = v
     details = {}
     b = c.blob("infoMessageUserInfo")
     if b:
@@ -1115,6 +1134,8 @@ def rows_of(new, invalid=False):
             dict(id=8, recordType=80, uniqueId="00000000-0000-5000-8000-00000000000A"),
             dict(id=9, recordType=26, uniqueId=key(9, "T")),
             dict(id=10, recordType=26, uniqueId=key(10, "T"), groupModel=group_model("No membership", membership=False)),
+            dict(id=11, recordType=26, uniqueId=key(11, "T"), groupModel=archive(Obj("TSGroupModel", groupId=GID1, groupName="Old, damaged", groupMembers=Arr(Addr(1), Obj("Other"))))),
+            dict(id=12, recordType=26, uniqueId=key(12, "T"), groupModel=group_model("Odd role", states=json.dumps([{"backingUuid": U(1)}, {"typeKey": 0, "role": 7}]))),
         ],
         "GroupRecord": [dict(rowId=1, groupId=GID, threadId=2, masterKey=KEYS["master"])],
     }
@@ -1146,7 +1167,7 @@ def rows_of(new, invalid=False):
         msg(23, 10, 2, messageType=3, infoMessageUserInfo=archive(Dict((INFOKEY + "NewGroupModel", Obj("TSGroupModelV2", secretParamsData=KEYS["group"])))), read=0),
         msg(24, 10, messageType=99, customMessage="something the app wrote"),
         msg(25, 9, errorType=7, read=1),
-        msg(26, 28, configurationIsEnabled=1),
+        msg(26, 28, configurationIsEnabled=0, configurationDurationSeconds=0),
         msg(27, 4), msg(28, 5),
         msg(29, 70, 2, errorType=11),
         msg(30, 81, 8, "What is new", read=0),
@@ -1180,6 +1201,12 @@ def rows_of(new, invalid=False):
         msg(57, 21, storedMessageState=None, hasLegacyMessageState=1, body="no state"),
         msg(58, 20, callType=1, offerType=0),
         msg(59, 21, body="with an old file", **({} if new else {"attachmentIds": archive(Arr("old-1", "old-2"))})),
+        msg(63, 19, 2, "the number is somebody else's now", author=6, authorPhoneNumber="+15550000002"),
+        msg(64, 19, 11, "in an old group with a damaged list"),
+        msg(65, 19, body="quotes what this parser does not know", quotedMessage=quoting(Addr(2), T + 31000, "?")),
+        msg(66, 13, verificationState=2),
+        msg(67, 19, 12, "in a group with an unknown role"),
+        msg(68, 21, body="an old state", storedMessageState=None, legacyMessageState=2, legacyWasDelivered=1),
     ]
     t["model_TSInteraction"] = m
     t["EditRecord"] = [dict(id=1, latestRevisionId=14, pastRevisionId=13)]

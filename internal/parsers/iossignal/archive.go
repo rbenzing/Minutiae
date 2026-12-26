@@ -186,11 +186,20 @@ func (a *archive) flag(v any) bool {
 
 // items are the entries of an array or a set.
 func (a *archive) items(v any) []any {
+	list, _ := a.list(v)
+	return list
+}
+
+// list is items that also says whether v is one: an empty list is not a list that cannot be read.
+func (a *archive) list(v any) ([]any, bool) {
 	o, ok := a.object(v, "NSArray", "NSMutableArray", "NSSet", "NSMutableSet", "NSOrderedSet")
 	if !ok {
-		return nil
+		a.damaged = true
+		return nil, false
 	}
-	return a.refs(o, "NS.objects")
+	list, ok := o.F["NS.objects"].([]any)
+	a.damaged = a.damaged || !ok
+	return list, ok
 }
 
 func (a *archive) refs(o object, key string) []any {
@@ -295,21 +304,29 @@ func readGroup(blob []byte, bud *parse.BudgetView) (g group, state string) {
 			return true
 		}
 		for _, key := range []string{"groupMembers", "groupMemberIds"} {
-			if g.Known || a.get(o.F[key]) == nil {
+			if a.get(o.F[key]) == nil {
 				continue
 			}
-			g.Known = true
-			for _, v := range a.items(o.F[key]) {
+			list, ok := a.list(o.F[key])
+			if !ok {
+				return true
+			}
+			var all []member
+			for _, v := range list {
 				p := address{}
 				if key == "groupMembers" {
 					p = a.address(v)
 				} else {
 					p.Phone = a.text(v)
 				}
-				if !p.none() {
-					g.Members = append(g.Members, member{Who: p})
+				if p.none() { // a shorter list would look like a smaller group
+					a.damaged = true
+					return true
 				}
+				all = append(all, member{Who: p})
 			}
+			g.Members, g.Known = all, true
+			break
 		}
 		return true
 	})
@@ -531,6 +548,7 @@ func readMentions(blob []byte, bud *parse.BudgetView) (out []mention, total int6
 type shared struct {
 	Name, Org, Note, ID string
 	Phones, Emails      []string
+	Cut                 int64 // phones and emails left out
 }
 
 func readShared(blob []byte, bud *parse.BudgetView) (c shared, state string) {
@@ -558,8 +576,12 @@ func readShared(blob []byte, bud *parse.BudgetView) (c shared, state string) {
 			}
 			for _, v := range a.items(o.F[key]) {
 				e, _ := a.object(v, class)
-				if s := a.text(e.F[field]); s != "" && len(out) < maxMembers {
+				switch s := a.text(e.F[field]); {
+				case s == "":
+				case len(out) < maxMembers:
 					out = append(out, s)
+				default:
+					c.Cut++
 				}
 			}
 			return out
@@ -605,9 +627,10 @@ func readStrings(blob []byte, bud *parse.BudgetView) (out []string, total int64,
 			if !strings.HasSuffix(o.Class, "Array") {
 				return false
 			}
-			list, _ := o.F["NS.objects"].([]any)
+			list := a.refs(o, "NS.objects")
 			total = int64(len(list))
 			for _, v := range list[:min(len(list), maxList)] {
+				a.damaged = a.damaged || a.get(v) == nil
 				if s := a.text(v); s != "" {
 					out = append(out, s)
 				}

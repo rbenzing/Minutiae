@@ -5,11 +5,11 @@ package iossignal_test
 // fixturePins is the SHA-256 of every decompressed fixture file, by "<variant>.<role>". A changed fixture
 // changes this file in the same commit, so a silent regeneration shows in review.
 var fixturePins = map[string]string{
-	"signal-ios-deleted.db": "cc3f17290b13249b26c6f9b98464965f6cd89c23c24c87b26e9bc415e3a6e840",
+	"signal-ios-deleted.db": "b948cf4b880cd8adc6e6528a8f20bab61e2d21cf3bda25186a34d4d4c1ea0c17",
 	"signal-ios-legacy.db":  "c692341768493cb98edd2bdbce936367c6402c8e66b170da4e8d700e27b56cbe",
 	"signal-ios-lists.db":   "0908d376fb25afacd8ae81c196a948e7d6bebc09fbc149405385590eb61c61fa",
-	"signal-ios-new.db":     "552d4b02eb5a15983c740e222c245849ad19bf62823ba9e2a8de857574b1257e",
-	"signal-ios-new.wal":    "f31c400d5d412d6a6858bc72ea63f3797cdf866453f3c8097ef59bfef2b31c51",
-	"signal-ios-old.db":     "93fb8d57c7132279b752fa3b1d2e014b38926d3f62a1e4963efaf9d04f50db8f",
+	"signal-ios-new.db":     "a5e4d5760633976c6f6b6b7954301ade2aa7eeb7840f8e6fca8c2c1f84b588ae",
+	"signal-ios-new.wal":    "7c68e74e98e3d57beab62acdb56b5146586698cf041210cc22491436ca0e444b",
+	"signal-ios-old.db":     "a12398d1b70f2304e68c6da9dba37cd78654ad6c279c6ffbe5bc6e87ccf4e352",
 	"signal-ios-other.db":   "986b23b5c5f7c9611f367e5f39f53a5c80974ec337c53c6ece66f524677d853d",
 }
