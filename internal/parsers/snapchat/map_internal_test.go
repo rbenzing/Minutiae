@@ -6,7 +6,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/rbenzing/minutiae/internal/decode/chat"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/parsers/parsertest"
@@ -218,5 +220,176 @@ func TestTheOwnerOfTheOldStore(t *testing.T) {
 		if got := parsertest.RawOf(r)["owner"]; got != tc.want || r.Body != "hi" {
 			t.Errorf("%q: owner %v, want %v", tc.names, got, tc.want)
 		}
+	}
+}
+
+func stateOf(r records.Record, key string) any { return parsertest.RawOf(r)[key] }
+
+// flatMedia is a media_v4 whose list names one picture n times: its id and its type are the given texts.
+func flatMedia(n int, id, typ []byte) []byte {
+	le := binary.LittleEndian
+	b := make([]byte, 0, 64+4*n+len(id)+len(typ))
+	b = append(b, 12, 0, 0, 0, 6, 0, 8, 0, 4, 0, 0, 0, 8, 0, 0, 0, 4, 0, 0, 0) // the root at 12, its one field at 16
+	b = le.AppendUint32(b, uint32(n))                                          //nolint:gosec // small
+	at := len(b) + 4*n
+	for i := range n {
+		b = le.AppendUint32(b, uint32(at+8-(24+4*i))) //nolint:gosec // small
+	}
+	b = append(b, 8, 0, 12, 0, 4, 0, 8, 0) // the list of fields
+	b = append(b, 8, 0, 0, 0)              // the table
+	b = le.AppendUint32(b, 8)
+	b = le.AppendUint32(b, uint32(4+4+len(id)))                 //nolint:gosec // small
+	b = append(le.AppendUint32(b, uint32(len(id))), id...)      //nolint:gosec // small
+	return append(le.AppendUint32(b, uint32(len(typ))), typ...) //nolint:gosec // small
+}
+
+// A list of pictures that are all the same bytes costs no more than the pictures a record holds.
+func TestAPictureNamedManyTimesIsReadAFewTimes(t *testing.T) {
+	start := time.Now()
+	r := mapOne(t, tblOld, oldRow(parsertest.Vals{"type": "media_v4", "content": flatMedia(60000, []byte("m"), bytes.Repeat([]byte("t"), 1<<20))}), nil)
+	raw := parsertest.RawOf(r)
+	list, _ := raw["media"].([]any)
+	if len(list) == 0 || len(list) > rowcell.MaxList || raw["media_total"] != int64(60000) || raw["attachments_total"] != int64(60000) {
+		t.Errorf("%d pictures, %v, %v", len(list), raw["media_total"], raw["attachments_total"])
+	}
+	if d := time.Since(start); d > 20*time.Second { // it took minutes when every one was read whole
+		t.Errorf("it took %v", d)
+	}
+}
+
+// An id of a picture that is no text or is too long is no reason to lose the message, and is never cut in silence.
+func TestAPictureWithAnUnusableID(t *testing.T) {
+	for _, tc := range []struct {
+		id    []byte
+		state any
+	}{{[]byte("bucket\xffone"), "altered"}, {bytes.Repeat([]byte("a"), rowcell.MaxAddr+1), rowcell.StateTooLong}} {
+		for name, r := range map[string]records.Record{
+			"arroyo": mapOne(t, tblMessage, messageRow(slices.Concat(pb(account(2), 2, 1), pb(pb(tc.id, 5, 1, 3, 2, 2), 4)), parsertest.Vals{"content_type": int64(0)}), pair()),
+			"old":    mapOne(t, tblOld, oldRow(parsertest.Vals{"type": "media_v4", "content": flatMedia(1, tc.id, []byte("IMAGE"))}), nil),
+		} {
+			if stateOf(r, "media_id_state") != tc.state || r.Payload["attachments"] != nil || stateOf(r, "attachments_total") != int64(1) {
+				t.Errorf("%s: %v, %v", name, stateOf(r, "media_id_state"), r.Payload)
+			}
+		}
+	}
+}
+
+// The type a content does not state is not known: only a content that was read whole leaves out a type of 0.
+func TestTheTypeOfAContentIsReadOrUnknown(t *testing.T) {
+	noType := parsertest.Vals{"content_type": nil}
+	for _, tc := range []struct {
+		name          string
+		content       []byte
+		row           parsertest.Vals
+		kind, inside  any
+		state, reason any
+	}{
+		{"no body", number(1, 1), noType, "unknown", nil, nil, stateNotRead},
+		{"a body without a type", slices.Concat(pb(account(2), 2, 1), pb([]byte("m"), 4, 5, 1, 3, 2, 2)), noType, "media", nil, nil, nil},
+		{"a damaged body beside a type", slices.Concat(pb(account(2), 2, 1), pb([]byte{0xff}, 4)), nil, "text", nil, chat.StatePartly, nil},
+		{"a damaged text", slices.Concat(pb(account(2), 2, 1), pb(slices.Concat(number(2, 1), pb([]byte{0xff}, 4, 2)), 4)), nil, "text", nil, chat.StatePartly, nil},
+		{"no text", slices.Concat(pb(account(2), 2, 1), pb(number(2, 1), 4)), nil, "text", nil, nil, stateNoText},
+		{"no content", nil, nil, "unknown", nil, stateNoContent, nil},
+	} {
+		r := mapOne(t, tblMessage, messageRow(tc.content, tc.row), pair())
+		if r.Payload["kind"] != tc.kind || stateOf(r, "content_type_in_content") != tc.inside || stateOf(r, chat.RawState) != tc.state || stateOf(r, "content_state") != tc.reason {
+			t.Errorf("%s: %v", tc.name, r.Payload)
+		}
+	}
+	broken := flatText("hi")
+	broken[16] = 200
+	if r := mapOne(t, tblOld, oldRow(parsertest.Vals{"content": broken}), nil); stateOf(r, "content_state") != nil || stateOf(r, chat.RawState) != chat.StatePartly {
+		t.Errorf("a text that leads out of the buffer: %v", r.Payload)
+	}
+}
+
+// A text that is there although the type of the row says otherwise is the one thing an examiner must not miss.
+func TestATextBesideAnotherTypeIsKept(t *testing.T) {
+	for _, typ := range []int64{typeDeleted, typeMedia, typeSaved, 33} {
+		r := mapOne(t, tblMessage, messageRow(textFrom(2, "still here"), parsertest.Vals{"content_type": typ}), pair())
+		if stateOf(r, "text_in_content") != "still here" || r.Body != "" {
+			t.Errorf("type %d: %q, %v", typ, r.Body, r.Payload)
+		}
+	}
+}
+
+// Whom the older store does not name is still told apart by the numbers it has.
+func TestUnknownPeopleOfTheOldStoreKeepTheirNumber(t *testing.T) {
+	r := mapOne(t, tblOld, oldRow(parsertest.Vals{"senderId": int64(77), "feedRowId": int64(9)}), nil)
+	if stateOf(r, "sender_row_id") != int64(77) || stateOf(r, "feed_row_id") != int64(9) || stateOf(r, "sender_state") != "no-friend-row" {
+		t.Errorf("%v", r.Payload)
+	}
+	r = mapOne(t, tblOld, oldRow(nil), parsertest.Joins{tblFriend: {{"username": "bob"}}})
+	from, _ := stateOf(r, "from").(map[string]any)
+	if from["username"] != "bob" || stateOf(r, "sender_state") != "no-id" || r.Payload["direction"] != "unknown" {
+		t.Errorf("%v", r.Payload)
+	}
+}
+
+// What the database says of a conversation is stated only as far as it does not contradict itself.
+func TestAConversationThatContradictsItself(t *testing.T) {
+	stranger := messageRow(textFrom(9, "hi"), parsertest.Vals{"sender_id": "1a2b3c4d-0000-4000-8000-000000000009"})
+	if r := mapOne(t, tblMessage, stranger, pair()); r.Payload["participants_unknown"] != true {
+		t.Error("a sender who is no member, and the members are said to be all")
+	}
+	alone := pair()
+	alone[tblMembers] = alone[tblMembers][:1]
+	if r := mapOne(t, tblMessage, messageRow(textFrom(1, "hi"), parsertest.Vals{"sender_id": ownerID}), alone); r.Payload["participants_unknown"] != true {
+		t.Error("a conversation of the owner alone")
+	}
+	feedOnly := pair()
+	delete(feedOnly, tblMembers)
+	if r := mapOne(t, tblMessage, messageRow(textFrom(2, "hi"), nil), feedOnly); stateOf(r, "thread_state") != nil {
+		t.Errorf("the conversation is there: %v", stateOf(r, "thread_state"))
+	}
+	two := pair()
+	two[tblMembers][0]["conversation_type"] = int64(1)
+	r := mapOne(t, tblMessage, messageRow(textFrom(2, "hi"), nil), two)
+	th, _ := r.Payload["thread"].(map[string]any)
+	if kinds, _ := stateOf(r, "conversation_types").([]any); th["group"] != nil || !slices.Equal(kinds, []any{int64(0), int64(1)}) {
+		t.Errorf("group %v, types %v", th["group"], kinds)
+	}
+}
+
+// Two accounts whose stored ids differ only in bytes that are no text are not one account.
+func TestIDsThatAreNoTextAreNobody(t *testing.T) {
+	j := pair()
+	j[tblValues][0]["value"] = "own\xff"
+	r := mapOne(t, tblMessage, messageRow(textFrom(2, "hi"), parsertest.Vals{"sender_id": "own\xfe"}), j)
+	if r.Payload["direction"] != "unknown" || r.Payload["status"] != nil {
+		t.Errorf("%v", r.Payload)
+	}
+}
+
+// A message has one guid: a number that could not be read is not a number that is not there.
+func TestAnUnreadableNumberGivesNoGUID(t *testing.T) {
+	r := mapOne(t, tblMessage, messageRow(textFrom(2, "hi"), parsertest.Vals{"server_message_id": []byte{1}}), pair())
+	if r.Payload["guid"] != nil {
+		t.Errorf("%v", r.Payload["guid"])
+	}
+}
+
+// The largest lists of the longest texts still fit in one record.
+func TestTheLargestMessageFitsInARecord(t *testing.T) {
+	wide := bytes.Repeat([]byte{1}, 250<<10)
+	var ids, layers []byte
+	for range 1100 {
+		ids = append(ids, pb(bytes.Repeat([]byte{1}, rowcell.MaxAddr), 5, 1, 3, 2, 2)...)
+	}
+	for range 20 {
+		layers = append(layers, pb(pb(wide, 6, 2, 1), 1, 1)...)
+	}
+	content := slices.Concat(pb(account(2), 2, 1), pb(slices.Concat(ids, pb(slices.Concat(pb(wide, 2, 1), pb(layers, 3, 3, 5)), 4)), 4))
+	parsertest.AssertStorable(t, mapOne(t, tblMessage, messageRow(content, parsertest.Vals{"content_type": int64(2)}), pair()))
+}
+
+func TestCaptionsAreCountedOnce(t *testing.T) {
+	var layers []byte
+	for i := range 165 {
+		layers = append(layers, pb(bytes.Repeat([]byte{'c'}, min(i, 64)+1), 1, 3, 2, 1)...)
+	}
+	raw := parsertest.RawOf(mapOne(t, tblMessage, messageRow(slices.Concat(pb(account(2), 2, 1), pb(layers, 4, 4, 3, 3, 5)), parsertest.Vals{"content_type": int64(0)}), pair()))
+	if raw["captions_total"] != int64(65) {
+		t.Errorf("%v", raw["captions_total"])
 	}
 }

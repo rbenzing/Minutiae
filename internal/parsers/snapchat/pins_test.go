@@ -8,7 +8,7 @@ var fixturePins = map[string]string{
 	"arroyo-android.db":   "887031f033fc8ce500e27bd0639d6c7d8ebc9f7261f5e363ebd121cccb557cb3",
 	"arroyo-deleted.db":   "cccbaa797943b205cc4ba158814e9d900e1d51c84133ceb0d10cdcca559f4e7f",
 	"arroyo-ios.db":       "962b2e961cbe3371995a2d1910cbc504a3a879e909d2245a3f386bc353780c31",
-	"arroyo-ios.wal":      "7e1254611e86fe320ae80ed7441ba963596213ef014da2cd7bb2030a3fc0555a",
+	"arroyo-ios.wal":      "3439a823b62756f15f79b4e70db7c73382e08c5620caf7db5829a6a00dc7fbbd",
 	"arroyo-old.db":       "a05515509a7e2fecacc5bedbc52a1178bd583feccfa72cbbefd12e86560534af",
 	"main-deleted.db":     "69257a5730e920d3d2b9e36eaca6e2aa7c537bdafa4788f1f1fe81b9effc6074",
 	"main-new.db":         "7b81818feb8de53fe606bf4dad0c144e269af4948fcc889c9261216fdcc14e13",

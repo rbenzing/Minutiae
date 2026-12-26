@@ -52,6 +52,18 @@ type conversation struct {
 	State     string
 	Undecided []string // the tables whose join has no answer
 	Unknown   map[string]any
+	Kinds     map[int64]bool // what the rows say of its type
+}
+
+func (cv *conversation) kind(c rowcell.Cells, col string) {
+	if v, ok := c.Int(col); ok {
+		cv.Kinds[v] = true
+		cv.Thread.Group = nil
+		if len(cv.Kinds) == 1 && (v == 0 || v == 1) {
+			group := v == 1
+			cv.Thread.Group = &group
+		}
+	}
 }
 
 func (cv conversation) state(base *chat.Base) {
@@ -61,6 +73,13 @@ func (cv conversation) state(base *chat.Base) {
 		rowcell.UndecidedJoin(base.Raw, t)
 	}
 	maps.Copy(base.Unknown, cv.Unknown)
+	if len(cv.Kinds) > 0 && cv.Thread.Group == nil { // a type that is not known, or rows that contradict each other
+		kinds := []any{}
+		for _, k := range slices.Sorted(maps.Keys(cv.Kinds)) {
+			kinds = append(kinds, k)
+		}
+		base.Raw["conversation_types"] = kinds
+	}
 }
 
 type arroyo struct {
@@ -82,7 +101,7 @@ func (e *arroyo) owner(m parse.MapContext) (conversation, error) {
 	case st == rowcell.Undecided || len(rows) > 1:
 		cv.Undecided = []string{tblValues}
 	case len(rows) == 1:
-		cv.Owner = string(joined(m, rows[0], cv.Unknown, "value").Bytes("value"))
+		cv.Owner = string(chat.JoinedCells(m, rows[0], cv.Unknown, "value").Bytes("value"))
 	}
 	e.owners.Put(tblValues, cv, 0)
 	return cv, nil
@@ -98,20 +117,17 @@ func (e *arroyo) conversation(m parse.MapContext, id string) (conversation, erro
 	}
 	unknown := map[string]any{}
 	maps.Copy(unknown, cv.Unknown)
-	cv.Unknown, cv.Thread.ID = unknown, id
+	cv.Unknown, cv.Thread.ID, cv.Kinds = unknown, id, map[int64]bool{}
 	members, st, err := rowcell.MatchText(m, tblMembers, "client_conversation_id", []byte(id))
 	if err != nil {
 		return cv, err
 	}
 	var people chat.Roster
-	var kind *int64
 	own := false
 	for _, row := range members {
-		c := joined(m, row, unknown, "user_id", "conversation_type")
+		c := chat.JoinedCells(m, row, unknown, "user_id", "conversation_type")
 		user := string(c.Bytes("user_id"))
-		if v, ok := c.Int("conversation_type"); ok {
-			kind = &v
-		}
+		cv.kind(c, "conversation_type")
 		if user != "" && user == cv.Owner {
 			own = true
 			continue
@@ -119,11 +135,9 @@ func (e *arroyo) conversation(m parse.MapContext, id string) (conversation, erro
 		people.Add(chat.Person{ID: user})
 	}
 	cv.Thread.People, cv.Thread.Total = people.People, people.Total+people.Unnamed
-	cv.Thread.Known = own && people.Unnamed == 0
+	cv.Thread.Known = own && people.Unnamed == 0 && people.Total > 0
 	if st == rowcell.Undecided {
 		cv.Undecided = append(slices.Clone(cv.Undecided), tblMembers)
-	} else if len(members) == 0 {
-		cv.State = stateNoThread
 	}
 	feed, st, err := rowcell.MatchText(m, tblFeed, "client_conversation_id", []byte(id))
 	if err != nil {
@@ -133,15 +147,11 @@ func (e *arroyo) conversation(m parse.MapContext, id string) (conversation, erro
 	case st == rowcell.Undecided || len(feed) > 1:
 		cv.Undecided = append(slices.Clone(cv.Undecided), tblFeed)
 	case len(feed) == 1:
-		c := joined(m, feed[0], unknown, "conversation_title", "conversation_type")
+		c := chat.JoinedCells(m, feed[0], unknown, "conversation_title", "conversation_type")
 		cv.Thread.Title = string(c.Bytes("conversation_title"))
-		if v, ok := c.Int("conversation_type"); ok {
-			kind = &v
-		}
-	}
-	if kind != nil && (*kind == 0 || *kind == 1) {
-		group := *kind == 1
-		cv.Thread.Group = &group
+		cv.kind(c, "conversation_type")
+	case len(members) == 0 && !slices.Contains(cv.Undecided, tblMembers):
+		cv.State = stateNoThread
 	}
 	cv.Thread = cv.Thread.Clean()
 	e.conversations.Put(id, cv, cv.Thread.Size()+len(cv.Owner))
@@ -151,15 +161,15 @@ func (e *arroyo) conversation(m parse.MapContext, id string) (conversation, erro
 func messageMapping() parse.TableMapping {
 	e := &arroyo{}
 	return parse.TableMapping{Table: tblMessage, Columns: messageSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		base, err := newBase(m, row)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}
 		raw := base.Raw
-		c := cellsOf(m, row, messageSpecs(), raw, base.Unknown, "")
+		c := base.CellsOf(m, messageSpecs())
 		base.Time = c.Time("creation_timestamp")
 		if v, ok := c.Int("read_timestamp"); ok && v != 0 { // the first time any participant read it
-			base.Times = named("read", c.Time("read_timestamp"))
+			base.Named("read", c.Time("read_timestamp"))
 		}
 		c.Kept("quoted_message_status", "is_saved", "is_viewed_by_user", "remote_media_count", "hidden_from_platform", "last_decryption_failure")
 		conv := string(c.Bytes("client_conversation_id"))
@@ -177,19 +187,24 @@ func messageMapping() parse.TableMapping {
 			return nil, err
 		}
 		cv.state(&base)
-		msg := chat.Message{Base: base, Kind: message.KindUnknown, GUID: guid(c, conv, raw), Thread: cv.Thread}
+		msg := chat.Message{Base: base, Kind: message.KindUnknown, GUID: guid(c, conv, base), Thread: cv.Thread}
 		if q, ok := c.Int("quoted_server_message_id"); ok && conv != "" {
 			msg.TargetGUID, _ = rowcell.Ident([]byte(conv + ":" + strconv.FormatInt(q, 10)))
 			raw["quoted_server_message_id"] = q
 		}
 		sender := string(c.Bytes("sender_id"))
 		typ, typed := c.Int("content_type")
-		it, state := readContent(c.Blob("message_content"))
+		blob := c.Blob("message_content")
+		it, state := readContent(blob)
+		if state == stateUndecodable {
+			state = noContent(blob, base.Unknown["message_content"])
+		}
 		rowcell.PutText(raw, chat.RawState, state)
-		if state != stateUndecodable {
+		decoded := state == "" || state == chat.StatePartly
+		if decoded {
 			if !typed {
-				typ, typed = it.typ, true
-			} else if typ != it.typ {
+				typ, typed = it.typ, it.typed
+			} else if it.typed && typ != it.typ {
 				raw["content_type_in_content"] = it.typ
 			}
 			if sender == "" {
@@ -199,11 +214,15 @@ func messageMapping() parse.TableMapping {
 			}
 		}
 		msg.From = cv.Thread.Sender(sender)
+		member := func(p chat.Person) bool { return p.ID == msg.From.Clean().ID }
+		if sender != "" && direction(sender, cv.Owner) != message.DirOut && !slices.ContainsFunc(cv.Thread.People, member) {
+			msg.Thread.Known = false // the present members are not all there were
+		}
 		if typed {
 			raw["content_type"] = typ
 			rowcell.PutText(raw, "item_type", typeNames()[typ])
 		}
-		it.fill(&msg, typ, typed && state != stateUndecodable)
+		it.fill(&msg, typ, typed, decoded)
 		st := c.Text("message_state_type")
 		rowcell.PutText(raw, "message_state_type", st)
 		msg.Status = status(direction(sender, cv.Owner), st)
@@ -212,14 +231,14 @@ func messageMapping() parse.TableMapping {
 }
 
 // guid is the identifier both ends of a conversation have for a message, or else one of this database.
-func guid(c rowcell.Cells, conv string, raw map[string]any) string {
+func guid(c rowcell.Cells, conv string, base chat.Base) string {
 	client, isClient := c.Int("client_message_id")
 	if isClient {
-		raw["client_message_id"] = client
+		base.Raw["client_message_id"] = client
 	}
 	server, isServer := c.Int("server_message_id")
 	switch {
-	case conv == "":
+	case conv == "" || base.Unknown["server_message_id"] != nil:
 	case isServer:
 		return conv + ":" + strconv.FormatInt(server, 10)
 	case isClient:
@@ -232,15 +251,17 @@ const maxCaptions = 64
 
 // content is what message_content says.
 type content struct {
-	typ       int64
-	sender    string
-	text      []byte
-	captions  [][]byte
-	different int // captions, with those that were not kept
-	media     list
-	mediaIDs  []message.Attachment
-	lists     map[string]*list // who opened, saved or took a screenshot, and the reactions
-	facts     map[string]any
+	typ      int64
+	typed    bool // the type was read
+	sender   string
+	text     []byte
+	noText   bool // the text was looked for, and nothing on the way to it is damaged
+	captions [][]byte
+	seen     map[string]bool // every different caption
+	media    chat.List
+	mediaIDs refs
+	lists    map[string]*chat.List // who opened, saved or took a screenshot, and the reactions
+	facts    map[string]any
 }
 
 // uuid is the text form of an account id, "" for bytes that are none.
@@ -261,7 +282,7 @@ func uuid(b []byte) string {
 
 // readContent reads a message. The keys of the media and of the message lie in the same bytes; none is ever taken.
 func readContent(b []byte) (it content, state string) {
-	it.lists, it.facts = map[string]*list{}, map[string]any{}
+	it.lists, it.facts, it.seen = map[string]*chat.List{}, map[string]any{}, map[string]bool{}
 	top, ok := protomsg.Read(b)
 	if !ok || top.Empty() {
 		return it, stateUndecodable
@@ -274,15 +295,19 @@ func readContent(b []byte) (it content, state string) {
 		return s
 	}
 	it.sender = id(top, 2)
-	body := r.Sub(top, 4)
-	it.typ, _ = r.Int(body, 2) // a type of 0 is not written
+	spine := &protomsg.Reader{} // to the type and the text: what is damaged there is not absent
+	body := spine.Sub(top, 4)
+	it.typ, it.typed = spine.Int(body, 2)
+	it.typed = it.typed || !body.Empty() && !spine.Damaged // a type of 0 is not written
 	for ref := range r.Subs(body, 5) {
 		if s, ok := r.Bytes(r.Sub(ref, 1, 3, 2), 2); ok && len(s) > 0 {
-			it.mediaIDs = append(it.mediaIDs, message.Attachment{SourceRef: string(s[:min(len(s), rowcell.MaxAddr)])})
+			it.mediaIDs.add(s)
 		}
 	}
-	item := r.Sub(body, 4)
-	it.text, _ = r.Bytes(r.Sub(item, 2), 1)
+	item := spine.Sub(body, 4)
+	it.text, _ = spine.Bytes(spine.Sub(item, 2), 1)
+	it.noText = len(it.text) == 0 && !spine.Damaged
+	r.Damaged = r.Damaged || spine.Damaged
 	for _, layers := range []protomsg.Message{r.Sub(item, 3, 3, 5), r.Sub(item, 11, 5)} {
 		for layer := range r.Subs(layers, 1) {
 			it.layer(r, layer)
@@ -299,31 +324,33 @@ func readContent(b []byte) (it content, state string) {
 	}
 	meta := r.Sub(top, 6)
 	for num, key := range map[uint64]string{4: "opened_by", 6: "saved_by", 8: "screenshot_by"} {
-		l := &list{}
+		l := &chat.List{}
 		for who := range r.Subs(meta, num) {
-			l.add(id(who))
+			l.Add(id(who))
 		}
 		it.lists[key] = l
 	}
-	l := &list{}
+	l := &chat.List{}
 	for re := range r.Subs(meta, 14) {
 		d := map[string]any{}
 		rowcell.PutText(d, "user_id", id(re, 1))
 		if code, ok := r.Int(r.Sub(re, 2), 1); ok {
 			d["code"] = code
 		}
-		l.add(d)
+		l.Add(d)
 	}
 	it.lists["reactions"] = l
 	if r.Damaged {
-		state = statePartly
+		state = chat.StatePartly
 	}
 	return it, state
 }
 
 // layer reads one layer of a picture or video: the media itself, or a text the sender wrote on it.
 func (it *content) layer(r *protomsg.Reader, layer protomsg.Message) {
-	if md := r.Sub(layer, 1); !md.Empty() {
+	if md := r.Sub(layer, 1); it.media.Full() && !md.Empty() {
+		it.media.Add(nil)
+	} else if !md.Empty() {
 		d := map[string]any{}
 		size := r.Sub(md, 5)
 		w, okW := r.Int(size, 1)
@@ -335,68 +362,65 @@ func (it *content) layer(r *protomsg.Reader, layer protomsg.Message) {
 			d["timer_ms"] = v
 		}
 		if u, ok := r.Bytes(r.Sub(md, 6, 2), 1); ok {
-			rowcell.PutText(d, "url", rowcell.CleanField(it.facts, "media", u))
+			rowcell.PutText(d, "url", chat.Short(it.facts, "media", u, maxURL))
 		}
-		it.media.add(d)
+		it.media.Add(d)
 	}
 	caption, ok := r.Bytes(r.Sub(layer, 3, 2), 1)
 	if !ok {
 		caption, ok = r.Bytes(r.Sub(layer, 2), 1)
 	}
-	same := func(b []byte) bool { return bytes.Equal(b, caption) }
-	if !ok || len(caption) == 0 || slices.ContainsFunc(it.captions, same) {
+	if !ok || len(caption) == 0 || it.seen[string(caption)] {
 		return
 	}
-	if it.different++; len(it.captions) < maxCaptions {
+	if it.seen[string(caption)] = true; len(it.captions) < maxCaptions {
 		it.captions = append(it.captions, caption)
 	}
 }
 
-// fill states the content in the message, as far as its type is one that is read.
-func (it *content) fill(m *chat.Message, typ int64, readable bool) {
+// fill states the content in the message, as far as its type is one that is read. A text that is not the body, because the
+// type of the row says that there is none, is stated beside it.
+func (it *content) fill(m *chat.Message, typ int64, typed, decoded bool) {
 	raw := m.Raw
 	rowcell.Merge(raw, m.Unknown, it.facts, nil)
 	for key, l := range it.lists {
-		l.put(raw, key)
+		l.Put(raw, key)
 	}
-	it.media.put(raw, "media")
-	m.Attachments = it.mediaIDs
-	if len(it.mediaIDs) > 0 {
+	it.media.Put(raw, "media")
+	it.mediaIDs.put(m)
+	if it.mediaIDs.total > 0 {
 		raw["media_state"] = "on-server" // the names are the server's, not those of files on the phone
 	}
-	switch typ {
-	case typeText:
-		if !readable {
-			break
-		}
+	if len(it.seen) > len(it.captions) {
+		raw["captions_total"] = int64(len(it.seen))
+	}
+	captions := bytes.Join(it.captions, []byte("\n"))
+	isText, isMedia := typed && decoded && typ == typeText, typed && decoded && (typ == typeSnap || typ == typeMedia)
+	if !isText {
+		rowcell.PutText(raw, "text_in_content", rowcell.CleanField(raw, "text_in_content", it.text))
+	}
+	if !isMedia {
+		rowcell.PutText(raw, "captions_in_content", rowcell.CleanField(raw, "captions_in_content", captions))
+	}
+	switch {
+	case isText:
 		m.Kind, m.Text = message.KindText, it.text
-		if len(it.text) == 0 {
+		if it.noText {
 			raw["content_state"] = stateNoText
 		}
-		return
-	case typeSnap, typeMedia:
-		if !readable {
-			break
-		}
+	case isMedia:
 		m.Kind = message.KindMedia
-		if len(it.captions) > 0 {
-			m.Text, raw["text_from"] = bytes.Join(it.captions, []byte("\n")), "caption"
+		if len(captions) > 0 {
+			m.Text, raw["text_from"] = captions, "caption"
 		}
-		if it.different > len(it.captions) {
-			raw["captions_total"] = int64(it.different)
-		}
-		if it.media.total == 0 && len(it.mediaIDs) == 0 {
+		if it.media.Total == 0 && it.mediaIDs.total == 0 {
 			raw["content_state"] = stateNotRead
 		}
-		return
-	case typeDeleted:
+	case typed && typ == typeDeleted:
 		m.Deleted = map[string]any{"source": tblMessage + ".content_type"}
-		return
-	case typeSaved:
+	case typed && typ == typeSaved:
 		m.Kind = message.KindSystem
-		return
-	}
-	if readable {
+	case decoded:
 		raw["content_state"] = stateNotRead
 	}
 }

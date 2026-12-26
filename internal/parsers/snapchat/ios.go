@@ -16,22 +16,22 @@ func snapchatterSpecs() []parse.ColumnSpec {
 
 func snapchatterMapping() parse.TableMapping {
 	return parse.TableMapping{Table: tblSnapchatter, Columns: snapchatterSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		base, err := newBase(m, row)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}
 		raw := base.Raw
-		c := cellsOf(m, row, snapchatterSpecs(), raw, base.Unknown, "")
+		c := base.CellsOf(m, snapchatterSpecs())
 		p := chat.Person{ID: string(c.Bytes("userId"))}
 		r := flatbuf.New(c.Blob("p"))
 		root, ok := r.Root()
 		if !ok {
-			raw["profile_state"] = stateUndecodable
+			raw["profile_state"] = noContent(c.Blob("p"), base.Unknown["p"])
 			return one(base, p)
 		}
 		text := func(field int) string {
 			b, _ := r.Bytes(root, field)
-			return string(b[:min(len(b), rowcell.MaxText)])
+			return string(b)
 		}
 		if id := text(0); p.ID == "" {
 			p.ID = id
@@ -45,7 +45,7 @@ func snapchatterMapping() parse.TableMapping {
 			}
 		}
 		if r.Damaged {
-			raw["profile_state"] = statePartly
+			raw["profile_state"] = chat.StatePartly
 		}
 		return one(base, p)
 	}}

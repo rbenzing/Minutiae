@@ -4,16 +4,12 @@ import (
 	"strconv"
 
 	"github.com/rbenzing/minutiae/internal/decode/chat"
-	"github.com/rbenzing/minutiae/internal/decode/jsontext"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/call"
 )
-
-// maxJSONDepth is ample for the objects of a message; deeper ones are not read.
-const maxJSONDepth = 32
 
 func androidMessageSpecs() []parse.ColumnSpec {
 	return []parse.ColumnSpec{
@@ -29,77 +25,16 @@ func androidThreadSpecs() []parse.ColumnSpec {
 	}
 }
 
-// document is a JSON cell. The app declares the column as text and writes a BLOB.
-func document(m parse.MapContext, c rowcell.Cells, name string) (o map[string]any, state string) {
-	col := c.Cols.At(name)
-	if col < 0 || c.Row.IsNull(col) {
-		return nil, stateUnreadable
-	}
-	b, ok := c.Row.Blob(col)
-	if !ok {
-		b = c.Bytes(name)
-	}
-	if len(b) == 0 {
-		return nil, stateUnreadable
-	}
-	bud := m.Input().Budget
-	cost := int64(len(b)) * jsontext.Cost
-	if bud.Alloc(cost) != nil {
-		return nil, "budget"
-	}
-	defer bud.Free(cost)
-	v, altered, err := jsontext.Read(b, maxJSONDepth)
-	o, ok = v.(map[string]any)
-	switch {
-	case err != nil || !ok:
-		return nil, stateUnreadable
-	case altered:
-		return o, statePartly
-	}
-	return o, ""
-}
-
-func str(o map[string]any, key string) string {
-	switch v := o[key].(type) {
-	case string:
-		return v
-	case int64:
-		return strconv.FormatInt(v, 10)
-	case jsontext.Number: // an identifier over the largest signed number
-		if digits(string(v)) {
-			return string(v)
-		}
-	}
-	return ""
-}
-
-func obj(o map[string]any, key string) map[string]any {
-	v, _ := o[key].(map[string]any)
-	return v
-}
-
-func flag(o map[string]any, key string) *bool {
-	if v, ok := o[key].(bool); ok {
-		return &v
-	}
-	return nil
-}
-
-func integer(o map[string]any, key string) int64 {
-	v, _ := o[key].(int64)
-	return v
-}
-
 // androidPerson reads a user object; without an id it names nobody.
 func androidPerson(v any) (p chat.Person) {
 	o, _ := v.(map[string]any)
 	for _, key := range []string{"id", "pk"} {
 		if p.ID == "" {
-			p.ID = str(o, key)
+			p.ID = chat.Str(o, key)
 		}
 	}
-	p.Username, p.Name = str(o, "username"), str(o, "full_name")
-	putInterop(&p, str(o, "interop_messaging_user_fbid"))
+	p.Username, p.Name = chat.Str(o, "username"), chat.Str(o, "full_name")
+	putInterop(&p, chat.Str(o, "interop_messaging_user_fbid"))
 	return p.Clean()
 }
 
@@ -110,13 +45,13 @@ func androidThreadCells(m parse.MapContext, row parse.Row, prefix string) rowcel
 // androidConversation reads thread_info.
 func androidConversation(m parse.MapContext, c rowcell.Cells) conversation {
 	cv := conversation{Owner: string(c.Bytes("user_id")), Thread: chat.Thread{ID: string(c.Bytes("thread_id"))}, Unknown: c.Unknown}
-	o, state := document(m, c, "thread_info")
+	o, state := chat.Document(m, c, "thread_info")
 	cv.State = state
 	if o == nil {
 		return cv
 	}
-	cv.Thread.Title, cv.Thread.Group = str(o, "thread_title"), flag(o, "is_group")
-	if canonical := flag(o, "canonical"); cv.Thread.Group == nil && canonical != nil && *canonical { // version 10 has no is_group
+	cv.Thread.Title, cv.Thread.Group = chat.Str(o, "thread_title"), chat.Flag(o, "is_group")
+	if canonical := chat.Flag(o, "canonical"); cv.Thread.Group == nil && canonical != nil && *canonical { // version 10 has no is_group
 		no := false
 		cv.Thread.Group = &no
 	}
@@ -173,7 +108,7 @@ func (e *memo) androidThread(m parse.MapContext, owner, id string) (conversation
 
 func androidMessages(e *memo) parse.TableMapping {
 	return parse.TableMapping{Table: tblMessages, Columns: androidMessageSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		base, err := newBase(m, row, tblMessages)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}
@@ -183,7 +118,7 @@ func androidMessages(e *memo) parse.TableMapping {
 			base.Time = micros(raw, "timestamp", v)
 		}
 		base.Owner = string(c.Bytes("user_id"))
-		o, state := document(m, c, "message")
+		o, state := chat.Document(m, c, "message")
 		rowcell.PutText(raw, chat.RawState, state)
 		it := androidItem(o, raw)
 		if t := c.Bytes("message_type"); len(t) > 0 {
@@ -209,7 +144,7 @@ func androidMessages(e *memo) parse.TableMapping {
 		cv.state(base)
 		if ids := string(c.Bytes("recipient_ids")); ids != "" {
 			raw["recipient_ids"] = rowcell.CleanField(raw, "recipient_ids", []byte(ids))
-			if len(cv.Thread.People) == 0 && digits(ids) { // one number names one person; no other form was seen
+			if len(cv.Thread.People) == 0 && chat.Digits(ids) { // one number names one person; no other form was seen
 				cv.Thread.People, cv.Thread.Known = []chat.Person{{ID: ids}}, true
 			}
 		}
@@ -227,25 +162,25 @@ func column(raw map[string]any, key, inJSON string, col []byte) string {
 
 // androidItem reads the JSON of a message; o is nil when it cannot be read.
 func androidItem(o map[string]any, raw map[string]any) item {
-	it := item{Sender: str(o, "user_id"), Type: str(o, "item_type"), Text: str(o, "text")}
+	it := item{Sender: chat.Str(o, "user_id"), Type: chat.Str(o, "item_type"), Text: chat.Str(o, "text")}
 	for key, name := range map[string]string{"hide_in_thread": "hidden_in_thread", "is_shh_mode": "vanish_mode", "is_sent_by_viewer": "sent_by_viewer"} {
-		if v := flag(o, key); v != nil && (*v || name == "sent_by_viewer") {
+		if v := chat.Flag(o, key); v != nil && (*v || name == "sent_by_viewer") {
 			raw[name] = *v
 		}
 	}
-	if n := integer(o, "edit_count"); n > 0 {
+	if n := chat.Integer(o, "edit_count"); n > 0 {
 		raw["edit_count"] = n
 	}
-	if s := str(o, "status"); s != "" {
+	if s := chat.Str(o, "status"); s != "" {
 		raw["status"] = rowcell.CleanField(raw, "status", []byte(s))
 	}
-	if r := obj(o, "user_based_emoji_reactions"); len(r) > 0 {
+	if r := chat.Obj(o, "user_based_emoji_reactions"); len(r) > 0 {
 		raw["reactions_state"] = stateNotRead // no message with a reaction was seen
 	}
-	if v := obj(o, "video_call_event"); v != nil && it.Type == typeCall {
+	if v := chat.Obj(o, "video_call_event"); v != nil && it.Type == typeCall {
 		it.Call = androidCall(v, raw)
 	}
-	if v := obj(o, "media"); v != nil && it.Type == typeMedia {
+	if v := chat.Obj(o, "media"); v != nil && it.Type == typeMedia {
 		it.Media = androidMedia(v)
 	}
 	return it
@@ -254,13 +189,13 @@ func androidItem(o map[string]any, raw map[string]any) item {
 // androidCall reads an event of a call; one of another name is only stated. Only voice calls say what they are.
 func androidCall(v, raw map[string]any) *event {
 	ev := &event{
-		ID: str(v, "vc_id"), Description: str(v, "description"), AudioOnly: flag(v, "thread_has_audio_only_call"), DidJoin: flag(v, "did_join"),
-		EndTime: integer(v, "call_end_time"), Kind: call.KindVideo,
+		ID: chat.Str(v, "vc_id"), Description: chat.Str(v, "description"), AudioOnly: chat.Flag(v, "thread_has_audio_only_call"), DidJoin: chat.Flag(v, "did_join"),
+		EndTime: chat.Integer(v, "call_end_time"), Kind: call.KindVideo,
 	}
 	if ev.AudioOnly != nil && *ev.AudioOnly {
 		ev.Kind = call.KindVoice
 	}
-	switch action := str(v, "action"); action {
+	switch action := chat.Str(v, "action"); action {
 	case "video_call_started":
 		ev.Event = chat.EventStart
 	case "video_call_ended":
@@ -277,19 +212,19 @@ func androidCall(v, raw map[string]any) *event {
 const mediaPhoto = "1"
 
 func androidMedia(v map[string]any) *media {
-	md := &media{ID: str(v, "id"), Width: integer(v, "original_width"), Height: integer(v, "original_height")}
+	md := &media{ID: chat.Str(v, "id"), Width: chat.Integer(v, "original_width"), Height: chat.Integer(v, "original_height")}
 	if n, ok := v["media_type"].(int64); ok {
 		md.Kind = strconv.FormatInt(n, 10)
 	}
 	if md.Kind != mediaPhoto {
 		return &media{ID: md.ID, Kind: md.Kind}
 	}
-	list, _ := obj(v, "image_versions2")["candidates"].([]any)
+	list, _ := chat.Obj(v, "image_versions2")["candidates"].([]any)
 	best := int64(-1)
 	for _, e := range list {
 		c, _ := e.(map[string]any)
-		if area := area(integer(c, "width"), integer(c, "height")); area > best && str(c, "url") != "" {
-			best, md.URL = area, str(c, "url")
+		if area := area(chat.Integer(c, "width"), chat.Integer(c, "height")); area > best && chat.Str(c, "url") != "" {
+			best, md.URL = area, chat.Str(c, "url")
 		}
 	}
 	return md

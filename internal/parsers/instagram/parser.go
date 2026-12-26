@@ -14,9 +14,9 @@ import (
 // The identity of the parsers. A change of what they write bumps the version.
 const (
 	AndroidName    = "android.instagram"
-	AndroidVersion = "1.0.0"
+	AndroidVersion = "1.0.1"
 	IOSName        = "ios.instagram"
-	IOSVersion     = "1.0.0"
+	IOSVersion     = "1.0.1"
 )
 
 // Android is the android.instagram parser and IOS the ios.instagram parser. They hold no state.

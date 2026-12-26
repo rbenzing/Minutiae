@@ -106,7 +106,7 @@ func TestNoKeyIsEverInARecord(t *testing.T) {
 		s := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", i) + key))
 		forms = append(forms, s[4:len(s)-4])
 	}
-	for _, v := range []string{"arroyo-android", "main-old", "main-new"} {
+	for _, v := range []string{"arroyo-android", "arroyo-ios", "arroyo-old", "main-old", "main-new"} {
 		h, f := parsertest.NewHarness(t), fixture(t, v)
 		if n := bytes.Count(f.Files["db"], []byte(key)); n < 4 {
 			t.Fatalf("%s: the key is only %d times in the database: the test proves nothing", v, n)

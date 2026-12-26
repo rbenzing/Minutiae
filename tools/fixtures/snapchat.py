@@ -204,7 +204,7 @@ def members_of(env, conv):
     users = [b2s(r["user_id"]) for r in rows]
     kind = feed["conversation_type"] if feed else rows[0]["conversation_type"] if rows else None
     t = dict(id=conv, title=b2s(feed["conversation_title"]) if feed else None, group=None if kind is None else kind == 1,
-             people=[{"id": u} for u in users if u != owner], known=owner in users)
+             people=[{"id": u} for u in users if u != owner], known=owner in users and len(users) > 1)
     return t, owner, bool(rows)
 
 
@@ -253,6 +253,8 @@ def expect_message(r, env, path, file):
         H.put(raw, "media", says["media"])
         if says["ids"]:
             raw["media_state"], more["attachments"] = "on-server", [{"source_ref": i} for i in says["ids"]]
+        if typ != 1 and says["text"]:
+            raw["text_in_content"] = says["text"].decode()
         if typ == 1:
             kind, body = "text", says["text"]
             if not body:
@@ -269,6 +271,8 @@ def expect_message(r, env, path, file):
             kind = "system"
         else:
             raw["content_state"] = "not-read"
+    if sender and sender not in [owner] + [p["id"] for p in t["people"]]:
+        t["known"] = False  # the present members are not all there were
     way = H.direction({"id": sender}, owner)
     more["status"] = status(way, b2s(r["message_state_type"]))
     return H.message(APP, rec, kind, guid, sender and {"id": sender, "local": sender == owner}, owner, t, body, raw, **more)
@@ -351,7 +355,7 @@ def expect_friend(r, path, file):
 
 def expect_old(r, env, path, file):
     says, typ = SAID[bytes(r["content"])], b2s(r["type"])
-    raw = {"source_table": "Message", "item_type": typ, "clientStatus": b2s(r["clientStatus"])}
+    raw = {"source_table": "Message", "item_type": typ, "clientStatus": b2s(r["clientStatus"]), "sender_row_id": r["senderId"], "feed_row_id": r["feedRowId"]}
     for k in ("seenTimestamp", "preserved", "released"):
         H.put(raw, k, r[k] or None)
     stamp(raw, r, "timestamp", True)
@@ -383,6 +387,8 @@ def expect_old(r, env, path, file):
     sender = person_of(env, r["senderId"])
     if sender:
         sender["local"] = sender["id"] == owner
+    else:
+        raw["sender_state"] = "no-friend-row"
     if r["clientStatus"] == b"OK":
         more["status"] = status(H.direction(sender, owner), "COMMITTED")
     rec = H.base("Message", r["rowid"], file, path, "message", when(r["timestamp"]))

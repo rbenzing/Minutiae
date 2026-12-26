@@ -29,7 +29,7 @@ func iosThreadSpecs() []parse.ColumnSpec {
 func fileOwner(in *parse.Input) string {
 	base := in.Primary.Logical[strings.LastIndexByte(in.Primary.Logical, '/')+1:]
 	name, ok := strings.CutSuffix(base, ".db")
-	if !ok || !digits(name) {
+	if !ok || !chat.Digits(name) {
 		return ""
 	}
 	return name
@@ -125,7 +125,7 @@ func (e *memo) iosThread(m parse.MapContext, id string) (conversation, error) {
 
 func iosMessages(e *memo) parse.TableMapping {
 	return parse.TableMapping{Table: tblMessages, Columns: iosMessageSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		base, err := newBase(m, row, tblMessages)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}

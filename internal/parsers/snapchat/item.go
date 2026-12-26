@@ -3,9 +3,6 @@ package snapchat
 import (
 	"github.com/rbenzing/minutiae/internal/decode/chat"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
-	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
-	"github.com/rbenzing/minutiae/internal/parse"
-	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
@@ -13,58 +10,57 @@ import (
 const app = "snapchat"
 
 const (
-	stateUndecodable = "undecodable"    // the content is not in the form of the application
-	statePartly      = "partly-decoded" // what was read is there, something else could not be read
-	stateNotRead     = "not-read"       // the content is there and this parser does not know its form
-	stateNoText      = "no-text"        // a text message without its text
-	stateNoThread    = "no-thread-row"  // the conversation of a message is not in the database
+	stateUndecodable = "undecodable"   // the content is not in the form of the application
+	stateNotRead     = "not-read"      // the content is there and this parser does not know its form
+	stateNoText      = "no-text"       // a text message without its text
+	stateNoFriend    = "no-friend-row" // the sender of an old message is not in the database
+	stateNoID        = "no-id"         // the sender is there, without an account id
+	stateNoThread    = "no-thread-row" // the conversation of a message is not in the database
+	stateNoContent   = "no-content"    // the row has no content at all
 )
 
-func newBase(m parse.MapContext, row parse.Row) (chat.Base, error) {
-	place, err := rowrun.Where(m, row)
-	return chat.Base{App: app, Place: place, Row: row, Raw: map[string]any{"source_table": row.Table()}, Unknown: map[string]any{}}, err
+// The bytes a record takes of an address and of a type of a picture.
+const (
+	maxURL  = 4 << 10
+	maxType = 64
+)
+
+// refs collects the names of the pictures of a message on the server.
+type refs struct {
+	out   []message.Attachment
+	total int
+	state string // why some have no name here
 }
 
-func cellsOf(m parse.MapContext, row parse.Row, specs []parse.ColumnSpec, raw, unknown map[string]any, prefix string) rowcell.Cells {
-	return rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, row.Table(), rowcell.Names(specs)...), Raw: raw, Unknown: unknown, Prefix: prefix}
-}
-
-// joined are the cells of a joined row; what cannot be read is listed in unknown under the name of the table.
-func joined(m parse.MapContext, row parse.Row, unknown map[string]any, cols ...string) rowcell.Cells {
-	return rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, row.Table(), cols...), Raw: map[string]any{}, Unknown: unknown, Prefix: row.Table() + "."}
-}
-
-// list collects the entries of a list in raw: as many as a record holds, and how many there are.
-type list struct {
-	out         []any
-	held, total int
-}
-
-func (l *list) add(v any) {
-	l.total++
-	if v == "" { // an entry that could not be read is only counted
+func (r *refs) add(b []byte) {
+	if r.total++; len(r.out) == rowcell.MaxList {
 		return
 	}
-	d, _ := v.(map[string]any)
-	s, _ := v.(string)
-	if l.held += rowcell.TextLen(d) + len(s); l.held > rowcell.MaxListText || len(l.out) == rowcell.MaxList {
-		l.held = rowcell.MaxListText + 1 // nothing after the first that is left out
-		return
+	id, ok := "", len(b) <= rowcell.MaxAddr
+	if ok {
+		id, ok = rowcell.Ident(b)
 	}
-	l.out = append(l.out, v)
-}
-
-func (l *list) put(raw map[string]any, key string) {
-	if l.total > 0 {
-		raw[key] = l.out
-	}
-	if l.total > len(l.out) {
-		raw[key+"_total"] = int64(l.total)
+	switch {
+	case !ok:
+		r.state = rowcell.StateTooLong
+	case id != string(b):
+		r.state = chat.StateAltered
+	default:
+		r.out = append(r.out, message.Attachment{SourceRef: id})
 	}
 }
 
-// direction is the one of a message from the account sender.
+func (r *refs) put(m *chat.Message) {
+	m.Attachments = r.out
+	rowcell.PutText(m.Raw, "media_id_state", r.state)
+	if r.total > len(r.out) {
+		m.Raw["attachments_total"] = int64(r.total)
+	}
+}
+
+// direction is the one chat gives a message from the account sender.
 func direction(sender, owner string) string {
+	sender, owner = chat.Person{ID: sender}.Clean().ID, chat.Person{ID: owner}.Clean().ID
 	switch {
 	case sender == "" || owner == "":
 		return message.DirUnknown
@@ -89,9 +85,10 @@ func status(direction, state string) string {
 	return ""
 }
 
-func named(kind string, t *records.Time) []records.NamedTime {
-	if t == nil {
-		return nil
+// noContent is the state of a content that could not be decoded: one that is not there is another fact.
+func noContent(b []byte, unknown any) string {
+	if len(b) == 0 && unknown == nil {
+		return stateNoContent
 	}
-	return []records.NamedTime{{Kind: kind, Time: *t}}
+	return stateUndecodable
 }

@@ -48,6 +48,18 @@ func participants(r records.Record) string {
 	return strings.Join(out, " ")
 }
 
+// Two ids that differ only in bytes that are no text would become one: neither names anybody.
+func TestIDsThatAreNoTextAreNobody(t *testing.T) {
+	b := base("l", 0)
+	b.Owner = "own\xff"
+	r := chat.Message{Base: b, Kind: message.KindText, From: &chat.Person{ID: "own\xfe"}, GUID: "g\xff", Thread: chat.Thread{ID: "t\xff"}}.Record()
+	raw := r.Payload["raw"].(map[string]any)
+	from := raw["from"].(map[string]any)
+	if r.Payload["direction"] != message.DirUnknown || raw["owner_state"] != chat.StateAltered || from["id_state"] != chat.StateAltered || raw["guid_state"] != chat.StateAltered || raw["thread_id_state"] != chat.StateAltered {
+		t.Errorf("%v", r.Payload)
+	}
+}
+
 // The direction rests on two known accounts; who else took part is stated only when the conversation is wholly known.
 func TestMessageDirectionAndPeople(t *testing.T) {
 	both := chat.Thread{ID: "t", People: []chat.Person{ann, bob}, Known: true}

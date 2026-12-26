@@ -3,7 +3,6 @@ package instagram
 import (
 	"maps"
 	"math"
-	"strconv"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/chat"
@@ -29,11 +28,10 @@ const (
 )
 
 const (
-	stateNotRead    = "not-read" // the content is there and this parser does not know its form
-	stateNoText     = "no-text"  // a text message or a notice without its text
-	statePartly     = keyed.StateDamaged
-	stateUnreadable = "unreadable"    // the text or archive of the item cannot be decoded
-	stateNoThread   = "no-thread-row" // the conversation of a message is not in the database
+	stateNotRead  = "not-read" // the content is there and this parser does not know its form
+	stateNoText   = "no-text"  // a text message or a notice without its text
+	statePartly   = keyed.StateDamaged
+	stateNoThread = "no-thread-row" // the conversation of a message is not in the database
 )
 
 // item is a decoded message, whichever phone it was on.
@@ -213,7 +211,7 @@ func (n named) finish(cv *conversation, listed, ok bool) {
 func (cv conversation) contacts(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 	var out []records.Record
 	for _, p := range cv.People.People {
-		base, err := newBase(m, row, tblThreads)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}
@@ -267,16 +265,6 @@ func (e *memo) keep(key string, cv conversation) conversation {
 	return cv
 }
 
-func newBase(m parse.MapContext, row parse.Row, table string) (chat.Base, error) {
-	place, err := rowrun.Where(m, row)
-	return chat.Base{App: app, Place: place, Row: row, Raw: map[string]any{"source_table": table}, Unknown: map[string]any{}}, err
-}
-
-func digits(s string) bool {
-	_, err := strconv.ParseUint(s, 10, 64)
-	return err == nil
-}
-
 // lost says that one of the columns holds something that could not be read: a join by it has no answer.
 func lost(unknown map[string]any, cols ...string) bool {
 	for _, c := range cols {
@@ -289,7 +277,7 @@ func lost(unknown map[string]any, cols ...string) bool {
 
 // putInterop keeps the number of the person in Facebook's messaging, which ties the two apps together.
 func putInterop(p *chat.Person, id string) {
-	if digits(id) {
+	if chat.Digits(id) {
 		p.Raw = map[string]any{"interop_messaging_user_fbid": strings.Clone(id)}
 	}
 }

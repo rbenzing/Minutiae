@@ -176,6 +176,7 @@ func AssertMapsAnyRow(t testing.TB, mp parse.TableMapping, logical string, cols 
 		if err := validate(r.Payload); err != nil {
 			t.Fatalf("%s: payload refused: %v", mp.Table, err)
 		}
+		AssertStorable(t, r)
 		if r.ArtifactID != "a1" || r.Range == nil || r.Locator == "" || r.Recovery != "" || r.Confidence != nil {
 			t.Fatalf("%s: record lost its place or claims a recovery: %+v", mp.Table, r)
 		}

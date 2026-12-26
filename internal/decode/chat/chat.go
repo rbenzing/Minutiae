@@ -29,7 +29,8 @@ type Person struct {
 	Phones             []string       // as stored; only a contact record has them
 	Raw                map[string]any // further values, as stored
 
-	owner, clean, altered, long bool
+	owner, clean, altered bool
+	state                 string // why ID is empty although one is stored
 }
 
 // text is s as text of a record; altered says that it is not what was stored.
@@ -41,22 +42,33 @@ func text(s string) (out string, altered bool) {
 	return cl.Text, len(cl.Flags) > 0
 }
 
-func ident(s string) (id string, ok bool) {
+// StateAltered is the state of an identifier that is no text: without its bytes two of them could look like one.
+const StateAltered = "altered"
+
+// ident is s as an identifier of a record, "" with a state when it cannot be one.
+func ident(s string) (id, state string) {
 	if len(s) > rowcell.MaxAddr {
-		return "", false
+		return "", rowcell.StateTooLong
 	}
-	return rowcell.Ident([]byte(s))
+	switch id, ok := rowcell.Ident([]byte(s)); {
+	case !ok:
+		return "", rowcell.StateTooLong
+	case id != s:
+		return "", StateAltered
+	}
+	return s, ""
 }
 
-// Clean is p with values a record can hold. An identifier over the contract's limit is none: a cut one names another.
+// Clean is p with values a record can hold. An identifier over the contract's limit, or with bytes that are no text, is
+// none: a cut or altered one names another.
 func (p Person) Clean() Person {
 	if p.clean {
 		return p
 	}
-	id, ok := ident(p.ID)
+	id, state := ident(p.ID)
 	name, a := text(p.Name)
 	user, b := text(p.Username)
-	return Person{ID: id, Name: name, Username: user, Phones: p.Phones, Raw: p.Raw, owner: p.owner, clean: true, altered: a || b, long: !ok}
+	return Person{ID: id, Name: name, Username: user, Phones: p.Phones, Raw: p.Raw, owner: p.owner, clean: true, altered: a || b, state: state}
 }
 
 // Address is the address of a person in records: "<app>:<id>", because the bare numbers of two applications, or a
@@ -81,9 +93,7 @@ func (p Person) raw() map[string]any {
 	out := map[string]any{}
 	maps.Copy(out, p.Raw)
 	rowcell.PutText(out, "id", p.ID)
-	if p.long {
-		out["id_state"] = rowcell.StateTooLong
-	}
+	rowcell.PutText(out, "id_state", p.state)
 	rowcell.PutText(out, "name", p.Name)
 	rowcell.PutText(out, "username", p.Username)
 	if p.owner {
@@ -128,7 +138,8 @@ type Thread struct {
 	Total     int // the members there are, when People are not all of them
 	Known     bool
 
-	clean, altered, long bool
+	clean, altered bool
+	state          string
 }
 
 // Clean is t with values a record can hold: what a parser keeps between the messages of a conversation.
@@ -140,11 +151,11 @@ func (t Thread) Clean() Thread {
 	for _, p := range t.People {
 		r.Add(p)
 	}
-	id, ok := ident(t.ID)
+	id, state := ident(t.ID)
 	title, altered := text(t.Title)
 	return Thread{
 		ID: id, Title: title, Group: t.Group, People: r.People, Total: max(t.Total, r.Total+r.Unnamed), Known: t.Known,
-		clean: true, altered: altered, long: !ok,
+		clean: true, altered: altered, state: state,
 	}
 }
 
@@ -199,9 +210,7 @@ func (b Base) record(typ string) records.Record {
 func (b Base) parties(from *Person) (owner Person, sender *Person) {
 	owner = Person{ID: b.Owner, owner: true}.Clean()
 	rowcell.PutText(b.Raw, "owner", owner.ID)
-	if owner.long {
-		b.Raw["owner_state"] = rowcell.StateTooLong
-	}
+	rowcell.PutText(b.Raw, "owner_state", owner.state)
 	if from != nil {
 		p := from.Clean()
 		p.owner = p.ID != "" && p.ID == owner.ID
@@ -246,10 +255,8 @@ func (m Message) Record() records.Record {
 	}
 	msg.Attachments = fit(m.Raw, "attachments_total", m.Attachments, func(a message.Attachment) int { return len(a.SourceRef) + len(a.Name) + len(a.Mime) })
 	msg.Locations = fit(m.Raw, "locations_total", m.Locations, func(l message.Location) int { return len(l.Name) + len(l.Address) })
-	id, ok := ident(m.GUID)
-	if !ok {
-		m.Raw["guid_state"] = rowcell.StateTooLong
-	}
+	id, state := ident(m.GUID)
+	rowcell.PutText(m.Raw, "guid_state", state)
 	msg.GUID = id
 	add := func(role string, p Person) {
 		if a := p.Address(m.App); a != "" {
@@ -306,9 +313,7 @@ func fit[T any](raw map[string]any, key string, list []T, size func(T) int) []T 
 // typed is t as a record has it, and the people the record lists.
 func (t Thread) typed(app string, raw map[string]any) (*message.Thread, []Person) {
 	t = t.Clean()
-	if t.long {
-		raw["thread_id_state"] = rowcell.StateTooLong
-	}
+	rowcell.PutText(raw, "thread_id_state", t.state)
 	altered := t.altered
 	out := &message.Thread{ID: t.ID, Title: t.Title, Group: t.Group}
 	var people []Person
@@ -347,11 +352,9 @@ type Call struct {
 // Record is the record of c. The end of a call alone does not say who called.
 func (c Call) Record() records.Record {
 	cl := call.Call{Direction: call.DirUnknown, Outcome: c.Outcome, Kind: c.Kind, Service: c.App, DurationS: c.DurationS, Deleted: c.Deleted, Raw: c.Raw}
-	id, ok := ident(c.ID)
+	id, state := ident(c.ID)
 	rowcell.PutText(c.Raw, "call_id", id)
-	if !ok {
-		c.Raw["call_id_state"] = rowcell.StateTooLong
-	}
+	rowcell.PutText(c.Raw, "call_id_state", state)
 	c.Raw["event"] = c.Event
 	owner, from := c.parties(c.From)
 	t, people := c.Thread.typed(c.App, c.Raw)
@@ -411,7 +414,7 @@ func Contact(b Base, p Person) (rec records.Record, ok bool) {
 		lines = append([]string{p.Name}, lines...)
 	}
 	for _, v := range p.Phones {
-		if n, ok := ident(v); ok && n != "" && len(ct.Phones) < maxPeople {
+		if n, _ := ident(v); n != "" && len(ct.Phones) < maxPeople {
 			ct.Phones, lines = append(ct.Phones, contact.Value{Value: n}), append(lines, n)
 		}
 	}

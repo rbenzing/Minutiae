@@ -33,11 +33,11 @@ func friend(c rowcell.Cells) chat.Person {
 
 func friendMapping() parse.TableMapping {
 	return parse.TableMapping{Table: tblFriend, Columns: friendSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		base, err := newBase(m, row)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}
-		c := cellsOf(m, row, friendSpecs(), base.Raw, base.Unknown, "")
+		c := base.CellsOf(m, friendSpecs())
 		p := friend(c)
 		if phone := string(c.Bytes("phone")); phone != "" {
 			p.Phones = []string{phone}
@@ -50,7 +50,7 @@ func friendMapping() parse.TableMapping {
 		}
 		for _, at := range [][2]string{{"addedTimestamp", "added"}, {"reverseAddedTimestamp", "added_by_them"}} {
 			if v, ok := c.Int(at[0]); ok && v != 0 {
-				base.Times = append(base.Times, named(at[1], c.Time(at[0]))...)
+				base.Named(at[1], c.Time(at[0]))
 			}
 		}
 		return one(base, p)
@@ -78,13 +78,13 @@ func oldSpecs() []parse.ColumnSpec {
 
 type oldStore struct{ feeds chat.Cache[conversation] }
 
-// person is the account in row id of Friend.
-func person(m parse.MapContext, id int64, unknown map[string]any) (p chat.Person, undecided bool, err error) {
+// person is the account in row id of Friend; there says that the row was found.
+func person(m parse.MapContext, id int64, unknown map[string]any) (p chat.Person, there, undecided bool, err error) {
 	row, st, err := rowcell.GetRow(m, tblFriend, id)
 	if err != nil || st == rowcell.Undecided || row == nil {
-		return p, st == rowcell.Undecided, err
+		return p, false, st == rowcell.Undecided, err
 	}
-	return friend(joined(m, row, unknown, rowcell.Names(friendSpecs())...)), false, nil
+	return friend(chat.JoinedCells(m, row, unknown, rowcell.Names(friendSpecs())...)), true, false, nil
 }
 
 // thread reads the conversation in row id of Feed. The database does not say whose it is: in a conversation of two, the
@@ -94,7 +94,7 @@ func (e *oldStore) thread(m parse.MapContext, id int64) (conversation, error) {
 	if cv, ok := e.feeds.Get(m.Input(), key); ok {
 		return cv, nil
 	}
-	cv := conversation{Unknown: map[string]any{}}
+	cv := conversation{Unknown: map[string]any{}, Kinds: map[int64]bool{}}
 	row, st, err := rowcell.GetRow(m, tblOldThread, id)
 	if err != nil {
 		return cv, err
@@ -105,13 +105,10 @@ func (e *oldStore) thread(m parse.MapContext, id int64) (conversation, error) {
 	case row == nil:
 		cv.State = stateNoThread
 	default:
-		c := joined(m, row, cv.Unknown, "key", "specifiedName", "friendRowId", "kind")
+		c := chat.JoinedCells(m, row, cv.Unknown, "key", "specifiedName", "friendRowId", "kind")
 		names := string(c.Bytes("key"))
 		cv.Thread.ID, cv.Thread.Title = names, string(c.Bytes("specifiedName"))
-		if v, ok := c.Int("kind"); ok && (v == 0 || v == 1) {
-			group := v == 1
-			cv.Thread.Group = &group
-		}
+		cv.kind(c, "kind")
 		if v, ok := c.Int("friendRowId"); ok {
 			if err := cv.pair(m, v, names); err != nil {
 				return cv, err
@@ -125,7 +122,7 @@ func (e *oldStore) thread(m parse.MapContext, id int64) (conversation, error) {
 
 // pair reads the two people of a conversation of two.
 func (cv *conversation) pair(m parse.MapContext, friendRow int64, names string) error {
-	other, undecided, err := person(m, friendRow, cv.Unknown)
+	other, _, undecided, err := person(m, friendRow, cv.Unknown)
 	if err != nil {
 		return err
 	}
@@ -152,7 +149,7 @@ func (cv *conversation) pair(m parse.MapContext, friendRow int64, names string) 
 	case st == rowcell.Undecided || len(rows) > 1:
 		cv.Undecided = append(cv.Undecided, tblFriend)
 	case len(rows) == 1:
-		cv.Owner = friend(joined(m, rows[0], cv.Unknown, rowcell.Names(friendSpecs())...)).ID
+		cv.Owner = friend(chat.JoinedCells(m, rows[0], cv.Unknown, rowcell.Names(friendSpecs())...)).ID
 	}
 	return nil
 }
@@ -160,15 +157,16 @@ func (cv *conversation) pair(m parse.MapContext, friendRow int64, names string) 
 func oldMapping() parse.TableMapping {
 	e := &oldStore{}
 	return parse.TableMapping{Table: tblOld, Columns: oldSpecs(), Map: func(m parse.MapContext, row parse.Row) ([]records.Record, error) {
-		base, err := newBase(m, row)
+		base, err := chat.NewBase(app, m, row)
 		if err != nil {
 			return nil, err
 		}
 		raw := base.Raw
-		c := cellsOf(m, row, oldSpecs(), raw, base.Unknown, "")
+		c := base.CellsOf(m, oldSpecs())
 		base.Time = c.Time("timestamp")
 		cv := conversation{State: stateNoThread}
 		if id, ok := c.Int("feedRowId"); ok {
+			raw["feed_row_id"] = id
 			if cv, err = e.thread(m, id); err != nil {
 				return nil, err
 			}
@@ -179,15 +177,20 @@ func oldMapping() parse.TableMapping {
 		msg := chat.Message{Base: base, Kind: message.KindUnknown, GUID: string(c.Bytes("key")), Thread: cv.Thread}
 		sender := ""
 		if id, ok := c.Int("senderId"); ok {
-			p, undecided, err := person(m, id, base.Unknown)
+			raw["sender_row_id"] = id
+			p, there, undecided, err := person(m, id, base.Unknown)
 			if err != nil {
 				return nil, err
 			}
-			if undecided {
+			switch {
+			case undecided:
 				rowcell.UndecidedJoin(raw, tblFriend)
-			}
-			if p.ID != "" {
-				msg.From, sender = &p, p.ID
+			case !there:
+				raw["sender_state"] = stateNoFriend
+			default:
+				if msg.From, sender = &p, p.ID; sender == "" {
+					raw["sender_state"] = stateNoID
+				}
 			}
 		}
 		if c.Text("clientStatus") == "OK" {
@@ -219,38 +222,41 @@ func oldContent(m *chat.Message, typ string, b []byte) {
 	r := flatbuf.New(b)
 	root, ok := r.Root()
 	if !ok {
-		raw[chat.RawState] = stateUndecodable
+		raw[chat.RawState] = noContent(b, m.Unknown["content"])
 		return
 	}
 	if typ == "text" {
-		if m.Text, _ = r.Bytes(root, 0); len(m.Text) == 0 {
+		if m.Text, _ = r.Bytes(root, 0); len(m.Text) == 0 && !r.Damaged {
 			raw["content_state"] = stateNoText
 		}
 	} else {
-		media := list{}
-		for md := range r.Tables(root, 0) {
-			d := map[string]any{}
-			if id, ok := r.Bytes(md, 0); ok && len(id) > 0 && len(id) <= rowcell.MaxAddr {
-				m.Attachments = append(m.Attachments, message.Attachment{SourceRef: string(id)})
+		media, ids := chat.List{}, refs{}
+		for md := range r.Tables(root, 0) { // the tables of a list can all be the same few bytes
+			if id, ok := r.Bytes(md, 0); ok && len(id) > 0 {
+				ids.add(id)
 			}
+			if media.Full() {
+				media.Add(nil)
+				continue
+			}
+			d := map[string]any{}
 			if t, ok := r.Bytes(md, 1); ok {
-				rowcell.PutText(d, "type", rowcell.CleanField(raw, "media", t))
+				rowcell.PutText(d, "type", chat.Short(raw, "media", t, maxType))
 			}
 			a, okA := r.Int(md, 4, 4)
 			b, okB := r.Int(md, 5, 4)
 			if okA && okB {
 				d["stored_size"] = strconv.FormatInt(a, 10) + "x" + strconv.FormatInt(b, 10) // which is the width was not confirmed
 			}
-			media.add(d)
-			if media.total > 100*rowcell.MaxList { // the tables of a list can all be the same few bytes
-				r.Damaged = true
-				break
-			}
+			media.Add(d)
 		}
-		media.put(raw, "media")
-		raw["media_state"] = "on-server"
+		media.Put(raw, "media")
+		ids.put(m)
+		if media.Total > 0 {
+			raw["media_state"] = "on-server"
+		}
 	}
 	if r.Damaged {
-		raw[chat.RawState] = statePartly
+		raw[chat.RawState] = chat.StatePartly
 	}
 }
