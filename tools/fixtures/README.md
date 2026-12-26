@@ -3982,7 +3982,7 @@ its SHA-256 is pinned in `internal/parsers/mediafiles/mediafiles_test.go`. Regen
 py -3 -B -I tools/fixtures/media_files.py internal/parsers/mediafiles/testdata/files.json
 ```
 
-## Encrypted databases (plan 10A)
+## Encrypted databases (plans 10A and 4L1)
 
 `sqlcipher.py` (Python 3.13, no Docker, not part of `gen.sh all`) has the real SQLCipher library write one database for each
 supported set of settings, with its write-ahead log, and records what the library itself reads back. It needs the wheel
@@ -4000,4 +4000,15 @@ bodies reach their final values only in the log, so a reader that drops the log 
 
 ```
 python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/cli/testdata --encrypt internal/parsers/androidsignal/testdata/signal-333.db.gz --profile passphrase-v3
+```
+
+## Signal for Android (plan 4L1)
+
+`signal_android.py` (family `signal-android`) builds six variants from `schemas/signal-android/{215,333}.sql`, whose headers
+name the source commit; the statements are written from facts, no code is copied. Values that stand for keys start with
+`NOT-A-KEY-`, which `TestKeysAreNeverEmitted` looks for. Regenerate the databases, the pins and then the recovery oracles:
+
+```
+python -B -I tools/fixtures/telephony_gen.py --family signal-android --out internal/parsers/androidsignal/testdata --pins-go internal/parsers/androidsignal/pins_test.go --pins-package androidsignal_test
+python -B -I tools/fixtures/telephony_gen.py --family signal-android --recover-oracle --out internal/parsers/androidsignal/testdata
 ```

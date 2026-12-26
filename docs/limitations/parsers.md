@@ -217,3 +217,17 @@ What the current build does not do, does approximately, or has validated only on
   7. A position can be older than the photo (`gps_fix` says when it was measured, if the file does), and a program can have added it later. When a movie holds two that differ, the one of the metadata keys is shown and `raw.location_conflict` is set; the first 16 are in `raw.location_texts`, and more are a stated damage. A phone can mark a position as not measured (GPS status `V`): it is shown with that note in the report, and only in `raw.gps_status` elsewhere. An altitude whose reference is neither 0 nor 1 has `raw.altitude_state` `unknown-reference` and no signed value.
   8. The names `com.apple.quicktime.make`, `.model`, `.software`, `.creationdate` and `.location.ISO6709` are those of one real movie (iOS 13.3.1, entry 12 of "Real-data runs"); no specification read here states them. A key under another name is not read, and that is not reported.
   9. One file of a batch that cannot be read (an I/O error) leaves the up to 199 others of its job unparsed; the job says which file it was. `--artifact` parses the others one by one.
+- Signal parser (plan 4L1; `android.signal` over the decrypted `signal.db`):
+  1. No real Signal database was available. The layout is from the published source of the app at one commit (schema 333); the oldest supported layout (215) is put together from the later changes. The fixtures are synthetic; their encrypted form is written by the real library.
+  2. The parser reads only the copy that `sqlite decrypt` writes, and that needs the key ([sqlite](sqlite.md)). The encrypted original stays in the case and is reported as `unparsed` in every `parse run` that includes it, so that run exits 1 even when the copy was parsed whole. `--artifact` with the copy's id parses the copy alone.
+  3. Schemas older than 215 are refused. A schema newer than 333 is read when the tables and columns are there; the version is in the notes.
+  4. A message that expired or was deleted for the user leaves no marker: only recovery can find it. A message deleted for everyone is `deleted`, and its text is gone from its row.
+  5. Copies of a message's text elsewhere (the search index, the send log, the thread snippet, the quotes of other messages) are not turned into messages. A quote is part of the message that quotes.
+  6. Attachments are described, not opened: their files are encrypted, and the name and type are what the sender's phone stated.
+  7. Which contact is the phone's owner is not stored; it is taken from the outgoing messages, and with none or several it is unknown and noted.
+  8. Group members are the present ones, not those at the time of a message; up to 64 are listed, with the total. Their roles are not stated.
+  9. A reaction states its author but no direction. A call between two people has no stored end, so no duration; the times of a group call are only in `raw`.
+  10. The sent time of an incoming message is the sender's claim. A scheduled message has no sent time.
+  11. A map link in a text gives no location record: the app has no location message.
+  12. Lists of one message (attachments, mentions) are cut at 1,000, with the total stated.
+  13. A recovered row is joined to the live tables: a recovered earlier version of a message shows the people and attachments the database holds now.
