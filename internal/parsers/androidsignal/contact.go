@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -28,12 +29,12 @@ func recipientTexts() []string {
 // never read (R9); the note unmapped_columns.recipient names them.
 func recipientSpecs() []parse.ColumnSpec {
 	return slices.Concat(
-		[]parse.ColumnSpec{column("type", "integer", true), column("e164", "text", true), column("aci", "text", true)},
-		columns("text", false, addressColumns()[2:]...),
-		columns("text", false, "group_id", "call_link_room_id"),
-		columns("text", false, nameColumns()...),
-		columns("integer", false, recipientInts()...),
-		columns("text", false, recipientTexts()...),
+		[]parse.ColumnSpec{rowcell.Column("type", "integer", true), rowcell.Column("e164", "text", true), rowcell.Column("aci", "text", true)},
+		rowcell.Columns("text", false, addressColumns()[2:]...),
+		rowcell.Columns("text", false, "group_id", "call_link_room_id"),
+		rowcell.Columns("text", false, nameColumns()...),
+		rowcell.Columns("integer", false, recipientInts()...),
+		rowcell.Columns("text", false, recipientTexts()...),
 	)
 }
 
@@ -49,8 +50,8 @@ func mapRecipient(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 		return nil, err
 	}
 	raw, unknown := map[string]any{"source_table": tblRecipient}, map[string]any{}
-	c := cells{row: row, cols: rowrun.Resolve(m, tblRecipient, names(recipientSpecs())...), raw: raw, unknown: unknown}
-	if t, ok := c.int("type"); ok && t != 0 {
+	c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblRecipient, rowcell.Names(recipientSpecs())...), Raw: raw, Unknown: unknown}
+	if t, ok := c.Int("type"); ok && t != 0 {
 		kind, known := recipientKind(t)
 		if !known {
 			kind = "type " + strconv.FormatInt(t, 10)
@@ -63,10 +64,10 @@ func mapRecipient(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 	}
 	var source string
 	ct.DisplayName, source = nameOf(c)
-	putText(raw, "name_source", source)
+	rowcell.PutText(raw, "name_source", source)
 	lines := []string{ct.DisplayName}
 	for _, col := range addressColumns() {
-		v := c.text(col)
+		v := c.Text(col)
 		if v == "" {
 			continue
 		}
@@ -88,16 +89,16 @@ func mapRecipient(m parse.MapContext, row parse.Row) ([]records.Record, error) {
 	}
 	all := map[string]any{}
 	for _, col := range nameColumns() {
-		v := c.text(col)
-		putText(all, col, v)
+		v := c.Text(col)
+		rowcell.PutText(all, col, v)
 		lines = append(lines, v)
 	}
 	if len(all) > 0 {
 		raw["names"] = all
 	}
-	c.kept(recipientInts()...)
+	c.Kept(recipientInts()...)
 	for _, col := range recipientTexts() {
-		putText(raw, col, c.text(col))
+		rowcell.PutText(raw, col, c.Text(col))
 	}
 	for _, col := range []string{"about", "note"} {
 		v, _ := raw[col].(string)

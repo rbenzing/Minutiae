@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
@@ -76,13 +77,13 @@ func TestARepeatedJoinIsAskedOnce(t *testing.T) {
 func TestLargeListsKeepTheMessage(t *testing.T) {
 	c := limitsCtx(6, []byte(strings.Repeat("x", 200<<10)))
 	r := &messageRow{m: c, e: &memo{}, id: 1, hasID: true}
-	r.raw, r.unknown = map[string]any{}, map[string]any{}
+	r.Raw, r.Unknown = map[string]any{}, map[string]any{}
 	msg := message.Message{}
 	if _, err := r.readAttachments(&msg); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := r.raw["attachments_unlisted"].(int64); len(msg.Attachments) != 10 || n != maxList-10 || r.raw["attachments_total"] != int64(maxList+1) {
-		t.Errorf("%d files listed, unlisted %v, total %v", len(msg.Attachments), r.raw["attachments_unlisted"], r.raw["attachments_total"])
+	if n, _ := r.Raw["attachments_unlisted"].(int64); len(msg.Attachments) != 10 || n != rowcell.MaxList-10 || r.Raw["attachments_total"] != int64(rowcell.MaxList+1) {
+		t.Errorf("%d files listed, unlisted %v, total %v", len(msg.Attachments), r.Raw["attachments_unlisted"], r.Raw["attachments_total"])
 	}
 	if err := r.readMentions(); err != nil {
 		t.Fatal(err)
@@ -90,14 +91,14 @@ func TestLargeListsKeepTheMessage(t *testing.T) {
 	if err := r.readPoll(); err != nil {
 		t.Fatal(err)
 	}
-	poll, _ := r.raw["poll"].(map[string]any)
+	poll, _ := r.Raw["poll"].(map[string]any)
 	opts, _ := poll["options"].([]any)
-	if len(opts) != 10 || poll["options_unlisted"] != int64(maxList+1-10) {
+	if len(opts) != 10 || poll["options_unlisted"] != int64(rowcell.MaxList+1-10) {
 		t.Errorf("%d options, unlisted %v", len(opts), poll["options_unlisted"])
 	}
-	mentions, _ := r.raw["mentions"].([]any)
-	if n, _ := r.raw["mentions_unlisted"].(int64); len(mentions) == 0 || int64(len(mentions))+n != maxList {
-		t.Errorf("%d mentions, unlisted %v", len(mentions), r.raw["mentions_unlisted"])
+	mentions, _ := r.Raw["mentions"].([]any)
+	if n, _ := r.Raw["mentions_unlisted"].(int64); len(mentions) == 0 || int64(len(mentions))+n != rowcell.MaxList {
+		t.Errorf("%d mentions, unlisted %v", len(mentions), r.Raw["mentions_unlisted"])
 	}
 }
 

@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
@@ -151,19 +152,19 @@ func (e *memo) readPerson(m parse.MapContext, id int64) (who, error) {
 		return w, nil
 	}
 	found := id
-	row, st, err := getRow(m, tblRecipient, id)
+	row, st, err := rowcell.GetRow(m, tblRecipient, id)
 	if err != nil {
 		return w, err
 	}
-	if st == undecided {
+	if st == rowcell.Undecided {
 		return lost()
 	}
 	if row == nil { // the app merges recipients and keeps where the old id went
-		moved, st, err := matchInt(m, tblRemapped, "old_id", id)
+		moved, st, err := rowcell.MatchInt(m, tblRemapped, "old_id", id)
 		if err != nil {
 			return w, err
 		}
-		if st == undecided || len(moved) > 1 {
+		if st == rowcell.Undecided || len(moved) > 1 {
 			return lost()
 		}
 		if len(moved) == 1 {
@@ -172,10 +173,10 @@ func (e *memo) readPerson(m parse.MapContext, id int64) (who, error) {
 				return lost()
 			case rowrun.CellValue:
 				w.Raw["remapped_to"], found = to, to
-				if row, st, err = getRow(m, tblRecipient, to); err != nil {
+				if row, st, err = rowcell.GetRow(m, tblRecipient, to); err != nil {
 					return w, err
 				}
-				if st == undecided {
+				if st == rowcell.Undecided {
 					return lost()
 				}
 			}
@@ -188,8 +189,8 @@ func (e *memo) readPerson(m parse.MapContext, id int64) (who, error) {
 	w.RowID = found
 	unknown := map[string]any{}
 	defer flatten(w.Raw, unknown)
-	c := cells{row: row, cols: rowrun.Resolve(m, tblRecipient, names(recipientSpecs())...), raw: w.Raw, unknown: unknown}
-	t, tok := c.int("type")
+	c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblRecipient, rowcell.Names(recipientSpecs())...), Raw: w.Raw, Unknown: unknown}
+	t, tok := c.Int("type")
 	kind, known := recipientKind(t)
 	switch {
 	case !tok || !known:
@@ -198,13 +199,13 @@ func (e *memo) readPerson(m parse.MapContext, id int64) (who, error) {
 			w.Raw["type"] = t
 		}
 		for _, col := range addressColumns() { // shown, but not taken for the address of a person
-			putText(w.Raw, col, c.text(col))
+			rowcell.PutText(w.Raw, col, c.Text(col))
 		}
 	case kind == kindPerson:
 		w.Raw["kind"], w.Group = kind, new(bool)
 		for _, col := range addressColumns() {
-			v := c.text(col)
-			putText(w.Raw, col, v)
+			v := c.Text(col)
+			rowcell.PutText(w.Raw, col, v)
 			w.setAddr(v)
 		}
 		var source string
@@ -213,8 +214,8 @@ func (e *memo) readPerson(m parse.MapContext, id int64) (who, error) {
 		}
 	case kind == kindCallLink:
 		w.Raw["kind"] = kind
-		v := c.text("call_link_room_id")
-		putText(w.Raw, "call_link_room_id", v)
+		v := c.Text("call_link_room_id")
+		rowcell.PutText(w.Raw, "call_link_room_id", v)
 		w.setAddr(v)
 	case t >= 1 && t <= 3:
 		yes := true
@@ -251,7 +252,7 @@ func flatten(raw, unknown map[string]any) {
 		why, _ := unknown[col].(string)
 		list = append(list, col+":"+why)
 	}
-	putText(raw, "unknown_columns", strings.Join(list, ","))
+	rowcell.PutText(raw, "unknown_columns", strings.Join(list, ","))
 	if flags, ok := raw["text_flags"].([]any); ok {
 		list = nil
 		for _, f := range flags {
@@ -264,17 +265,17 @@ func flatten(raw, unknown map[string]any) {
 
 // setAddr takes the first address that fits the contract: a longer one stays in raw only.
 func (w *who) setAddr(v string) {
-	if w.Addr == "" && len(v) <= maxAddr {
+	if w.Addr == "" && len(v) <= rowcell.MaxAddr {
 		w.Addr = v
 	}
 }
 
 // nameOf is the first name stored and who gave it (R6).
-func nameOf(c cells) (name, source string) {
+func nameOf(c rowcell.Cells) (name, source string) {
 	for _, p := range [][2]string{{"nickname", "nickname"}, {"system", "address_book"}, {"profile", "profile"}} {
-		n := c.text(p[0] + "_joined_name")
+		n := c.Text(p[0] + "_joined_name")
 		if n == "" {
-			given, family := c.text(p[0]+"_given_name"), c.text(p[0]+"_family_name")
+			given, family := c.Text(p[0]+"_given_name"), c.Text(p[0]+"_family_name")
 			if n = given + family; given != "" && family != "" {
 				n = given + " " + family
 			}
@@ -283,20 +284,20 @@ func nameOf(c cells) (name, source string) {
 			return n, p[1]
 		}
 	}
-	if u := c.text("username"); u != "" {
+	if u := c.Text("username"); u != "" {
 		return u, "username"
 	}
 	return "", ""
 }
 
 // readGroup reads the title of a group. The key and the encoded state of the group are never read.
-func (e *memo) readGroup(m parse.MapContext, c cells, w *who) error {
-	key := c.bytes("group_id")
+func (e *memo) readGroup(m parse.MapContext, c rowcell.Cells, w *who) error {
+	key := c.Bytes("group_id")
 	if len(key) == 0 {
 		return nil
 	}
 	w.GroupKey = bytes.Clone(key)
-	id := cleanField(w.Raw, "group_id", key)
+	id := rowcell.CleanField(w.Raw, "group_id", key)
 	w.Raw["group_id"] = id
 	w.setAddr(id)
 	a, hit := e.of(m).groups[string(key)]
@@ -307,29 +308,29 @@ func (e *memo) readGroup(m parse.MapContext, c cells, w *who) error {
 		}
 		e.groups[string(w.GroupKey)] = a
 	}
-	merge(w.Raw, c.unknown, a.raw, a.unknown)
+	rowcell.Merge(w.Raw, c.Unknown, a.raw, a.unknown)
 	w.Name, _ = a.raw["name"].(string)
 	return nil
 }
 
 func groupRow(m parse.MapContext, key []byte) (answer, error) {
 	a := answer{raw: map[string]any{}, unknown: map[string]any{}}
-	rows, st, err := matchText(m, tblGroups, "group_id", key)
+	rows, st, err := rowcell.MatchText(m, tblGroups, "group_id", key)
 	switch {
 	case err != nil:
 		return a, err
-	case st == undecided:
+	case st == rowcell.Undecided:
 		a.raw["group_state"] = "undecided"
 		return a, nil
 	case len(rows) != 1:
 		a.raw["group_state"] = "no-groups-row"
 		return a, nil
 	}
-	g := cells{row: rows[0], cols: rowrun.Resolve(m, tblGroups, "title", "active"), raw: a.raw, unknown: a.unknown, prefix: tblGroups + "."}
-	if name := g.text("title"); name != "" {
+	g := rowcell.Cells{Row: rows[0], Cols: rowrun.Resolve(m, tblGroups, "title", "active"), Raw: a.raw, Unknown: a.unknown, Prefix: tblGroups + "."}
+	if name := g.Text("title"); name != "" {
 		a.raw["name"], a.raw["name_source"] = name, "group"
 	}
-	if v, ok := g.int("active"); ok {
+	if v, ok := g.Int("active"); ok {
 		a.raw["group_active"] = v
 	}
 	return a, nil
@@ -350,9 +351,9 @@ func (e *memo) thread(m parse.MapContext, id int64, ok bool, raw map[string]any)
 		e.of(m).threads[id] = cv
 	}
 	for _, t := range cv.Joins {
-		undecidedJoin(raw, t)
+		rowcell.UndecidedJoin(raw, t)
 	}
-	putText(raw, "thread_state", cv.State)
+	rowcell.PutText(raw, "thread_state", cv.State)
 	if cv.State == "" {
 		raw["thread_recipient"] = cv.Who.Raw
 		for _, k := range []string{"from", "to"} {
@@ -373,11 +374,11 @@ func (e *memo) thread(m parse.MapContext, id int64, ok bool, raw map[string]any)
 
 func (e *memo) readThread(m parse.MapContext, id int64) (conversation, error) {
 	cv := conversation{Thread: message.Thread{ID: strconv.FormatInt(id, 10)}}
-	row, st, err := getRow(m, tblThread, id)
+	row, st, err := rowcell.GetRow(m, tblThread, id)
 	switch {
 	case err != nil:
 		return cv, err
-	case st == undecided:
+	case st == rowcell.Undecided:
 		cv.State, cv.Joins = "undecided", []string{tblThread}
 		return cv, nil
 	case row == nil:
@@ -407,9 +408,9 @@ func (e *memo) readThread(m parse.MapContext, id int64) (conversation, error) {
 }
 
 func (e *memo) readMembers(m parse.MapContext, key []byte) (membership, error) {
-	rows, st, err := matchText(m, tblMembership, "group_id", key)
-	if err != nil || st == undecided {
-		return membership{Undecided: st == undecided}, err
+	rows, st, err := rowcell.MatchText(m, tblMembership, "group_id", key)
+	if err != nil || st == rowcell.Undecided {
+		return membership{Undecided: st == rowcell.Undecided}, err
 	}
 	g := membership{Total: int64(len(rows))}
 	col := m.Column(tblMembership, "recipient_id")

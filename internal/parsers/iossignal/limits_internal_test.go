@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
@@ -76,7 +77,7 @@ func TestARepeatedJoinIsAskedOnce(t *testing.T) {
 		row := c.row(tblOldReaction, i)
 		row.cells = slices.Clone(row.cells)
 		row.cells[slices.Index(c.cols[tblOldReaction], "uniqueMessageId")] = cell{kind: cText, b: []byte("m")}
-		if _, _, err := readOldReaction(c, e, cells{row: row, cols: rowrun.Resolve(c, tblOldReaction, "uniqueMessageId"), raw: map[string]any{}, unknown: map[string]any{}}, &message.Message{}); err != nil {
+		if _, _, err := readOldReaction(c, e, rowcell.Cells{Row: row, Cols: rowrun.Resolve(c, tblOldReaction, "uniqueMessageId"), Raw: map[string]any{}, Unknown: map[string]any{}}, &message.Message{}); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := e.ofPerson(c, tblAccount, map[string]any{"phone": "+1"}); err != nil {
@@ -86,7 +87,7 @@ func TestARepeatedJoinIsAskedOnce(t *testing.T) {
 			t.Fatal(err)
 		}
 		call := fakeRow{table: tblCall, id: int64(i + 1), cells: []cell{{kind: cInt, i: 8}}}
-		if err := e.readCallRow(c, cells{row: call, cols: rowrun.Resolve(fakeCtx{cols: map[string][]string{tblCall: {"interactionRowId"}}}, tblCall, "interactionRowId"), raw: map[string]any{}, unknown: map[string]any{}}); err != nil {
+		if err := e.readCallRow(c, rowcell.Cells{Row: call, Cols: rowrun.Resolve(fakeCtx{cols: map[string][]string{tblCall: {"interactionRowId"}}}, tblCall, "interactionRowId"), Raw: map[string]any{}, Unknown: map[string]any{}}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -117,12 +118,12 @@ func TestACrowdedKeyIsUndecided(t *testing.T) {
 	row := c.row(tblReference, 0)
 	row.cells = slices.Clone(row.cells)
 	row.cells[slices.Index(c.cols[tblReference], "attachmentRowId")] = cell{kind: cInt, i: 5}
-	ref := cells{row: row, cols: rowrun.Resolve(c, tblReference, "attachmentRowId"), raw: map[string]any{}, unknown: map[string]any{}}
+	ref := rowcell.Cells{Row: row, Cols: rowrun.Resolve(c, tblReference, "attachmentRowId"), Raw: map[string]any{}, Unknown: map[string]any{}}
 	for range 3 {
 		r := &messageRow{m: c, e: e, id: 1, hasID: true}
-		r.row, r.raw, r.unknown = fakeRow{}, map[string]any{}, map[string]any{}
-		if err := r.readFile(ref, &file{raw: map[string]any{}}, true); err != nil || r.raw["full_text_state"] != "in-too-many-messages" || r.raw["full_text"] != nil {
-			t.Errorf("long text %v, %v", r.raw, err)
+		r.Row, r.Raw, r.Unknown = fakeRow{}, map[string]any{}, map[string]any{}
+		if err := r.readFile(ref, &file{raw: map[string]any{}}, true); err != nil || r.Raw["full_text_state"] != "in-too-many-messages" || r.Raw["full_text"] != nil {
+			t.Errorf("long text %v, %v", r.Raw, err)
 		}
 	}
 	if n := c.asked[tblReference+".attachmentRowId"]; n != 1 || c.asked[tblLongText+".attachmentRowId"] != 0 {
@@ -134,37 +135,37 @@ func TestACrowdedKeyIsUndecided(t *testing.T) {
 func TestLargeListsKeepTheMessage(t *testing.T) {
 	c := limitsCtx(6, []byte(strings.Repeat("x", 200<<10)))
 	r := &messageRow{m: c, e: &memo{}, id: 1, hasID: true}
-	r.row, r.raw, r.unknown = fakeRow{}, map[string]any{}, map[string]any{}
+	r.Row, r.Raw, r.Unknown = fakeRow{}, map[string]any{}, map[string]any{}
 	msg := message.Message{}
 	if _, err := r.readAttachments(&msg); err != nil {
 		t.Fatal(err)
 	}
-	if n, _ := r.raw["attachments_unlisted"].(int64); len(msg.Attachments) != 10 || n != maxList-10 || r.raw["attachments_total"] != int64(maxList+1) {
-		t.Errorf("%d files listed, unlisted %v, total %v", len(msg.Attachments), r.raw["attachments_unlisted"], r.raw["attachments_total"])
+	if n, _ := r.Raw["attachments_unlisted"].(int64); len(msg.Attachments) != 10 || n != rowcell.MaxList-10 || r.Raw["attachments_total"] != int64(rowcell.MaxList+1) {
+		t.Errorf("%d files listed, unlisted %v, total %v", len(msg.Attachments), r.Raw["attachments_unlisted"], r.Raw["attachments_total"])
 	}
 	if err := r.readPoll(); err != nil {
 		t.Fatal(err)
 	}
-	poll, _ := r.raw["poll"].(map[string]any)
+	poll, _ := r.Raw["poll"].(map[string]any)
 	opts, _ := poll["options"].([]any)
-	if len(opts) != 10 || poll["options_unlisted"] != int64(maxList+1-10) {
+	if len(opts) != 10 || poll["options_unlisted"] != int64(rowcell.MaxList+1-10) {
 		t.Errorf("%d options, unlisted %v", len(opts), poll["options_unlisted"])
 	}
 }
 
 // An identifier over the contract's limit is stated, never cut: a cut one would name another thing.
 func TestALongIdentifierIsNeverCut(t *testing.T) {
-	long := strings.Repeat("9", maxAddr+1)
-	if id, ok := ident([]byte(long)); ok || id != "" {
+	long := strings.Repeat("9", rowcell.MaxAddr+1)
+	if id, ok := rowcell.Ident([]byte(long)); ok || id != "" {
 		t.Errorf("ident gives %d bytes", len(id))
 	}
-	if id, ok := ident([]byte(long[1:])); !ok || len(id) != maxAddr {
+	if id, ok := rowcell.Ident([]byte(long[1:])); !ok || len(id) != rowcell.MaxAddr {
 		t.Errorf("an identifier of the limit: %d bytes, %v", len(id), ok)
 	}
 	c := limitsCtx(0, nil)
 	raw := map[string]any{}
 	cv, err := (&memo{}).threadByID(c, long, raw, map[string]any{})
-	if err != nil || cv.Thread.ID != "" || raw["thread_id_state"] != stateTooLong || raw["thread_id_len"] != int64(maxAddr+1) {
+	if err != nil || cv.Thread.ID != "" || raw["thread_id_state"] != rowcell.StateTooLong || raw["thread_id_len"] != int64(rowcell.MaxAddr+1) {
 		t.Errorf("thread %q, raw %v, %v", cv.Thread.ID, raw, err)
 	}
 	w, err := (&memo{}).person(c, address{Phone: long})

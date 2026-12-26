@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
@@ -23,7 +24,9 @@ const (
 	tblCard      = "AciContactShareName"
 	tblKeyValue  = "keyvalue"
 
-	maxMemo = 4096 // people and conversations kept between rows
+	maxMemo    = 4096 // people and conversations kept between rows
+	maxMembers = 64   // members of a group, or values of a shared contact, listed in one record
+	maxSame    = 64   // rows found by a key that should name one row; with more the join is undecided
 
 	pniPrefix    = "PNI:"
 	localProfile = "kLocalProfileUniqueId" // stands where the phone number is in the profile of the local user
@@ -77,23 +80,23 @@ type memo struct {
 type joinKey struct{ Table, Col, Key string }
 
 // few is ask for a key that should name one row. A key more than maxSame rows share is undecided, and is asked once.
-func (e *memo) few(m parse.MapContext, k joinKey, ask func() ([]parse.Row, joinState, error)) ([]parse.Row, joinState, error) {
+func (e *memo) few(m parse.MapContext, k joinKey, ask func() ([]parse.Row, rowcell.JoinState, error)) ([]parse.Row, rowcell.JoinState, error) {
 	if _, err := e.of(m); err != nil {
-		return nil, joined, err
+		return nil, rowcell.Joined, err
 	}
 	if e.many[k] {
-		return nil, undecided, nil
+		return nil, rowcell.Undecided, nil
 	}
 	rows, st, err := ask()
 	if len(rows) > maxSame {
 		e.many[k] = true
-		return nil, undecided, err
+		return nil, rowcell.Undecided, err
 	}
 	return rows, st, err
 }
 
-func (e *memo) fewText(m parse.MapContext, table, col string, key []byte) ([]parse.Row, joinState, error) {
-	return e.few(m, joinKey{table, col, string(key)}, func() ([]parse.Row, joinState, error) { return matchText(m, table, col, key) })
+func (e *memo) fewText(m parse.MapContext, table, col string, key []byte) ([]parse.Row, rowcell.JoinState, error) {
+	return e.few(m, joinKey{table, col, string(key)}, func() ([]parse.Row, rowcell.JoinState, error) { return rowcell.MatchText(m, table, col, key) })
 }
 
 func (e *memo) of(m parse.MapContext) (*memo, error) {
@@ -125,11 +128,11 @@ func readAccount(m parse.MapContext) (account, error) {
 		key string
 		to  *string
 	}{{"TSStorageRegisteredUUIDKey", &a.ACI}, {"TSStorageRegisteredNumberKey", &a.Phone}, {"TSAccountManager_RegisteredPNIKey", &a.PNI}} {
-		rows, st, err := matchText(m, tblKeyValue, "KEY", []byte(k.key))
+		rows, st, err := rowcell.MatchText(m, tblKeyValue, "KEY", []byte(k.key))
 		if err != nil {
 			return a, err
 		}
-		if st == undecided || len(rows) > maxList {
+		if st == rowcell.Undecided || len(rows) > rowcell.MaxList {
 			a.State = stateUndecided
 			continue
 		}
@@ -147,7 +150,7 @@ func readAccount(m parse.MapContext) (account, error) {
 					}
 				}
 			}
-			if text, _ = ident([]byte(text)); text == "" {
+			if text, _ = rowcell.Ident([]byte(text)); text == "" {
 				a.State = "unreadable"
 				continue
 			}
@@ -220,7 +223,7 @@ func (e *memo) person(m parse.MapContext, p address) (who, error) {
 	state := ""
 	var row parse.Row
 	switch {
-	case st == undecided:
+	case st == rowcell.Undecided:
 		state = stateUndecided
 	case len(rows) == 0:
 		state = "no-recipient-row"
@@ -233,9 +236,9 @@ func (e *memo) person(m parse.MapContext, p address) (who, error) {
 	if err != nil {
 		return w, err
 	}
-	putText(w.Raw, "state", state)
+	rowcell.PutText(w.Raw, "state", state)
 	if textOf(w.Raw, "phone") != p.Phone {
-		putText(w.Raw, "stored_phone", p.Phone)
+		rowcell.PutText(w.Raw, "stored_phone", p.Phone)
 	}
 	e.people[p] = w
 	return w, nil
@@ -258,13 +261,13 @@ func (e *memo) personAt(m parse.MapContext, row parse.Row, col int) (who, error)
 	if w, hit := e.rows[id]; hit {
 		return w, nil
 	}
-	r, st, err := getRow(m, tblRecipient, id)
+	r, st, err := rowcell.GetRow(m, tblRecipient, id)
 	if err != nil {
 		return who{}, err
 	}
 	w := who{Raw: map[string]any{"recipient_id": id}}
 	switch {
-	case st == undecided:
+	case st == rowcell.Undecided:
 		w.Raw["state"] = stateUndecided
 	case r == nil:
 		w.Raw["state"] = "no-recipient-row"
@@ -287,9 +290,9 @@ func (e *memo) describe(m parse.MapContext, d map[string]any, row parse.Row) (wh
 		if rowID, hasRow = row.Rowid(); hasRow {
 			d["recipient_id"] = rowID
 		}
-		c := cells{row: row, cols: rowrun.Resolve(m, tblRecipient, recipientAddress()...), raw: d, unknown: unknown}
+		c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblRecipient, recipientAddress()...), Raw: d, Unknown: unknown}
 		for i, key := range []string{"aci", "pni", "phone"} {
-			if v := c.text(recipientAddress()[i]); v != "" && d[key] == nil {
+			if v := c.Text(recipientAddress()[i]); v != "" && d[key] == nil {
 				d[key] = v
 			}
 		}
@@ -309,7 +312,7 @@ func (e *memo) describe(m parse.MapContext, d map[string]any, row parse.Row) (wh
 		}
 	}
 	for _, k := range []string{"phone", "aci", "pni", "username"} {
-		if v := textOf(d, k); w.Addr == "" && len(v) <= maxAddr {
+		if v := textOf(d, k); w.Addr == "" && len(v) <= rowcell.MaxAddr {
 			w.Addr = v
 		}
 	}
@@ -338,7 +341,7 @@ func flatten(raw, unknown map[string]any) {
 		why, _ := unknown[col].(string)
 		list = append(list, col+":"+why)
 	}
-	putText(raw, "unknown_columns", strings.Join(list, ","))
+	rowcell.PutText(raw, "unknown_columns", strings.Join(list, ","))
 	for _, key := range []string{"text_flags", "join_undecided"} {
 		if flags, ok := raw[key].([]any); ok {
 			list = nil
@@ -363,19 +366,19 @@ func (e *memo) readNames(m parse.MapContext, w *who, rowID int64, hasRow bool, u
 			w.names = append(w.names, sourced{source, name})
 		}
 	}
-	at := func(row parse.Row, table string, cols ...string) cells {
-		return cells{row: row, cols: rowrun.Resolve(m, table, cols...), raw: w.Raw, unknown: unknown, prefix: table + "."}
+	at := func(row parse.Row, table string, cols ...string) rowcell.Cells {
+		return rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, table, cols...), Raw: w.Raw, Unknown: unknown, Prefix: table + "."}
 	}
-	byRow := func(table string) (cells, bool, error) {
+	byRow := func(table string) (rowcell.Cells, bool, error) {
 		if !hasRow {
-			return cells{}, false, nil
+			return rowcell.Cells{}, false, nil
 		}
-		row, st, err := getRow(m, table, rowID)
-		if st == undecided {
-			undecidedJoin(w.Raw, table)
+		row, st, err := rowcell.GetRow(m, table, rowID)
+		if st == rowcell.Undecided {
+			rowcell.UndecidedJoin(w.Raw, table)
 		}
 		if err != nil || row == nil {
-			return cells{}, false, err
+			return rowcell.Cells{}, false, err
 		}
 		return at(row, table, "givenName", "familyName", "note"), true, nil
 	}
@@ -384,8 +387,8 @@ func (e *memo) readNames(m parse.MapContext, w *who, rowID int64, hasRow bool, u
 		return err
 	}
 	if ok {
-		add("nickname", joined2(c.text("givenName"), c.text("familyName")))
-		w.note = c.text("note")
+		add("nickname", joined2(c.Text("givenName"), c.Text("familyName")))
+		w.note = c.Text("note")
 	}
 	row, err := e.ofPerson(m, tblAccount, w.Raw)
 	if err != nil {
@@ -402,8 +405,8 @@ func (e *memo) readNames(m parse.MapContext, w *who, rowID int64, hasRow bool, u
 		if err != nil {
 			return err
 		}
-		if st == undecided {
-			undecidedJoin(w.Raw, tblProfile)
+		if st == rowcell.Undecided {
+			rowcell.UndecidedJoin(w.Raw, tblProfile)
 		}
 		if len(rows) > 0 {
 			row = rows[0]
@@ -411,29 +414,29 @@ func (e *memo) readNames(m parse.MapContext, w *who, rowID int64, hasRow bool, u
 	}
 	if row != nil {
 		c := at(row, tblProfile, "profileName", "familyName", "bio", "bioEmoji")
-		add("profile", joined2(c.text("profileName"), c.text("familyName")))
-		putText(w.profile, "about", c.text("bio"))
-		putText(w.profile, "about_emoji", c.text("bioEmoji"))
+		add("profile", joined2(c.Text("profileName"), c.Text("familyName")))
+		rowcell.PutText(w.profile, "about", c.Text("bio"))
+		rowcell.PutText(w.profile, "about_emoji", c.Text("bioEmoji"))
 	}
 	if key := aciBytes(textOf(w.Raw, "aci")); key != nil {
-		rows, st, err := e.few(m, joinKey{tblUsername, "aci", string(key)}, func() ([]parse.Row, joinState, error) {
-			return matchKey(m, tblUsername, "aci", sqlitedb.LiteralBlobKey(key))
+		rows, st, err := e.few(m, joinKey{tblUsername, "aci", string(key)}, func() ([]parse.Row, rowcell.JoinState, error) {
+			return rowcell.MatchKey(m, tblUsername, "aci", sqlitedb.LiteralBlobKey(key))
 		})
 		if err != nil {
 			return err
 		}
-		if st == undecided {
-			undecidedJoin(w.Raw, tblUsername)
+		if st == rowcell.Undecided {
+			rowcell.UndecidedJoin(w.Raw, tblUsername)
 		}
 		if len(rows) > 0 {
-			add("username", at(rows[0], tblUsername, "username").text("username"))
+			add("username", at(rows[0], tblUsername, "username").Text("username"))
 		}
 	}
 	if c, ok, err = byRow(tblCard); err != nil {
 		return err
 	}
 	if ok {
-		add("contact_card", joined2(c.text("givenName"), c.text("familyName")))
+		add("contact_card", joined2(c.Text("givenName"), c.Text("familyName")))
 	}
 	return nil
 }
@@ -458,15 +461,15 @@ func (e *memo) ofPerson(m parse.MapContext, table string, d map[string]any) (par
 		if err != nil {
 			return nil, err
 		}
-		if st == undecided {
-			undecidedJoin(d, table)
+		if st == rowcell.Undecided {
+			rowcell.UndecidedJoin(d, table)
 			return nil, nil
 		}
 		for _, row := range rows {
 			owner, kind := rowrun.TextCell(row, m.Column(table, "recipientUUID"))
 			switch {
 			case kind == rowrun.CellOther, kind == rowrun.CellUnknown:
-				undecidedJoin(d, table)
+				rowcell.UndecidedJoin(d, table)
 				return nil, nil
 			case textOf(d, "aci") == "", len(owner) == 0, string(owner) == textOf(d, "aci"):
 				return row, nil
@@ -477,23 +480,23 @@ func (e *memo) ofPerson(m parse.MapContext, table string, d map[string]any) (par
 }
 
 // accountName is the name in the address book: columns, or an archive in an older row.
-func accountName(m parse.MapContext, c cells) string {
-	if n := c.text("fullName"); n != "" {
+func accountName(m parse.MapContext, c rowcell.Cells) string {
+	if n := c.Text("fullName"); n != "" {
 		return n
 	}
-	if n := joined2(c.text("givenName"), c.text("familyName")); n != "" {
+	if n := joined2(c.Text("givenName"), c.Text("familyName")); n != "" {
 		return n
 	}
-	if n := c.text("nickname"); n != "" {
+	if n := c.Text("nickname"); n != "" {
 		return n
 	}
-	b := c.blob("contact")
+	b := c.Blob("contact")
 	if len(b) == 0 {
 		return ""
 	}
 	n, st := readBookName(b, m.Input().Budget)
-	putText(c.raw, "address_book_state", st)
-	return cleanField(c.raw, tblAccount+".contact", []byte(n))
+	rowcell.PutText(c.Raw, "address_book_state", st)
+	return rowcell.CleanField(c.Raw, tblAccount+".contact", []byte(n))
 }
 
 func participant(role string, w who) message.Participant {

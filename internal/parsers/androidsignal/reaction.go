@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -15,9 +16,9 @@ const tblReaction = "reaction"
 
 func reactionSpecs() []parse.ColumnSpec {
 	return slices.Concat(
-		columns("integer", true, "message_id", "author_id"),
-		columns("text", true, "emoji"),
-		columns("integer", false, "date_sent", "date_received"),
+		rowcell.Columns("integer", true, "message_id", "author_id"),
+		rowcell.Columns("text", true, "emoji"),
+		rowcell.Columns("integer", false, "date_sent", "date_received"),
 	)
 }
 
@@ -35,13 +36,13 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, 
 		return nil, err
 	}
 	raw, unknown := map[string]any{"source_table": tblReaction}, map[string]any{}
-	c := cells{row: row, cols: rowrun.Resolve(m, tblReaction, names(reactionSpecs())...), raw: raw, unknown: unknown}
+	c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblReaction, rowcell.Names(reactionSpecs())...), Raw: raw, Unknown: unknown}
 	rec := records.Record{Type: message.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator, Range: &place.Range}
 	msg := message.Message{Channel: appSignal, Service: appSignal, Kind: message.KindReaction, Direction: message.DirUnknown, Raw: raw}
 	if id, ok := row.Rowid(); ok {
 		msg.GUID = "reaction:" + strconv.FormatInt(id, 10) // a guid of a message is a bare number
 	}
-	id, ok := c.int("author_id")
+	id, ok := c.Int("author_id")
 	author, err := e.person(m, id, ok)
 	if err != nil {
 		return nil, err
@@ -52,18 +53,18 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, 
 	} else {
 		msg.ParticipantsUnknown = true
 	}
-	rec.Time = c.time("date_sent")
-	if t := c.time("date_received"); t != nil {
+	rec.Time = c.Time("date_sent")
+	if t := c.Time("date_received"); t != nil {
 		rec.Times = []records.NamedTime{{Kind: "received", Time: *t}}
 	}
-	if mid, ok := c.int("message_id"); ok {
+	if mid, ok := c.Int("message_id"); ok {
 		msg.TargetGUID = strconv.FormatInt(mid, 10)
-		target, st, err := getRow(m, tblMessage, mid)
+		target, st, err := rowcell.GetRow(m, tblMessage, mid)
 		switch {
 		case err != nil:
 			return nil, err
-		case st == undecided:
-			undecidedJoin(raw, tblMessage)
+		case st == rowcell.Undecided:
+			rowcell.UndecidedJoin(raw, tblMessage)
 		case target == nil:
 			raw["target_state"] = "no-message-row"
 		default:
@@ -76,9 +77,9 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, 
 			}
 		}
 	}
-	if b := c.bytes("emoji"); len(b) > 0 {
-		cl := common.CleanText(b, maxText)
-		setBody(&msg, cl)
+	if b := c.Bytes("emoji"); len(b) > 0 {
+		cl := common.CleanText(b, rowcell.MaxText)
+		rowcell.SetBody(&msg, cl)
 		rec.Body = cl.Text
 	}
 	finishRaw(raw, unknown, row)

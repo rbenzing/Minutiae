@@ -21,7 +21,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "android.signal"
-	Version = "1.0.0"
+	Version = "1.0.1"
 )
 
 // The versions (PRAGMA user_version) whose layout was read in the source. The shape decides, not the number: another

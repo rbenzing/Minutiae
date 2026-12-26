@@ -98,6 +98,7 @@ const (
 	dirDecodePlst   = "internal/decode/plist"
 	dirDecodeSQL    = "internal/decode/sqlitedb"
 	dirDecodeRec    = "internal/decode/sqlitedb/recrun"
+	dirDecodeCell   = "internal/decode/sqlitedb/rowcell"
 	dirDecodeCensus = "internal/decode/sqlitedb/census"
 	dirDecodeCipher = "internal/decode/sqlcipher"
 	dirRTAll        = "internal/recordtypes/all"
@@ -355,6 +356,8 @@ func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
 		return setOf(pcParse, pcRTType, pcDecode, pcSqlitefile, pcParser).has(class)
 	case rel == dirParse: // the contract
 		return setOf(pcDecode, pcSqlitefile, pcParser).has(class)
+	case dirRel == dirDecodeCell && (rel == dirRTCommon || rel == dirRecordtype+"/message"): // cleaned texts and message bodies, for the parsers that share it
+		return true
 	case rel == dirRTCommon: // payload helpers
 		return setOf(pcRTType, pcParser).has(class)
 	case under(dirRecordtype): // payload builders
@@ -1312,6 +1315,8 @@ var purityRequired = []string{
 	"internal/decode/fts5",
 	"internal/decode/sqlcipher",
 	"internal/decode/jsontext",
+	"internal/decode/plist/keyed",
+	"internal/decode/sqlitedb/rowcell",
 	"internal/parsers/ioswacalls",
 	"internal/parsers/ioswacontacts",
 	"internal/parsers/androidcalendar",
@@ -1524,6 +1529,9 @@ func TestPurityAllowlistSelfTest(t *testing.T) {
 		{pcDecode, dirDecodeSQL + "/rowrun", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL, m + "internal/parse", true},
 		{pcDecode, dirDecodeSQL, m + "internal/records", true},
+		{pcDecode, dirDecodeCell, m + "internal/recordtypes/message", true},
+		{pcDecode, dirDecodeCell, m + "internal/recordtypes/call", false},
+		{pcDecode, dirDecodeSQL + "/rowrun", m + "internal/recordtypes/common", false},
 		{pcDecode, dirDecodeSQL, "sync", false},
 		{pcDecode, dirDecodeSQL, "os", false},
 		{pcDecode, dirDecodeSQL, "reflect", false},
@@ -2002,6 +2010,8 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/decode/fts5":               pcDecode,
 		"internal/decode/sqlcipher":          pcDecode,
 		"internal/decode/jsontext":           pcDecode,
+		"internal/decode/plist/keyed":        pcDecode,
+		"internal/decode/sqlitedb/rowcell":   pcDecode,
 		"internal/sqlitefile":                pcSqlitefile,
 		"internal/parsers/androidmms":        pcParser,
 		"internal/parsers/androidmms/helper": pcParser,

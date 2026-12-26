@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
@@ -69,7 +70,7 @@ func (r *messageRow) readAttachments(msg *message.Message) (got attachmentFacts,
 	if err != nil || len(rows) == 0 {
 		return got, err
 	}
-	previews, contacts := filesIn(textOf(r.raw, "link_previews")), filesIn(textOf(r.raw, "shared_contacts"))
+	previews, contacts := filesIn(textOf(r.Raw, "link_previews")), filesIn(textOf(r.Raw, "shared_contacts"))
 	type item struct {
 		order, id int64
 		att       message.Attachment
@@ -80,18 +81,18 @@ func (r *messageRow) readAttachments(msg *message.Message) (got attachmentFacts,
 	size := 0
 	cols := rowrun.Resolve(r.m, tblAttachment, attachmentColumns()...)
 	for _, row := range rows {
-		c := cells{row: row, cols: cols, raw: r.raw, unknown: r.unknown, prefix: tblAttachment + "."}
-		if v, _ := c.int("quote"); v == 1 {
+		c := rowcell.Cells{Row: row, Cols: cols, Raw: r.Raw, Unknown: r.Unknown, Prefix: tblAttachment + "."}
+		if v, _ := c.Int("quote"); v == 1 {
 			quoted++
 			continue
 		}
 		it := item{raw: map[string]any{}}
 		it.id, _ = row.Rowid()
 		it.raw["id"] = it.id
-		it.order, _ = c.int("display_order")
-		it.att = message.Attachment{Mime: c.text("content_type"), Name: c.text("file_name"), SourceRef: c.text("data_file")}
+		it.order, _ = c.Int("display_order")
+		it.att = message.Attachment{Mime: c.Text("content_type"), Name: c.Text("file_name"), SourceRef: c.Text("data_file")}
 		if it.att.Mime == mimeViewed {
-			r.raw["view_once_state"] = "viewed"
+			r.Raw["view_once_state"] = "viewed"
 		}
 		switch {
 		case it.att.Mime == mimeLongText:
@@ -103,47 +104,47 @@ func (r *messageRow) readAttachments(msg *message.Message) (got attachmentFacts,
 		default:
 			got.Media = true
 		}
-		if v, ok := c.int("data_size"); ok && v >= 0 {
+		if v, ok := c.Int("data_size"); ok && v >= 0 {
 			it.att.Size = &v
 		}
 		it.raw["file"] = "not-stored"
 		if it.att.SourceRef != "" {
 			it.raw["file"] = "encrypted"
 		}
-		if v, ok := c.int("transfer_state"); ok {
+		if v, ok := c.Int("transfer_state"); ok {
 			it.raw["transfer_state"] = v
-			putText(it.raw, "transfer_label", transferLabel(v))
+			rowcell.PutText(it.raw, "transfer_label", transferLabel(v))
 		}
 		for _, n := range []string{"voice_note", "borderless", "video_gif", "width", "height"} {
-			if v, ok := c.int(n); ok && v != 0 {
+			if v, ok := c.Int(n); ok && v != 0 {
 				it.raw[n] = v
 			}
 		}
-		putText(it.raw, "caption", c.text("caption"))
-		if v, ok := c.int("sticker_id"); ok && v >= 0 {
+		rowcell.PutText(it.raw, "caption", c.Text("caption"))
+		if v, ok := c.Int("sticker_id"); ok && v >= 0 {
 			it.raw["sticker_id"] = v
-			putText(it.raw, "sticker_emoji", c.text("sticker_emoji"))
+			rowcell.PutText(it.raw, "sticker_emoji", c.Text("sticker_emoji"))
 		}
-		if size += len(it.att.Mime) + len(it.att.Name) + len(it.att.SourceRef) + textLen(it.raw); size > maxListText {
+		if size += len(it.att.Mime) + len(it.att.Name) + len(it.att.SourceRef) + rowcell.TextLen(it.raw); size > rowcell.MaxListText {
 			unlisted++
 			continue
 		}
 		items = append(items, it)
 	}
 	if unlisted > 0 {
-		r.raw["attachments_unlisted"] = unlisted
+		r.Raw["attachments_unlisted"] = unlisted
 	}
-	slices.SortStableFunc(items, func(a, b item) int { return compare(a.order, b.order) }) // the rows came in id order
+	slices.SortStableFunc(items, func(a, b item) int { return rowcell.Compare(a.order, b.order) }) // the rows came in id order
 	var list []any
 	for _, it := range items {
 		msg.Attachments = append(msg.Attachments, it.att)
 		list = append(list, it.raw)
 	}
 	if len(list) > 0 {
-		r.raw["attachments"] = list
+		r.Raw["attachments"] = list
 	}
 	if quoted > 0 {
-		r.raw["quoted_attachments"] = quoted
+		r.Raw["quoted_attachments"] = quoted
 	}
 	return got, nil
 }

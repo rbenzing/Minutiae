@@ -3,6 +3,7 @@ package iossignal
 import (
 	"slices"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
@@ -57,21 +58,21 @@ func (r *messageRow) readAttachments(msg *message.Message) (media bool, err erro
 	if err != nil {
 		return false, err
 	}
-	slices.SortStableFunc(files, func(a, b file) int { return compare(a.order, b.order) })
+	slices.SortStableFunc(files, func(a, b file) int { return rowcell.Compare(a.order, b.order) })
 	media = media || len(old) > 0
 	files = append(files, old...)
 	var list []any
 	size := 0
 	for i, f := range files {
-		if size += len(f.att.Mime) + len(f.att.Name) + len(f.att.SourceRef) + textLen(f.raw); size > maxListText {
-			r.raw["attachments_unlisted"] = int64(len(files) - i)
+		if size += len(f.att.Mime) + len(f.att.Name) + len(f.att.SourceRef) + rowcell.TextLen(f.raw); size > rowcell.MaxListText {
+			r.Raw["attachments_unlisted"] = int64(len(files) - i)
 			break
 		}
 		msg.Attachments = append(msg.Attachments, f.att)
 		list = append(list, f.raw)
 	}
 	if len(list) > 0 {
-		r.raw["attachments"] = list
+		r.Raw["attachments"] = list
 	}
 	return media, nil
 }
@@ -80,29 +81,29 @@ func (r *messageRow) references() (files []file, media bool, err error) {
 	if !r.hasID {
 		return nil, false, nil
 	}
-	rows, st, err := matchInt(r.m, tblReference, "ownerRowId", r.id)
+	rows, st, err := rowcell.MatchInt(r.m, tblReference, "ownerRowId", r.id)
 	if err != nil {
 		return nil, false, err
 	}
-	if st == undecided {
-		undecidedJoin(r.raw, tblReference)
+	if st == rowcell.Undecided {
+		rowcell.UndecidedJoin(r.Raw, tblReference)
 	}
-	if len(rows) > maxList {
-		r.raw["attachments_total"] = int64(len(rows))
-		rows = rows[:maxList]
+	if len(rows) > rowcell.MaxList {
+		r.Raw["attachments_total"] = int64(len(rows))
+		rows = rows[:rowcell.MaxList]
 	}
 	var quoted int64
 	cols := rowrun.Resolve(r.m, tblReference, "ownerType", "attachmentRowId", "orderInMessage", "sourceFilename", "mimeType", "sourceUnencryptedByteCount",
 		"renderingFlag", "sourceMediaWidthPixels", "sourceMediaHeightPixels", "caption", "stickerId", "isViewOnce")
 	for _, row := range rows {
-		c := cells{row: row, cols: cols, raw: r.raw, unknown: r.unknown, prefix: tblReference + "."}
-		owner, ok := c.int("ownerType")
+		c := rowcell.Cells{Row: row, Cols: cols, Raw: r.Raw, Unknown: r.Unknown, Prefix: tblReference + "."}
+		owner, ok := c.Int("ownerType")
 		if ok && owner == ownerQuote {
 			quoted++
 			continue
 		}
 		f := file{raw: map[string]any{}}
-		f.order, _ = c.int("orderInMessage")
+		f.order, _ = c.Int("orderInMessage")
 		if !ok || owner != ownerBody {
 			f.raw["part_of"] = "unknown"
 			if ok {
@@ -118,43 +119,43 @@ func (r *messageRow) references() (files []file, media bool, err error) {
 		files = append(files, f)
 	}
 	if quoted > 0 {
-		r.raw["quoted_attachments"] = quoted
+		r.Raw["quoted_attachments"] = quoted
 	}
 	return files, media, nil
 }
 
 // readFile joins the row of the file to its reference. The name, the type and the sizes of the reference are what the
 // sender claims; the ones of the file were measured when it was loaded.
-func (r *messageRow) readFile(c cells, f *file, longText bool) error {
-	id, hasID := c.int("attachmentRowId")
-	a := cells{cols: rowrun.Resolve(r.m, tblAttachment, "mimeType", "localRelativeFilePath", "unencryptedByteCount", "contentType", "cachedMediaWidthPixels", "cachedMediaHeightPixels"), raw: r.raw, unknown: r.unknown, prefix: tblAttachment + "."}
+func (r *messageRow) readFile(c rowcell.Cells, f *file, longText bool) error {
+	id, hasID := c.Int("attachmentRowId")
+	a := rowcell.Cells{Cols: rowrun.Resolve(r.m, tblAttachment, "mimeType", "localRelativeFilePath", "unencryptedByteCount", "contentType", "cachedMediaWidthPixels", "cachedMediaHeightPixels"), Raw: r.Raw, Unknown: r.Unknown, Prefix: tblAttachment + "."}
 	state := stateUnreadableID
 	if hasID {
 		f.raw["id"] = id
-		row, st, err := getRow(r.m, tblAttachment, id)
+		row, st, err := rowcell.GetRow(r.m, tblAttachment, id)
 		if err != nil {
 			return err
 		}
-		a.row, state = row, "no-attachment-row"
-		if st == undecided {
-			undecidedJoin(r.raw, tblAttachment)
+		a.Row, state = row, "no-attachment-row"
+		if st == rowcell.Undecided {
+			rowcell.UndecidedJoin(r.Raw, tblAttachment)
 			state = stateUndecided
 		}
 	}
-	f.att = message.Attachment{Name: c.text("sourceFilename"), Mime: c.text("mimeType")}
+	f.att = message.Attachment{Name: c.Text("sourceFilename"), Mime: c.Text("mimeType")}
 	size, known := int64(0), false
 	pixels := map[string]int64{}
-	if a.row != nil {
+	if a.Row != nil {
 		if f.att.Mime == "" {
-			f.att.Mime = a.text("mimeType")
+			f.att.Mime = a.Text("mimeType")
 		}
-		f.att.SourceRef = a.text("localRelativeFilePath")
-		size, known = a.int("unencryptedByteCount")
-		if v, ok := a.int("contentType"); ok {
-			putText(f.raw, "content", labelAt([]string{"invalid", "file", "image", "video", "animated_image", "audio"}, v))
+		f.att.SourceRef = a.Text("localRelativeFilePath")
+		size, known = a.Int("unencryptedByteCount")
+		if v, ok := a.Int("contentType"); ok {
+			rowcell.PutText(f.raw, "content", labelAt([]string{"invalid", "file", "image", "video", "animated_image", "audio"}, v))
 		}
-		pixels["width"], _ = a.int("cachedMediaWidthPixels")
-		pixels["height"], _ = a.int("cachedMediaHeightPixels")
+		pixels["width"], _ = a.Int("cachedMediaWidthPixels")
+		pixels["height"], _ = a.Int("cachedMediaHeightPixels")
 		state = "not-stored"
 		if f.att.SourceRef != "" {
 			state = "encrypted"
@@ -162,59 +163,59 @@ func (r *messageRow) readFile(c cells, f *file, longText bool) error {
 	}
 	f.raw["file"] = state
 	if !known {
-		size, known = c.int("sourceUnencryptedByteCount")
+		size, known = c.Int("sourceUnencryptedByteCount")
 	}
 	if known && size >= 0 {
 		f.att.Size = &size
 	}
-	if v, ok := c.int("renderingFlag"); ok {
-		putText(f.raw, "shown_as", labelAt([]string{"", "voice_message", "borderless", "loop"}, v))
+	if v, ok := c.Int("renderingFlag"); ok {
+		rowcell.PutText(f.raw, "shown_as", labelAt([]string{"", "voice_message", "borderless", "loop"}, v))
 	}
 	for key, col := range map[string]string{"width": "sourceMediaWidthPixels", "height": "sourceMediaHeightPixels"} {
 		if pixels[key] == 0 {
-			pixels[key], _ = c.int(col)
+			pixels[key], _ = c.Int(col)
 		}
 		if pixels[key] != 0 {
 			f.raw[key] = pixels[key]
 		}
 	}
-	putText(f.raw, "caption", c.text("caption"))
+	rowcell.PutText(f.raw, "caption", c.Text("caption"))
 	for key, col := range map[string]string{"sticker_id": "stickerId", "view_once": "isViewOnce"} {
-		if v, ok := c.int(col); ok && v != 0 {
+		if v, ok := c.Int(col); ok && v != 0 {
 			f.raw[key] = v
 		}
 	}
 	if !longText {
 		return nil
 	}
-	r.raw["body_state"] = "the full text is in an attachment"
+	r.Raw["body_state"] = "the full text is in an attachment"
 	if !hasID {
 		return nil
 	}
 	// A forwarded text can belong to several messages, but a small file must not repeat a large one without end.
 	k := joinKey{tblReference, "attachmentRowId", rowText(id)}
-	_, st, err := r.e.few(r.m, k, func() ([]parse.Row, joinState, error) { return matchInt(r.m, k.Table, k.Col, id) })
+	_, st, err := r.e.few(r.m, k, func() ([]parse.Row, rowcell.JoinState, error) { return rowcell.MatchInt(r.m, k.Table, k.Col, id) })
 	if err != nil {
 		return err
 	}
-	if st == undecided {
-		r.raw["full_text_state"] = stateUndecided
+	if st == rowcell.Undecided {
+		r.Raw["full_text_state"] = stateUndecided
 		if r.e.many[k] {
-			r.raw["full_text_state"] = "in-too-many-messages"
+			r.Raw["full_text_state"] = "in-too-many-messages"
 		}
 		return nil
 	}
-	rows, st, err := matchInt(r.m, tblLongText, "attachmentRowId", id)
+	rows, st, err := rowcell.MatchInt(r.m, tblLongText, "attachmentRowId", id)
 	if err != nil {
 		return err
 	}
-	if st == undecided {
-		undecidedJoin(r.raw, tblLongText)
+	if st == rowcell.Undecided {
+		rowcell.UndecidedJoin(r.Raw, tblLongText)
 	}
 	if len(rows) > 0 {
-		l := cells{row: rows[0], cols: rowrun.Resolve(r.m, tblLongText, "text"), raw: r.raw, unknown: r.unknown, prefix: tblLongText + "."}
-		if v := l.textAs("text", "full_text"); v != "" {
-			r.raw["full_text"], r.raw["full_text_source"] = v, tblLongText
+		l := rowcell.Cells{Row: rows[0], Cols: rowrun.Resolve(r.m, tblLongText, "text"), Raw: r.Raw, Unknown: r.Unknown, Prefix: tblLongText + "."}
+		if v := l.TextAs("text", "full_text"); v != "" {
+			r.Raw["full_text"], r.Raw["full_text_source"] = v, tblLongText
 		}
 	}
 	return nil
@@ -222,17 +223,17 @@ func (r *messageRow) readFile(c cells, f *file, longText bool) error {
 
 // oldFiles describes the files of a message that the app has not moved to its present tables (P9).
 func (r *messageRow) oldFiles() (files []file, err error) {
-	b := r.blob("deprecated_attachmentIds")
+	b := r.Blob("deprecated_attachmentIds")
 	if len(b) == 0 {
-		b = r.blob("attachmentIds")
+		b = r.Blob("attachmentIds")
 	}
 	if len(b) == 0 {
 		return nil, nil
 	}
 	ids, total, state := readStrings(b, r.budget())
-	putText(r.raw, "legacy_attachments_state", state)
-	if total > maxList {
-		r.raw["legacy_attachments_total"] = total
+	rowcell.PutText(r.Raw, "legacy_attachments_state", state)
+	if total > rowcell.MaxList {
+		r.Raw["legacy_attachments_total"] = total
 	}
 	var missing int64
 	for _, id := range ids {
@@ -240,28 +241,28 @@ func (r *messageRow) oldFiles() (files []file, err error) {
 		if err != nil {
 			return nil, err
 		}
-		if st == undecided {
-			undecidedJoin(r.raw, tblOldFile)
+		if st == rowcell.Undecided {
+			rowcell.UndecidedJoin(r.Raw, tblOldFile)
 		}
 		if len(rows) != 1 {
 			missing++
 			continue
 		}
-		c := cells{row: rows[0], cols: rowrun.Resolve(r.m, tblOldFile, "sourceFilename", "contentType", "localRelativeFilePath", "byteCount", "caption"), raw: r.raw, unknown: r.unknown, prefix: tblOldFile + "."}
+		c := rowcell.Cells{Row: rows[0], Cols: rowrun.Resolve(r.m, tblOldFile, "sourceFilename", "contentType", "localRelativeFilePath", "byteCount", "caption"), Raw: r.Raw, Unknown: r.Unknown, Prefix: tblOldFile + "."}
 		f := file{raw: map[string]any{"file": "not-stored"}}
-		putText(f.raw, "legacy_id", cleanField(r.raw, "attachments.legacy_id", []byte(id)))
-		f.att = message.Attachment{Name: c.text("sourceFilename"), Mime: c.text("contentType"), SourceRef: c.text("localRelativeFilePath")}
+		rowcell.PutText(f.raw, "legacy_id", rowcell.CleanField(r.Raw, "attachments.legacy_id", []byte(id)))
+		f.att = message.Attachment{Name: c.Text("sourceFilename"), Mime: c.Text("contentType"), SourceRef: c.Text("localRelativeFilePath")}
 		if f.att.SourceRef != "" {
 			f.raw["file"] = "unknown-form" // the source does not say whether these files are encrypted
 		}
-		if v, ok := c.int("byteCount"); ok && v > 0 {
+		if v, ok := c.Int("byteCount"); ok && v > 0 {
 			f.att.Size = &v
 		}
-		putText(f.raw, "caption", c.text("caption"))
+		rowcell.PutText(f.raw, "caption", c.Text("caption"))
 		files = append(files, f)
 	}
 	if missing > 0 {
-		r.raw["legacy_attachments_missing"] = missing
+		r.Raw["legacy_attachments_missing"] = missing
 	}
 	return files, nil
 }

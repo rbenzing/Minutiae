@@ -1,6 +1,8 @@
 package iossignal
 
 import (
+	"github.com/rbenzing/minutiae/internal/decode/plist/keyed"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
@@ -17,15 +19,15 @@ type quoteTarget struct{ GUID, State string }
 // readQuote states the quote a message carries. It names the quoted message by its sent time and author only: the target
 // is named when exactly one stored message has both.
 func (r *messageRow) readQuote() error {
-	b := r.blob("quotedMessage")
+	b := r.Blob("quotedMessage")
 	if len(b) == 0 {
 		return nil
 	}
 	d := map[string]any{}
-	r.raw["quote"] = d
+	r.Raw["quote"] = d
 	q, state := readQuote(b, r.budget())
-	putText(d, "state", state)
-	if state != "" && state != stateDamaged {
+	rowcell.PutText(d, "state", state)
+	if state != "" && state != keyed.StateDamaged {
 		return nil
 	}
 	by := q.Author.clean()
@@ -34,8 +36,8 @@ func (r *messageRow) readQuote() error {
 		return err
 	}
 	d["author"] = author.Raw
-	putText(d, "body", cleanField(r.raw, "quote.body", []byte(q.Body)))
-	putText(d, "source", q.Source)
+	rowcell.PutText(d, "body", rowcell.CleanField(r.Raw, "quote.body", []byte(q.Body)))
+	rowcell.PutText(d, "source", q.Source)
 	switch {
 	case q.Gift:
 		d["type"] = "gift_badge"
@@ -45,8 +47,8 @@ func (r *messageRow) readQuote() error {
 	if q.Once {
 		d["view_once"] = true
 	}
-	putText(d, "file_type", cleanField(r.raw, "quote.file_type", []byte(q.FileType)))
-	putText(d, "file_name", cleanField(r.raw, "quote.file_name", []byte(q.FileName)))
+	rowcell.PutText(d, "file_type", rowcell.CleanField(r.Raw, "quote.file_type", []byte(q.FileType)))
+	rowcell.PutText(d, "file_name", rowcell.CleanField(r.Raw, "quote.file_name", []byte(q.FileName)))
 	t := quoteTarget{State: stateUndecided}
 	if q.Sent != 0 {
 		d["quoted_sent"] = q.Sent
@@ -56,8 +58,8 @@ func (r *messageRow) readQuote() error {
 			}
 		}
 	}
-	putText(d, "target_guid", t.GUID)
-	putText(d, "target_state", t.State)
+	rowcell.PutText(d, "target_guid", t.GUID)
+	rowcell.PutText(d, "target_state", t.State)
 	return nil
 }
 
@@ -84,11 +86,11 @@ func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
 	if t, hit := e.quotes[k]; hit {
 		return t, nil
 	}
-	rows, st, err := matchInt(m, tblMessage, "timestamp", k.Sent)
+	rows, st, err := rowcell.MatchInt(m, tblMessage, "timestamp", k.Sent)
 	if err != nil {
 		return quoteTarget{}, err
 	}
-	if len(rows) > maxList {
+	if len(rows) > rowcell.MaxList {
 		e.crowded[k.Sent] = true
 		return quoteTarget{State: crowded}, nil
 	}
@@ -99,31 +101,31 @@ func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
 		typ := decodeRow(num)
 		if kind == rowrun.CellValue && typ.Class != classMessage {
 			if typ.Class == classUnknown { // it can be a message all the same
-				st = undecided
+				st = rowcell.Undecided
 			}
 			continue
 		}
 		by := address{ID: e.local.ACI, Phone: e.local.Phone}
 		if typ.Direction != message.DirOut {
-			c := cells{row: row, cols: cols, raw: map[string]any{}, unknown: map[string]any{}}
-			by = address{c.text("authorUUID"), c.text("authorPhoneNumber")}
+			c := rowcell.Cells{Row: row, Cols: cols, Raw: map[string]any{}, Unknown: map[string]any{}}
+			by = address{c.Text("authorUUID"), c.Text("authorPhoneNumber")}
 		}
 		same, decided := k.Author.sameAs(by)
 		if !decided || kind != rowrun.CellValue {
-			st = undecided
+			st = rowcell.Undecided
 			continue
 		}
 		if !same {
 			continue
 		}
 		b, k := rowrun.TextCell(row, cols.At("uniqueId"))
-		id, ok := ident(b)
+		id, ok := rowcell.Ident(b)
 		if n, t.GUID = n+1, id; k != rowrun.CellValue || !ok {
-			st = undecided
+			st = rowcell.Undecided
 		}
 	}
 	switch {
-	case st == undecided:
+	case st == rowcell.Undecided:
 		t = quoteTarget{State: stateUndecided}
 	case n == 0:
 		t.State = "not-stored"

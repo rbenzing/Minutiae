@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -34,15 +35,15 @@ func messageRequired() []string {
 
 func messageSpecs() []parse.ColumnSpec {
 	return slices.Concat(
-		columns("integer", true, messageRequired()...),
-		columns("text", false, "body"),
-		columns("integer", false, "read", "deleted_by", "date_received", "date_server"),
-		columns("integer", false, messageKept()...),
-		columns("integer", false, "quote_id", "quote_author"),
-		columns("text", false, "quote_body"),
-		columns("integer", false, "quote_type", "quote_missing"),
-		columns("text", false, messageTexts()...),
-		columns("blob", false, "message_extras"),
+		rowcell.Columns("integer", true, messageRequired()...),
+		rowcell.Columns("text", false, "body"),
+		rowcell.Columns("integer", false, "read", "deleted_by", "date_received", "date_server"),
+		rowcell.Columns("integer", false, messageKept()...),
+		rowcell.Columns("integer", false, "quote_id", "quote_author"),
+		rowcell.Columns("text", false, "quote_body"),
+		rowcell.Columns("integer", false, "quote_type", "quote_missing"),
+		rowcell.Columns("text", false, messageTexts()...),
+		rowcell.Columns("blob", false, "message_extras"),
 	)
 }
 
@@ -54,7 +55,7 @@ func messageMapping(e *memo) parse.TableMapping {
 
 // messageRow is what every reader of one message row needs.
 type messageRow struct {
-	cells
+	rowcell.Cells
 	m      parse.MapContext
 	e      *memo
 	place  rowrun.Place
@@ -78,41 +79,41 @@ func mapMessage(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, e
 	}
 	raw := map[string]any{"source_table": tblMessage}
 	r := &messageRow{
-		cells: cells{row: row, cols: rowrun.Resolve(m, tblMessage, names(messageSpecs())...), raw: raw, unknown: map[string]any{}},
+		Cells: rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblMessage, rowcell.Names(messageSpecs())...), Raw: raw, Unknown: map[string]any{}},
 		m:     m, e: e, place: place, typ: msgType{Direction: message.DirUnknown},
 	}
 	if r.id, r.hasID = row.Rowid(); !r.hasID {
 		raw["rowid_state"] = "lost"
 	}
-	if v, ok := r.int("type"); ok {
+	if v, ok := r.Int("type"); ok {
 		r.num, r.typ, raw["type"] = v, decodeType(v), v
 	}
-	putText(raw, "type_label", r.typ.Label)
+	rowcell.PutText(raw, "type_label", r.typ.Label)
 	if r.typ.Extra != 0 && r.typ.Class != classUnknown {
 		raw["type_unknown_bits"] = r.typ.Extra
 	}
 	if r.typ.Class == classCall && r.hasID {
-		rows, st, err := matchInt(m, tblCall, "message_id", r.id)
+		rows, st, err := rowcell.MatchInt(m, tblCall, "message_id", r.id)
 		if err != nil {
 			return nil, err
 		}
-		if st == undecided { // it may be told twice, never lost
-			undecidedJoin(raw, tblCall)
+		if st == rowcell.Undecided { // it may be told twice, never lost
+			rowcell.UndecidedJoin(raw, tblCall)
 		}
 		if len(rows) > 0 {
 			return nil, nil
 		}
 	}
 	r.rec = records.Record{ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator, Range: &place.Range}
-	r.rec.Time = r.time("date_sent")
+	r.rec.Time = r.Time("date_sent")
 	r.addTime("received", "date_received")
 	r.addTime("server", "date_server")
-	r.kept(messageKept()...)
-	if v, ok := r.int("parent_story_id"); ok && v == -1 { // the reply to the story in row 1: only 0 is idle here
+	r.Kept(messageKept()...)
+	if v, ok := r.Int("parent_story_id"); ok && v == -1 { // the reply to the story in row 1: only 0 is idle here
 		raw["parent_story_id"] = v
 	}
 	for _, col := range messageTexts() {
-		putText(raw, col, r.text(col))
+		rowcell.PutText(raw, col, r.Text(col))
 	}
 	if err := r.readPeople(); err != nil {
 		return nil, err
@@ -124,35 +125,35 @@ func mapMessage(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, e
 }
 
 func (r *messageRow) addTime(kind, col string) {
-	if t := r.time(col); t != nil {
+	if t := r.Time(col); t != nil {
 		r.rec.Times = append(r.rec.Times, records.NamedTime{Kind: kind, Time: *t})
 	}
 }
 
 func (r *messageRow) readPeople() error {
-	id, ok := r.int("from_recipient_id")
+	id, ok := r.Int("from_recipient_id")
 	var err error
 	if r.from, err = r.e.person(r.m, id, ok); err != nil {
 		return err
 	}
-	id, ok = r.int("to_recipient_id")
+	id, ok = r.Int("to_recipient_id")
 	if r.to, err = r.e.person(r.m, id, ok); err != nil {
 		return err
 	}
-	r.raw["from"], r.raw["to"] = r.from.Raw, r.to.Raw
-	id, ok = r.int("thread_id")
-	r.thread, r.peer, err = r.e.thread(r.m, id, ok, r.raw)
+	r.Raw["from"], r.Raw["to"] = r.from.Raw, r.to.Raw
+	id, ok = r.Int("thread_id")
+	r.thread, r.peer, err = r.e.thread(r.m, id, ok, r.Raw)
 	return err
 }
 
 // flag is the value of a column kept in raw, 0 when it was idle or not read.
 func (r *messageRow) flag(name string) int64 {
-	v, _ := r.raw[name].(int64)
+	v, _ := r.Raw[name].(int64)
 	return v
 }
 
 func (r *messageRow) build() ([]records.Record, error) {
-	raw := r.raw
+	raw := r.Raw
 	msg := message.Message{Channel: appSignal, Service: appSignal, Direction: r.typ.Direction, Status: r.typ.Status, Thread: r.thread, Raw: raw}
 	if r.hasID {
 		msg.GUID = strconv.FormatInt(r.id, 10)
@@ -217,7 +218,7 @@ func (r *messageRow) build() ([]records.Record, error) {
 	default:
 		msg.Kind = message.KindUnknown
 	}
-	finishRaw(raw, r.unknown, r.row)
+	finishRaw(raw, r.Unknown, r.Row)
 	r.rec.Type, r.rec.Deleted = message.Type, msg.Deleted != nil
 	r.rec.Summary = message.Summary(msg.Channel, msg.Direction, r.counterparty(), r.rec.Body)
 	r.rec.Payload = msg.Payload()
@@ -226,7 +227,7 @@ func (r *messageRow) build() ([]records.Record, error) {
 
 // read says whether a received row was read; the column means nothing for another row.
 func (r *messageRow) read(direction string) *bool {
-	v, ok := r.int("read")
+	v, ok := r.Int("read")
 	if direction != message.DirIn || !ok || (v != 0 && v != 1) {
 		return nil
 	}
@@ -236,8 +237,8 @@ func (r *messageRow) read(direction string) *bool {
 
 // keepRead keeps the column read of an event as stored: the app writes 1 there for events nobody has looked at.
 func (r *messageRow) keepRead() {
-	if v, ok := r.int("read"); ok {
-		r.raw["read"] = v
+	if v, ok := r.Int("read"); ok {
+		r.Raw["read"] = v
 	}
 }
 
@@ -258,18 +259,18 @@ func (r *messageRow) counterparty() string {
 
 // readDeleted says why the row is not a live message (R5): deleted for everyone, or an older version of an edit.
 func (r *messageRow) readDeleted(msg *message.Message) error {
-	by, ok := r.int("deleted_by")
+	by, ok := r.Int("deleted_by")
 	switch {
 	case ok:
 		w, err := r.e.person(r.m, by, true)
 		if err != nil {
 			return err
 		}
-		r.raw["deleted_by"], msg.Deleted = w.Raw, map[string]any{"source": "message.deleted_by"}
+		r.Raw["deleted_by"], msg.Deleted = w.Raw, map[string]any{"source": "message.deleted_by"}
 	case r.flag("remote_deleted") > 0:
 		msg.Deleted = map[string]any{"source": "message.remote_deleted"}
-	case r.raw["latest_revision_id"] != nil:
-		r.raw["revision_state"], msg.Deleted = "superseded", map[string]any{"source": "message.latest_revision_id"}
+	case r.Raw["latest_revision_id"] != nil:
+		r.Raw["revision_state"], msg.Deleted = "superseded", map[string]any{"source": "message.latest_revision_id"}
 	}
 	return nil
 }
@@ -277,20 +278,20 @@ func (r *messageRow) readDeleted(msg *message.Message) error {
 // readQuote states the quote a message carries. quote_id is the sent time of the quoted message, not an id: the target
 // is named only when exactly one stored message has that time and author.
 func (r *messageRow) readQuote() error {
-	sent, ok := r.int("quote_id")
+	sent, ok := r.Int("quote_id")
 	if !ok || sent == 0 {
 		return nil
 	}
 	q := map[string]any{"quoted_sent": sent}
-	r.raw["quote"] = q
-	aid, aok := r.int("quote_author")
+	r.Raw["quote"] = q
+	aid, aok := r.Int("quote_author")
 	author, err := r.e.person(r.m, aid, aok)
 	if err != nil {
 		return err
 	}
 	q["author"] = author.Raw
-	putText(q, "body", r.textAs("quote_body", "quote.body"))
-	if t, ok := r.int("quote_type"); ok && t != 0 {
+	rowcell.PutText(q, "body", r.TextAs("quote_body", "quote.body"))
+	if t, ok := r.Int("quote_type"); ok && t != 0 {
 		switch t {
 		case 1:
 			q["type"] = "gift_badge"
@@ -300,7 +301,7 @@ func (r *messageRow) readQuote() error {
 			q["type"] = t
 		}
 	}
-	if v, ok := r.int("quote_missing"); ok && v != 0 {
+	if v, ok := r.Int("quote_missing"); ok && v != 0 {
 		q["missing"] = v
 	}
 	t := quoteTarget{State: "undecided"} // without the author
@@ -309,8 +310,8 @@ func (r *messageRow) readQuote() error {
 			return err
 		}
 	}
-	putText(q, "target_guid", t.GUID)
-	putText(q, "target_state", t.State)
+	rowcell.PutText(q, "target_guid", t.GUID)
+	rowcell.PutText(q, "target_state", t.State)
 	return nil
 }
 
@@ -329,11 +330,11 @@ func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
 	if t, hit := e.quotes[k]; hit {
 		return t, nil
 	}
-	rows, st, err := matchInt(m, tblMessage, "date_sent", k.Sent)
+	rows, st, err := rowcell.MatchInt(m, tblMessage, "date_sent", k.Sent)
 	if err != nil {
 		return quoteTarget{}, err
 	}
-	if len(rows) > maxList {
+	if len(rows) > rowcell.MaxList {
 		e.crowded[k.Sent] = true
 		return quoteTarget{State: crowded}, nil
 	}
@@ -342,7 +343,7 @@ func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
 	for _, row := range rows {
 		switch v, c := rowrun.IntCell(row, col); c {
 		case rowrun.CellOther, rowrun.CellUnknown:
-			st = undecided
+			st = rowcell.Undecided
 		case rowrun.CellValue:
 			if id, ok := row.Rowid(); ok && v == k.Author {
 				n, t.GUID = n+1, strconv.FormatInt(id, 10)
@@ -350,7 +351,7 @@ func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
 		}
 	}
 	switch {
-	case st == undecided:
+	case st == rowcell.Undecided:
 		t = quoteTarget{State: "undecided"}
 	case n == 0:
 		t.State = "not-stored"
@@ -366,17 +367,17 @@ func (r *messageRow) related(table, key string) ([]parse.Row, error) {
 	if !r.hasID {
 		return nil, nil
 	}
-	rows, st, err := matchInt(r.m, table, "message_id", r.id)
+	rows, st, err := rowcell.MatchInt(r.m, table, "message_id", r.id)
 	if err != nil {
 		return nil, err
 	}
-	if st == undecided {
-		undecidedJoin(r.raw, table)
+	if st == rowcell.Undecided {
+		rowcell.UndecidedJoin(r.Raw, table)
 		return nil, nil
 	}
-	if len(rows) > maxList {
-		r.raw[key+"_total"] = int64(len(rows))
-		rows = rows[:maxList]
+	if len(rows) > rowcell.MaxList {
+		r.Raw[key+"_total"] = int64(len(rows))
+		rows = rows[:rowcell.MaxList]
 	}
 	return rows, nil
 }
@@ -389,25 +390,25 @@ func (r *messageRow) readMentions() error {
 	}
 	list, size := make([]any, 0, len(rows)), 0
 	for i, row := range rows {
-		c := cells{row: row, cols: rowrun.Resolve(r.m, "mention", "recipient_id", "range_start", "range_length"), raw: r.raw, unknown: r.unknown, prefix: "mention."}
-		id, ok := c.int("recipient_id")
+		c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(r.m, "mention", "recipient_id", "range_start", "range_length"), Raw: r.Raw, Unknown: r.Unknown, Prefix: "mention."}
+		id, ok := c.Int("recipient_id")
 		w, err := r.e.person(r.m, id, ok)
 		if err != nil {
 			return err
 		}
 		d := maps.Clone(w.Raw) // beside the place, not under a key of its own: raw holds four levels
 		for key, col := range map[string]string{"start": "range_start", "length": "range_length"} {
-			if v, ok := c.int(col); ok {
+			if v, ok := c.Int(col); ok {
 				d[key] = v
 			}
 		}
-		if size += textLen(d); size > maxListText {
-			r.raw["mentions_unlisted"] = int64(len(rows) - i)
+		if size += rowcell.TextLen(d); size > rowcell.MaxListText {
+			r.Raw["mentions_unlisted"] = int64(len(rows) - i)
 			break
 		}
 		list = append(list, d)
 	}
-	r.raw["mentions"] = list
+	r.Raw["mentions"] = list
 	return nil
 }
 
@@ -417,25 +418,25 @@ func (r *messageRow) readPoll() error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	c := cells{row: rows[0], cols: rowrun.Resolve(r.m, "poll", "question", "allow_multiple_votes"), raw: r.raw, unknown: r.unknown, prefix: "poll."}
-	d := map[string]any{"question": c.text("question")}
-	if v, ok := c.int("allow_multiple_votes"); ok {
+	c := rowcell.Cells{Row: rows[0], Cols: rowrun.Resolve(r.m, "poll", "question", "allow_multiple_votes"), Raw: r.Raw, Unknown: r.Unknown, Prefix: "poll."}
+	d := map[string]any{"question": c.Text("question")}
+	if v, ok := c.Int("allow_multiple_votes"); ok {
 		d["multiple"] = v
 	}
-	r.raw["poll"] = d
+	r.Raw["poll"] = d
 	if r.rec.Body == "" {
-		r.rec.Body = c.text("question")
+		r.rec.Body = c.Text("question")
 	}
 	id, ok := rows[0].Rowid()
 	if !ok {
 		return nil
 	}
-	opts, st, err := matchInt(r.m, "poll_option", "poll_id", id)
+	opts, st, err := rowcell.MatchInt(r.m, "poll_option", "poll_id", id)
 	if err != nil {
 		return err
 	}
-	if st == undecided {
-		undecidedJoin(r.raw, "poll_option")
+	if st == rowcell.Undecided {
+		rowcell.UndecidedJoin(r.Raw, "poll_option")
 		return nil
 	}
 	type option struct {
@@ -444,20 +445,20 @@ func (r *messageRow) readPoll() error {
 	}
 	var list []option
 	size := 0
-	for i, row := range opts[:min(len(opts), maxList)] {
-		o := cells{row: row, cols: rowrun.Resolve(r.m, "poll_option", "option_text", "option_order"), raw: r.raw, unknown: r.unknown, prefix: "poll_option."}
-		n, _ := o.int("option_order")
-		text := o.textAs("option_text", "poll.option")
-		if size += len(text); size > maxListText {
+	for i, row := range opts[:min(len(opts), rowcell.MaxList)] {
+		o := rowcell.Cells{Row: row, Cols: rowrun.Resolve(r.m, "poll_option", "option_text", "option_order"), Raw: r.Raw, Unknown: r.Unknown, Prefix: "poll_option."}
+		n, _ := o.Int("option_order")
+		text := o.TextAs("option_text", "poll.option")
+		if size += len(text); size > rowcell.MaxListText {
 			d["options_unlisted"] = int64(len(opts) - i)
 			break
 		}
 		list = append(list, option{n, text})
 	}
-	if len(opts) > maxList {
+	if len(opts) > rowcell.MaxList {
 		d["options_total"] = int64(len(opts))
 	}
-	slices.SortStableFunc(list, func(a, b option) int { return compare(a.order, b.order) })
+	slices.SortStableFunc(list, func(a, b option) int { return rowcell.Compare(a.order, b.order) })
 	texts := make([]any, len(list))
 	for i, o := range list {
 		texts[i] = o.text
@@ -469,7 +470,7 @@ func (r *messageRow) readPoll() error {
 // readBody decides what the column body is (R4). Only a value that is text becomes the text of the message; an encoded
 // one gives facts or a state, never its encoded form.
 func (r *messageRow) readBody(msg *message.Message, longText bool) {
-	raw, body := r.raw, r.bytes("body")
+	raw, body := r.Raw, r.Bytes("body")
 	state := func(s string) { raw["body_state"], raw["body_len"] = s, int64(len(body)) }
 	var text []byte
 	facts := r.extras()
@@ -481,7 +482,7 @@ func (r *messageRow) readBody(msg *message.Message, longText bool) {
 	case format == bodyOpaque:
 		state("encoded-not-decoded")
 	case format == bodyPayment:
-		raw["payment_id"] = cleanField(raw, "payment_id", body)
+		raw["payment_id"] = rowcell.CleanField(raw, "payment_id", body)
 	case format == bodyProfileChange, format == bodyThreadMerge, format == bodySessionSwitchover:
 		fs, ok := encodedBody(body)
 		var got []fact
@@ -498,7 +499,7 @@ func (r *messageRow) readBody(msg *message.Message, longText bool) {
 		} else if len(facts) == 0 {
 			facts = got
 		}
-	case r.typ.Class == classMessage && r.unknown["story_type"] != nil:
+	case r.typ.Class == classMessage && r.Unknown["story_type"] != nil:
 		state("not-shown-story-type-unreadable") // it may be the encoded text of a story
 	case r.typ.Class == classMessage && (story == 3 || story == 4): // a text story: StoryTextPost, whose field 1 is the text
 		fs, ok := encodedBody(body)
@@ -519,28 +520,28 @@ func (r *messageRow) readBody(msg *message.Message, longText bool) {
 	if len(facts) > 0 {
 		ev, lines := map[string]any{}, []string{}
 		for _, f := range facts {
-			v := cleanField(raw, "event."+f.Key, f.Val)
+			v := rowcell.CleanField(raw, "event."+f.Key, f.Val)
 			ev[f.Key] = v
 			lines = append(lines, v)
 		}
 		raw["event"], r.rec.Body = ev, strings.Join(lines, "\n")
 	}
 	if len(text) > 0 {
-		cl := common.CleanText(text, maxText)
-		setBody(msg, cl)
+		cl := common.CleanText(text, rowcell.MaxText)
+		rowcell.SetBody(msg, cl)
 		r.rec.Body = cl.Text
 	}
 }
 
 // extras reads message_extras: which kinds of details it holds, and a profile change.
 func (r *messageRow) extras() []fact {
-	b := r.blob("message_extras")
+	b := r.Blob("message_extras")
 	if len(b) == 0 {
 		return nil
 	}
 	fs, ok := readFields(b)
 	if !ok {
-		r.raw["message_extras_state"] = stateUndecodable
+		r.Raw["message_extras_state"] = stateUndecodable
 		return nil
 	}
 	var facts []fact
@@ -559,6 +560,6 @@ func (r *messageRow) extras() []fact {
 			list = append(list, int64(n)) //nolint:gosec // at most 64
 		}
 	}
-	r.raw["message_extras_fields"] = list
+	r.Raw["message_extras_fields"] = list
 	return facts
 }

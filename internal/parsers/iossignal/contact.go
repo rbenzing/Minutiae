@@ -4,6 +4,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -20,7 +21,7 @@ func recipientInts() []string {
 }
 
 func recipientSpecs() []parse.ColumnSpec {
-	return slices.Concat(columns("text", true, "recipientPhoneNumber", "recipientUUID"), columns("text", false, "pni"), columns("integer", false, recipientInts()...))
+	return slices.Concat(rowcell.Columns("text", true, "recipientPhoneNumber", "recipientUUID"), rowcell.Columns("text", false, "pni"), rowcell.Columns("integer", false, recipientInts()...))
 }
 
 func recipientMapping(e *memo) parse.TableMapping {
@@ -50,7 +51,7 @@ func mapRecipient(m parse.MapContext, row parse.Row, e *memo) ([]records.Record,
 		return nil, rowrun.Unmappable(reasonNobody)
 	}
 	raw, unknown := map[string]any{"source_table": tblRecipient}, map[string]any{}
-	c := cells{row: row, cols: rowrun.Resolve(m, tblRecipient, names(recipientSpecs())...), raw: raw, unknown: unknown}
+	c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblRecipient, rowcell.Names(recipientSpecs())...), Raw: raw, Unknown: unknown}
 	ct := contact.Contact{DisplayName: w.Name, Raw: raw}
 	if id, ok := row.Rowid(); ok {
 		ct.SourceID = rowText(id)
@@ -62,7 +63,7 @@ func mapRecipient(m parse.MapContext, row parse.Row, e *memo) ([]records.Record,
 		{"text_flags", "person_text_flags"},
 		{"unknown_columns", "person_unknown_columns"},
 	} {
-		putText(raw, k[1], textOf(d, k[0]))
+		rowcell.PutText(raw, k[1], textOf(d, k[0]))
 	}
 	if w.Self {
 		raw["local_user"] = true
@@ -84,12 +85,12 @@ func mapRecipient(m parse.MapContext, row parse.Row, e *memo) ([]records.Record,
 	if len(all) > 0 {
 		raw["names"] = all
 	}
-	putText(raw, "about", textOf(w.profile, "about"))
-	putText(raw, "about_emoji", textOf(w.profile, "about_emoji"))
-	putText(raw, "note", w.note)
-	c.kept(recipientInts()...)
+	rowcell.PutText(raw, "about", textOf(w.profile, "about"))
+	rowcell.PutText(raw, "about_emoji", textOf(w.profile, "about_emoji"))
+	rowcell.PutText(raw, "note", w.note)
+	c.Kept(recipientInts()...)
 	if v, ok := raw["status"].(int64); ok {
-		putText(raw, "status_label", labelAt([]string{"", "whitelisted", "blocked"}, v))
+		rowcell.PutText(raw, "status_label", labelAt([]string{"", "whitelisted", "blocked"}, v))
 	}
 	lines = append(lines, textOf(raw, "about"), w.note)
 	finishRaw(raw, unknown, row)

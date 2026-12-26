@@ -2,221 +2,22 @@ package iossignal
 
 import (
 	"encoding/hex"
-	"errors"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/decode/jsontext"
-	"github.com/rbenzing/minutiae/internal/decode/plist"
+	"github.com/rbenzing/minutiae/internal/decode/plist/keyed"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/recordtypes/common"
 )
 
-// The app stores most structured values as NSKeyedArchiver archives. The readers here follow a few fixed paths through
-// the decoded document instead of resolving all of it: plist.Unarchive refuses a dictionary whose keys are objects, which
-// is how the recipients of a message are stored, and a path of fixed length cannot loop or expand.
+// archive adds the app's own classes to the reader of its archives.
+type archive struct{ *keyed.Archive }
 
-// The states of an archive that did not give everything.
-const (
-	stateUndecodable = "undecodable"    // not an archive
-	stateBudget      = "budget"         // the host refused the memory: says nothing about the data
-	stateOtherClass  = "unexpected"     // an archive of another class
-	stateDamaged     = "partly-decoded" // what was read is there, something else in it could not be read
-)
-
-// meter is a plist.Budget that charges the host's view and remembers what is held, so that all of it is given back when
-// the facts are copied out.
-type meter struct {
-	b   *parse.BudgetView
-	net int64
-}
-
-func (m *meter) Alloc(n int64) error {
-	if err := m.b.Alloc(n); err != nil {
-		return err
-	}
-	m.net += n
-	return nil
-}
-
-func (m *meter) Free(n int64) {
-	m.net -= n
-	m.b.Free(n)
-}
-
-// archive is a decoded archive.
-type archive struct {
-	m       *meter
-	objs    []any
-	damaged bool // a part that should be there could not be read
-}
-
-// object is an instance of a class; Class is its name without the module.
-type object struct {
-	Class string
-	F     map[string]any
-}
-
-// readArchive decodes blob and gives its root to f, which says whether the root is what it expects.
 func readArchive(blob []byte, bud *parse.BudgetView, f func(a *archive, root any) bool) (state string) {
-	a := &archive{m: &meter{b: bud}}
-	defer func() { a.m.Free(a.m.net) }()
-	v, rep, err := plist.DecodeReport(blob, a.m)
-	if err != nil {
-		if errors.Is(err, plist.ErrNoBudget) {
-			return stateBudget
-		}
-		return stateUndecodable
-	}
-	doc, _ := v.(map[string]any)
-	top, _ := doc["$top"].(map[string]any)
-	root, isRoot := top["root"].(plist.UID)
-	objs, isObjs := doc["$objects"].([]any)
-	if doc["$archiver"] != "NSKeyedArchiver" || !isRoot || !isObjs {
-		return stateUndecodable
-	}
-	a.objs, a.damaged = objs, rep.DuplicateKeys > 0
-	ok := f(a, a.get(root))
-	switch {
-	case a.damaged:
-		return stateDamaged
-	case !ok:
-		return stateOtherClass
-	}
-	return ""
-}
-
-// get is the value v stands for: a plain value, an object, or nil for none. A reference to nothing is damage.
-func (a *archive) get(v any) any {
-	uid, ok := v.(plist.UID)
-	if !ok {
-		return v
-	}
-	if uid == 0 { // $null
-		return nil
-	}
-	if uint64(uid) >= uint64(len(a.objs)) {
-		a.damaged = true
-		return nil
-	}
-	f, ok := a.objs[uid].(map[string]any)
-	if !ok {
-		return a.objs[uid]
-	}
-	cu, _ := f["$class"].(plist.UID)
-	if uint64(cu) >= uint64(len(a.objs)) {
-		a.damaged = true
-		return nil
-	}
-	rec, _ := a.objs[cu].(map[string]any)
-	name, _ := rec["$classname"].(string)
-	if name == "" {
-		a.damaged = true
-		return nil
-	}
-	return object{Class: name[strings.LastIndexByte(name, '.')+1:], F: f}
-}
-
-// object is get for an instance of one of the classes; another value than none is damage.
-func (a *archive) object(v any, classes ...string) (object, bool) {
-	v = a.get(v)
-	o, ok := v.(object)
-	if ok && slices.Contains(classes, o.Class) {
-		return o, true
-	}
-	a.damaged = a.damaged || v != nil
-	return object{}, false
-}
-
-func (a *archive) text(v any) string {
-	switch x := a.get(v).(type) {
-	case nil:
-		return ""
-	case string:
-		return x
-	case object:
-		if x.Class == "NSString" || x.Class == "NSMutableString" {
-			if s, ok := a.get(x.F["NS.string"]).(string); ok {
-				return s
-			}
-		}
-	}
-	a.damaged = true // also a text with half a character pair, which has no form that is not altered
-	return ""
-}
-
-func (a *archive) data(v any) []byte {
-	switch x := a.get(v).(type) {
-	case nil:
-		return nil
-	case []byte:
-		return x
-	case object:
-		if x.Class == "NSData" || x.Class == "NSMutableData" {
-			if b, ok := a.get(x.F["NS.data"]).([]byte); ok {
-				return b
-			}
-		}
-	}
-	a.damaged = true
-	return nil
-}
-
-// num is a number, or a truth value as 0 or 1; ok is false when there is none.
-func (a *archive) num(v any) (int64, bool) {
-	switch x := a.get(v).(type) {
-	case nil:
-		return 0, false
-	case int64:
-		return x, true
-	case bool:
-		if x {
-			return 1, true
-		}
-		return 0, true
-	}
-	a.damaged = true // also a number above the largest signed one: none of the values read here can be
-	return 0, false
-}
-
-func (a *archive) flag(v any) bool {
-	n, _ := a.num(v)
-	return n != 0
-}
-
-// items are the entries of an array or a set.
-func (a *archive) items(v any) []any {
-	list, _ := a.list(v)
-	return list
-}
-
-// list is items that also says whether v is one: an empty list is not a list that cannot be read.
-func (a *archive) list(v any) ([]any, bool) {
-	o, ok := a.object(v, "NSArray", "NSMutableArray", "NSSet", "NSMutableSet", "NSOrderedSet")
-	if !ok {
-		a.damaged = true
-		return nil, false
-	}
-	list, ok := o.F["NS.objects"].([]any)
-	a.damaged = a.damaged || !ok
-	return list, ok
-}
-
-func (a *archive) refs(o object, key string) []any {
-	list, ok := o.F[key].([]any)
-	a.damaged = a.damaged || !ok
-	return list
-}
-
-// pairs are the keys and values of a dictionary.
-func (a *archive) pairs(o object) (keys, vals []any) {
-	keys, vals = a.refs(o, "NS.keys"), a.refs(o, "NS.objects")
-	if len(keys) != len(vals) {
-		a.damaged = true
-		return nil, nil
-	}
-	return keys, vals
+	return keyed.Read(blob, bud, func(a *keyed.Archive, root any) bool { return f(&archive{a}, root) })
 }
 
 // address is a person as the app stores one: a service id, or a phone number while no id is known.
@@ -226,37 +27,37 @@ func (p address) none() bool { return p == address{} }
 
 // clean is p as text that can stand in a record: an archive can hold any text.
 func (p address) clean() address {
-	return address{common.CleanText([]byte(p.ID), maxText).Text, common.CleanText([]byte(p.Phone), maxText).Text}
+	return address{common.CleanText([]byte(p.ID), rowcell.MaxText).Text, common.CleanText([]byte(p.Phone), rowcell.MaxText).Text}
 }
 
 func (a *archive) address(v any) address {
-	o, ok := a.object(v, "SignalServiceAddress")
+	o, ok := a.Object(v, "SignalServiceAddress")
 	if !ok {
 		return address{}
 	}
-	p := address{ID: a.serviceID(o.F["backingUuid"]), Phone: a.text(o.F["backingPhoneNumber"])}
-	a.damaged = a.damaged || p.none()
+	p := address{ID: a.serviceID(o.F["backingUuid"]), Phone: a.Text(o.F["backingPhoneNumber"])}
+	a.Damaged = a.Damaged || p.none()
 	return p
 }
 
 func (a *archive) serviceID(v any) string {
-	if v = a.get(v); v == nil {
+	if v = a.Get(v); v == nil {
 		return ""
 	}
 	b, ok := v.([]byte)
-	if o, isObj := v.(object); isObj {
+	if o, isObj := v.(keyed.Object); isObj {
 		if o.Class == "NSUUID" {
-			b, ok = a.get(o.F["NS.uuidbytes"]).([]byte)
+			b, ok = a.Get(o.F["NS.uuidbytes"]).([]byte)
 			ok = ok && len(b) == 16
 		} else {
-			b, ok = a.get(o.F["NS.data"]).([]byte)
+			b, ok = a.Get(o.F["NS.data"]).([]byte)
 		}
 	}
 	id := ""
 	if ok {
 		id = serviceID(b)
 	}
-	a.damaged = a.damaged || id == ""
+	a.Damaged = a.Damaged || id == ""
 	return id
 }
 
@@ -295,20 +96,20 @@ type group struct {
 // readGroup reads a group model. Its keys and secrets are never read.
 func readGroup(blob []byte, bud *parse.BudgetView) (g group, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || (o.Class != "TSGroupModel" && o.Class != "TSGroupModelV2") {
 			return false
 		}
-		g.ID, g.Title, g.About = slices.Clone(a.data(o.F["groupId"])), a.text(o.F["groupName"]), a.text(o.F["descriptionText"])
+		g.ID, g.Title, g.About = slices.Clone(a.Data(o.F["groupId"])), a.Text(o.F["groupName"]), a.Text(o.F["descriptionText"])
 		if o.Class == "TSGroupModelV2" {
 			a.members(&g, o.F["membership"])
 			return true
 		}
 		for _, key := range []string{"groupMembers", "groupMemberIds"} {
-			if a.get(o.F[key]) == nil {
+			if a.Get(o.F[key]) == nil {
 				continue
 			}
-			list, ok := a.list(o.F[key])
+			list, ok := a.List(o.F[key])
 			if !ok {
 				return true
 			}
@@ -318,10 +119,10 @@ func readGroup(blob []byte, bud *parse.BudgetView) (g group, state string) {
 				if key == "groupMembers" {
 					p = a.address(v)
 				} else {
-					p.Phone = a.text(v)
+					p.Phone = a.Text(v)
 				}
 				if p.none() { // a shorter list would look like a smaller group
-					a.damaged = true
+					a.Damaged = true
 					return true
 				}
 				all = append(all, member{Who: p})
@@ -360,35 +161,35 @@ func (g *group) add(p address, kind, role int64) bool {
 }
 
 func (a *archive) members(g *group, v any) {
-	o, ok := a.object(v, "GroupMembership")
+	o, ok := a.Object(v, "GroupMembership")
 	if !ok {
 		return
 	}
 	part := group{Known: true}
-	if a.get(o.F["memberStates"]) != nil {
-		b := a.data(o.F["memberStates"])
-		if a.m.Alloc(int64(len(b))*jsontext.Cost) != nil || !part.addJSON(b) {
-			a.damaged = true
+	if a.Get(o.F["memberStates"]) != nil {
+		b := a.Data(o.F["memberStates"])
+		if a.Alloc(int64(len(b))*jsontext.Cost) != nil || !part.addJSON(b) {
+			a.Damaged = true
 			return
 		}
 	} else {
-		if a.get(o.F["memberStateMap"]) == nil {
+		if a.Get(o.F["memberStateMap"]) == nil {
 			return
 		}
-		d, ok := a.object(o.F["memberStateMap"], "NSDictionary", "NSMutableDictionary")
+		d, ok := a.Object(o.F["memberStateMap"], "NSDictionary", "NSMutableDictionary")
 		if !ok {
 			return
 		}
-		keys, vals := a.pairs(d)
+		keys, vals := a.Pairs(d)
 		for i, k := range keys {
 			p := a.address(k)
-			s, ok := a.object(vals[i], "_TtCC16SignalServiceKit15GroupMembership11MemberState", "MemberState")
+			s, ok := a.Object(vals[i], "_TtCC16SignalServiceKit15GroupMembership11MemberState", "MemberState")
 			if p.none() || !ok {
-				a.damaged = true
+				a.Damaged = true
 				return
 			}
-			kind, _ := a.num(s.F["isPending"])
-			role, _ := a.num(s.F["role"])
+			kind, _ := a.Num(s.F["isPending"])
+			role, _ := a.Num(s.F["role"])
 			part.add(p, min(max(kind, memberFull), memberInvited), role)
 		}
 	}
@@ -435,29 +236,29 @@ type recipient struct {
 // time for each later state.
 func readRecipients(blob []byte, bud *parse.BudgetView) (out []recipient, total int64, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || (o.Class != "NSDictionary" && o.Class != "NSMutableDictionary") {
 			return false
 		}
-		keys, vals := a.pairs(o)
+		keys, vals := a.Pairs(o)
 		total = int64(len(keys))
-		for i, k := range keys[:min(len(keys), maxList)] {
+		for i, k := range keys[:min(len(keys), rowcell.MaxList)] {
 			r := recipient{Who: a.address(k)}
-			s, ok := a.object(vals[i], "TSOutgoingMessageRecipientState")
+			s, ok := a.Object(vals[i], "TSOutgoingMessageRecipientState")
 			if ok {
-				r.State, ok = a.num(s.F["state"])
+				r.State, ok = a.Num(s.F["state"])
 			}
 			if !ok || r.Who.none() {
-				a.damaged = true
+				a.Damaged = true
 				continue
 			}
-			r.Error, _ = a.num(s.F["errorCode"])
-			if r.At, ok = a.num(s.F["statusTimestamp"]); !ok {
+			r.Error, _ = a.Num(s.F["errorCode"])
+			if r.At, ok = a.Num(s.F["statusTimestamp"]); !ok {
 				for _, old := range []struct {
 					key   string
 					state int64
 				}{{"viewedTimestamp", 7}, {"readTimestamp", 6}, {"deliveryTimestamp", 5}} {
-					if at, ok := a.num(s.F[old.key]); ok {
+					if at, ok := a.Num(s.F[old.key]); ok {
 						r.State, r.At = old.state, at
 						break
 					}
@@ -482,29 +283,29 @@ type quote struct {
 
 func readQuote(blob []byte, bud *parse.BudgetView) (q quote, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "TSQuotedMessage" {
 			return false
 		}
-		if a.get(o.F["authorAddress"]) != nil {
+		if a.Get(o.F["authorAddress"]) != nil {
 			q.Author = a.address(o.F["authorAddress"])
 		} else {
-			q.Author.Phone = a.text(o.F["authorId"])
+			q.Author.Phone = a.Text(o.F["authorId"])
 		}
-		q.Body = a.text(o.F["body"])
-		q.Sent, _ = a.num(o.F["timestamp"])
-		if n, ok := a.num(o.F["bodySource"]); ok {
+		q.Body = a.Text(o.F["body"])
+		q.Sent, _ = a.Num(o.F["timestamp"])
+		if n, ok := a.Num(o.F["bodySource"]); ok {
 			q.Source = labelAt([]string{"", "local", "remote", "story"}, n)
 		}
-		q.Gift, q.Poll, q.Once = a.flag(o.F["isGiftBadge"]), a.flag(o.F["isPoll"]), a.flag(o.F["isTargetMessageViewOnce"])
+		q.Gift, q.Poll, q.Once = a.Flag(o.F["isGiftBadge"]), a.Flag(o.F["isPoll"]), a.Flag(o.F["isTargetMessageViewOnce"])
 		file := o.F["quotedAttachment"]
-		if a.get(file) == nil && a.get(o.F["quotedAttachments"]) != nil {
-			if list := a.items(o.F["quotedAttachments"]); len(list) > 0 {
+		if a.Get(file) == nil && a.Get(o.F["quotedAttachments"]) != nil {
+			if list := a.Items(o.F["quotedAttachments"]); len(list) > 0 {
 				file = list[0] // the app wrote one at most
 			}
 		}
-		if f, ok := a.object(file, "OWSAttachmentInfo"); ok {
-			q.FileType, q.FileName = a.text(f.F["contentType"]), a.text(f.F["sourceFilename"])
+		if f, ok := a.Object(file, "OWSAttachmentInfo"); ok {
+			q.FileType, q.FileName = a.Text(f.F["contentType"]), a.Text(f.F["sourceFilename"])
 		}
 		return true
 	})
@@ -522,25 +323,25 @@ type mention struct {
 // a range are from memory.
 func readMentions(blob []byte, bud *parse.BudgetView) (out []mention, total int64, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "MessageBodyRanges" {
 			return false
 		}
-		total, _ = a.num(o.F["mentionsCount"])
-		for i := range min(total, maxList) {
+		total, _ = a.Num(o.F["mentionsCount"])
+		for i := range min(total, rowcell.MaxList) {
 			n := strconv.FormatInt(i, 10)
 			m := mention{ID: a.serviceID(o.F["mentions.uuid."+n])}
 			if m.ID == "" { // the count is not believed: nothing follows a gap
-				a.damaged = true
+				a.Damaged = true
 				break
 			}
-			if r, ok := a.object(o.F["mentions.range."+n], "NSValue", "NSConcreteValue"); ok {
+			if r, ok := a.Object(o.F["mentions.range."+n], "NSValue", "NSConcreteValue"); ok {
 				var at, size bool
-				m.Start, at = a.num(r.F["NS.rangeval.location"])
-				m.Length, size = a.num(r.F["NS.rangeval.length"])
+				m.Start, at = a.Num(r.F["NS.rangeval.location"])
+				m.Length, size = a.Num(r.F["NS.rangeval.length"])
 				m.Placed = at && size
 			}
-			a.damaged = a.damaged || !m.Placed
+			a.Damaged = a.Damaged || !m.Placed
 			out = append(out, m)
 		}
 		return true
@@ -557,30 +358,30 @@ type shared struct {
 
 func readShared(blob []byte, bud *parse.BudgetView) (c shared, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "OWSContact" {
 			return false
 		}
-		if n, ok := a.object(o.F["name"], "OWSContactName"); ok {
+		if n, ok := a.Object(o.F["name"], "OWSContactName"); ok {
 			var parts []string
 			for _, k := range []string{"namePrefix", "givenName", "middleName", "familyName", "nameSuffix"} {
-				if s := a.text(n.F[k]); s != "" {
+				if s := a.Text(n.F[k]); s != "" {
 					parts = append(parts, s)
 				}
 			}
-			c.Name, c.Org = strings.Join(parts, " "), a.text(n.F["organizationName"])
+			c.Name, c.Org = strings.Join(parts, " "), a.Text(n.F["organizationName"])
 			if c.Name == "" {
-				c.Name = a.text(n.F["nickname"])
+				c.Name = a.Text(n.F["nickname"])
 			}
 		}
-		c.Note, c.ID = a.text(o.F["note"]), a.text(o.F["aci"])
+		c.Note, c.ID = a.Text(o.F["note"]), a.Text(o.F["aci"])
 		list := func(key, class, field string) (out []string) {
-			if a.get(o.F[key]) == nil {
+			if a.Get(o.F[key]) == nil {
 				return nil
 			}
-			for _, v := range a.items(o.F[key]) {
-				e, _ := a.object(v, class)
-				switch s := a.text(e.F[field]); {
+			for _, v := range a.Items(o.F[key]) {
+				e, _ := a.Object(v, class)
+				switch s := a.Text(e.F[field]); {
 				case s == "":
 				case len(out) < maxMembers:
 					out = append(out, s)
@@ -601,11 +402,11 @@ type preview struct{ URL, Title, About string }
 
 func readPreview(blob []byte, bud *parse.BudgetView) (p preview, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "OWSLinkPreview" {
 			return false
 		}
-		p = preview{a.text(o.F["urlString"]), a.text(o.F["title"]), a.text(o.F["previewDescription"])}
+		p = preview{a.Text(o.F["urlString"]), a.Text(o.F["title"]), a.Text(o.F["previewDescription"])}
 		return true
 	})
 	return p, state
@@ -614,11 +415,11 @@ func readPreview(blob []byte, bud *parse.BudgetView) (p preview, state string) {
 // readSticker is the emoji of a sticker; its pack key is never read.
 func readSticker(blob []byte, bud *parse.BudgetView) (emoji, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "MessageSticker" {
 			return false
 		}
-		emoji = a.text(o.F["emoji"])
+		emoji = a.Text(o.F["emoji"])
 		return true
 	})
 	return emoji, state
@@ -627,15 +428,15 @@ func readSticker(blob []byte, bud *parse.BudgetView) (emoji, state string) {
 // readStrings reads a text or a list of texts, at most maxList of total.
 func readStrings(blob []byte, bud *parse.BudgetView) (out []string, total int64, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		if o, ok := root.(object); ok && o.Class != "NSString" && o.Class != "NSMutableString" {
+		if o, ok := root.(keyed.Object); ok && o.Class != "NSString" && o.Class != "NSMutableString" {
 			if !strings.HasSuffix(o.Class, "Array") {
 				return false
 			}
-			list := a.refs(o, "NS.objects")
+			list := a.Refs(o, "NS.objects")
 			total = int64(len(list))
-			for _, v := range list[:min(len(list), maxList)] {
-				a.damaged = a.damaged || a.get(v) == nil
-				if s := a.text(v); s != "" {
+			for _, v := range list[:min(len(list), rowcell.MaxList)] {
+				a.Damaged = a.Damaged || a.Get(v) == nil
+				if s := a.Text(v); s != "" {
 					out = append(out, s)
 				}
 			}
@@ -645,7 +446,7 @@ func readStrings(blob []byte, bud *parse.BudgetView) (out []string, total int64,
 			return false
 		}
 		total = 1
-		if s := a.text(root); s != "" {
+		if s := a.Text(root); s != "" {
 			out = []string{s}
 		}
 		return true
@@ -656,15 +457,15 @@ func readStrings(blob []byte, bud *parse.BudgetView) (out []string, total int64,
 // readBookName is the name of an address book entry in the older form.
 func readBookName(blob []byte, bud *parse.BudgetView) (name, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || o.Class != "Contact" {
 			return false
 		}
-		if name = a.text(o.F["fullName"]); name == "" {
-			name = joined2(a.text(o.F["firstName"]), a.text(o.F["lastName"]))
+		if name = a.Text(o.F["fullName"]); name == "" {
+			name = joined2(a.Text(o.F["firstName"]), a.Text(o.F["lastName"]))
 		}
 		if name == "" {
-			name = a.text(o.F["nickname"])
+			name = a.Text(o.F["nickname"])
 		}
 		return true
 	})
@@ -678,11 +479,11 @@ type detail struct{ Key, Text string }
 // of changes) is not read.
 func readDetails(blob []byte, bud *parse.BudgetView) (out []detail, state string) {
 	state = readArchive(blob, bud, func(a *archive, root any) bool {
-		o, ok := root.(object)
+		o, ok := root.(keyed.Object)
 		if !ok || (o.Class != "NSDictionary" && o.Class != "NSMutableDictionary") {
 			return false
 		}
-		keys, vals := a.pairs(o)
+		keys, vals := a.Pairs(o)
 		for _, d := range []detail{
 			{"previous_phone", "ChangePhoneNumberOld"},
 			{"new_phone", "ChangePhoneNumberNew"},
@@ -693,8 +494,8 @@ func readDetails(blob []byte, bud *parse.BudgetView) (out []detail, state string
 			{"known_as", "SharedNameDisplayNameBeforeLearningProfileName"},
 		} {
 			for i, k := range keys[:min(len(keys), maxMembers)] {
-				if a.get(k) == "InfoMessageUserInfoKey"+d.Text {
-					if s := a.text(vals[i]); s != "" {
+				if a.Get(k) == "InfoMessageUserInfoKey"+d.Text {
+					if s := a.Text(vals[i]); s != "" {
 						out = append(out, detail{d.Key, s})
 					}
 					break

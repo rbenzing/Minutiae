@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -59,8 +60,8 @@ func tableColumns() map[string][]string {
 	person := []string{"recipientUUID", "recipientPhoneNumber"}
 	name := []string{"givenName", "familyName", "note"}
 	return map[string][]string{
-		tblMessage: names(messageSpecs()), tblRecipient: names(recipientSpecs()), tblCall: names(callSpecs()), tblReaction: names(reactionSpecs()),
-		tblOldReaction: names(oldReactionSpecs()), tblThread: {"uniqueId", "recordType", "contactUUID", "contactPhoneNumber", "groupModel"},
+		tblMessage: rowcell.Names(messageSpecs()), tblRecipient: rowcell.Names(recipientSpecs()), tblCall: rowcell.Names(callSpecs()), tblReaction: rowcell.Names(reactionSpecs()),
+		tblOldReaction: rowcell.Names(oldReactionSpecs()), tblThread: {"uniqueId", "recordType", "contactUUID", "contactPhoneNumber", "groupModel"},
 		tblKeyValue: {"KEY", "collection", "VALUE"}, tblAccount: append(person, "fullName", "givenName", "familyName", "nickname", "contact"),
 		tblProfile: append(person, "profileName", "familyName", "bio", "bioEmoji"), tblUsername: {"username"}, tblNickname: name, tblCard: name,
 		tblReference:  {"ownerType", "attachmentRowId", "orderInMessage", "sourceFilename", "mimeType", "caption", "isViewOnce"},
@@ -97,7 +98,7 @@ func (c fakeCtx) Match(table, _ string, _ parse.JoinKey) ([]parse.Row, error) {
 	case 7:
 		return nil, sqlitedb.ErrKeyUndecidable
 	case 6:
-		n = maxList + 1
+		n = rowcell.MaxList + 1
 	}
 	out := make([]parse.Row, n)
 	for i := range out {
@@ -189,8 +190,8 @@ func TestEveryTypeAndJoinStaysInTheContract(t *testing.T) {
 		types = append(types, v)
 	}
 	texts := [][]byte{
-		nil, []byte("text"), []byte("\xff\x00\xfe bad"), keyed(dict(phone("+1555"), inst{"X", map[string]any{"state": 4}})),
-		keyed(inst{"SignalServiceKit.TSGroupModelV2", map[string]any{"groupId": []byte("id"), "groupName": "G"}}),
+		nil, []byte("text"), []byte("\xff\x00\xfe bad"), archiveOf(dict(phone("+1555"), inst{"X", map[string]any{"state": 4}})),
+		archiveOf(inst{"SignalServiceKit.TSGroupModelV2", map[string]any{"groupId": []byte("id"), "groupName": "G"}}),
 	}
 	for which := range byte(5) {
 		for _, join := range []byte{0, 1 | 1<<3, 1 | 2<<3, 1 | 6<<3, 7 | 7<<3, 7 << 3} {
@@ -207,7 +208,7 @@ func TestEveryTypeAndJoinStaysInTheContract(t *testing.T) {
 // FuzzMapIOSSignalRows gives every column of a row and of every joined row any storage class and value.
 func FuzzMapIOSSignalRows(f *testing.F) {
 	f.Add(byte(0), byte(1|1<<3), false, []byte{cInt, cText, cInt, cText}, num(19, 1700000000000, 2, 1), []byte("hello"))
-	f.Add(byte(0), byte(1|2<<3), false, []byte{cInt, cText, cInt, cText, cBlob}, num(21, 1700000000000), keyed(dict(phone("+1555"), inst{"X", map[string]any{"state": 4}})))
+	f.Add(byte(0), byte(1|2<<3), false, []byte{cInt, cText, cInt, cText, cBlob}, num(21, 1700000000000), archiveOf(dict(phone("+1555"), inst{"X", map[string]any{"state": 4}})))
 	f.Add(byte(1), byte(7|7<<3), false, []byte{cInt}, num(0, 12, 4), []byte{})
 	f.Add(byte(2), byte(0), true, []byte{cText, cInt, cBlob}, num(0), []byte("\xff\x00name"))
 	f.Add(byte(3), byte(1), false, []byte{cInt, cInt, cText}, num(5, 1700000000000), []byte("\U0001F44D"))

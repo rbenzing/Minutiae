@@ -3,6 +3,7 @@ package iossignal
 import (
 	"slices"
 
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -20,15 +21,15 @@ const (
 
 func reactionSpecs() []parse.ColumnSpec {
 	return slices.Concat(
-		columns("integer", true, "messageId", "reactorId"), columns("text", true, "emoji"), columns("integer", true, "sentTimestamp"),
-		columns("integer", false, "threadId", "isRead"),
+		rowcell.Columns("integer", true, "messageId", "reactorId"), rowcell.Columns("text", true, "emoji"), rowcell.Columns("integer", true, "sentTimestamp"),
+		rowcell.Columns("integer", false, "threadId", "isRead"),
 	)
 }
 
 func oldReactionSpecs() []parse.ColumnSpec {
 	return slices.Concat(
-		columns("text", true, "uniqueId", "uniqueMessageId", "emoji"), columns("text", false, "reactorUUID", "reactorE164"),
-		columns("integer", false, "sentAtTimestamp", "receivedAtTimestamp", "read"),
+		rowcell.Columns("text", true, "uniqueId", "uniqueMessageId", "emoji"), rowcell.Columns("text", false, "reactorUUID", "reactorE164"),
+		rowcell.Columns("integer", false, "sentAtTimestamp", "receivedAtTimestamp", "read"),
 	)
 }
 
@@ -46,14 +47,14 @@ func oldReactionMapping(e *memo) parse.TableMapping {
 
 // mapReaction maps one reaction (R13). It went out when its author is the local user, and came in when it is known not to be.
 func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs []parse.ColumnSpec, sent, read string,
-	links func(parse.MapContext, *memo, cells, *message.Message) (who, *target, error),
+	links func(parse.MapContext, *memo, rowcell.Cells, *message.Message) (who, *target, error),
 ) ([]records.Record, error) {
 	place, err := rowrun.Where(m, row)
 	if err != nil {
 		return nil, err
 	}
 	raw, unknown := map[string]any{"source_table": table}, map[string]any{}
-	c := cells{row: row, cols: rowrun.Resolve(m, table, names(specs)...), raw: raw, unknown: unknown}
+	c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, table, rowcell.Names(specs)...), Raw: raw, Unknown: unknown}
 	rec := records.Record{Type: message.Type, ArtifactID: place.ArtifactID, SourcePath: place.SourcePath, Locator: place.Locator, Range: &place.Range}
 	msg := message.Message{Channel: appSignal, Service: appSignal, Kind: message.KindReaction, Direction: message.DirUnknown, Raw: raw}
 	author, to, err := links(m, e, c, &msg)
@@ -72,17 +73,17 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs
 	case author.ID.ID != "" && e.local.ACI != "":
 		msg.Direction = message.DirIn
 	}
-	rec.Time = c.time(sent)
-	if t := c.time("receivedAtTimestamp"); t != nil {
+	rec.Time = c.Time(sent)
+	if t := c.Time("receivedAtTimestamp"); t != nil {
 		rec.Times = []records.NamedTime{{Kind: "received", Time: *t}}
 	}
-	if v, ok := c.int(read); ok {
+	if v, ok := c.Int(read); ok {
 		raw["read"] = v
 	}
 	var cv conversation
 	if to != nil {
 		cv, err = e.threadByID(m, to.Thread, raw, unknown)
-	} else if id, ok := c.int("threadId"); ok {
+	} else if id, ok := c.Int("threadId"); ok {
 		cv, err = e.threadAt(m, id, raw, unknown)
 	}
 	if err != nil {
@@ -91,9 +92,9 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo, table string, specs
 	if cv.Thread.ID != "" {
 		msg.Thread = &cv.Thread
 	}
-	if b := c.bytes("emoji"); len(b) > 0 {
-		cl := common.CleanText(b, maxText)
-		setBody(&msg, cl)
+	if b := c.Bytes("emoji"); len(b) > 0 {
+		cl := common.CleanText(b, rowcell.MaxText)
+		rowcell.SetBody(&msg, cl)
 		rec.Body = cl.Text
 	}
 	finishRaw(raw, unknown, row)
@@ -119,49 +120,49 @@ func (e *memo) messageAt(m parse.MapContext, id int64) (*target, error) {
 		return &t, nil
 	}
 	t := target{answer: answer{raw: map[string]any{}, unknown: map[string]any{}}}
-	row, st, err := getRow(m, tblMessage, id)
+	row, st, err := rowcell.GetRow(m, tblMessage, id)
 	switch {
 	case err != nil:
 		return nil, err
-	case st == undecided:
+	case st == rowcell.Undecided:
 		t.State = stateUndecided
-		undecidedJoin(t.raw, tblMessage)
+		rowcell.UndecidedJoin(t.raw, tblMessage)
 	case row == nil:
 		t.State = stateNoMessage
 	default:
-		c := cells{row: row, cols: rowrun.Resolve(m, tblMessage, "uniqueId", "uniqueThreadId"), raw: t.raw, unknown: t.unknown, prefix: tblMessage + "."}
-		if t.GUID = c.idText("uniqueId", "target"); t.GUID == "" && t.raw["target_state"] == nil {
+		c := rowcell.Cells{Row: row, Cols: rowrun.Resolve(m, tblMessage, "uniqueId", "uniqueThreadId"), Raw: t.raw, Unknown: t.unknown, Prefix: tblMessage + "."}
+		if t.GUID = c.IDText("uniqueId", "target"); t.GUID == "" && t.raw["target_state"] == nil {
 			t.raw["target_state"] = stateUnreadableID
 		}
-		t.Thread = string(c.bytes("uniqueThreadId"))
+		t.Thread = string(c.Bytes("uniqueThreadId"))
 	}
 	e.targets[id] = t
 	return &t, nil
 }
 
 // tell states the target in the record; nil when there is none.
-func (t *target) tell(c cells) *target {
-	merge(c.raw, c.unknown, t.raw, t.unknown)
+func (t *target) tell(c rowcell.Cells) *target {
+	rowcell.Merge(c.Raw, c.Unknown, t.raw, t.unknown)
 	if t.State != "" {
-		c.raw["target_state"] = t.State
+		c.Raw["target_state"] = t.State
 		return nil
 	}
 	return t
 }
 
-func readNewReaction(m parse.MapContext, e *memo, c cells, msg *message.Message) (author who, to *target, err error) {
-	if id, ok := c.row.Rowid(); ok {
+func readNewReaction(m parse.MapContext, e *memo, c rowcell.Cells, msg *message.Message) (author who, to *target, err error) {
+	if id, ok := c.Row.Rowid(); ok {
 		msg.GUID = reactionGUID + rowText(id)
 	}
-	if author, err = e.personAt(m, c.row, c.cols.At("reactorId")); err != nil {
+	if author, err = e.personAt(m, c.Row, c.Cols.At("reactorId")); err != nil {
 		return author, nil, err
 	}
-	id, ok := c.int("messageId")
+	id, ok := c.Int("messageId")
 	if !ok {
-		c.raw["target_state"] = stateUnreadableID
+		c.Raw["target_state"] = stateUnreadableID
 		return author, nil, nil
 	}
-	c.raw["message_row_id"] = id
+	c.Raw["message_row_id"] = id
 	if to, err = e.messageAt(m, id); err != nil {
 		return author, nil, err
 	}
@@ -169,17 +170,17 @@ func readNewReaction(m parse.MapContext, e *memo, c cells, msg *message.Message)
 	return author, to.tell(c), nil
 }
 
-func readOldReaction(m parse.MapContext, e *memo, c cells, msg *message.Message) (author who, to *target, err error) {
-	if id := c.idText("uniqueId", "guid"); id != "" && len(reactionGUID+id) <= maxAddr {
+func readOldReaction(m parse.MapContext, e *memo, c rowcell.Cells, msg *message.Message) (author who, to *target, err error) {
+	if id := c.IDText("uniqueId", "guid"); id != "" && len(reactionGUID+id) <= rowcell.MaxAddr {
 		msg.GUID = reactionGUID + id
 	}
-	if author, err = e.person(m, address{c.text("reactorUUID"), c.text("reactorE164")}); err != nil {
+	if author, err = e.person(m, address{c.Text("reactorUUID"), c.Text("reactorE164")}); err != nil {
 		return author, nil, err
 	}
-	msg.TargetGUID = c.idText("uniqueMessageId", "target_guid")
-	id := c.bytes("uniqueMessageId")
+	msg.TargetGUID = c.IDText("uniqueMessageId", "target_guid")
+	id := c.Bytes("uniqueMessageId")
 	if len(id) == 0 {
-		c.raw["target_state"] = stateUnreadableID
+		c.Raw["target_state"] = stateUnreadableID
 		return author, nil, nil
 	}
 	if _, err := e.of(m); err != nil {
@@ -192,7 +193,7 @@ func readOldReaction(m parse.MapContext, e *memo, c cells, msg *message.Message)
 			return author, nil, err
 		}
 		switch {
-		case st == undecided || len(rows) > 1:
+		case st == rowcell.Undecided || len(rows) > 1:
 			h = threadHit{State: stateUndecided, Join: true}
 		case len(rows) == 0:
 			h.State = stateNoMessage
@@ -206,9 +207,9 @@ func readOldReaction(m parse.MapContext, e *memo, c cells, msg *message.Message)
 	}
 	if h.State != "" {
 		if h.Join {
-			undecidedJoin(c.raw, tblMessage)
+			rowcell.UndecidedJoin(c.Raw, tblMessage)
 		}
-		c.raw["target_state"] = h.State
+		c.Raw["target_state"] = h.State
 		return author, nil, nil
 	}
 	if to, err = e.messageAt(m, h.Row); err != nil {

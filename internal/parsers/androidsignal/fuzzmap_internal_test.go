@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
+	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowcell"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb/rowrun"
 	"github.com/rbenzing/minutiae/internal/parse"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -57,7 +58,7 @@ func (fakeRow) Range() (records.Range, parse.FileRole) {
 // tableColumns are the columns of every table the parser reads.
 func tableColumns() map[string][]string {
 	return map[string][]string{
-		tblMessage: names(messageSpecs()), tblRecipient: names(recipientSpecs()), tblCall: names(callSpecs()), tblReaction: names(reactionSpecs()),
+		tblMessage: rowcell.Names(messageSpecs()), tblRecipient: rowcell.Names(recipientSpecs()), tblCall: rowcell.Names(callSpecs()), tblReaction: rowcell.Names(reactionSpecs()),
 		tblThread: {"recipient_id"}, tblGroups: {"title", "active"}, tblMembership: {"recipient_id"}, tblRemapped: {"new_id"},
 		tblAttachment: attachmentColumns(), tblCallLink: {"name", "revoked", "expiration"}, "mention": {"recipient_id", "range_start", "range_length"},
 		"poll": {"question", "allow_multiple_votes"}, "poll_option": {"option_text", "option_order"},
@@ -91,7 +92,7 @@ func (c fakeCtx) Match(table, _ string, _ parse.JoinKey) ([]parse.Row, error) {
 	case 7:
 		return nil, sqlitedb.ErrKeyUndecidable
 	case 6:
-		n = maxList + 1
+		n = rowcell.MaxList + 1
 	}
 	out := make([]parse.Row, n)
 	for i := range out {
