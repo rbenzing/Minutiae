@@ -88,10 +88,8 @@ func (it *fitItem) matches(values []Value, tier FitTier) bool {
 			return false
 		}
 		if tier == FitStrict {
-			if c.NotNull && v.Kind == KindNull {
-				return false
-			}
-			if i == it.def.RowidAlias && v.Kind != KindNull {
+			// the rowid alias is stored NULL, also when it is declared NOT NULL
+			if alias, null := i == it.def.RowidAlias, v.Kind == KindNull; alias && !null || !alias && c.NotNull && null {
 				return false
 			}
 		}
@@ -377,8 +375,9 @@ func (fs *fitSet) names(ix []int32) []string {
 // StoredColumns; every stored column the record lacks must be addable the way
 // ALTER TABLE ADD COLUMN requires (nullable, or carrying a literal default);
 // every present value's class is allowed by the column's affinity (record
-// positions, so WITHOUT ROWID order is honoured); NOT NULL is respected and a
-// rowid alias column is NULL. Loose: the length and the class check only.
+// positions, so WITHOUT ROWID order is honoured); a rowid alias column is NULL
+// (also one declared NOT NULL) and NOT NULL is respected in every other. Loose:
+// the length and the class check only.
 // Candidates come from an index by column count built once per Schema, so a
 // call never scans every schema object. A call that exhausts the step cap
 // (Limits.MaxFitSteps) returns nothing.

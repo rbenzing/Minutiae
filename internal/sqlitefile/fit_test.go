@@ -108,6 +108,8 @@ func TestFitStrictAndLoose(t *testing.T) {
 		{"not null violated", tab(false, -1, fcol("a", I), notNull(fcol("b", T))), []sqlitefile.Value{vInt(1), vNull()}, nil, one},
 		{"rowid alias holds a value", tab(false, 0, fcol("a", I), fcol("b", T)), []sqlitefile.Value{vInt(5), vText("x")}, nil, one},
 		{"rowid alias null", tab(false, 0, fcol("a", I), fcol("b", T)), []sqlitefile.Value{vNull(), vText("x")}, one, one},
+		{"rowid alias declared not null is stored null", tab(false, 0, notNull(fcol("a", I)), fcol("b", T)), []sqlitefile.Value{vNull(), vText("x")}, one, one},
+		{"rowid alias declared not null holds a value", tab(false, 0, notNull(fcol("a", I)), fcol("b", T)), []sqlitefile.Value{vInt(5), vText("x")}, nil, one},
 		{"text column holds an integer", tab(false, -1, fcol("a", I), fcol("b", T)), []sqlitefile.Value{vInt(1), vInt(2)}, nil, nil},
 		{"text column holds a float", tab(false, -1, fcol("b", T)), []sqlitefile.Value{vFloat(1.5)}, nil, nil},
 		{"text column holds a blob", tab(false, -1, fcol("b", T)), []sqlitefile.Value{vBlob(1, 2)}, one, one},
