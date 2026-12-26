@@ -204,23 +204,34 @@ func (e *typedEnv) report(t *testing.T, reg regFn, wantCode int, args ...string)
 	return r
 }
 
-func listAllRecords(t *testing.T, dir string, extra ...string) []rowJSON {
+// listAllRecords follows the cursor of `records list` to its last page.
+func listAllRecords(t *testing.T, dir string, extra ...string) (all []rowJSON) {
 	t.Helper()
-	args := append([]string{"records", "list", "--case", dir, "--json", "--limit", strconv.Itoa(records.MaxLimit)}, extra...)
-	code, out, _ := runP(t, nil, args...)
-	if code != 0 {
-		t.Fatalf("records list: %d\n%s", code, out)
+	for cursor := ""; ; {
+		args := append([]string{"records", "list", "--case", dir, "--json", "--limit", strconv.Itoa(records.MaxLimit)}, extra...)
+		if cursor != "" {
+			args = append(args, "--cursor", cursor)
+		}
+		code, out, _ := runP(t, nil, args...)
+		if code != 0 {
+			t.Fatalf("records list: %d\n%s", code, out)
+		}
+		var l struct {
+			Records    []rowJSON `json:"records"`
+			NextCursor string    `json:"next_cursor"`
+		}
+		if err := json.Unmarshal(jsonPart(out), &l); err != nil {
+			t.Fatalf("records list json: %v", err)
+		}
+		all = append(all, l.Records...)
+		if l.NextCursor == "" {
+			return all
+		}
+		if len(l.Records) == 0 {
+			t.Fatalf("an empty page has a next one: %q", l.NextCursor)
+		}
+		cursor = l.NextCursor
 	}
-	var l struct {
-		Records []rowJSON `json:"records"`
-	}
-	if err := json.Unmarshal(jsonPart(out), &l); err != nil {
-		t.Fatalf("records list json: %v", err)
-	}
-	if len(l.Records) >= records.MaxLimit {
-		t.Fatalf("%d records fill the page: the test cannot see them all", len(l.Records))
-	}
-	return l.Records
 }
 
 func isTypedRecover(r rowJSON) bool {
