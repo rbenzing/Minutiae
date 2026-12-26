@@ -28,6 +28,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/parsers/ioswacontacts"
 	"github.com/rbenzing/minutiae/internal/parsers/ioswhatsapp"
 	"github.com/rbenzing/minutiae/internal/parsers/mediafiles"
+	"github.com/rbenzing/minutiae/internal/parsers/messenger"
 	"github.com/rbenzing/minutiae/internal/parsers/safari"
 	"github.com/rbenzing/minutiae/internal/parsers/snapchat"
 )
@@ -68,5 +69,7 @@ func All() []parse.Parser {
 		snapchat.Messages{},
 		snapchat.Android{},
 		snapchat.IOS{},
+		messenger.Messages{},
+		messenger.Android{},
 	}
 }

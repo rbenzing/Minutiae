@@ -4,6 +4,7 @@ It restates the rules of that package for the fixture oracles and shares no code
 name, username, local and raw; a thread is a dict with id, title, group, people and known.
 """
 import json
+import os
 
 import telephony_common as C
 
@@ -174,3 +175,119 @@ def finish(recs, notes):
                 gone.add(ev["ended"][0])
     notes["joined_call_ends"], notes["repeated_contacts"] = str(len(gone)), str(repeated)
     return out + [r for i, r in enumerate(calls) if i not in gone]
+
+
+# ------------------------------------------------------------------------------------------------ stores
+
+class Store:
+    """One database of an application: mapped is {table: [(column, required)]} in the order of the Go mappings."""
+
+    def __init__(self, mapped, alias, joined, unmapped, notes):
+        self.mapped, self.alias, self.joined, self.unmapped, self.notes = mapped, alias, joined, unmapped, notes
+
+    def env(self, files):
+        return C.engine_view(files, tuple(self.mapped) + tuple(t for t in self.joined if t not in self.mapped) + self.unmapped)
+
+    def alias_of(self, table):
+        return self.alias[table] if isinstance(self.alias, dict) else self.alias
+
+
+class Kit:
+    """The variants of a family whose stores are Store. expect(table, row, env, path, file) is the record of a row, a list
+    of them, or Unmapped."""
+
+    def __init__(self, family, schemas, expect):
+        self.family, self.schemas, self.expect, self.columns, self.scenarios = family, schemas, expect, {}, {}
+
+    def oracle(self, files, store, ddl, variant, remote):
+        exp, env = C.expect_header(self.family, variant, ddl), store.env(files)
+        path, file = (remote, "db") if set(files) == {"db"} else ("", "any")
+        recs, notes = [], exp["notes"]
+        for t in store.mapped:
+            bad = 0
+            for r in env.get(t, []):
+                e = self.expect(t, r, env, path, file)
+                if isinstance(e, C.Unmapped):
+                    exp["warnings"].append({"table": t, "rowid": r["rowid"], "contains": e.reason})
+                    bad += 1
+                else:
+                    recs.append(e)
+            if bad:
+                notes["unmapped_rows." + t] = str(bad)
+            if t in env:
+                C.note_columns(self.columns[ddl][t], store.mapped[t], t, notes, alias=store.alias_of(t))
+        exp["records"] = finish(recs, notes)
+        rest = ["%s=%d" % (t, len(env[t])) for t in store.unmapped if env.get(t)]
+        if rest:
+            notes["unmapped_tables"] = ",".join(rest)
+        with open(os.path.join(self.schemas, ddl), encoding="utf-8") as f:
+            notes["database_version"] = f.read().split("user_version = ")[-1].rstrip(";\n")
+        notes.update(store.notes)
+        for k, v in notes.items():
+            if len(v) > 1024:  # the contract's limit of a note
+                notes[k] = v[:1021] + "..."
+        return exp
+
+    def build(self, work, store, ddl, tables, page_size=4096):
+        path = os.path.join(work, "s.db")
+        con = C.connect(path, page_size=page_size)
+        con.executescript(C.load_ddl(ddl, self.schemas)[0])
+        self.columns[ddl] = {t: C.columns(con, t) for t in store.mapped}
+        with C.batch(con):
+            for t, rows in tables.items():
+                need = {c[1]: 0 for c in con.execute("pragma table_info(%s)" % t) if c[3] and c[4] is None and not c[5]}  # NOT NULL without a default
+                for r in rows if C.columns(con, t) else ():
+                    C.insert(con, t, dict(need, **r))
+        return path, con
+
+    def whole(self, variant, store, ddl, remote, rows):
+        def make(work):
+            path, con = self.build(work, store, ddl, rows())
+            con.close()
+            files = {"db": C.read(path)}
+            return files, self.oracle(files, store, ddl, variant, remote)
+        return make
+
+    def logged(self, variant, store, ddl, remote, rows, table, last):
+        """The row last, which must name every required column, is in the log only."""
+        def make(work):
+            path, con = self.build(work, store, ddl, rows())
+            con.execute("pragma journal_mode = wal")
+            con.close()
+            r = {k: v for k, v in last.items() if k in self.columns[ddl][table]}
+            vals = ["x'%s'" % v.hex() if isinstance(v, bytes) else C.lit(v) for v in r.values()]
+            C.kill_child(path, ["pragma wal_autocheckpoint = 0", "insert into %s(%s) values (%s)" % (table, ",".join(r), ",".join(vals))])
+            files = {"db": C.read(path), "wal": C.read(path + "-wal")}
+            return files, self.oracle(files, store, ddl, variant, remote)
+        return make
+
+    def deleted(self, variant, store, ddl, remote, rows, gone, freed=()):
+        """gone: {table: condition} of the rows that are deleted; the pages of the tables in freed go to the freelist."""
+        def make(work):
+            path, con = self.build(work, store, ddl, rows(), page_size=1024)
+            there = [t for t in store.mapped if self.columns[ddl][t]]
+            scen = self.scenarios[variant] = C.Scenario(tuple(there), alias={t: store.alias_of(t) for t in there})
+            for t in there:
+                scen.write(t, scen.snap(con, t))
+            for t, where in gone.items():
+                scen.want(t, scen.snap(con, t, where), **({"label": t} if t in freed else {}))
+            with C.batch(con):
+                for t, where in gone.items():
+                    con.execute("delete from %s where %s" % (t, where))
+            con.close()
+            files = {"db": C.read(path)}
+            return files, self.oracle(files, store, ddl, variant, remote)
+        return make
+
+    def other(self, statements):
+        """Another layout under the names of the tables."""
+        def make(work):
+            path = os.path.join(work, "b.db")
+            con = C.connect(path)
+            con.executescript(statements)
+            con.close()
+            return {"db": C.read(path)}, C.expect_header(self.family, "other", "")
+        return make
+
+    def recover_expect(self, variant, files, store):
+        return C.recover_oracle(variant, files, self.scenarios[variant], store.env, lambda t, r, env, file: self.expect(t, r, env, "", file))

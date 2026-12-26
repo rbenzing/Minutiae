@@ -1337,6 +1337,7 @@ var purityRequired = []string{
 	"internal/parsers/iossignal",
 	"internal/parsers/instagram",
 	"internal/parsers/snapchat",
+	"internal/parsers/messenger",
 	"internal/carve",
 }
 
@@ -2049,6 +2050,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/parsers/iossignal":             pcParser, // plan 4L2
 		"internal/parsers/instagram":             pcParser, // plan 4M1
 		"internal/parsers/snapchat":              pcParser, // plan 4M2
+		"internal/parsers/messenger":             pcParser, // plan 4M3
 		"internal/parsers/mediafiles":            pcParser, // plan 4K2
 		"internal/decode/photometa":              pcDecode, // plan 4K2
 		"internal/parsers/iosphotos":             pcParser, // plan 4K1

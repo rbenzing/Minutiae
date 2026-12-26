@@ -192,6 +192,8 @@ var hostileDirs = map[string]string{
 	"snapchat.messages":      "snapchat:arroyo-",
 	"android.snapchat":       "snapchat:main-",
 	"ios.snapchat":           "snapchat:profiles",
+	"messenger.messages":     "messenger:msys-",
+	"android.messenger":      "messenger:threads",
 }
 
 // hostileBackupFiles are the parsers whose primary glob no generic device path matches (the iOS WhatsApp databases live in an

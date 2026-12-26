@@ -67,6 +67,8 @@ var realDataInputs = map[string]realDataInput{
 	"snapchat.messages":      {Platform: "android", Logical: "android:/data/data/com.snapchat.android/databases/arroyo.db", File: "arroyo.db"},
 	"android.snapchat":       {Platform: "android", Logical: "android:/data/data/com.snapchat.android/databases/main.db", File: "main.db"},
 	"ios.snapchat":           {Platform: "ios", Logical: "ios:HomeDomain/Containers/Data/Application/1A2B0000-0000-4000-8000-000000000001/Documents/user_scoped/0a1b2c3d/DocObjects/primary.docobjects", File: "primary.docobjects"},
+	"messenger.messages":     {Platform: "android", Logical: "android:/data/data/com.facebook.orca/databases/msys_database_100000000000001", File: "msys_database_100000000000001"},
+	"android.messenger":      {Platform: "android", Logical: "android:/data/data/com.facebook.orca/databases/threads_db2", File: "threads_db2"},
 	"media.files":            {Platform: "android", Logical: "android:/data/media/0/DCIM/Camera/photo.jpg", File: "photo.jpg"},
 }
 

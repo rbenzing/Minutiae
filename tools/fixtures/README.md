@@ -4045,3 +4045,14 @@ stores without their comments; every name, number, key and text in the rows is i
 python -B -I tools/fixtures/telephony_gen.py --family snapchat --out internal/parsers/snapchat/testdata --pins-go internal/parsers/snapchat/pins_test.go --pins-package snapchat_test
 python -B -I tools/fixtures/telephony_gen.py --family snapchat --recover-oracle --out internal/parsers/snapchat/testdata
 ```
+
+## Facebook Messenger (plan 4M3)
+
+`messenger.py` (family `messenger`) builds seven variants of two stores from `schemas/messenger/*.sql`, which are the schemas of real
+stores without their comments; every name, number, key and text in the rows is invented. The building of a store and the recovery
+oracle are in `chat_common.py` (`Kit`), shared with `snapchat.py`:
+
+```
+python -B -I tools/fixtures/telephony_gen.py --family messenger --out internal/parsers/messenger/testdata --pins-go internal/parsers/messenger/pins_test.go --pins-package messenger_test
+python -B -I tools/fixtures/telephony_gen.py --family messenger --recover-oracle --out internal/parsers/messenger/testdata
+```

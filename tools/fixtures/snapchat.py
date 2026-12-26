@@ -15,7 +15,6 @@ import chat_common as H
 import telephony_common as C
 
 FAMILY, APP = "snapchat", "snapchat"
-SCENARIOS, COLUMNS = {}, {}
 SCHEMAS = os.path.join(C.HERE, "schemas", "snapchat")
 ARROYO_A = "/data/data/com.snapchat.android/databases/arroyo.db"
 MAIN = "/data/user/10/com.snapchat.android/databases/main.db"
@@ -438,18 +437,10 @@ OLD_COLS = [("key", True), ("feedRowId", True), ("timestamp", True), ("senderId"
 KNOWN = "every account the app knows: suggestions of the app are among them"
 
 
-class Store:
-    def __init__(self, mapped, alias, joined, unmapped, notes):
-        self.mapped, self.alias, self.joined, self.unmapped, self.notes = mapped, alias, joined, unmapped, notes
-
-    def env(self, files):
-        return C.engine_view(files, tuple(self.mapped) + self.joined + self.unmapped)
-
-
-MESSAGES = Store({"conversation_message": ARROYO_COLS}, None, ("user_conversation", "feed_entry", "required_values"), ("local_message_content",),
+MESSAGES = H.Store({"conversation_message": ARROYO_COLS}, None, ("user_conversation", "feed_entry", "required_values"), ("local_message_content",),
                  {"coverage": "the app deletes most messages after they were read: an absent one proves nothing"})
-ANDROID = Store({"Friend": FRIEND_COLS, "Message": OLD_COLS}, "_id", ("Feed",), ("SuggestedFriend",), {"accounts": KNOWN, "database_user": "10"})
-PROFILES = Store({"snapchatter": [("userId", True), ("p", True)]}, "rowid", (), (), {"accounts": KNOWN})
+ANDROID = H.Store({"Friend": FRIEND_COLS, "Message": OLD_COLS}, "_id", ("Feed",), ("SuggestedFriend",), {"accounts": KNOWN, "database_user": "10"})
+PROFILES = H.Store({"snapchatter": [("userId", True), ("p", True)]}, "rowid", (), (), {"accounts": KNOWN})
 
 
 def expect(table, r, env, path, file):
@@ -460,82 +451,8 @@ def expect(table, r, env, path, file):
     return (expect_friend if table == "Friend" else expect_snapchatter)(r, path, file)
 
 
-def oracle(files, store, ddl, variant, remote):
-    exp, env = C.expect_header(FAMILY, variant, ddl), store.env(files)
-    path, file = (remote, "db") if set(files) == {"db"} else ("", "any")
-    recs, notes = [], exp["notes"]
-    for t in store.mapped:
-        bad = 0
-        for r in env.get(t, []):
-            e = expect(t, r, env, path, file)
-            if isinstance(e, C.Unmapped):
-                exp["warnings"].append({"table": t, "rowid": r["rowid"], "contains": e.reason})
-                bad += 1
-            else:
-                recs.append(e)
-        if bad:
-            notes["unmapped_rows." + t] = str(bad)
-        if t in env:
-            C.note_columns(COLUMNS[ddl][t], store.mapped[t], t, notes, alias=store.alias)
-    exp["records"] = H.finish(recs, notes)
-    rest = ["%s=%d" % (t, len(env[t])) for t in store.unmapped if env.get(t)]
-    if rest:
-        notes["unmapped_tables"] = ",".join(rest)
-    with open(os.path.join(SCHEMAS, ddl), encoding="utf-8") as f:
-        notes["database_version"] = f.read().split("user_version = ")[-1].rstrip(";\n")
-    notes.update(store.notes)
-    return exp
-
-
-def build(work, store, ddl, tables, page_size=4096):
-    path = os.path.join(work, "s.db")
-    con = C.connect(path, page_size=page_size)
-    con.executescript(C.load_ddl(ddl, SCHEMAS)[0])
-    COLUMNS[ddl] = {t: C.columns(con, t) for t in store.mapped}
-    with C.batch(con):
-        for t, rows in tables.items():
-            need = {c[1]: 0 for c in con.execute("pragma table_info(%s)" % t) if c[3] and c[4] is None and not c[5]}  # NOT NULL without a default
-            for r in rows if C.columns(con, t) else ():
-                C.insert(con, t, dict(need, **r))
-    return path, con
-
-
-def whole(variant, store, ddl, remote, rows):
-    def make(work):
-        path, con = build(work, store, ddl, rows())
-        con.close()
-        files = {"db": C.read(path)}
-        return files, oracle(files, store, ddl, variant, remote)
-    return make
-
-
-def variant_arroyo_ios(work):
-    """In the log only: message 60."""
-    path, con = build(work, MESSAGES, "arroyo-118.sql", arroyo_rows())
-    con.execute("pragma journal_mode = wal")
-    con.close()
-    r = {k: v for k, v in text_msg(60, PAIR, ANN, "only in the log").items() if k in COLUMNS["arroyo-118.sql"]["conversation_message"]}
-    vals = ["x'%s'" % v.hex() if isinstance(v, bytes) else C.lit(v) for v in r.values()]
-    C.kill_child(path, ["pragma wal_autocheckpoint = 0", "insert into conversation_message(%s) values (%s)" % (",".join(r), ",".join(vals))])
-    files = {"db": C.read(path), "wal": C.read(path + "-wal")}
-    return files, oracle(files, MESSAGES, "arroyo-118.sql", "arroyo-ios", ARROYO_I)
-
-
-def deleted(variant, store, ddl, remote, rows, gone, freed=()):
-    """gone: {table: condition} of the rows that are deleted; the pages of the tables in freed go to the freelist."""
-    def make(work):
-        path, con = build(work, store, ddl, rows(), page_size=1024)
-        scen = SCENARIOS[variant] = C.Scenario(tuple(store.mapped), alias={t: store.alias for t in store.mapped})
-        for t, where in gone.items():
-            scen.write(t, scen.snap(con, t))
-            scen.want(t, scen.snap(con, t, where), **({"label": t} if t in freed else {}))
-        with C.batch(con):
-            for t, where in gone.items():
-                con.execute("delete from %s where %s" % (t, where))
-        con.close()
-        files = {"db": C.read(path)}
-        return files, oracle(files, store, ddl, variant, remote)
-    return make
+KIT = H.Kit(FAMILY, SCHEMAS, expect)
+SCENARIOS, whole, deleted = KIT.scenarios, KIT.whole, KIT.deleted
 
 
 def many_messages():
@@ -559,12 +476,7 @@ def many_profiles():
     return t
 
 
-def other(work):
-    path = os.path.join(work, "b.db")
-    con = C.connect(path)
-    con.executescript("create table conversation_message(_id integer primary key, body text); create table Friend(_id integer primary key); create table snapchatter(p blob);")
-    con.close()
-    return {"db": C.read(path)}, C.expect_header(FAMILY, "other", "")
+other = KIT.other("create table conversation_message(_id integer primary key, body text); create table Friend(_id integer primary key); create table snapchatter(p blob);")
 
 
 def store_of(variant):
@@ -572,11 +484,11 @@ def store_of(variant):
 
 
 def recover_expect(variant, files):
-    return C.recover_oracle(variant, files, SCENARIOS[variant], store_of(variant).env, lambda t, r, env, file: expect(t, r, env, "", file))
+    return KIT.recover_expect(variant, files, store_of(variant))
 
 
 VARIANTS = {
-    "arroyo-android": whole("arroyo-android", MESSAGES, "arroyo-131.sql", ARROYO_A, arroyo_rows), "arroyo-ios": variant_arroyo_ios,
+    "arroyo-android": whole("arroyo-android", MESSAGES, "arroyo-131.sql", ARROYO_A, arroyo_rows), "arroyo-ios": KIT.logged("arroyo-ios", MESSAGES, "arroyo-118.sql", ARROYO_I, arroyo_rows, "conversation_message", text_msg(60, PAIR, ANN, "only in the log")),
     "arroyo-old": whole("arroyo-old", MESSAGES, "arroyo-old.sql", ARROYO_A, arroyo_rows),
     "main-old": whole("main-old", ANDROID, "main-326.sql", MAIN, old_rows),
     "main-new": whole("main-new", ANDROID, "main-506.sql", MAIN, lambda: {"Friend": friend_rows(), "SuggestedFriend": [dict(friendRowId=3, userId=BOB)]}),
