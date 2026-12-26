@@ -82,15 +82,37 @@ type conversation struct {
 
 // memo keeps the recipients and conversations already read, for one input: they are facts about the database, so a
 // kept answer equals a new one. One memo serves one Parse or Mappings call, which maps rows in turn.
+//
+// It also keeps the answers that many rows can ask for again: a hostile file could otherwise make each of its rows walk
+// the same long list.
 type memo struct {
 	in      *parse.Input
 	people  map[int64]who
 	threads map[int64]conversation
+	groups  map[string]answer // the groups row of a group id
+	members map[string]membership
+	links   map[int64]answer // the call link of a recipient
+	quotes  map[quoteKey]quoteTarget
+	crowded map[int64]bool // sent times that more than maxList messages have
+}
+
+// answer is what a join states, for merge.
+type answer struct{ raw, unknown map[string]any }
+
+// membership is the group_membership rows of a group.
+type membership struct {
+	Addrs     []string
+	Total     int64
+	Undecided bool
 }
 
 func (e *memo) of(m parse.MapContext) *memo {
-	if in := m.Input(); e.in != in || e.people == nil || len(e.people) >= maxMemo || len(e.threads) >= maxMemo {
-		e.in, e.people, e.threads = in, map[int64]who{}, map[int64]conversation{}
+	most := max(len(e.people), len(e.threads), len(e.groups), len(e.members), len(e.links), len(e.quotes))
+	if in := m.Input(); e.in != in || e.people == nil || most >= maxMemo {
+		*e = memo{
+			in: in, people: map[int64]who{}, threads: map[int64]conversation{}, groups: map[string]answer{},
+			members: map[string]membership{}, links: map[int64]answer{}, quotes: map[quoteKey]quoteTarget{}, crowded: map[int64]bool{},
+		}
 	}
 	return e
 }
@@ -104,14 +126,25 @@ func (e *memo) person(m parse.MapContext, id int64, ok bool) (who, error) {
 	if w, hit := e.people[id]; hit {
 		return w, nil
 	}
-	w, err := readPerson(m, id)
+	w, err := e.readPerson(m, id)
 	if err == nil {
-		e.people[id] = w
+		e.of(m).people[id] = w
 	}
 	return w, err
 }
 
-func readPerson(m parse.MapContext, id int64) (who, error) {
+// personIn is the recipient that column col of a joined row names. An unreadable cell is not an absent one.
+func (e *memo) personIn(m parse.MapContext, row parse.Row, col int) (who, error) {
+	id, k := rowrun.IntCell(row, col)
+	if k == rowrun.CellOther || k == rowrun.CellUnknown {
+		return who{Raw: map[string]any{"state": stateUnreadableID}}, nil
+	}
+	return e.person(m, id, k == rowrun.CellValue)
+}
+
+const stateUnreadableID = "unreadable-id"
+
+func (e *memo) readPerson(m parse.MapContext, id int64) (who, error) {
 	w := who{ID: id, Raw: map[string]any{"recipient_id": id}}
 	lost := func() (who, error) {
 		w.Raw["state"] = "undecided"
@@ -130,11 +163,14 @@ func readPerson(m parse.MapContext, id int64) (who, error) {
 		if err != nil {
 			return w, err
 		}
-		if st == undecided {
+		if st == undecided || len(moved) > 1 {
 			return lost()
 		}
 		if len(moved) == 1 {
-			if to, k := rowrun.IntCell(moved[0], m.Column(tblRemapped, "new_id")); k == rowrun.CellValue {
+			switch to, k := rowrun.IntCell(moved[0], m.Column(tblRemapped, "new_id")); k {
+			case rowrun.CellOther, rowrun.CellUnknown:
+				return lost()
+			case rowrun.CellValue:
 				w.Raw["remapped_to"], found = to, to
 				if row, st, err = getRow(m, tblRecipient, to); err != nil {
 					return w, err
@@ -161,6 +197,9 @@ func readPerson(m parse.MapContext, id int64) (who, error) {
 		if tok {
 			w.Raw["type"] = t
 		}
+		for _, col := range addressColumns() { // shown, but not taken for the address of a person
+			putText(w.Raw, col, c.text(col))
+		}
 	case kind == kindPerson:
 		w.Raw["kind"], w.Group = kind, new(bool)
 		for _, col := range addressColumns() {
@@ -180,16 +219,29 @@ func readPerson(m parse.MapContext, id int64) (who, error) {
 	case t >= 1 && t <= 3:
 		yes := true
 		w.Raw["kind"], w.Group = kind, &yes
-		if err := readGroup(m, c, &w); err != nil {
+		if err := e.readGroup(m, c, &w); err != nil {
 			return w, err
 		}
 	default:
 		w.Raw["kind"] = kind
 	}
 	if w.Addr == "" {
-		w.Raw["state"] = "no-address"
+		w.Raw["state"] = noAddress(known && tok, unknown)
 	}
 	return w, nil
+}
+
+// noAddress says why a recipient has no address.
+func noAddress(known bool, unknown map[string]any) string {
+	if !known {
+		return "unknown-kind"
+	}
+	for _, col := range append(addressColumns(), "group_id", "call_link_room_id") {
+		if unknown[col] != nil {
+			return "address-unreadable"
+		}
+	}
+	return "no-address"
 }
 
 // flatten states the damage of a recipient as texts: raw holds four levels, and a person stands at the third of a quote.
@@ -238,7 +290,7 @@ func nameOf(c cells) (name, source string) {
 }
 
 // readGroup reads the title of a group. The key and the encoded state of the group are never read.
-func readGroup(m parse.MapContext, c cells, w *who) error {
+func (e *memo) readGroup(m parse.MapContext, c cells, w *who) error {
 	key := c.bytes("group_id")
 	if len(key) == 0 {
 		return nil
@@ -247,25 +299,40 @@ func readGroup(m parse.MapContext, c cells, w *who) error {
 	id := cleanField(w.Raw, "group_id", key)
 	w.Raw["group_id"] = id
 	w.setAddr(id)
+	a, hit := e.of(m).groups[string(key)]
+	if !hit {
+		var err error
+		if a, err = groupRow(m, key); err != nil {
+			return err
+		}
+		e.groups[string(w.GroupKey)] = a
+	}
+	merge(w.Raw, c.unknown, a.raw, a.unknown)
+	w.Name, _ = a.raw["name"].(string)
+	return nil
+}
+
+func groupRow(m parse.MapContext, key []byte) (answer, error) {
+	a := answer{raw: map[string]any{}, unknown: map[string]any{}}
 	rows, st, err := matchText(m, tblGroups, "group_id", key)
 	switch {
 	case err != nil:
-		return err
+		return a, err
 	case st == undecided:
-		w.Raw["group_state"] = "undecided"
-		return nil
+		a.raw["group_state"] = "undecided"
+		return a, nil
 	case len(rows) != 1:
-		w.Raw["group_state"] = "no-groups-row"
-		return nil
+		a.raw["group_state"] = "no-groups-row"
+		return a, nil
 	}
-	g := cells{row: rows[0], cols: rowrun.Resolve(m, tblGroups, "title", "active"), raw: w.Raw, unknown: c.unknown, prefix: tblGroups + "."}
-	if w.Name = g.text("title"); w.Name != "" {
-		w.Raw["name"], w.Raw["name_source"] = w.Name, "group"
+	g := cells{row: rows[0], cols: rowrun.Resolve(m, tblGroups, "title", "active"), raw: a.raw, unknown: a.unknown, prefix: tblGroups + "."}
+	if name := g.text("title"); name != "" {
+		a.raw["name"], a.raw["name_source"] = name, "group"
 	}
 	if v, ok := g.int("active"); ok {
-		w.Raw["group_active"] = v
+		a.raw["group_active"] = v
 	}
-	return nil
+	return a, nil
 }
 
 // thread reads the conversation id and states it in raw.
@@ -317,23 +384,34 @@ func (e *memo) readThread(m parse.MapContext, id int64) (conversation, error) {
 		cv.State = "no-thread-row"
 		return cv, nil
 	}
-	rid, k := rowrun.IntCell(row, m.Column(tblThread, "recipient_id"))
-	if cv.Who, err = e.person(m, rid, k == rowrun.CellValue); err != nil {
+	if cv.Who, err = e.personIn(m, row, m.Column(tblThread, "recipient_id")); err != nil {
 		return cv, err
 	}
 	cv.Thread.Title, cv.Thread.Group = cv.Who.Name, cv.Who.Group
 	if len(cv.Who.GroupKey) == 0 {
 		return cv, nil
 	}
-	rows, st, err := matchText(m, tblMembership, "group_id", cv.Who.GroupKey)
-	if err != nil {
-		return cv, err
+	g, hit := e.of(m).members[string(cv.Who.GroupKey)]
+	if !hit {
+		if g, err = e.readMembers(m, cv.Who.GroupKey); err != nil {
+			return cv, err
+		}
+		e.of(m).members[string(cv.Who.GroupKey)] = g
 	}
-	if st == undecided {
+	if g.Undecided {
 		cv.Joins = []string{tblMembership}
 		return cv, nil
 	}
-	cv.Total = int64(len(rows))
+	cv.Thread.Members, cv.Total, cv.Unread = g.Addrs, g.Total, g.Total-int64(len(g.Addrs))
+	return cv, nil
+}
+
+func (e *memo) readMembers(m parse.MapContext, key []byte) (membership, error) {
+	rows, st, err := matchText(m, tblMembership, "group_id", key)
+	if err != nil || st == undecided {
+		return membership{Undecided: st == undecided}, err
+	}
+	g := membership{Total: int64(len(rows))}
 	col := m.Column(tblMembership, "recipient_id")
 	ids := make([]int64, 0, min(len(rows), maxMembers))
 	for _, r := range rows[:min(len(rows), maxMembers)] {
@@ -344,14 +422,13 @@ func (e *memo) readThread(m parse.MapContext, id int64) (conversation, error) {
 	for _, v := range ids {
 		w, err := e.person(m, v, true)
 		if err != nil {
-			return cv, err
+			return g, err
 		}
 		if w.Addr != "" {
-			cv.Thread.Members = append(cv.Thread.Members, w.Addr)
+			g.Addrs = append(g.Addrs, w.Addr)
 		}
 	}
-	cv.Unread = cv.Total - int64(len(cv.Thread.Members))
-	return cv, nil
+	return g, nil
 }
 
 func participant(role string, w who) message.Participant {

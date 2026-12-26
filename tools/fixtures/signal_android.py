@@ -12,6 +12,7 @@ follow the same text. No database of a real device was available.
 Every value here is fictional. The values that stand for keys (KEYS) protect nothing; no output may hold one.
 """
 import base64
+import json
 import os
 import re
 
@@ -46,6 +47,7 @@ SPECIAL = {1: "story_reaction", 2: "gift_badge", 3: "payment", 4: "payment_activ
 FLAGS = [(0x20000, "group_leave"), (0x10000, "group_update"), (0x40000, "expiration_timer_update"), (0x400000, "end_session"),
          (0x200, "identity_changed"), (0x4000, "identity_verified"), (0x2000, "identity_unverified"), (0x8C00, "key_exchange"),
          (0x3E000000, "session_refresh")]
+KNOWN_BITS = 0x1F | 0x40 | 0x80 | 0xEE00 | 0x70000 | 0xE00000 | 0x3E000000 | 0xF << 32
 ENCODED = {"gift_badge", "payment_tombstone", "group_leave", "group_update", "key_exchange", "group_v1_migration"}
 
 
@@ -236,10 +238,15 @@ def who(env, rid):
     if rid is None:
         return w, {"state": "no-id"}
     d["recipient_id"] = rid
+    if not is_int(rid):
+        return w, {"state": "unreadable-id"}
     r = env.t["recipient"].get(rid)
     if r is None:
-        to = [x["new_id"] for x in env.rows("remapped_recipients", "old_id", rid) if is_int(x["new_id"])]
-        if len(to) == 1:
+        to = [x["new_id"] for x in env.rows("remapped_recipients", "old_id", rid)]
+        if len(to) > 1 or to and to[0] is not None and not is_int(to[0]):
+            d["state"] = "undecided"
+            return w, d
+        if to and to[0] is not None:
             d["remapped_to"] = to[0]
             r = env.t["recipient"].get(to[0])
     if r is None:
@@ -282,12 +289,18 @@ def who(env, rid):
         w.name, src = names_of(c, r)
         if w.name:
             d["name"], d["name_source"] = w.name, src
+    elif t not in KINDS:
+        for col in PERSON_COLS:
+            v = c.text(col)
+            if v:
+                d[col] = v
     if unknown:  # as texts: raw holds four levels, and a person stands at the third of a quote
         d["unknown_columns"] = ",".join("%s:%s" % kv for kv in sorted(unknown.items()))
     if "text_flags" in d:
         d["text_flags"] = ",".join(d["text_flags"])
     if not w.addr:
-        d["state"] = "no-address"
+        lost = any(k in unknown for k in PERSON_COLS + ("group_id", "call_link_room_id"))
+        d["state"] = "unknown-kind" if t not in KINDS else "address-unreadable" if lost else "no-address"
     return w, d
 
 
@@ -332,10 +345,11 @@ EVENT_ORDER = ["previous_name", "new_name", "previous_e164", "previous_username"
 
 
 def group_call(b):
+    """The facts of the value, or the state that says why there is none."""
     d = unb64(b)
     f = unpb(d) if d is not None else None
-    if not f:
-        return None
+    if f is None:
+        return "undecodable"
     out = {}
     for n, v in f:
         if n in (3, 7) and is_int(v) and v:
@@ -348,7 +362,7 @@ def group_call(b):
             out["full" if n == 5 else "local_user_joined"] = v != 0
         elif n == 4 and isinstance(v, bytes):
             out["in_call"] = out.get("in_call", 0) + 1
-    return out or None
+    return out or "no-known-field"
 
 
 def set_body(p, c):
@@ -412,12 +426,25 @@ def quote_of(env, c, raw):
     m = c.int("quote_missing")
     if m:
         d["missing"] = m
-    hits = [r for r in env.rows("message", "date_sent", q) if r["from_recipient_id"] == qa]
-    if len(hits) == 1:
+    there = env.rows("message", "date_sent", q)
+    hits = [r for r in there if r["from_recipient_id"] == qa]
+    if len(there) > MAX_LIST:
+        d["target_state"] = "too-many-candidates"
+    elif qa is None or any(not is_int(r["from_recipient_id"]) for r in there):
+        d["target_state"] = "undecided"
+    elif len(hits) == 1:
         d["target_guid"] = str(hits[0]["rowid"])
     else:
         d["target_state"] = "several" if hits else "not-stored"
     raw["quote"] = d
+
+
+def files_in(v):
+    """The attachment ids a JSON value of the app names: {"rowId": n} at any depth."""
+    if isinstance(v, dict):
+        own = {v["rowId"]} if is_int(v.get("rowId")) else set()
+        return own.union(*map(files_in, v.values()))
+    return set().union(*map(files_in, v)) if isinstance(v, list) else set()
 
 
 def attachments_of(env, rid, raw, unknown):
@@ -427,6 +454,8 @@ def attachments_of(env, rid, raw, unknown):
         raw["attachments_total"], rows = len(rows), rows[:MAX_LIST]
     rows.sort(key=lambda r: (r["display_order"] if is_int(r["display_order"]) else 0, r["rowid"]))
     atts, detail, quoted, facts = [], [], 0, set()
+    parts = {i: label for col, label in (("shared_contacts", "shared_contact"), ("link_previews", "link_preview"))
+             for i in files_in(json.loads(raw.get(col) or "[]"))}
     for r in rows:
         if r["quote"] == 1:
             quoted += 1
@@ -439,6 +468,10 @@ def attachments_of(env, rid, raw, unknown):
             facts.add("viewed")
         if mime.encode() == LONG_TEXT:
             facts.add("long-text")
+        elif r["rowid"] in parts:
+            d["part_of"] = parts[r["rowid"]]
+        else:
+            facts.add("media")
         for k, v in (("name", name), ("mime", mime), ("source_ref", path)):
             if v:
                 a[k] = v
@@ -492,7 +525,11 @@ def expect_message(d, env, remote, file, recovered=False):
         v = c.time(col)
         if v:
             times[key] = v
+    if cls != "unknown" and tv >= 20 and tv & ~KNOWN_BITS:
+        raw["type_unknown_bits"] = tv & ~KNOWN_BITS
     c.kept(*MSG_KEPT)
+    if c.int("parent_story_id") == -1:
+        raw["parent_story_id"] = -1  # the reply to the story in row 1; only 0 is idle here
     for col in MSG_TEXTS:
         v = c.text(col)
         if v:
@@ -504,6 +541,10 @@ def expect_message(d, env, remote, file, recovered=False):
     if cls == "call":
         return event_call(d, c, raw, unknown, tv, direction, label, when, times, frm, to, tw, remote, file)
     p = {"channel": "signal", "direction": direction, "guid": str(rid), "service": "signal"}
+    if direction == "out" and fd.get("recipient_id") is not None and fd.get("recipient_id") == td.get("recipient_id"):
+        raw["sender_state"] = "same-as-recipient"
+    if cls == "reaction" and "parent_story_id" in raw:
+        p["target_guid"] = str(abs(raw["parent_story_id"]))
     if th:
         p["thread"] = th
     if direction == "in" and frm.addr:
@@ -512,7 +553,7 @@ def expect_message(d, env, remote, file, recovered=False):
         p["participants"] = [participant("to", to)]
     else:
         p["participants"], p["participants_unknown"] = [], True
-    if status == "sent" and (raw.get("has_delivery_receipt") == 1 or raw.get("has_read_receipt") == 1):
+    if status == "sent" and (raw.get("has_delivery_receipt", 0) > 0 or raw.get("has_read_receipt", 0) > 0):
         status = "delivered"
     sched = raw.get("scheduled_date")
     if sched is not None:
@@ -523,7 +564,10 @@ def expect_message(d, env, remote, file, recovered=False):
     if status:
         p["status"] = status
     rd = c.int("read")
-    if direction == "in" and rd in (0, 1):
+    if cls not in ("message", "reaction"):  # the app writes 1 for events nobody has looked at
+        if rd is not None:
+            raw["read"] = rd
+    elif direction == "in" and rd in (0, 1):
         p["read"] = rd == 1
     deleted = None
     by = c.int("deleted_by")
@@ -577,7 +621,7 @@ def expect_message(d, env, remote, file, recovered=False):
                 got = {("previous_e164" if label == "thread_merge" else "e164"): v for n, v in f or [] if n == 1 and isinstance(v, bytes) and v} or None
                 ev = got
             if got is None:
-                raw["body_state"], raw["body_len"] = "undecodable", len(body)
+                raw["body_state"], raw["body_len"] = "undecodable" if dec is None or unpb(dec) is None else "no-known-field", len(body)
         elif raw.get("story_type") in (3, 4):
             dec = unb64(body)
             f = unpb(dec) if dec is not None else None
@@ -585,7 +629,7 @@ def expect_message(d, env, remote, file, recovered=False):
             if got:
                 text_, raw["body_format"] = got[-1], "story-text"
             else:
-                raw["body_state"], raw["body_len"] = "undecodable", len(body)
+                raw["body_state"], raw["body_len"] = "undecodable" if f is None else "no-known-field", len(body)
         else:
             text_ = body
     if "long-text" in facts:
@@ -609,7 +653,7 @@ def expect_message(d, env, remote, file, recovered=False):
         if not out:
             out = pd["question"]
     p["kind"] = {"system": "system", "reaction": "reaction", "unknown": "unknown"}.get(cls) or \
-        ("media" if atts else "text" if out else "unknown")
+        ("media" if "media" in facts else "text" if out else "unknown")
     if unknown:
         raw["unknown_columns"] = unknown
     p["raw"] = raw
@@ -625,16 +669,15 @@ def event_call(d, c, raw, unknown, tv, direction, label, when, times, frm, to, t
         p["address"] = other.addr
     p["kind"] = "unknown" if tv == 12 else "video" if tv in (8, 10, 11) else "voice"
     rd = c.int("read")
-    if direction == "in" and rd in (0, 1):
-        p["read"] = rd == 1
+    if rd is not None:
+        raw["read"] = rd  # the app writes 1 here for a missed call too
     raw["call_source"] = "message-row"
     b = c.bytes("body")
-    if b and tv == 12:
-        g = group_call(b)
-        if g:
-            raw["group_call"] = g
-        else:
-            raw["body_state"], raw["body_len"] = "undecodable", len(b)
+    g = group_call(b) if b and tv == 12 else "not-expected"
+    if b and isinstance(g, dict):
+        raw["group_call"] = g
+    elif b:
+        raw["body_state"], raw["body_len"] = g, len(b)
     if unknown:
         raw["unknown_columns"] = unknown
     p["raw"] = raw
@@ -665,7 +708,7 @@ def expect_call(d, env, remote, file):
         raw["event_label"] = CALL_EVENTS[ev]
     p["outcome"] = {1: "answered", 6: "answered", 3: "missed", 10: "missed", 8: "rejected"}.get(ev, "unknown")
     if ev == 2 and p["direction"] == "in":
-        p["outcome"] = "missed"
+        p["outcome"] = "rejected"  # the app shows it as declined
     when = c.time("timestamp")
     peer, raw["peer"] = who(env, c.int("peer"))
     if peer.addr:
@@ -700,8 +743,7 @@ def expect_call(d, env, remote, file):
                 b = mc.bytes("body")
                 if mt == 12 and b:
                     g = group_call(b)
-                    if g:
-                        raw["group_call"] = g
+                    raw["group_call" if isinstance(g, dict) else "message_body_state"] = g
     if t == 4 and peer.row is not None:
         l = env.rows("call_link", "recipient_id", peer.row["rowid"])
         if l:
@@ -846,9 +888,9 @@ def recipients():
 
 def others():
     t = {
-        "remapped_recipients": [dict(_id=1, old_id=20, new_id=2), dict(_id=2, old_id=21, new_id=22)],
+        "remapped_recipients": [dict(_id=1, old_id=20, new_id=2), dict(_id=2, old_id=21, new_id=22), dict(_id=3, old_id=23, new_id=b"\x05")],
         "thread": [dict(_id=1, recipient_id=2, snippet="snippet copy"), dict(_id=2, recipient_id=5), dict(_id=3, recipient_id=1),
-                   dict(_id=4, recipient_id=3), dict(_id=5, recipient_id=6), dict(_id=6, recipient_id=20)],
+                   dict(_id=4, recipient_id=3), dict(_id=5, recipient_id=6), dict(_id=6, recipient_id=20), dict(_id=7, recipient_id=b"\x05")],
         "groups": [dict(_id=1, group_id=GROUP, recipient_id=5, title="Hikers", master_key=KEYS["master"], avatar_key=KEYS["avatar"], active=1)],
         "group_membership": [dict(_id=i, group_id=GROUP, recipient_id=r) for i, r in enumerate((1, 2, 3, 20, 21), 1)],
         "reaction": [dict(_id=1, message_id=1, author_id=1, emoji="\U0001F44D", date_sent=T + 5000, date_received=T + 5100),
@@ -876,6 +918,7 @@ def others():
              sticker_pack_key=b64(KEYS["remote"])),
         dict(sec, _id=7, message_id=17, content_type="video/mp4", file_name=C.Raw(b"a\xffb.mp4"), data_size=-1, transfer_state=42),
         dict(sec, _id=8, message_id=-8675309, content_type="image/png"),
+        dict(sec, _id=9, message_id=69, content_type="image/jpeg", data_file=part % 9, data_size=700, transfer_state=0),
     ]
     return t
 
@@ -943,6 +986,19 @@ def messages():
         msg(50, IN, 2, 1, 1, C.Blob(b"\x00\x01"), date_received="late"),
         msg(52, IN, 2, 1, 1, "to a damaged author", quote_id=T + 49000, quote_author=10, quote_body="odd address"),
         msg(53, IN, 2, 1, 1, "to another", quote_id=T + 5, quote_author=12),
+        msg(62, OUT, 2, 2, 1, "moved while the app did not know itself"),
+        msg(63, IN, 2, 1, 1, "to an unreadable author", quote_id=T + 1000, quote_author=b"\x02"),
+        msg(64, IN, 2, 1, 1, "about your story", parent_story_id=-1),
+        msg(65, 3, 2, 1, 1, read=1),
+        msg(66, 1, 2, 1, 1, "text where none is expected"),
+        msg(67, OUT, 1, 5, 2, "received by two before it was stored", has_delivery_receipt=2),
+        msg(68, IN | 0x1000000, 2, 1, 1, "a bit nobody named"),
+        msg(69, IN, 2, 1, 1, "look: https://example.test", link_previews='[{"url":"https://example.test","title":"T","attachmentId":{"rowId":9}}]'),
+        msg(70, OUT, 1, 8, 6, b64(pb((2, 1))), story_type=3),
+        msg(71, 12, 2, 5, 2, "!!"),
+        msg(72, 12, 2, 5, 2, b64(pb((1, "era")))),
+        msg(73, IN, 2, 1, 7, "in a conversation with nobody readable"),
+        msg(74, IN, 23, 1, 1, "from an id whose new id is damaged"),
         msg(51, IN, 2, 1, 1, "", shared_contacts='[{"name":{"givenName":"Eve"}}]'),
     ]
 
@@ -959,6 +1015,7 @@ def calls():
         dict(base, _id=7, call_id=9007, peer=3, type=1, event=8, timestamp=0),
         dict(base, _id=8, call_id=9008, peer=21, type=2, direction=7, event=44, timestamp=T + 53000),
         dict(base, _id=9, call_id=9009, peer=3, type=0, event=2, timestamp=T + 54000),
+        dict(base, _id=11, call_id=9011, message_id=71, peer=5, type=3, event=5, timestamp=T + 71000),
         dict(base, _id=10, call_id=9010, peer=3, type=0, event=10, timestamp=T + 55000),
     ]
 
@@ -1004,12 +1061,13 @@ def oracle(files, ddl, variant, remote):
     m = re.match(r"^/data/user/(\d+)/", remote)
     notes["database_user"] = m.group(1) if m else "0"
     notes["database_version"] = str(version_of(ddl))
-    selfs = {r["from_recipient_id"] for r in rows["message"] if type_of(r["type"])[1] == "out" and is_int(r["from_recipient_id"])}
-    selfs = {i for i in selfs}
+    # a row from a person to the same person is a note to self, or was moved while the app did not know itself
+    sent = [r for r in rows["message"] if type_of(r["type"])[1] == "out" and is_int(r["from_recipient_id"])]
+    selfs = {r["from_recipient_id"] for r in sent if r["from_recipient_id"] != r["to_recipient_id"]}
     if len(selfs) == 1:
         notes["local_user"] = who(env, selfs.pop())[0].addr or "unknown: the sender of the outgoing messages has no address"
     else:
-        notes["local_user"] = "unknown: %s" % ("no outgoing message" if not selfs else "%d senders of outgoing messages" % len(selfs))
+        notes["local_user"] = "unknown: %s" % ("no outgoing message" if not sent else "every outgoing message has the same sender and recipient" if not selfs else "%d senders of outgoing messages" % len(selfs))
     notes["unmapped_tables"] = ",".join(sorted(t for t in UNMAPPED if t in env.t))
     if unmapped:
         notes["unmapped_rows.recipient"] = str(unmapped)

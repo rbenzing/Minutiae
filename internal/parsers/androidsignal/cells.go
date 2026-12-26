@@ -2,6 +2,7 @@ package androidsignal
 
 import (
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
@@ -16,6 +17,8 @@ const (
 	maxText = 256 << 10 // bytes of text kept; the rest is flagged
 	maxList = 1000      // entries of a list in one record; the total is stated
 	maxAddr = 1024      // the message contract's limit for an address
+
+	maxListText = 2 << 20 // bytes of text in a list of one record; the entries left out are counted
 )
 
 // joinState is the answer of a join: never "no rows" for what is really unknown.
@@ -197,6 +200,30 @@ func compare(a, b int64) int {
 		return 1
 	}
 	return 0
+}
+
+// textLen is the bytes of text directly in m.
+func textLen(m map[string]any) (n int) {
+	for _, v := range m {
+		s, _ := v.(string)
+		n += len(s)
+	}
+	return n
+}
+
+// merge adds what a kept answer states to the raw object and the unknown columns of a record.
+func merge(raw, unknown, d, u map[string]any) {
+	for k, v := range d {
+		if list, ok := v.([]any); ok && (k == "text_flags" || k == "join_undecided") {
+			for _, e := range list {
+				s, _ := e.(string)
+				listIn(raw, k, s)
+			}
+			continue
+		}
+		raw[k] = v
+	}
+	maps.Copy(unknown, u)
 }
 
 func undecidedJoin(raw map[string]any, table string) { listIn(raw, "join_undecided", table) }

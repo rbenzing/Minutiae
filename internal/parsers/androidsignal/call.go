@@ -43,8 +43,8 @@ func callKind(t int64) (kind, label string) {
 	return call.KindUnknown, ""
 }
 
-// callEvent is the name of call.event and the outcome it proves. A call that was not accepted is missed only when it
-// came in.
+// callEvent is the name of call.event and the outcome it proves. An incoming call that was not accepted was declined: the
+// app shows it so, and a missed call has numbers of its own. For an outgoing one the number does not say who ended it.
 func callEvent(v int64, direction string) (label, outcome string) {
 	outcome = call.OutcomeUnknown
 	switch v {
@@ -55,7 +55,7 @@ func callEvent(v int64, direction string) (label, outcome string) {
 	case 2:
 		label = "not_accepted"
 		if direction == call.DirIn {
-			outcome = call.OutcomeMissed
+			outcome = call.OutcomeRejected
 		}
 	case 3:
 		label, outcome = "missed", call.OutcomeMissed
@@ -147,9 +147,14 @@ func mapCall(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, erro
 		return nil, err
 	}
 	if tok && typ == 4 && peer.RowID != 0 {
-		if err := readCallLink(m, c, peer.RowID); err != nil {
-			return nil, err
+		a, hit := e.of(m).links[peer.RowID]
+		if !hit {
+			if a, err = readCallLink(m, peer.RowID); err != nil {
+				return nil, err
+			}
+			e.links[peer.RowID] = a
 		}
+		merge(raw, unknown, a.raw, a.unknown)
 	}
 	finishRaw(raw, unknown, row)
 	rec.Deleted = cl.Deleted != nil
@@ -181,28 +186,31 @@ func readCallMessage(m parse.MapContext, c cells) error {
 		return nil
 	}
 	c.raw["message_type"] = t
-	if t == typeGroupCall {
-		if g := groupCall(r.bytes("body")); g != nil {
+	if body := r.bytes("body"); t == typeGroupCall && len(body) > 0 {
+		if g, state := groupCall(body); g != nil {
 			c.raw["group_call"] = g
+		} else {
+			c.raw["message_body_state"] = state
 		}
 	}
 	return nil
 }
 
 // readCallLink states the link of a call that was joined by one; its keys are never read.
-func readCallLink(m parse.MapContext, c cells, recipient int64) error {
+func readCallLink(m parse.MapContext, recipient int64) (answer, error) {
+	a := answer{raw: map[string]any{}, unknown: map[string]any{}}
 	rows, st, err := matchInt(m, tblCallLink, "recipient_id", recipient)
 	if err != nil {
-		return err
+		return a, err
 	}
 	if st == undecided {
-		undecidedJoin(c.raw, tblCallLink)
-		return nil
+		undecidedJoin(a.raw, tblCallLink)
+		return a, nil
 	}
 	if len(rows) == 0 {
-		return nil
+		return a, nil
 	}
-	l := cells{row: rows[0], cols: rowrun.Resolve(m, tblCallLink, "name", "revoked", "expiration"), raw: c.raw, unknown: c.unknown, prefix: tblCallLink + "."}
+	l := cells{row: rows[0], cols: rowrun.Resolve(m, tblCallLink, "name", "revoked", "expiration"), raw: a.raw, unknown: a.unknown, prefix: tblCallLink + "."}
 	d := map[string]any{}
 	putText(d, "name", l.text("name"))
 	for _, n := range []string{"revoked", "expiration"} {
@@ -210,8 +218,8 @@ func readCallLink(m parse.MapContext, c cells, recipient int64) error {
 			d[n] = v
 		}
 	}
-	c.raw["call_link"] = d
-	return nil
+	a.raw["call_link"] = d
+	return a, nil
 }
 
 // eventCall is the call of an event row in the message table that no call row names: older rows, or a call row that is
@@ -238,12 +246,16 @@ func (r *messageRow) eventCall() []records.Record {
 	default:
 		cl.Address = r.to.Addr
 	}
-	cl.Read = r.read(cl.Direction)
-	if body := r.bytes("body"); len(body) > 0 && r.num == typeGroupCall {
-		if g := groupCall(body); g != nil {
+	r.keepRead()
+	if body := r.bytes("body"); len(body) > 0 {
+		g, state := map[string]any(nil), "not-expected"
+		if r.num == typeGroupCall {
+			g, state = groupCall(body)
+		}
+		if g != nil {
 			raw["group_call"] = g
 		} else {
-			raw["body_state"], raw["body_len"] = "undecodable", int64(len(body))
+			raw["body_state"], raw["body_len"] = state, int64(len(body))
 		}
 	}
 	finishRaw(raw, r.unknown, r.row)

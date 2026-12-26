@@ -83,9 +83,17 @@ func needed() []rowrun.Req {
 	}
 }
 
+// rowTables are the tables beside the needed ones whose rows give records. A supported database may lack one, but one
+// that is there must have its columns, or its rows would be lost after others were stored.
+func rowTables() []rowrun.Req {
+	return []rowrun.Req{
+		{Table: tblCall, Need: []string{"peer", "type", "direction", "event", "timestamp"}, Optional: true},
+		{Table: tblReaction, Need: []string{"message_id", "author_id", "emoji"}, Optional: true},
+	}
+}
+
 func joins() []rowrun.Req {
 	return []rowrun.Req{
-		{Table: tblCall, Need: []string{"message_id"}, Optional: true},
 		{Table: tblCallLink, Need: []string{"recipient_id", "name"}, Optional: true},
 		{Table: tblGroups, Need: []string{"group_id", "title"}, Optional: true},
 		{Table: tblMembership, Need: []string{"group_id", "recipient_id"}, Optional: true},
@@ -102,7 +110,7 @@ func (Parser) Probe(ctx context.Context, in *parse.Input) (parse.Applicability, 
 	if in == nil || in.Primary.R == nil {
 		return parse.Applicability{}, rowrun.ErrNilInput
 	}
-	got, err := rowrun.Probe(ctx, in, slices.Concat(needed(), joins()))
+	got, err := rowrun.Probe(ctx, in, slices.Concat(needed(), rowTables(), joins()))
 	if err != nil {
 		return got, err
 	}
@@ -224,10 +232,11 @@ func noteStore(ctx context.Context, in *parse.Input, out parse.Emitter) error {
 	return nil
 }
 
-// checkSchema checks the live view: a needed table must be readable, with its key as the rowid alias; a join table that
-// is not is stated once, and its joins fail as undecided row by row.
+// checkSchema checks the live view: a table whose rows give records must be readable, a needed one with its key as the
+// rowid alias; a join table that is not is stated once, and its joins fail as undecided row by row.
 func checkSchema(ctx context.Context, db *sqlitedb.DB, out parse.Emitter) error {
-	for _, rq := range slices.Concat(needed(), joins()) {
+	records := slices.Concat(needed(), rowTables())
+	for i, rq := range slices.Concat(records, joins(), []rowrun.Req{{Table: tblCall, Need: []string{"message_id"}, Optional: true}}) {
 		t, err := db.Table(ctx, rq.Table, rq.Need, nil)
 		if errors.Is(err, sqlitedb.ErrNoSuchTable) && rq.Optional {
 			continue
@@ -240,7 +249,7 @@ func checkSchema(ctx context.Context, db *sqlitedb.DB, out parse.Emitter) error 
 		var us *sqlitedb.UnsupportedSchemaError
 		switch {
 		case err == nil:
-		case !rq.Optional || !errors.As(err, &us):
+		case i < len(records) || !errors.As(err, &us):
 			return err
 		default:
 			out.Note("join_undecided."+rq.Table, "the table does not have the expected columns")
@@ -260,6 +269,7 @@ type counter struct {
 	parse.Emitter
 	unknown int64
 	senders map[int64]string // recipient id -> address
+	same    bool             // an outgoing row names one person as sender and recipient
 }
 
 func (c *counter) Emit(ctx context.Context, r records.Record) error {
@@ -270,7 +280,12 @@ func (c *counter) Emit(ctx context.Context, r records.Record) error {
 			c.unknown++
 		}
 		from, _ := raw["from"].(map[string]any)
-		if id, ok := from["recipient_id"].(int64); ok && r.Payload["direction"] == message.DirOut && len(c.senders) < maxSenders {
+		id, ok := from["recipient_id"].(int64)
+		switch {
+		case !ok || r.Payload["direction"] != message.DirOut:
+		case raw["sender_state"] == stateSameSender: // it does not prove who the sender is
+			c.same = true
+		case len(c.senders) < maxSenders:
 			addr := ""
 			for _, col := range addressColumns() {
 				if v, _ := from[col].(string); addr == "" {
@@ -283,10 +298,19 @@ func (c *counter) Emit(ctx context.Context, r records.Record) error {
 	return c.Emitter.Emit(ctx, r)
 }
 
+// stateSameSender marks an outgoing row from a person to the same person: a note to self, or a row the app moved to its
+// new layout while it did not know its own user, which names the other person twice.
+const stateSameSender = "same-as-recipient"
+
 // localUser is the one sender of all outgoing messages (R7): the database marks the local user nowhere.
 func (c *counter) localUser() string {
 	switch len(c.senders) {
+	case maxSenders:
+		return "unknown: at least " + strconv.Itoa(maxSenders) + " senders of outgoing messages"
 	case 0:
+		if c.same {
+			return "unknown: every outgoing message has the same sender and recipient"
+		}
 		return "unknown: no outgoing message"
 	case 1:
 		for _, addr := range c.senders {

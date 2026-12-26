@@ -68,6 +68,9 @@ func mapReaction(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, 
 			raw["target_state"] = "no-message-row"
 		default:
 			tid, k := rowrun.IntCell(target, m.Column(tblMessage, "thread_id"))
+			if k == rowrun.CellOther || k == rowrun.CellUnknown {
+				raw["thread_state"] = stateUnreadableID
+			}
 			if msg.Thread, _, err = e.thread(m, tid, k == rowrun.CellValue, raw); err != nil {
 				return nil, err
 			}

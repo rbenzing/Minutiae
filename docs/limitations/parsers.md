@@ -224,10 +224,11 @@ What the current build does not do, does approximately, or has validated only on
   4. A message that expired or was deleted for the user leaves no marker: only recovery can find it. A message deleted for everyone is `deleted`, and its text is gone from its row.
   5. Copies of a message's text elsewhere (the search index, the send log, the thread snippet, the quotes of other messages) are not turned into messages. A quote is part of the message that quotes.
   6. Attachments are described, not opened: their files are encrypted, and the name and type are what the sender's phone stated.
-  7. Which contact is the phone's owner is not stored; it is taken from the outgoing messages, and with none or several it is unknown and noted.
+  7. Which contact is the phone's owner is not stored; it is taken from the outgoing messages, and with none or several it is unknown and noted. An outgoing message whose sender and recipient are one person (`raw.sender_state`) is a note to self, or a row the app moved to its new layout while it did not know its own user; then the sender shown is the other person. Such rows are not used to name the owner.
   8. Group members are the present ones, not those at the time of a message; up to 64 are listed, with the total. Their roles are not stated.
-  9. A reaction states its author but no direction. A call between two people has no stored end, so no duration; the times of a group call are only in `raw`.
-  10. The sent time of an incoming message is the sender's claim. A scheduled message has no sent time.
+  9. A reaction states its author but no direction. A call between two people has no stored end, so no duration; the times of a group call are only in `raw`. Whether a call or another event was seen is typed only where the call table says it.
+  10. Whose clock a time is, is not repeated in each record: the sent time of an incoming message is the sender's claim, `server` is the service's clock and every other time is the phone's. A scheduled message has no sent time.
   11. A map link in a text gives no location record: the app has no location message.
-  12. Lists of one message (attachments, mentions) are cut at 1,000, with the total stated.
-  13. A recovered row is joined to the live tables: a recovered earlier version of a message shows the people and attachments the database holds now.
+  12. Lists of one message (attachments, mentions, poll options) are cut at 1,000 entries and at 2 MiB of text, with the number stated. A quote whose sent time more than 1,000 messages share names no target (`too-many-candidates`).
+  13. The picture of a link preview or a shared contact is marked `part_of`; the key that names it in the stored JSON (`rowId`) is from memory, and with another key the picture counts as one the sender attached.
+  14. A recovered row is joined to the live tables: a recovered earlier version of a message shows the people and attachments the database holds now.

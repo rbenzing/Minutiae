@@ -138,13 +138,26 @@ func firstText(fs []field, key string) []fact {
 	return nil
 }
 
-// groupCall reads GroupCallUpdateDetails. The people of the call are only counted.
-func groupCall(body []byte) map[string]any {
+// The states of an encoded value that gave nothing.
+const (
+	stateUndecodable = "undecodable"
+	stateNoField     = "no-known-field" // it decodes, but holds none of the fields that are read
+)
+
+func emptyState(decoded bool) string {
+	if decoded {
+		return stateNoField
+	}
+	return stateUndecodable
+}
+
+// groupCall reads GroupCallUpdateDetails; state says why there is nothing. The people of the call are only counted.
+func groupCall(body []byte) (out map[string]any, state string) {
 	fs, ok := encodedBody(body)
 	if !ok {
-		return nil
+		return nil, stateUndecodable
 	}
-	out := map[string]any{}
+	out = map[string]any{}
 	var in int64
 	for _, f := range fs {
 		switch {
@@ -165,7 +178,7 @@ func groupCall(body []byte) map[string]any {
 		out["in_call"] = in
 	}
 	if len(out) == 0 {
-		return nil
+		return nil, stateNoField
 	}
-	return out
+	return out, ""
 }

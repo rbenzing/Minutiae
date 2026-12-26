@@ -5,10 +5,10 @@ package androidsignal_test
 // fixturePins is the SHA-256 of every decompressed fixture file, by "<variant>.<role>". A changed fixture
 // changes this file in the same commit, so a silent regeneration shows in review.
 var fixturePins = map[string]string{
-	"signal-215.db":     "698721c986bbff6babd12abe8b6f1f37527370e8183e3cf7767b580b6eb2cb23",
-	"signal-333.db":     "47322a6f9588d63ee48cac0db2a98cfa9e28ad40ac2fee3f9e7be8cdec4f8f5c",
-	"signal-333.wal":    "39340f82f1725394f106d635ab8cdbb92bcb612fa5ff20ce829e1abbc36d2a09",
-	"signal-deleted.db": "347481e6dc1ac01a06055160800d9ffcc5a03085d724ba1d9cc3e231b75aa372",
+	"signal-215.db":     "24cc26e5d9a2f10b80e2b2a55036be7dee2956aee8ab231d34e26dfc40dacfa4",
+	"signal-333.db":     "f6cc6d055f4f9c0557e173db4373135a8a04b4ebdc86e968582c5e8f5768968b",
+	"signal-333.wal":    "83ef25b8071ca57a05565c5c9b9aac6b846235648f7fae00f2ded0002c066258",
+	"signal-deleted.db": "c452ea4632ead59c586e9e099261d9ea9ab6ef1223b498f0925a1c9b27f747e0",
 	"signal-lists.db":   "854b7ac30d03a421a616e6038a0380e82c2d89245b82e9e868173398d13e87d7",
 	"signal-old.db":     "4ee2973d9ce5d2da6c6d0f608b7c2925826f37d5422f7787d8fa6f5081b93fd7",
 	"signal-other.db":   "b177a12589c96df3facb195fbf4d1dad057de49007857b91f5e8e1c6a4e6c641",

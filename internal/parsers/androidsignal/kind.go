@@ -44,6 +44,11 @@ const (
 	flagTimerUpdate      = 0x40000
 	flagEndSession       = 0x400000
 	maskSessionRefresh   = 0x3E000000
+
+	// maskKnown are the bits the app gives a meaning: beside the ones above, 0x80 and 0x40 (delivery), 0x800000 and
+	// 0x200000 (encrypted transport).
+	maskKnown = maskBase | maskSpecial | flagIdentityChanged | flagIdentityDefault | flagIdentityVerified | maskKeyExchange |
+		flagGroupUpdate | flagGroupLeave | flagTimerUpdate | flagEndSession | maskSessionRefresh | 0x80 | 0x40 | 0x800000 | 0x200000
 )
 
 // msgType is a decoded message.type. Label names an event; it is empty for a message and for an unknown type.
@@ -51,10 +56,11 @@ type msgType struct {
 	Direction, Status, Label string
 	Class                    class
 	Body                     bodyFormat
+	Extra                    int64 // bits without a known meaning, beside a type that is known
 }
 
-// decodeType says what v means. A number with a part that is not known gives classUnknown; its direction is still stated
-// when the base type is one of a message.
+// decodeType says what v means. An unknown base or special type gives classUnknown; the direction is still stated when the
+// base type is one of a message. Unknown flag bits do not hide the message: they are in Extra.
 func decodeType(v int64) msgType {
 	if v&^maskAll != 0 {
 		return msgType{Direction: message.DirUnknown}
@@ -83,6 +89,7 @@ func decodeType(v int64) msgType {
 	default:
 		return msgType{Direction: message.DirUnknown}
 	}
+	k.Extra = v &^ maskKnown
 	if s := v & maskSpecial; s != 0 {
 		return k.special(s >> 32)
 	}

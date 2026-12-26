@@ -79,11 +79,22 @@ func TestAnOldDatabaseIsNeverReadInPart(t *testing.T) {
 	}
 }
 
-// A table every record needs must have its columns: without them nothing is read.
+// A table whose rows give records must have its columns: without them nothing is read, and Probe says so.
 func TestANeededTableWithoutItsColumnFails(t *testing.T) {
-	db := patched(t, dbOf(t, "signal-215"), "to_recipient_id INTEGER", "tx_recipient_id INTEGER")
-	if res := parseDB(t, db); res.Err == nil || len(res.Records) != 0 {
-		t.Errorf("err %v, %d records; want an error and no record", res.Err, len(res.Records))
+	for _, tc := range [][2]string{
+		{"to_recipient_id INTEGER", "tx_recipient_id INTEGER"},
+		{"direction INTEGER", "dirextion INTEGER"}, // call
+		{"emoji TEXT NOT NULL", "emoxi TEXT NOT NULL"},
+	} {
+		db := patched(t, dbOf(t, "signal-215"), tc[0], tc[1])
+		if res := parseDB(t, db); res.Err == nil || len(res.Records) != 0 {
+			t.Errorf("%s: err %v, %d records; want an error and no record", tc[1], res.Err, len(res.Records))
+		}
+		h, p := parsertest.NewHarness(t), androidsignal.Parser{}
+		b := parsertest.Fixture{Files: map[string][]byte{"db": db}}.Bundle(h, remotePlain)
+		if got, err := p.Probe(context.Background(), b.Input(h, p, true)); err != nil || got.Status != string(parse.UnsupportedSchema) {
+			t.Errorf("%s: Probe = %+v, %v", tc[1], got, err)
+		}
 	}
 }
 

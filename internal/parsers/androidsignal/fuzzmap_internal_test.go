@@ -60,7 +60,7 @@ func tableColumns() map[string][]string {
 		tblMessage: names(messageSpecs()), tblRecipient: names(recipientSpecs()), tblCall: names(callSpecs()), tblReaction: names(reactionSpecs()),
 		tblThread: {"recipient_id"}, tblGroups: {"title", "active"}, tblMembership: {"recipient_id"}, tblRemapped: {"new_id"},
 		tblAttachment: attachmentColumns(), tblCallLink: {"name", "revoked", "expiration"}, "mention": {"recipient_id", "range_start", "range_length"},
-		"poll": {"_id", "question", "allow_multiple_votes"}, "poll_option": {"option_text", "option_order"},
+		"poll": {"question", "allow_multiple_votes"}, "poll_option": {"option_text", "option_order"},
 	}
 }
 

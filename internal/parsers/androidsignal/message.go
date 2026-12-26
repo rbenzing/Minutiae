@@ -88,6 +88,9 @@ func mapMessage(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, e
 		r.num, r.typ, raw["type"] = v, decodeType(v), v
 	}
 	putText(raw, "type_label", r.typ.Label)
+	if r.typ.Extra != 0 && r.typ.Class != classUnknown {
+		raw["type_unknown_bits"] = r.typ.Extra
+	}
 	if r.typ.Class == classCall && r.hasID {
 		rows, st, err := matchInt(m, tblCall, "message_id", r.id)
 		if err != nil {
@@ -105,6 +108,9 @@ func mapMessage(m parse.MapContext, row parse.Row, e *memo) ([]records.Record, e
 	r.addTime("received", "date_received")
 	r.addTime("server", "date_server")
 	r.kept(messageKept()...)
+	if v, ok := r.int("parent_story_id"); ok && v == -1 { // the reply to the story in row 1: only 0 is idle here
+		raw["parent_story_id"] = v
+	}
 	for _, col := range messageTexts() {
 		putText(raw, col, r.text(col))
 	}
@@ -151,6 +157,12 @@ func (r *messageRow) build() ([]records.Record, error) {
 	if r.hasID {
 		msg.GUID = strconv.FormatInt(r.id, 10)
 	}
+	if from, to := r.from.Raw["recipient_id"], r.to.Raw["recipient_id"]; msg.Direction == message.DirOut && from != nil && from == to {
+		raw["sender_state"] = stateSameSender
+	}
+	if story := r.flag("parent_story_id"); r.typ.Class == classStoryReaction && story != 0 {
+		msg.TargetGUID = strings.TrimPrefix(strconv.FormatInt(story, 10), "-") // the sign says where the app shows it
+	}
 	switch {
 	case msg.Direction == message.DirIn && r.from.Addr != "":
 		msg.Participants = []message.Participant{participant(message.RoleFrom, r.from)}
@@ -159,7 +171,7 @@ func (r *messageRow) build() ([]records.Record, error) {
 	default:
 		msg.ParticipantsUnknown = true
 	}
-	if msg.Status == message.StatusSent && (r.flag("has_delivery_receipt") == 1 || r.flag("has_read_receipt") == 1) {
+	if msg.Status == message.StatusSent && (r.flag("has_delivery_receipt") > 0 || r.flag("has_read_receipt") > 0) {
 		msg.Status = message.StatusDelivered
 	}
 	if at, ok := raw["scheduled_date"].(int64); ok { // planned: it was not sent, so it has no sent time
@@ -168,21 +180,26 @@ func (r *messageRow) build() ([]records.Record, error) {
 			r.rec.Times = append(r.rec.Times, records.NamedTime{Kind: "scheduled", Time: records.Time{T: in.T}})
 		}
 	}
-	msg.Read = r.read(msg.Direction)
+	switch r.typ.Class {
+	case classMessage, classStoryReaction:
+		msg.Read = r.read(msg.Direction)
+	default:
+		r.keepRead()
+	}
 	if err := r.readDeleted(&msg); err != nil {
 		return nil, err
 	}
 	if err := r.readQuote(); err != nil {
 		return nil, err
 	}
-	longText, err := r.readAttachments(&msg)
+	files, err := r.readAttachments(&msg)
 	if err != nil {
 		return nil, err
 	}
 	if err := r.readMentions(); err != nil {
 		return nil, err
 	}
-	r.readBody(&msg, longText)
+	r.readBody(&msg, files.LongText)
 	if err := r.readPoll(); err != nil {
 		return nil, err
 	}
@@ -193,7 +210,7 @@ func (r *messageRow) build() ([]records.Record, error) {
 		msg.Kind = message.KindReaction
 	case r.typ.Class == classUnknown:
 		msg.Kind = message.KindUnknown
-	case len(msg.Attachments) > 0:
+	case files.Media:
 		msg.Kind = message.KindMedia
 	case r.rec.Body != "":
 		msg.Kind = message.KindText
@@ -215,6 +232,13 @@ func (r *messageRow) read(direction string) *bool {
 	}
 	b := v == 1
 	return &b
+}
+
+// keepRead keeps the column read of an event as stored: the app writes 1 there for events nobody has looked at.
+func (r *messageRow) keepRead() {
+	if v, ok := r.int("read"); ok {
+		r.raw["read"] = v
+	}
 }
 
 // counterparty is whom the summary names: the group, else the other person.
@@ -279,31 +303,62 @@ func (r *messageRow) readQuote() error {
 	if v, ok := r.int("quote_missing"); ok && v != 0 {
 		q["missing"] = v
 	}
-	rows, st, err := matchInt(r.m, tblMessage, "date_sent", sent)
+	t := quoteTarget{State: "undecided"} // without the author
+	if aok {
+		if t, err = r.e.quoted(r.m, quoteKey{sent, aid}); err != nil {
+			return err
+		}
+	}
+	putText(q, "target_guid", t.GUID)
+	putText(q, "target_state", t.State)
+	return nil
+}
+
+type quoteKey struct{ Sent, Author int64 }
+
+// quoteTarget is the message a quote names, or why none is named.
+type quoteTarget struct{ GUID, State string }
+
+// quoted finds the message with that sent time and author. A sender that cannot be read could be the author.
+func (e *memo) quoted(m parse.MapContext, k quoteKey) (quoteTarget, error) {
+	const crowded = "too-many-candidates"
+	e.of(m)
+	if e.crowded[k.Sent] {
+		return quoteTarget{State: crowded}, nil
+	}
+	if t, hit := e.quotes[k]; hit {
+		return t, nil
+	}
+	rows, st, err := matchInt(m, tblMessage, "date_sent", k.Sent)
 	if err != nil {
-		return err
+		return quoteTarget{}, err
 	}
-	if st == undecided {
-		q["target_state"] = "undecided"
-		return nil
+	if len(rows) > maxList {
+		e.crowded[k.Sent] = true
+		return quoteTarget{State: crowded}, nil
 	}
-	col, n := r.m.Column(tblMessage, "from_recipient_id"), 0
+	col, n := m.Column(tblMessage, "from_recipient_id"), 0
+	var t quoteTarget
 	for _, row := range rows {
-		if v, k := rowrun.IntCell(row, col); k == rowrun.CellValue && aok && v == aid {
-			if id, ok := row.Rowid(); ok {
-				n++
-				q["target_guid"] = strconv.FormatInt(id, 10)
+		switch v, c := rowrun.IntCell(row, col); c {
+		case rowrun.CellOther, rowrun.CellUnknown:
+			st = undecided
+		case rowrun.CellValue:
+			if id, ok := row.Rowid(); ok && v == k.Author {
+				n, t.GUID = n+1, strconv.FormatInt(id, 10)
 			}
 		}
 	}
-	if n != 1 {
-		delete(q, "target_guid")
-		q["target_state"] = "not-stored"
-		if n > 1 {
-			q["target_state"] = "several"
-		}
+	switch {
+	case st == undecided:
+		t = quoteTarget{State: "undecided"}
+	case n == 0:
+		t.State = "not-stored"
+	case n > 1:
+		t = quoteTarget{State: "several"}
 	}
-	return nil
+	e.quotes[k] = t
+	return t, nil
 }
 
 // related returns the rows of table that name this message; at most maxList, with the total stated under key.
@@ -332,8 +387,8 @@ func (r *messageRow) readMentions() error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	list := make([]any, 0, len(rows))
-	for _, row := range rows {
+	list, size := make([]any, 0, len(rows)), 0
+	for i, row := range rows {
 		c := cells{row: row, cols: rowrun.Resolve(r.m, "mention", "recipient_id", "range_start", "range_length"), raw: r.raw, unknown: r.unknown, prefix: "mention."}
 		id, ok := c.int("recipient_id")
 		w, err := r.e.person(r.m, id, ok)
@@ -345,6 +400,10 @@ func (r *messageRow) readMentions() error {
 			if v, ok := c.int(col); ok {
 				d[key] = v
 			}
+		}
+		if size += textLen(d); size > maxListText {
+			r.raw["mentions_unlisted"] = int64(len(rows) - i)
+			break
 		}
 		list = append(list, d)
 	}
@@ -358,7 +417,7 @@ func (r *messageRow) readPoll() error {
 	if err != nil || len(rows) == 0 {
 		return err
 	}
-	c := cells{row: rows[0], cols: rowrun.Resolve(r.m, "poll", "_id", "question", "allow_multiple_votes"), raw: r.raw, unknown: r.unknown, prefix: "poll."}
+	c := cells{row: rows[0], cols: rowrun.Resolve(r.m, "poll", "question", "allow_multiple_votes"), raw: r.raw, unknown: r.unknown, prefix: "poll."}
 	d := map[string]any{"question": c.text("question")}
 	if v, ok := c.int("allow_multiple_votes"); ok {
 		d["multiple"] = v
@@ -367,7 +426,7 @@ func (r *messageRow) readPoll() error {
 	if r.rec.Body == "" {
 		r.rec.Body = c.text("question")
 	}
-	id, ok := c.int("_id")
+	id, ok := rows[0].Rowid()
 	if !ok {
 		return nil
 	}
@@ -384,10 +443,16 @@ func (r *messageRow) readPoll() error {
 		text  string
 	}
 	var list []option
-	for _, row := range opts[:min(len(opts), maxList)] {
+	size := 0
+	for i, row := range opts[:min(len(opts), maxList)] {
 		o := cells{row: row, cols: rowrun.Resolve(r.m, "poll_option", "option_text", "option_order"), raw: r.raw, unknown: r.unknown, prefix: "poll_option."}
 		n, _ := o.int("option_order")
-		list = append(list, option{n, o.textAs("option_text", "poll.option")})
+		text := o.textAs("option_text", "poll.option")
+		if size += len(text); size > maxListText {
+			d["options_unlisted"] = int64(len(opts) - i)
+			break
+		}
+		list = append(list, option{n, text})
 	}
 	if len(opts) > maxList {
 		d["options_total"] = int64(len(opts))
@@ -418,7 +483,7 @@ func (r *messageRow) readBody(msg *message.Message, longText bool) {
 	case format == bodyPayment:
 		raw["payment_id"] = cleanField(raw, "payment_id", body)
 	case format == bodyProfileChange, format == bodyThreadMerge, format == bodySessionSwitchover:
-		fs, _ := encodedBody(body)
+		fs, ok := encodedBody(body)
 		var got []fact
 		switch format {
 		case bodyProfileChange:
@@ -429,19 +494,21 @@ func (r *messageRow) readBody(msg *message.Message, longText bool) {
 			got = firstText(fs, "e164")
 		}
 		if len(got) == 0 {
-			state("undecodable")
+			state(emptyState(ok))
 		} else if len(facts) == 0 {
 			facts = got
 		}
+	case r.typ.Class == classMessage && r.unknown["story_type"] != nil:
+		state("not-shown-story-type-unreadable") // it may be the encoded text of a story
 	case r.typ.Class == classMessage && (story == 3 || story == 4): // a text story: StoryTextPost, whose field 1 is the text
-		fs, _ := encodedBody(body)
+		fs, ok := encodedBody(body)
 		for _, f := range fs {
 			if f.N == 1 && f.Data != nil {
 				text, raw["body_format"] = f.Data, "story-text"
 			}
 		}
 		if raw["body_format"] == nil {
-			state("undecodable")
+			state(emptyState(ok))
 		}
 	default:
 		text = body
@@ -473,7 +540,7 @@ func (r *messageRow) extras() []fact {
 	}
 	fs, ok := readFields(b)
 	if !ok {
-		r.raw["message_extras_state"] = "undecodable"
+		r.raw["message_extras_state"] = stateUndecodable
 		return nil
 	}
 	var facts []fact
