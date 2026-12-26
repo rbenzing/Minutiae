@@ -99,6 +99,7 @@ const (
 	dirDecodeSQL    = "internal/decode/sqlitedb"
 	dirDecodeRec    = "internal/decode/sqlitedb/recrun"
 	dirDecodeCensus = "internal/decode/sqlitedb/census"
+	dirDecodeCipher = "internal/decode/sqlcipher"
 	dirRTAll        = "internal/recordtypes/all"
 	dirSqlitefile   = "internal/sqlitefile"
 	dirParsers      = "internal/parsers"
@@ -340,6 +341,11 @@ var stdDirAllow = map[string]map[string]bool{
 		"internal/parsers/ioscalendar": true, "internal/parsers/androidtelegram": true, "internal/parsers/androidgooglemessages": true,
 		"internal/parsers/iostelegram": true,
 	},
+	// The decryption of an SQLCipher database (plan 10A) needs its cipher, its MAC and its key derivation. No parser may
+	// import any of them: a parser has no key.
+	"crypto/aes": {dirDecodeCipher: true}, "crypto/cipher": {dirDecodeCipher: true}, "crypto/hmac": {dirDecodeCipher: true},
+	"crypto/pbkdf2": {dirDecodeCipher: true}, "crypto/sha1": {dirDecodeCipher: true}, "crypto/sha512": {dirDecodeCipher: true},
+	"hash": {dirDecodeCipher: true},
 }
 
 func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
@@ -355,10 +361,12 @@ func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
 		// the one exception: the all package, which only blank-imports the type packages so that one import
 		// installs every validator (it holds no code of its own: it has no other import and no declaration)
 		return class == pcParser || dirRel == dirRTAll && recordTypePackages[rel]
+	case under(dirDecodeCipher): // decryption needs a key, which no parser and no other decoder has
+		return false
 	case under(dirDecode): // decoders
 		return class == pcDecode || class == pcParser
 	case rel == dirSqlitefile: // the sqlite file reader: its decoder, the typed recovery runner and the parsers
-		return class == pcParser || dirRel == dirDecodeSQL || dirRel == dirDecodeRec || dirRel == dirDecodeCensus // the recovery runner consumes sqlitefile.RecoveredRow; census reads the live view like sqlitedb does
+		return class == pcParser || dirRel == dirDecodeSQL || dirRel == dirDecodeRec || dirRel == dirDecodeCensus || dirRel == dirDecodeCipher // the recovery runner consumes sqlitefile.RecoveredRow; census reads the live view like sqlitedb does; sqlcipher uses the log checksum
 	}
 	return false
 }
@@ -1302,6 +1310,7 @@ var purityRequired = []string{
 	"internal/decode/tl",
 	"internal/decode/postbox",
 	"internal/decode/fts5",
+	"internal/decode/sqlcipher",
 	"internal/parsers/ioswacalls",
 	"internal/parsers/ioswacontacts",
 	"internal/parsers/androidcalendar",
@@ -1503,6 +1512,11 @@ func TestPurityAllowlistSelfTest(t *testing.T) {
 		{pcDecode, dirDecodeSQL, m + "internal/sqlitefile", true},
 		{pcDecode, dirDecodeRec, m + "internal/sqlitefile", true},
 		{pcDecode, dirDecodeCensus, m + "internal/sqlitefile", true},
+		{pcDecode, dirDecodeCipher, m + "internal/sqlitefile", true},
+		{pcDecode, dirDecodeCipher, "crypto/aes", true},
+		{pcDecode, dirDecodeSQL, "crypto/aes", false},
+		{pcParser, fixtureParserDir, "crypto/hmac", false},
+		{pcParser, fixtureParserDir, m + dirDecodeCipher, false},
 		{pcDecode, dirDecodeSQL + "/cellx", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL + "/rowrun", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL, m + "internal/parse", true},
@@ -1983,6 +1997,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/decode/tl":                 pcDecode,
 		"internal/decode/postbox":            pcDecode,
 		"internal/decode/fts5":               pcDecode,
+		"internal/decode/sqlcipher":          pcDecode,
 		"internal/sqlitefile":                pcSqlitefile,
 		"internal/parsers/androidmms":        pcParser,
 		"internal/parsers/androidmms/helper": pcParser,

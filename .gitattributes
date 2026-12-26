@@ -28,3 +28,4 @@ internal/parsers/** -text
 internal/parsers/**/*.go text eol=lf
 internal/records/recordstest/testdata/** -text
 internal/decode/typedstream/testdata/*.typedstream binary
+internal/decode/sqlcipher/testdata/** -text
