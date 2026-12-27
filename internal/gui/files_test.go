@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -81,6 +82,26 @@ func TestFilesPage(t *testing.T) {
 	}
 }
 
+// A file that is lost is an integrity failure of the window also when the page that names it was not opened.
+func TestFilesPageTellsOfAnotherPage(t *testing.T) {
+	c := recordstest.NewCase(t)
+	for i := range tilesPerPage {
+		recordstest.AddArtifact(t, c, strconv.Itoa(i)+".jpg", object(t, "jpeg-baseline.jpg"))
+	}
+	lost := recordstest.AddArtifact(t, c, "lost.jpg", []byte("x"))
+	name := filepath.Join(c.Dir, filepath.FromSlash(lost.Path))
+	if err := errors.Join(os.Chmod(name, 0o600), os.Remove(name)); err != nil {
+		t.Fatal(err)
+	}
+	err := opened(t, c, func(address string) {
+		page := open(t, address).must("/files")
+		contains(t, "the page", page, "61 files", "1 file cannot be opened as it was recorded")
+	})
+	if !errors.Is(err, evidence.ErrIntegrity) {
+		t.Errorf("the window ended with %v", err)
+	}
+}
+
 // The JPEG picture inside a raw file is shown, and called what it is.
 func TestPreviewOfARawPhoto(t *testing.T) {
 	c := recordstest.NewCase(t)
@@ -141,7 +162,8 @@ func (w touching) Write(b []byte) (int, error) {
 	return w.ResponseWriter.Write(b)
 }
 
-// A file that changes while it is sent is an integrity failure of the window: what was sent of it is not vouched for.
+// A file that changes while it is sent is an integrity failure of the window: what was sent of it is not vouched for. One
+// that another program only touched is not: its bytes are compared again.
 func TestAChangeWhileSending(t *testing.T) {
 	c := recordstest.NewCase(t)
 	photo := recordstest.AddArtifact(t, c, "a.jpg", object(t, "jpeg-baseline.jpg"))
@@ -155,19 +177,29 @@ func TestAChangeWhileSending(t *testing.T) {
 		path string
 		h    http.HandlerFunc
 	}{{photo, "/file?id=" + photo.ID, s.raw(s.file)}, {heic, "/heic?data=yes&id=" + heic.ID, s.raw(s.heic)}} {
-		s.integrity = nil
 		name := filepath.Join(c.Dir, filepath.FromSlash(x.a.Path))
-		w := touching{httptest.NewRecorder(), func() {
-			if err := os.Chtimes(name, time.Unix(1, 0), time.Unix(1, 0)); err != nil {
-				t.Error(err)
-			}
-		}}
 		if err := os.Chmod(name, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		x.h(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, x.path, nil))
-		if !errors.Is(s.integrity, evidence.ErrIntegrity) {
-			t.Errorf("%s: %v", x.path, s.integrity)
+		for i, changed := range []bool{false, true} {
+			s.integrity = nil
+			done := false
+			w := touching{httptest.NewRecorder(), func() {
+				if done {
+					return
+				}
+				done = true
+				if changed {
+					flip(t, c, x.a, 30)
+				}
+				if err := os.Chtimes(name, time.Time{}, time.Unix(int64(1+i), 0)); err != nil {
+					t.Error(err)
+				}
+			}}
+			x.h(w, httptest.NewRequestWithContext(t.Context(), http.MethodGet, x.path, nil))
+			if !done || errors.Is(s.integrity, evidence.ErrIntegrity) != changed {
+				t.Errorf("%s, its bytes changed: %v: %v", x.path, changed, s.integrity)
+			}
 		}
 	}
 }

@@ -12,9 +12,10 @@ import (
 	"testing"
 )
 
-// jpegSized is the start of a JPEG picture of w x h with the frame type sof (0xC0 baseline, 0xC3 lossless), n bytes long.
+// jpegSized is the start of a JPEG picture of w x h with the frame type sof (0xC0 baseline, 0xC3 lossless), n bytes long:
+// some metadata, a table of quantisation (cut short), the frame and the scan.
 func jpegSized(sof byte, w, h uint16, n int) []byte {
-	b := slices.Concat([]byte("\xff\xd8\xff\xe1\x00\x04ab\xff"), []byte{sof, 0, 11, 8}, u16(h, w), []byte{1, 1, 0x11, 0})
+	b := slices.Concat([]byte("\xff\xd8\xff\xe1\x00\x04ab\xff\xdb\x00\x03\x00\xff"), []byte{sof, 0, 11, 8}, u16(h, w), []byte("\x01\x01\x11\x00\xff\xda"))
 	return append(b, make([]byte, n-len(b))...)
 }
 
@@ -63,6 +64,16 @@ func TestReadPreview(t *testing.T) {
 				t.Errorf("%v, next %d: %+v, %v", bo, next, p, err)
 			}
 		}
+	}
+}
+
+// A picture whose tables are elsewhere in the file cannot be shown by itself: a smaller whole one is taken.
+func TestReadPreviewTakesAWholePicture(t *testing.T) {
+	b, large := rawOf(binary.LittleEndian, 0)
+	at := bytes.Index(b, large)
+	b[at+9] = 0xE2 // the table is now metadata
+	if p, err := preview(b); err != nil || p.Width != 160 {
+		t.Errorf("%+v, %v", p, err)
 	}
 }
 

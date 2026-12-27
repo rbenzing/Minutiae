@@ -134,7 +134,7 @@ func (f *file) picture() (Picture, bool) {
 		return Picture{}, false
 	}
 	p.Codec = codecOf(p.Config)
-	f.colour(&p, whole.colour, tile.colour)
+	p.colour(whole.colour, tile.colour)
 	total := int64(0)
 	for _, id := range tiles {
 		x, ok := f.shape(props, id)
@@ -188,8 +188,27 @@ type property struct {
 }
 
 type properties struct {
-	all []box
-	of  map[int64][]property
+	all   []box
+	of    map[int64][]property
+	begin map[int64][]byte // of the properties read so far, by number: many items name the same one, many times
+}
+
+// start is the first n bytes of property no, which are read once. An n larger than before is not asked for.
+func (f *file) start(p properties, no, n int64) []byte {
+	const where = "heif-properties"
+	if b, ok := p.begin[no]; ok {
+		return b
+	}
+	x := p.all[no-1]
+	if x.size < n {
+		f.problem(where, Malformed)
+		return nil
+	}
+	b := f.exactly(where, x.off, n)
+	if b != nil {
+		p.begin[no] = b
+	}
+	return b
 }
 
 // properties reads which properties the items have.
@@ -217,7 +236,7 @@ func (f *file) properties(iprp box) (out properties, ok bool) {
 		noW = 2
 	}
 	c := &cursor{b: b[8:]}
-	out.of = map[int64][]property{}
+	out.of, out.begin = map[int64][]property{}, map[int64][]byte{}
 	for range min(be32(b[4:]), int64(len(b))) { // an item takes a byte or more
 		id, n := c.uint(idW), c.uint(1)
 		var uses []property
@@ -238,7 +257,7 @@ func (f *file) properties(iprp box) (out properties, ok bool) {
 type shape struct {
 	w, h   int64
 	config *box
-	colour *box // the one that states numbers, not a profile
+	colour []byte // the start of the box that states numbers, not a profile
 	turns  []string
 }
 
@@ -257,13 +276,13 @@ func (f *file) shape(p properties, id int64) (out shape, ok bool) {
 		case "hvcC":
 			out.config = b
 		case "ispe":
-			v := f.content(where, b, 12)
+			v := f.start(p, use.no, 12)
 			if v == nil {
 				return out, false
 			}
 			out.w, out.h = be32(v[4:]), be32(v[8:])
 		case "irot", "imir":
-			v := f.content(where, b, 1)
+			v := f.start(p, use.no, 1)
 			if v == nil {
 				return out, false
 			}
@@ -273,8 +292,12 @@ func (f *file) shape(p properties, id int64) (out shape, ok bool) {
 				out.turns = append(out.turns, "mirror-"+strconv.Itoa(int(v[0]&1)))
 			}
 		case "colr":
-			if v := f.content(where, b, 4); len(v) >= 4 && string(v[:4]) == "nclx" {
-				out.colour = b
+			v := f.start(p, use.no, min(b.size, colourBytes))
+			if v == nil {
+				return out, false
+			}
+			if len(v) >= 4 && string(v[:4]) == "nclx" {
+				out.colour = v
 			}
 		case "pixi", "pasp":
 		default:

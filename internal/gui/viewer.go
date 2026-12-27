@@ -187,7 +187,7 @@ func (s *Server) unread(r *http.Request, out shown, err error) shown {
 	return out
 }
 
-const noTIFF = "This is a TIFF or raw camera picture without a JPEG picture inside: browsers do not show this format."
+const noTIFF = "This is a TIFF or raw camera picture without a JPEG picture inside that can be shown by itself: browsers do not show this format."
 
 // whyNot is the reason why a file that begins with head is not shown.
 func whyNot(head []byte) string {

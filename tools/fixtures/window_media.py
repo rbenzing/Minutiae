@@ -3,11 +3,13 @@
 
   python3 tools/fixtures/window_media.py FFMPEG OUTDIR
 
-FFMPEG is an ffmpeg with libx265. Files:
+FFMPEG is an ffmpeg with libx265 and libx264. Files:
 
   hevc.mp4        1 s of testsrc, 64x48, HEVC, as phones record it
   heic-grid.heic  a HEIC picture of 160x112 made of 3x2 tiles of 64x64, each of one colour, with the properties irot 1
                   (a quarter turn against the clock) and imir 1 (left to right), in this order
+  long.mp4        20 s of testsrc, 64x48, H.264 with a whole picture every second, the index first: long enough to be
+                  played before its end is read
 
 No tool at hand writes a HEIC with a chosen grid, so the boxes are written here, after ISO/IEC 23008-12. The colours of
 the tiles, in the order of the grid: red, green, blue, yellow, magenta, cyan.
@@ -52,6 +54,8 @@ def main():
     tool, out = sys.argv[1], pathlib.Path(sys.argv[2])
     out.mkdir(parents=True, exist_ok=True)
     ffmpeg(tool, "testsrc=size=64x48:rate=10:duration=1", "-x265-params", X265, "-tag:v", "hvc1", "-map_metadata", "-1", str(out / "hevc.mp4"))
+    subprocess.run([tool, "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc=size=64x48:rate=10:duration=20", "-c:v", "libx264", "-g", "10",
+                    "-pix_fmt", "yuv420p", "-threads", "1", "-fflags", "+bitexact", "-flags:v", "+bitexact", "-map_metadata", "-1", "-movflags", "+faststart", str(out / "long.mp4")], check=True)
     tiles, sets = [], None
     for c in COLOURS:
         nal = units(ffmpeg(tool, "color=c=%s:size=64x64:rate=1:duration=1" % c, "-x265-params", X265, "-frames:v", "1", "-f", "hevc", "-"))

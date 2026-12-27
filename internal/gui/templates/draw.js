@@ -16,10 +16,17 @@
   document.addEventListener("error", async (e) => {
     const el = e.target;
     if (!["IMG", "VIDEO", "AUDIO"].includes(el.tagName) || !el.closest("figure")) return;
+    const at = el.currentTime; // of a video or a sound
     let text = "The browser cannot show this file: it is damaged, or of a format that this browser does not read.";
     try {
       const r = await fetch(el.src, {headers: {Range: "bytes=0-0"}});
-      if (!r.ok) text = whyNot(r);
+      if (!r.ok) {
+        text = whyNot(r);
+      } else if (at > 0) {
+        say(el, "It broke off at " + at.toFixed(1) + " seconds: what follows is damaged or could not be read. What is before can be played again.");
+        el.load(); // after a failure a player plays nothing more, not even what it has shown
+        return;
+      }
     } catch {
       text = "The file could not be read: the window has no answer.";
     }
@@ -64,9 +71,11 @@
     const on = canvas.getContext("2d");
     on.setTransform(new DOMMatrix([1 / less, 0, 0, 1 / less, 0, 0]).multiply(m));
     let drawn = 0, odd = 0, failed = null;
+    const spare = p.sizes.length === 1 ? 1 : 0; // HEVC cuts most pictures to even sizes only; beside another tile a pixel more would show
+    const fits = (is, stated) => is >= stated && is <= stated + spare;
     const decoder = new VideoDecoder({
       output: (frame) => {
-        if (frame.displayWidth !== p.tileWidth || frame.displayHeight !== p.tileHeight) odd++;
+        if (!fits(frame.displayWidth, p.tileWidth) || !fits(frame.displayHeight, p.tileHeight)) odd++;
         on.drawImage(frame, (frame.timestamp % p.columns) * p.tileWidth, Math.floor(frame.timestamp / p.columns) * p.tileHeight);
         frame.close();
         drawn++;

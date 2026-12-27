@@ -128,7 +128,7 @@ func (s *Server) artifact(r *http.Request) (view, error) {
 	}
 	byID := index(man)
 	var files []shown
-	if s.isMedia(evidence.NewManifestIndex(man), a) { // most artifacts are not
+	if is, _ := s.isMedia(evidence.NewManifestIndex(man), a); is { // most artifacts are not; look meets the error too
 		files = append(files, s.look(r, named{ID: id}, byID))
 	}
 	var entry bytes.Buffer

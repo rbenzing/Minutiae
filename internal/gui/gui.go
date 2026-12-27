@@ -69,7 +69,7 @@ type Server struct {
 	searchLimit time.Duration
 
 	conversations once[[]comms.Conversation]
-	mediaFiles    once[[]evidence.ManifestRecord] // every picture, video and sound among the artifacts
+	mediaFiles    once[mediaList] // every picture, video and sound among the artifacts
 
 	mu        sync.Mutex
 	summary   *summary // the numbers of the first page: nothing changes them while the case is held
@@ -82,7 +82,7 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, conversations: newOnce[[]comms.Conversation](), mediaFiles: newOnce[[]evidence.ManifestRecord]()}
+	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, conversations: newOnce[[]comms.Conversation](), mediaFiles: newOnce[mediaList]()}
 	s.mux.HandleFunc("/{$}", s.page(s.overview))
 	s.mux.HandleFunc("/records", s.page(s.records, append(listFields, "q", "mode", "untimed")...))
 	s.mux.HandleFunc("/record", s.page(s.record, "id"))

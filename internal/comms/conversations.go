@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/records"
@@ -12,11 +13,12 @@ import (
 )
 
 // Conversation is the messages of one thread: a thread that one parser found in one artifact, as thread ids are local to
-// their database. Its messages can have several channels: a phone keeps the texts and the pictures sent to a person in one
-// thread. With an empty Thread it is the messages of one channel, parser and artifact that name no thread, which are no
+// their database. What the recovery pass of that parser found there is in it too: each such record says that it is not
+// live. Its messages can have several channels: a phone keeps the texts and the pictures sent to a person in one thread.
+// With an empty Thread it is the messages of one channel, parser and artifact that name no thread, which are no
 // conversation.
 type Conversation struct {
-	Artifact, Parser, Thread string
+	Artifact, Parser, Thread string   // Parser is without the suffix of its recovery pass
 	Channels                 []string // of its messages, in the order they are first met
 	Titles                   []string // the distinct titles its messages give it, at most maxNames
 	TitlesCut                bool     // there are more titles
@@ -37,10 +39,13 @@ type Member struct{ Address, Name string }
 type talkKey struct{ artifact, parser, thread, channel string }
 
 func talkOf(f records.Full, m message.Message) talkKey {
+	k := talkKey{artifact: f.ArtifactID, parser: strings.TrimSuffix(f.Parser.Name, ".recover")}
 	if m.Thread == nil || m.Thread.ID == "" {
-		return talkKey{artifact: f.ArtifactID, parser: f.Parser.Name, channel: m.Channel}
+		k.channel = m.Channel
+	} else {
+		k.thread = m.Thread.ID
 	}
-	return talkKey{artifact: f.ArtifactID, parser: f.Parser.Name, thread: m.Thread.ID}
+	return k
 }
 
 // Conversations are the conversations of the messages f selects, the one with the latest message first. Its errors are

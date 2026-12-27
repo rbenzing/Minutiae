@@ -115,12 +115,13 @@ func (t *block) jpegIn(off int64) (p Preview, more []int64) {
 }
 
 // jpegSize is the size that the JPEG picture at x states, or zero when that is none of the kinds browsers show: baseline,
-// extended or progressive, with 8 bits a value. The raw data of a camera can be a lossless JPEG.
+// extended or progressive, with 8 bits a value, and with its tables. The raw data of a camera can be a lossless JPEG, and a
+// TIFF can keep the tables of its pictures elsewhere.
 func (f *file) jpegSize(x Extent) (w, h int64) {
 	if string(f.upTo(x.Off, min(2, x.Size))) != "\xff\xd8" {
 		return 0, 0
 	}
-	pos, end := x.Off+2, x.Off+x.Size
+	pos, end, table := x.Off+2, x.Off+x.Size, false
 	for range maxSegments {
 		b := f.upTo(pos, min(9, end-pos))
 		if len(b) < 9 || b[0] != 0xFF {
@@ -131,12 +132,18 @@ func (f *file) jpegSize(x Extent) (w, h int64) {
 			if b[4] != 8 {
 				return 0, 0
 			}
-			return be16(b[7:]), be16(b[5:])
+			w, h = be16(b[7:]), be16(b[5:])
+		case m == 0xDA: // the picture itself
+			if table {
+				return w, h
+			}
+			return 0, 0
 		case m >= 0xE0, m == 0xDB, m == 0xC4, m == 0xDD: // metadata and tables
-			pos += 2 + max(2, be16(b[2:]))
+			table = table || m == 0xDB
 		default:
 			return 0, 0
 		}
+		pos += 2 + max(2, be16(b[2:]))
 	}
 	return 0, 0
 }

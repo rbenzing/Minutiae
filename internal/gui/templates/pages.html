@@ -69,7 +69,7 @@
 {{end}}
 
 {{define "conversations"}}<p>{{.Count}}</p>
-<p class="note">A conversation is one thread as one parser found it in one database, with all its channels, such as SMS and MMS. The same chat in two databases is two conversations, and people are never merged. Results replaced by a later run are left out.</p>
+<p class="note">A conversation is one thread as one parser found it in one database, with all its channels, such as SMS and MMS, and with the messages recovered from it. The same chat in two databases is two conversations, and people are never merged. Results replaced by a later run are left out.</p>
 {{if .Talks}}<table><thead><tr><th scope="col">latest message</th><th scope="col">conversation</th><th scope="col">people</th><th scope="col">channel</th><th scope="col">messages</th></tr></thead><tbody>
 {{range .Talks}}<tr><td class="when">{{.Last}}</td><td dir="auto"><a href="/conversation?no={{.No}}">{{if .Title}}{{template "value" .Title}}{{else}}no title{{end}}</a></td><td class="people" dir="auto">{{template "value" .People}}</td><td>{{template "inline" .Channel}}</td><td>{{count .Messages}}{{if .NotLive}} <span class="why">{{count .NotLive}} not live</span>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p>The case holds no message.</p>{{end}}
@@ -103,11 +103,12 @@
 {{else if eq .Kind "heic"}}<canvas data-heic="{{.ID}}"{{if .Small}} data-small="yes"{{end}} width="1" height="1"></canvas>
 {{else if eq .Kind "video"}}<video controls preload="{{if .Small}}none{{else}}metadata{{end}}" src="{{.Address}}"></video>
 {{else if eq .Kind "audio"}}<audio controls preload="{{if .Small}}none{{else}}metadata{{end}}" src="{{.Address}}"></audio>
-{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if .Preview}}<span class="note">The JPEG picture inside this TIFF or raw camera file, {{.Preview}} pixels: browsers do not show the file itself.</span> {{end}}{{if .Kind}}<span class="says">{{if eq .Kind "heic"}}Drawn by the browser from the HEIC original: please wait.{{end}}</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}</figcaption></figure>
+{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if .Preview}}<span class="note">The JPEG picture inside this TIFF or raw camera file, {{.Preview}} pixels: browsers do not show the file itself. It can lie on its side.</span> {{end}}{{if .Kind}}<span class="says">{{if eq .Kind "heic"}}Drawn by the browser from the HEIC original: please wait.{{end}}</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}</figcaption></figure>
 {{end}}
 
 {{define "everyfile"}}<p>{{.Count}}</p>
-<p class="note">Here is every artifact of the case that is a picture, a video or a sound by its first bytes or its name, also those that no record names. Files inside an image or a backup are here once they are extracted. A file is compared with its hash when it is shown or played. <a href="/media">The records of photos and videos</a></p>
+{{if .Lost}}<p class="why">INTEGRITY FAILURE: {{.Lost}} cannot be opened as it was recorded. Each is in this list with the reason.</p>
+{{end}}<p class="note">Here is every artifact of the case that is a picture, a video or a sound by its first bytes or its name, also those that no record names. Files inside an image or a backup are here once they are extracted. A file is compared with its hash when it is shown or played. <a href="/media">The records of photos and videos</a></p>
 {{if anyShown .Files}}<script>{{script}}</script>
 {{end}}{{if .Files}}<div class="tiles">{{range .Files}}<section>{{template "file" .}}</section>
 {{end}}</div>{{end}}

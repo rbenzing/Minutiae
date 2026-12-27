@@ -68,6 +68,16 @@ func TestConversations(t *testing.T) {
 	if got[0].Thread != "" || x.TitlesCut || !got[3].TitlesCut || len(got[3].Titles) != 8 {
 		t.Errorf("%+v, %+v", got[0], got[3])
 	}
+	// what the recovery pass of the parser finds stands in the chat it was deleted from
+	again := parser
+	again.Name += ".recover"
+	recordstest.Ingest(t, c, again, []string{one}, []records.Record{msg(one, message.Message{Thread: th("7", "")}, at(4*time.Minute))}) // 17
+	if got, err = comms.Conversations(ctx, r, records.Filter{}); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 4 || !slices.Equal(got[2].Records, []int64{2, 1, 6, 17, 4}) || got[2].Parser != parser.Name {
+		t.Errorf("with a recovered message: %+v", got)
+	}
 	defer comms.SetBounds(1, 1, 1)()
 	if _, err := comms.Conversations(ctx, r, records.Filter{}); !errors.Is(err, comms.ErrTooLarge) {
 		t.Errorf("past the bound: %v", err)

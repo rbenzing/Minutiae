@@ -18,20 +18,23 @@ var mediaNames = strings.Fields(`.jpg .jpeg .jpe .jfif .png .gif .webp .bmp .hei
 	.raf .orf .rw2 .mp4 .m4v .mov .qt .3gp .3g2 .mkv .webm .avi .mpg .mpeg .wmv .flv .mp3 .m4a .aac .wav .ogg .oga .opus .flac .amr .awb .caf .wma .qcp`)
 
 // isMedia says whether a is a picture, a video or a sound by its first bytes or its name. A file that cannot be opened
-// could be one, and counts as one: its page says what is wrong.
-func (s *Server) isMedia(ix *evidence.ManifestIndex, a evidence.ManifestRecord) bool {
-	for _, name := range []string{a.Path, a.Source.RemotePath} {
-		if slices.Contains(mediaNames, strings.ToLower(path.Ext(name))) {
-			return true
-		}
-	}
+// could be one, and counts as one, with the error.
+func (s *Server) isMedia(ix *evidence.ManifestIndex, a evidence.ManifestRecord) (bool, error) {
 	f, _, err := s.c.OpenArtifactIn(ix, a.ID)
 	if err != nil {
-		return true
+		return true, err
 	}
 	defer func() { _ = f.Close() }()
+	for _, name := range []string{a.Path, a.Source.RemotePath} {
+		if slices.Contains(mediaNames, strings.ToLower(path.Ext(name))) {
+			return true, nil
+		}
+	}
 	head, err := headOf(f)
-	return err != nil || mediaType(head) != "" || isHEIC(head) || len(head) > 0 && whyNot(head) != notShown
+	if err != nil {
+		return true, err
+	}
+	return mediaType(head) != "" || isHEIC(head) || len(head) > 0 && whyNot(head) != notShown, nil
 }
 
 // headOf is what the type of a file is read from.
@@ -44,20 +47,31 @@ func headOf(f io.ReaderAt) ([]byte, error) {
 	return b[:n], err
 }
 
-// readMedia finds the pictures, videos and sounds among all artifacts, in the order of the manifest.
-func (s *Server) readMedia(ctx context.Context) ([]evidence.ManifestRecord, error) {
+// mediaList are the pictures, videos and sounds among all artifacts, in the order of the manifest. Lost of them are not
+// what was recorded: missing, or of another size.
+type mediaList struct {
+	files []evidence.ManifestRecord
+	lost  int
+}
+
+// readMedia finds them. A lost one stands for the window at once: nobody need open the page that has it.
+func (s *Server) readMedia(r *http.Request) (out mediaList, err error) {
 	man, err := s.c.Manifest()
 	if err != nil {
-		return nil, err
+		return out, err
 	}
 	ix := evidence.NewManifestIndex(man)
-	var out []evidence.ManifestRecord
 	for _, a := range man {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		if err := r.Context().Err(); err != nil {
+			return out, err
 		}
-		if s.isMedia(ix, a) {
-			out = append(out, a)
+		is, err := s.isMedia(ix, a)
+		if errors.Is(err, evidence.ErrIntegrity) {
+			s.failed(r, err)
+			out.lost++
+		}
+		if is {
+			out.files = append(out.files, a)
 		}
 	}
 	return out, nil
@@ -65,10 +79,11 @@ func (s *Server) readMedia(ctx context.Context) ([]evidence.ManifestRecord, erro
 
 // files is the page of every picture, video and sound that the case holds, named by a record or not.
 func (s *Server) files(r *http.Request) (view, error) {
-	all, err := s.mediaFiles.get(r.Context(), s.readMedia)
+	found, err := s.mediaFiles.get(r.Context(), func(context.Context) (mediaList, error) { return s.readMedia(r) })
 	if err != nil {
 		return view{}, err
 	}
+	all := found.files
 	p, err := pageOf(r, len(all), tilesPerPage)
 	if err != nil {
 		return view{}, err
@@ -80,9 +95,12 @@ func (s *Server) files(r *http.Request) (view, error) {
 	byID := index(man)
 	d := struct {
 		part
-		Count string
-		Files []shown
+		Count, Lost string
+		Files       []shown
 	}{part: p, Count: number(int64(len(all)), "file")}
+	if found.lost > 0 {
+		d.Lost = number(int64(found.lost), "file")
+	}
 	for _, a := range all[p.From:p.To] {
 		x := s.look(r, named{a.ID, a.Path}, byID)
 		x.Small = true

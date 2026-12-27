@@ -169,7 +169,7 @@ func (s *Server) raw(serve func(http.ResponseWriter, *http.Request) error) http.
 }
 
 // stored opens the artifact that r names, after its hash was checked. Its function returns an integrity failure when the
-// file changed since.
+// file changed since: when its size or time did, its bytes are compared again.
 func (s *Server) stored(r *http.Request) (*os.File, evidence.ManifestRecord, func() error, error) {
 	f, a, err := s.c.OpenArtifact(r.URL.Query().Get("id"))
 	if errors.Is(err, evidence.ErrUnknownArtifact) {
@@ -183,11 +183,11 @@ func (s *Server) stored(r *http.Request) (*os.File, evidence.ManifestRecord, fun
 		return nil, a, nil, err
 	}
 	return f, a, func() error {
-		c := s.checkOf(a)
-		c.mu.Lock()
-		defer c.mu.Unlock()
-		if !c.holds(f) {
-			return fmt.Errorf("%w: artifact %s (%s) changed while it was sent to the window", evidence.ErrIntegrity, a.ID, a.Path)
+		if _, err := f.Seek(0, io.SeekStart); err != nil {
+			return err
+		}
+		if err := s.verify(r.Context(), f, a); err != nil {
+			return fmt.Errorf("%w: artifact %s (%s) changed while it was sent to the window: %w", evidence.ErrIntegrity, a.ID, a.Path, err)
 		}
 		return nil
 	}, nil

@@ -24,13 +24,16 @@ func colourOf(codes [3]int64, full bool) *Colour {
 	return c
 }
 
+// colourBytes is the size of a box that states colours as numbers.
+const colourBytes = 11
+
 // colour finds how the colours of p are stated: by the file, which outranks the stream, by the stream, or by neither.
-func (f *file) colour(p *Picture, stated ...*box) {
-	for _, b := range stated {
-		if b == nil {
+func (p *Picture) colour(stated ...[]byte) {
+	for _, v := range stated {
+		if v == nil {
 			continue
 		}
-		if v := f.content("heif-colour", b, 11); v != nil {
+		if len(v) == colourBytes {
 			p.Colour = colourOf([3]int64{be16(v[4:]), be16(v[6:]), be16(v[8:])}, v[10]&0x80 != 0)
 		}
 		p.ColourKnown = p.Colour != nil

@@ -212,6 +212,37 @@ func TestRealBrowserSaysWhyNot(t *testing.T) {
 	}
 }
 
+// A video whose end is damaged keeps its player: what is before the damage is evidence, and can be played again.
+func TestRealBrowserKeepsAVideoThatBreaksOff(t *testing.T) {
+	browser := installedBrowser(t)
+	c := recordstest.NewCase(t)
+	film := browserFile(t, "long.mp4")
+	clear(film[len(film)/5:]) // of 20 seconds
+	id := recordstest.AddArtifact(t, c, "film.mp4", film).ID
+	s, err := gui.New(c, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Run(t.Context(), func(ctx context.Context, address string) error {
+		play := func(page string) string { return strings.ReplaceAll(page, "<video ", "<video autoplay muted ") } // and so again after each break
+		page := string(visit(ctx, t, browser, address, "/artifact?id="+id, play, "--dump-dom"))
+		if _, body, ok := strings.Cut(page, "</script>"); !ok || strings.Count(body, "<video") != 1 || !strings.Contains(body, "It broke off at ") || !strings.Contains(body, "can be played again") {
+			t.Errorf("the page is %s", body)
+		}
+		n := 0
+		for i := 0; i < 3 && n < 64*48/2; i++ { // a photo can fall on the moment in which it starts again
+			n = coloured(photoOf(ctx, t, browser, address, "/artifact?id="+id, play), image.Rect(24, 100, 88, 200))
+		}
+		if n < 64*48/2 {
+			t.Errorf("%d coloured pixels where the video should be", n)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 var windowJar = map[string]http.CookieJar{} // address to the cookies of its one session
 
 // probePage is green when the browser can decode the HEVC pictures of the test files.
