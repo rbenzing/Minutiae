@@ -2,7 +2,7 @@
 
 What the current build does not do, does approximately, or has validated only on builder data, for `internal/gui` and the `gui` command. Part of the [known limitations](../limitations.md), which say how to add or close an item.
 
-- The window shows records, the timeline and artifacts (plan 9A) and the pictures, videos and sound they name (plan 9B). It also shows conversations and the bytes of a file (plan 9B). It draws no graph and no map, and does not acquire, parse, verify, export or take notes: those are commands, or later plans of sub-project 9.
+- The window shows records, the timeline, artifacts and their bytes, conversations, and the pictures, videos and sound of the case. It draws no graph and no map, and does not acquire, parse, verify, export or take notes: those are commands, or later plans of sub-project 9.
 - It needs a Chrome, Edge or Chromium browser on the computer. A policy that manages the computer outranks what the browser is told: it can set a proxy, install an extension that reads the pages, or forbid private windows.
 - When Minutiae itself is ended by force or the computer stops, the profile of the browser (`minutiae-window-*` in the folder for temporary files) can stay. Pages are never stored in it (`no-store`, private window), but what the browser writes there by itself was not examined.
 - The key that opens the session is an argument of the browser, which other programs of the same user can read. It works once: if another program used it first, the window itself is refused, which is seen. A program that runs as the same user can read the files of the case anyway.
