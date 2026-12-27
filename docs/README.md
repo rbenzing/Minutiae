@@ -32,9 +32,9 @@ change:
 | A filesystem reader under `internal/filesys/<fs>` | [invariants/filesystems](invariants/filesystems.md) and that reader's file ([ext4](invariants/ext4.md), [fat](invariants/fat.md), [f2fs](invariants/f2fs.md), [hfsplus](invariants/hfsplus.md), [apfs](invariants/apfs.md)), and the same two in [limitations](limitations.md) |
 | `internal/filesys`, `filesys/detect`, `filesys/utf8fold`, `filesys/fstest` | [invariants/filesystems](invariants/filesystems.md), [limitations/filesystems](limitations/filesystems.md) |
 | Recovery, carving or slack: `internal/carve`, a reader's `Recoverer`, recovery in `internal/examine` | [invariants/recovery](invariants/recovery.md), [limitations/recovery](limitations/recovery.md), and the reader's files |
-| `internal/sqlitefile`, `internal/decode/sqlitedb/...`, `internal/dbrecover` | [invariants/sqlite](invariants/sqlite.md), [limitations/sqlite](limitations/sqlite.md) |
+| `internal/sqlitefile`, `internal/decode/sqlitedb/...`, `internal/decode/sqlcipher`, `internal/dbrecover` | [invariants/sqlite](invariants/sqlite.md), [limitations/sqlite](limitations/sqlite.md) |
 | `internal/records`, or the record tables and full-text index in `internal/evidence` | [invariants/records](invariants/records.md), [limitations/records](limitations/records.md); [performance.md](performance.md) for scale work |
-| `internal/parse`, `internal/artparse`, `internal/recordtypes`, `internal/decode/{ts,plist,typedstream,iosbackup,backupcrypt,keychain,tl,postbox}`, `internal/parsers/...` | [invariants/parsers](invariants/parsers.md), [limitations/parsers](limitations/parsers.md); add [sqlite](invariants/sqlite.md) when a parser maps tables |
+| `internal/parse`, `internal/artparse`, `internal/recordtypes`, `internal/decode/...` (but `sqlitedb` and `sqlcipher`), `internal/parsers/...` | [invariants/parsers](invariants/parsers.md), [limitations/parsers](limitations/parsers.md); add [sqlite](invariants/sqlite.md) when a parser maps tables |
 | `internal/report`, `internal/present`, `internal/browserpdf`, `internal/safetext` | [invariants/reporting](invariants/reporting.md), [limitations/reporting](limitations/reporting.md) |
 | `internal/gui`, the window in `internal/browserpdf` | [invariants/gui](invariants/gui.md), [limitations/gui](limitations/gui.md) |
 | `internal/cli` | The area of the command you change |

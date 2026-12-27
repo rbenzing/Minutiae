@@ -8,7 +8,7 @@
 [![CGO](https://img.shields.io/badge/cgo-optional-success?style=for-the-badge)](#-building-from-source)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/russellbenzing)
 
-**Forensically sound acquisition for mobile devices — finding the smallest details, including hidden and deleted data**
+**Forensically sound acquisition and analysis for mobile devices — finding the smallest details, including hidden and deleted data**
 
 🔐 **Hash-Chained Audit Log** • 📱 **Android · iOS · USB Serial** • 🧾 **Verifiable Evidence** • 🐹 **Go**
 
@@ -18,11 +18,12 @@
 
 ---
 
-**Minutiae** is a mobile-device forensics tool written in Go. Version 1.0 is the
-foundation: it acquires evidence from Android phones (ADB), iPhones/iPads
-(usbmuxd) and USB serial ports into a **case** where every byte is hashed,
-every action is recorded in a tamper-evident audit log, and the whole case can
-be re-verified at any time.
+**Minutiae** is a mobile-device forensics tool written in Go. It acquires
+evidence from Android phones (ADB), iPhones/iPads (usbmuxd) and USB serial ports
+into a **case** where every byte is hashed, every action is recorded in a
+tamper-evident audit log, and the whole case can be re-verified at any time. It
+then reads disk images, recovers deleted data, turns app databases into
+searchable records, and shows the case in a report or a window.
 
 > Evidence integrity is the product. If a convenient shortcut weakens it, it's a bug.
 
@@ -46,13 +47,13 @@ Use Minutiae only on devices you are authorized to examine.
 - **iOS over usbmuxd** — device info, AFC media listing/pull, and full logical backups via an in-house mobilebackup2 (DeviceLink) implementation hardened against hostile devices
 - **USB serial** — port enumeration with VID/PID, receive-only raw console capture (`rx.bin` + timestamped transcript), modem lines de-asserted on open
 - **Image analysis** — import disk images (raw/dd, split raw, **E01/EWF** with multiple segments) into a case, read MBR/EBR and GPT partition tables, browse filesystems read-only, extract files and export unallocated space as new hashed artifacts that record their full provenance (parent image, partition, filesystem entry, byte runs). **ext2/ext3/ext4** (extents or block maps, htree and inline directories, inline data, metadata checksums), **FAT12/16/32** (long names, 2-second local times) and **exFAT** (entry sets, validated checksums, `ValidDataLength`), **F2FS** (checkpoint packs, NAT/SIT journals, inline data and dentries, encrypted names), **HFS+/HFSX** (classic-HFS wrapper, B-tree catalog with extents overflow, hard links, zlib-compressed files, per-file data-protection flag) and **APFS** (checkpoint ring, object maps, B-trees, extents with holes and clones, hard links, extended-attribute names, name hashes with normalization-insensitive lookup, read-only snapshots as views, space-manager free space; encrypted volumes are detected and refused, compressed files are listed but not extracted) filesystems are readable, with deleted-entry flagging where the format keeps deleted names (names only; HFS+ and APFS keep none) and exact unallocated-space export; each reader is verified against real images built by the standard filesystem tools with independent expected results (tree, hashes, times, cluster chains or data extents, free space; the populated HFS+ and APFS images are written by Linux kernel drivers under QEMU, with nothing loaded into the host kernel) and fuzzed against hostile input; E01 images are verified against the hashes the acquirer stored (`image info --verify`, audited) and an unreadable chunk is an error, never zeros; see [Known limitations](docs/limitations.md)
-- **SQLite file library** — `internal/sqlitefile`, the one reader every SQLite evidence file goes through (messages, calls, browser data and app databases are mostly SQLite): pure Go on `io.ReaderAt`, never an engine or driver, never a write and never a file created next to the evidence. `Live()` is the state the SQLite engine would show: the database plus the committed WAL frames and, when a valid hot journal exists, the rolled-back pages, all in memory; `History()` lists the older versions the files still hold (rows of freelist pages, superseded and uncommitted WAL frames, journal before-images, pages a hot journal hides) as leads with their method, origin, table label, relation to the live data and an ordinal confidence, each with the exact file, page, cell, offset and frame it lies at. It is compared against the real SQLite engine on engine-made files (reduced matrix by default, 45 scenarios and 1448 WAL mutations behind the `sqlitematrix` build tag), against committed fixtures with independent oracles, and fuzzed against hostile input; a structure that cannot be trusted is skipped with a warning or fails closed, never zero-filled. Parsers and the recovery passes of later plans build on it; see [Known limitations](docs/limitations.md)
-- **Unified records database** — parsed records (messages, calls, contacts, web visits, files, events ...) live in `artifacts.db` with full provenance (artifact, source path, locator, byte range, parser identity and version, deleted/recovered flags, microsecond timestamps with their time-zone basis). Every batch of records is announced in the hash-chained audit log with a digest *before* any row is written, the record tables are immutable (triggers) and `case verify` recomputes every digest, run, supersession and range, so an altered, deleted, injected or repointed record exits `4`. A newer complete run of a parser supersedes an older one without deleting it. Existing cases are moved to the new schema only by the explicit, audited `case upgrade`. Read it with `records list|show|stats` (filters, stable keyset pagination, terminal-safe output) and search it with `records search` (a verified full-text index). Parsers that fill it arrive with sub-project 4; see [Known limitations](docs/limitations.md)
+- **SQLite file library** — `internal/sqlitefile`, the one reader every SQLite evidence file goes through (messages, calls, browser data and app databases are mostly SQLite): pure Go on `io.ReaderAt`, never an engine or driver, never a write and never a file created next to the evidence. `Live()` is the state the SQLite engine would show: the database plus the committed WAL frames and, when a valid hot journal exists, the rolled-back pages, all in memory; `History()` lists the older versions the files still hold (rows of freelist pages, superseded and uncommitted WAL frames, journal before-images, pages a hot journal hides) as leads with their method, origin, table label, relation to the live data and an ordinal confidence, each with the exact file, page, cell, offset and frame it lies at. It is compared against the real SQLite engine on engine-made files (reduced matrix by default, 45 scenarios and 1448 WAL mutations behind the `sqlitematrix` build tag), against committed fixtures with independent oracles, and fuzzed against hostile input; a structure that cannot be trusted is skipped with a warning or fails closed, never zero-filled. The parsers and the recovery passes build on it; see [Known limitations](docs/limitations.md)
+- **Unified records database** — parsed records (messages, calls, contacts, web visits, files, events ...) live in `artifacts.db` with full provenance (artifact, source path, locator, byte range, parser identity and version, deleted/recovered flags, microsecond timestamps with their time-zone basis). Every batch of records is announced in the hash-chained audit log with a digest *before* any row is written, the record tables are immutable (triggers) and `case verify` recomputes every digest, run, supersession and range, so an altered, deleted, injected or repointed record exits `4`. A newer complete run of a parser supersedes an older one without deleting it. Existing cases are moved to the new schema only by the explicit, audited `case upgrade`. Read it with `records list|show|stats` (filters, stable keyset pagination, terminal-safe output) and search it with `records search` (a verified full-text index). The parsers below fill it; see [Known limitations](docs/limitations.md)
 - **Artifact parser host** — `parse list` shows the registered parsers, `parse plan` shows which parser would run on which artifact (nothing is parsed or stored), and `parse run` runs them in the same process, one job at a time, re-hashing every input against the manifest before and after the job, recovering panics, abandoning a parser that ignores cancellation, and writing every record through the audited records writer with the parser's name, version and a hash of its source. Parsers are trusted, reviewed code held to purity rules by tests (no case-write API, no clock, no goroutines); the isolation is mechanical, not an operating-system sandbox. The contract, the registry, the validators of the eight core record types and the host are in place; thirty parsers ship: Android SMS/MMS, call log and contacts (`android.mmssms`, `android.calllog`, `android.contacts`), iOS messages, call history and address book (`ios.sms`, `ios.calls`, `ios.addressbook`), browser history (`chromium.history`, `safari.history`) and WhatsApp on Android (`android.whatsapp.msgstore`, `android.whatsapp.contacts`) and on iOS (`ios.whatsapp.chats`, `ios.whatsapp.calls`, `ios.whatsapp.contacts`), calendars on Android and iOS (`android.calendar`, `ios.calendar`), the photo gallery on Android and iOS (`android.gallery`, `ios.photos`: the photos and videos the phone lists, with trash and hidden state, position and linked file), the photo and video files themselves (`media.files`: the capture time, camera and position stored inside the file), Telegram on iOS (`ios.telegram`) and on Android (`android.telegram`, through the pure TL decoder `decode/tl`) and Google Messages on Android (`android.googlemessages`: `bugle_db` by the AOSP core signature, a transport that no cited code decides is `unknown`, never merged with `android.mmssms`) and Signal on Android and iOS (`android.signal`, `ios.signal`: messages, reactions, calls and contacts of the copy `sqlite decrypt` writes) and Instagram on Android and iOS (`android.instagram`, `ios.instagram`: direct messages, calls and contacts) and Snapchat on both (`snapchat.messages`, `android.snapchat`, `ios.snapchat`: messages and accounts) and Facebook Messenger on both (`messenger.messages`, `android.messenger`: messages, encrypted ones too, reactions, calls and contacts); `parse list` prints them. See [Known limitations](docs/limitations.md)
 - **Reports** — `report create` writes a case as HTML pages, CSV tables and, with `--pdf`, PDF files that open anywhere: every record with its source, hashes and audit entry, the chain of custody and a hash list; deleted, recovered, incomplete and unchecked data is always called that, and text from a device can neither run nor hide anything; see [Known limitations](docs/limitations.md)
 - **Case window** — `gui` opens a case in a window: overview, records with filters and text search, each record with its source and hashes, the timeline and the artifacts; it only reads, and no other program or web page can read the case through it
 - **Windows-safe evidence names** — device file names that are illegal on Windows (`:`, `?`, `CON`, case/8.3 collisions, names over 200 bytes) are stored under safe local names while the original remote path is preserved
-- **Single static binary** — pure Go by default (static, no C dependency in the default build; optional cgo capabilities such as decryption and device hooks where a platform needs them); one cross-platform `go run ./tools/check` gate (tidy, vet, lint, build, cross-builds, tests)
+- **Single static binary** — pure Go by default (static, no C dependency; decryption is pure Go too, and no cgo package exists today); one cross-platform `go run ./tools/check` gate (tidy, vet, lint, build, cross-builds, tests)
 
 ---
 
@@ -66,6 +67,7 @@ Use Minutiae only on devices you are authorized to examine.
 | Apple Mobile Device Service | For iOS on Windows: installed with [iTunes](https://www.apple.com/itunes/) or the Apple Devices app |
 | [usbmuxd](https://github.com/libimobiledevice/usbmuxd) | For iOS on Linux (built in on macOS) |
 | USB serial driver | For serial: the vendor driver for your adapter (FTDI, CP210x, CH340, Qualcomm, …) |
+| Chrome, Edge or Chromium | Only for `report create --pdf` and `gui` |
 
 ---
 
@@ -228,6 +230,22 @@ log (read a snapshot with `--snapshot <xid:N|name:NAME>` on `image ls` and
 encrypted APFS volume is reported but not read, and decmpfs-compressed APFS
 files are listed but not extracted.
 
+### Parse
+
+```bash
+minutiae parse list                                                # the parsers of this build
+minutiae parse plan    --case ./cases/CASE01                       # which parser would run on which artifact; nothing is parsed
+minutiae parse plan    --case ./cases/CASE01 --scan                # also look for databases kept under another name
+minutiae parse run     --case ./cases/CASE01                       # parse everything that was found
+minutiae parse run     --case ./cases/CASE01 --parser ios.sms --artifact <id>
+minutiae parse recover --case ./cases/CASE01                       # deleted rows of the same databases, as typed records
+```
+
+`parse run` skips what a parser already parsed (`--reparse` parses it again).
+Recovered and carved files, and files from snapshots, are parsed only with
+`--include-recovered` and `--include-snapshots`. A job that is incomplete, unparsed
+or refused gives exit code 1, an input that does not match the evidence 4.
+
 ### Records
 
 Parsed records are stored in the case database. A case created before the records
@@ -377,6 +395,17 @@ files live under `<case>/tmp/`, removed when it ends). It prints each problem as
 upgrade announced but not concluded, a recovered ingest) as a `NOTICE:` line,
 with case text escaped, and exits 4 when it found a problem.
 
+An audit log cannot prove by itself that its end was not rewritten. Store an anchor
+outside the case, and check the log against it later:
+
+```bash
+minutiae case anchor-keygen --out ./anchor.pem                                           # optional: a key to sign anchors with
+minutiae case anchor --case ./cases/CASE01 --out ./CASE01.anchor --sign-key ./anchor.pem
+minutiae case verify --case ./cases/CASE01 --anchor ./CASE01.anchor --anchor-key ./anchor.pem.pub
+```
+
+The private key is not encrypted: keep it off the computer that holds the evidence.
+
 ### Hash sets
 
 ```bash
@@ -511,7 +540,10 @@ device ──► backend (android | ios | serial) ──► evidence.Case.Captur
 | Filesystem | `internal/filesys` | Filesystem interface, entries and byte runs, block cache; `detect` probes drivers, `f2fs` reads F2FS, `ext4` reads ext2/3/4, `fat` reads FAT12/16/32, `exfat` reads exFAT, `hfsplus` reads HFS+/HFSX, `apfs` reads APFS (volumes, snapshots as views), `fstest` is the test filesystem |
 | Examine | `internal/examine` | The only bridge from parsers to the case: import, sessions, extract, unallocated export, provenance |
 | SQLite | `internal/sqlitefile` | Pure-Go read-only SQLite file library: pages, freelist, WAL, rollback journal, `Live()` (engine semantics, hot journal rolled back in memory) and `History()` (recovered-row leads with provenance); imports no Minutiae package and no engine; `sqlitetest` is its independent test builder |
+| Recovery | `internal/carve`, `internal/dbrecover` | Signature carving; deleted, WAL and journal rows of SQLite databases |
+| Parsers | `internal/parse`, `internal/artparse`, `internal/parsers`, `internal/decode`, `internal/recordtypes` | The parser contract, the host that runs the parsers, one package per parser, the decoders they share, and the payload of each record type |
 | Records | `internal/records` | Unified record database: record model and type registry, the audited batch writer and ingest lifecycle (the only code that writes the record tables), supersession, and the read-only reader behind `records list\|show\|stats`; `recordstest` holds its fixtures and tamper helpers |
+| Analytics | `internal/comms`, `internal/locations`, `internal/keywords`, `internal/hashsets` | The communication graph, positions, keyword lists and hash sets, each used by a command and by the report |
 | Report | `internal/report`, `internal/browserpdf` | A case as HTML pages, CSV tables, PDF files printed by an installed browser, chain of custody and hash list; reads the case, writes only its own folder |
 | Window | `internal/gui`, `internal/present` | The pages of a case for one browser window on the same computer, read-only; `present` is how a record is shown, shared with the report |
 | Arch test | `internal/archtest` | Enforces the package dependency rule and the single-writer rule for the record tables |
