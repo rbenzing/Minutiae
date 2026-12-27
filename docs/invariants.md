@@ -33,3 +33,4 @@ formats are in [limitations.md](limitations.md); the principles every row comes 
 | [records](invariants/records.md) | The records database, the P-series checks of `case verify`, full-text search, stats, scale |
 | [parsers](invariants/parsers.md) | The parse contract and host, record types, decoders, the artifact parsers |
 | [reporting](invariants/reporting.md) | `report create`: the HTML pages, the CSV tables, the chain of custody |
+| [gui](invariants/gui.md) | The `gui` command: the window that shows a case |

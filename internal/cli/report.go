@@ -81,7 +81,7 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 			return err
 		}
 		if *pdf {
-			b, err := browserFor(*browser)
+			b, err := browserFor("--pdf", *browser)
 			if err != nil {
 				return err
 			}
@@ -143,8 +143,8 @@ func newReportCreateCmd(d Deps, opts *rootOptions) *cobra.Command {
 	return cmd
 }
 
-// browserFor is the browser at path, or the installed one when path is "".
-func browserFor(path string) (browserpdf.Browser, error) {
+// browserFor is the browser at path, or the installed one when path is "". need is what asks for one.
+func browserFor(need, path string) (browserpdf.Browser, error) {
 	if path != "" {
 		abs, err := filepath.Abs(path)
 		if err != nil {
@@ -154,10 +154,10 @@ func browserFor(path string) (browserpdf.Browser, error) {
 	}
 	b, err := findBrowser(path)
 	if errors.Is(err, browserpdf.ErrNoBrowser) {
-		return b, usageErrorf("--pdf: %v; name one with --browser", err)
+		return b, usageErrorf("%s: %v; name one with --browser", need, err)
 	}
 	if err != nil {
-		return b, usageErrorf("--pdf: %v", err)
+		return b, usageErrorf("%s: %v", need, err)
 	}
 	return b, nil
 }

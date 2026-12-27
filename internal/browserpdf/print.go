@@ -80,14 +80,21 @@ func (b Browser) print(ctx context.Context, page, out, mark string, limit time.D
 }
 
 // arguments start the browser for one page. The dead proxy takes every request, those to this computer included: a page
-// of a report asks for nothing, and the browser shall not either. A browser started as administrator could start itself
-// again without those rights, as a process that is not ours: --do-not-de-elevate keeps it from that.
+// of a report asks for nothing, and the browser shall not either.
 func arguments(profile, page, out string) []string {
+	return append(quiet(profile, "<-loopback>"),
+		"--headless", "--disable-gpu", "--no-pdf-header-footer", "--print-to-pdf="+out, fileURL(page))
+}
+
+// quiet are the arguments of every start: a profile of its own, no extension, and a dead proxy for every address but those
+// of except. A browser started as administrator could start itself again without those rights, as a process that is not
+// ours: --do-not-de-elevate keeps it from that.
+func quiet(profile, except string) []string {
 	return []string{
-		"--headless", "--disable-gpu", "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
+		"--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-sync",
 		"--disable-background-networking", "--disable-component-update", "--disable-breakpad", "--do-not-de-elevate",
-		"--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=<-loopback>",
-		"--user-data-dir=" + profile, "--no-pdf-header-footer", "--print-to-pdf=" + out, fileURL(page),
+		"--proxy-server=http://127.0.0.1:9", "--proxy-bypass-list=" + except,
+		"--user-data-dir=" + profile,
 	}
 }
 

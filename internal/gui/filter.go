@@ -1,0 +1,168 @@
+package gui
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"slices"
+	"time"
+
+	"github.com/rbenzing/minutiae/internal/records"
+)
+
+// choice is one value of a field with a fixed set of them.
+type choice struct {
+	Value, Label string
+	On           bool
+}
+
+// form is what the reader asked for, as the fields of the page show it again.
+type form struct {
+	Path                     string // the page it belongs to
+	Text                     string
+	Mode, Deleted, Recovered []choice
+	Runs, Order, Types       []choice
+	From, To, Artifact       string
+	Untimed                  bool
+	values                   url.Values
+}
+
+var (
+	modes  = []choice{{Value: "words", Label: "words"}, {Value: "substring", Label: "any part of the text"}}
+	tris   = []choice{{Value: "any", Label: "with the others"}, {Value: "only", Label: "only these"}, {Value: "none", Label: "without these"}}
+	runs   = []choice{{Value: "current", Label: "current results"}, {Value: "all", Label: "older results too"}}
+	orders = []choice{{Value: "oldest", Label: "oldest first"}, {Value: "newest", Label: "newest first"}}
+)
+
+// badField is a value the form does not know: the page says which, and shows no records.
+type badField struct{ field, text string }
+
+func (e badField) Error() string { return e.field + ": " + e.text }
+
+// pick is the chosen value of a field, its first when nothing is asked for.
+func pick(v url.Values, key, field string, from []choice) (string, []choice, error) {
+	out := slices.Clone(from)
+	got := cmp.Or(v.Get(key), from[0].Value)
+	i := slices.IndexFunc(out, func(c choice) bool { return c.Value == got })
+	if i < 0 {
+		return "", out, badField{field, fmt.Sprintf("%q is none of the choices", got)}
+	}
+	out[i].On = true
+	return got, out, nil
+}
+
+// moment reads a date, a date with a time, or an RFC 3339 time. What names no zone is UTC, as the form says.
+func moment(s, field string) (*time.Time, error) {
+	if s == "" {
+		return nil, nil
+	}
+	for _, layout := range []string{time.DateOnly, "2006-01-02 15:04", time.DateTime, time.RFC3339} {
+		if t, err := time.Parse(layout, s); err == nil {
+			return &t, nil
+		}
+	}
+	return nil, badField{field, fmt.Sprintf("%q is no time; write 2026-03-01, 2026-03-01 12:30 or 2026-03-01T12:30:00+01:00", s)}
+}
+
+// question is what a list page was asked.
+type question struct {
+	form   form
+	filter records.Filter
+	page   records.Page
+}
+
+// ask reads the fields of a list page. Every bad value is reported, and the form is filled whatever is wrong.
+func ask(r *http.Request) (question, error) {
+	v := r.URL.Query()
+	q := question{form: form{
+		Path: r.URL.Path, Text: v.Get("q"), From: v.Get("from"), To: v.Get("to"), Artifact: v.Get("artifact"), values: v,
+	}, page: records.Page{Limit: pageSize, Cursor: v.Get("cursor")}}
+	var errs [8]error
+	var mode, deleted, recovered, run, order string
+	mode, q.form.Mode, errs[0] = pick(v, "mode", "Search", modes)
+	deleted, q.form.Deleted, errs[1] = pick(v, "deleted", "Deleted", tris)
+	recovered, q.form.Recovered, errs[2] = pick(v, "recovered", "Recovered", tris)
+	run, q.form.Runs, errs[3] = pick(v, "runs", "Runs", runs)
+	order, q.form.Order, errs[4] = pick(v, "order", "Order", orders)
+	q.filter.From, errs[5] = moment(q.form.From, "From")
+	q.filter.To, errs[6] = moment(q.form.To, "To")
+	switch u := v.Get("untimed"); u {
+	case "":
+	case "yes":
+		q.form.Untimed, q.filter.IncludeUntimed = true, true
+	default:
+		errs[7] = badField{"Records without a time", fmt.Sprintf("%q is not yes", u)}
+	}
+	typ := v.Get("type")
+	q.form.Types = types(typ)
+	if typ != "" {
+		q.filter.Types = []string{typ}
+	}
+	if a := q.form.Artifact; a != "" {
+		q.filter.ArtifactIDs = []string{a}
+	}
+	tri := map[string]records.Tri{"any": records.Any, "only": records.Only, "none": records.None}
+	q.filter.Deleted, q.filter.Recovered = tri[deleted], tri[recovered]
+	q.filter.IncludeSuperseded = run == "all"
+	q.page.Desc = order == "newest"
+	if err := errors.Join(errs[:]...); err != nil {
+		return q, err
+	}
+	if q.form.Text != "" {
+		t, err := records.CompileQuery(q.form.Text, records.TextOptions{Substring: mode == "substring"})
+		if err != nil {
+			return q, badField{"Search", err.Error()}
+		}
+		q.filter.Text = t
+	}
+	return q, nil
+}
+
+// types are the record types to choose from, with the one asked for even when this build does not know it.
+func types(on string) []choice {
+	out := []choice{{Value: "", Label: "every type", On: on == ""}}
+	for _, t := range records.Types() {
+		out = append(out, choice{t.Name, title(t.Name), t.Name == on})
+	}
+	if !slices.ContainsFunc(out, func(c choice) bool { return c.On }) {
+		out = append(out, choice{on, on, true})
+	}
+	return out
+}
+
+// next is the address of the page that starts at cursor, "" when there is none.
+func (f form) next(cursor string) string {
+	if cursor == "" {
+		return ""
+	}
+	return f.with("cursor", cursor)
+}
+
+// First is the address of the first page.
+func (f form) First() string { return f.with("cursor", "") }
+
+func (f form) with(key, value string) string {
+	v := url.Values{}
+	for k, x := range f.values {
+		if k != key && len(x) > 0 && x[0] != "" {
+			v.Set(k, x[0])
+		}
+	}
+	if value != "" {
+		v.Set(key, value)
+	}
+	if len(v) == 0 {
+		return f.Path
+	}
+	return f.Path + "?" + v.Encode()
+}
+
+// refused says whether err is about what was asked, not about the case: the reader can change it.
+func refused(err error) bool {
+	var b badField
+	return errors.As(err, &b) || errors.Is(err, records.ErrInvalidFilter) || errors.Is(err, records.ErrInvalidQuery) ||
+		errors.Is(err, records.ErrNotIndexable) || errors.Is(err, records.ErrIndexNotCurrent) || errors.Is(err, records.ErrSearchTimeout) ||
+		errors.Is(err, records.ErrBadCursor)
+}

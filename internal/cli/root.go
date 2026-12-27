@@ -77,6 +77,7 @@ func newRootCmd(d Deps) *cobra.Command {
 	root.AddCommand(newParseCmd(d, opts))
 	root.AddCommand(newSQLiteCmd(d, opts))
 	root.AddCommand(newReportCmd(d, opts))
+	root.AddCommand(newGUICmd(d, opts))
 	return root
 }
 

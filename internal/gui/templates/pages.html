@@ -1,0 +1,67 @@
+{{define "page"}}<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{text .Title}} - {{text .Case}}</title><link rel="stylesheet" href="/style.css"></head><body>
+<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
+<main><h1>{{template "inline" .Title}}</h1>
+{{if .Warning}}<div class="warn">{{template "inline" .Warning}}</div>
+{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
+</main></body></html>
+{{end}}
+
+{{define "tab"}}<a href="{{.Path}}"{{if .Here}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}
+
+{{define "fields"}}<dl>{{range .}}<dt>{{template "inline" .Name}}</dt><dd>{{template "inline" .Value}}</dd>{{end}}</dl>{{end}}
+
+{{define "overview"}}<div class="note">Opening a case does not check it: integrity was not checked here. To check it, close this window and run minutiae case verify.</div>
+{{if .Partial}}<h2>Not complete</h2><div class="partial">{{template "fields" .Partial}}</div>{{end}}
+<h2>Case</h2>{{template "fields" .Case}}
+<h2>Records</h2>{{template "fields" .Records}}
+{{if .Types}}<table><thead><tr><th scope="col">type</th><th scope="col">records</th><th scope="col">earliest</th><th scope="col">latest</th></tr></thead><tbody>
+{{range .Types}}<tr><td dir="auto"><a href="/records?type={{.Type}}">{{template "value" .Title}}</a></td><td>{{count .Count}}</td><td>{{.First}}</td><td>{{.Last}}</td></tr>
+{{end}}</tbody></table>{{if .More}}<p class="note">The case holds more types than are listed here.</p>{{end}}{{else}}<p>The case holds no record. Records come from minutiae parse.</p>{{end}}
+{{end}}
+
+{{define "options"}}{{range .}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{text .Label}}</option>{{end}}{{end}}
+
+{{define "records"}}{{$t := .Timeline}}<form method="get" action="{{.Form.Path}}">
+{{if not $t}}<label class="wide">Search<input type="search" name="q" value="{{.Form.Text}}" autocomplete="off"></label>
+<label>Search for<select name="mode">{{template "options" .Form.Mode}}</select></label>
+{{end}}<label>Type<select name="type">{{template "options" .Form.Types}}</select></label>
+{{if not .Unplaced}}<label>From (UTC)<input name="from" value="{{.Form.From}}" placeholder="2026-03-01 12:30" autocomplete="off"></label>
+<label>To (UTC)<input name="to" value="{{.Form.To}}" placeholder="2026-03-02" autocomplete="off"></label>
+{{else}}<input type="hidden" name="zone" value="unknown">
+{{end}}<label>Deleted<select name="deleted">{{template "options" .Form.Deleted}}</select></label>
+<label>Recovered<select name="recovered">{{template "options" .Form.Recovered}}</select></label>
+<label>Runs<select name="runs">{{template "options" .Form.Runs}}</select></label>
+<label>Order<select name="order">{{template "options" .Form.Order}}</select></label>
+<label class="wide">Artifact<input name="artifact" value="{{.Form.Artifact}}" autocomplete="off"></label>
+{{if not $t}}<label class="check"><input type="checkbox" name="untimed" value="yes"{{if .Form.Untimed}} checked{{end}}> with From or To, also records without a time</label>
+{{end}}<button>Show</button> <a href="{{.Form.Path}}">Clear</a></form>
+{{if .Count}}<p>{{.Count}}{{if .Unplaced}} of unknown zone{{end}}</p>{{end}}
+{{range .Notes}}<p class="note">{{.}}</p>{{end}}
+{{if .OtherView}}<p><a href="{{.OtherView}}">{{if .Unplaced}}The timeline{{else}}Times of unknown zone{{end}}</a></p>{{end}}
+{{if .Lines}}<table><thead><tr><th scope="col">time</th>{{if $t}}<th scope="col">kind</th>{{end}}<th scope="col">record</th><th scope="col">type</th><th scope="col">state</th><th scope="col">summary</th></tr></thead><tbody>
+{{range .Lines}}<tr><td class="when">{{.Time}}</td>{{if $t}}<td dir="auto">{{template "value" .Kind}}</td>{{end}}<td><a href="/record?id={{.ID}}">{{.ID}}</a></td><td dir="auto">{{template "value" .Type}}</td><td class="state">[{{template "inline" .State}}]</td><td dir="auto">{{if .Hits}}{{range .Hits}}<div class="hit" dir="auto">{{template "snippet" .}}</div>{{end}}{{else}}{{template "value" .Summary}}{{end}}</td></tr>
+{{end}}</tbody></table>{{else if .Count}}<p>No record is on this page.</p>{{end}}
+<nav>{{if .Later}}<a href="{{.Form.First}}">First page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
+{{end}}
+
+{{define "snippet"}}{{if .LeadingCut}}... {{end}}{{range marked .}}{{if .Match}}<mark>{{template "value" .Text}}</mark>{{else}}{{template "value" .Text}}{{end}}{{end}}{{if .TrailingCut}} ...{{end}}{{end}}
+
+{{define "one"}}<p>{{template "inline" .Title}}</p>
+{{template "record" .Item}}
+<nav><a href="/artifact?id={{.Artifact}}">The artifact it is from</a><a href="/records?artifact={{.Artifact}}">All records of this artifact</a></nav>
+{{end}}
+
+{{define "artifacts"}}<form method="get" action="/artifacts"><label class="wide">Path, id or hash<input type="search" name="q" value="{{.Text}}" autocomplete="off"></label><button>Show</button> <a href="/artifacts">Clear</a></form>
+<p>{{.Count}}</p>
+{{if .Artifacts}}<table><thead><tr><th scope="col">artifact</th><th scope="col">path in the case</th><th scope="col">kind</th><th scope="col">bytes</th><th scope="col">state</th></tr></thead><tbody>
+{{range .Artifacts}}<tr><td><a href="/artifact?id={{.ID}}">{{template "inline" .ID}}</a></td><td dir="auto">{{template "value" .Path}}</td><td>{{template "inline" .Source.Kind}}</td><td>{{count .Size}}</td><td class="state">{{if .Incomplete}}incomplete{{else}}whole{{end}}</td></tr>
+{{end}}</tbody></table>{{end}}
+<nav>{{if .Prev}}<a rel="prev" href="{{.Prev}}">Previous page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
+{{end}}
+
+{{define "artifact"}}{{if .Incomplete}}<div class="warn">This artifact is incomplete: {{template "inline" .Error}}</div>{{end}}
+{{template "fields" .Fields}}
+<nav><a href="/records?artifact={{.ID}}">Records of this artifact</a>{{if .Parent}}<a href="/artifact?id={{.Parent}}">The artifact it was made from</a>{{end}}</nav>
+{{end}}

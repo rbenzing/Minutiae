@@ -286,3 +286,7 @@ func brackets(s string, lo, hi int) (int, int) {
 func rightToLeft(r rune) bool {
 	return r >= 0x590 && r < 0x900 || r >= 0xfb1d && r < 0xfe00 || r >= 0xfe70 && r < 0xff00 || r >= 0x10800 && r < 0x11000 || r >= 0x1e800 && r < 0x1f000
 }
+
+// HasRightToLeft reports whether s holds text of a right-to-left script: then its order depends on all of it, and it must
+// be shown as one value.
+func HasRightToLeft(s string) bool { return strings.ContainsFunc(s, rightToLeft) }

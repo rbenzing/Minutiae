@@ -50,6 +50,7 @@ Use Minutiae only on devices you are authorized to examine.
 - **Unified records database** — parsed records (messages, calls, contacts, web visits, files, events ...) live in `artifacts.db` with full provenance (artifact, source path, locator, byte range, parser identity and version, deleted/recovered flags, microsecond timestamps with their time-zone basis). Every batch of records is announced in the hash-chained audit log with a digest *before* any row is written, the record tables are immutable (triggers) and `case verify` recomputes every digest, run, supersession and range, so an altered, deleted, injected or repointed record exits `4`. A newer complete run of a parser supersedes an older one without deleting it. Existing cases are moved to the new schema only by the explicit, audited `case upgrade`. Read it with `records list|show|stats` (filters, stable keyset pagination, terminal-safe output) and search it with `records search` (a verified full-text index). Parsers that fill it arrive with sub-project 4; see [Known limitations](docs/limitations.md)
 - **Artifact parser host** — `parse list` shows the registered parsers, `parse plan` shows which parser would run on which artifact (nothing is parsed or stored), and `parse run` runs them in the same process, one job at a time, re-hashing every input against the manifest before and after the job, recovering panics, abandoning a parser that ignores cancellation, and writing every record through the audited records writer with the parser's name, version and a hash of its source. Parsers are trusted, reviewed code held to purity rules by tests (no case-write API, no clock, no goroutines); the isolation is mechanical, not an operating-system sandbox. The contract, the registry, the validators of the eight core record types and the host are in place; thirty parsers ship: Android SMS/MMS, call log and contacts (`android.mmssms`, `android.calllog`, `android.contacts`), iOS messages, call history and address book (`ios.sms`, `ios.calls`, `ios.addressbook`), browser history (`chromium.history`, `safari.history`) and WhatsApp on Android (`android.whatsapp.msgstore`, `android.whatsapp.contacts`) and on iOS (`ios.whatsapp.chats`, `ios.whatsapp.calls`, `ios.whatsapp.contacts`), calendars on Android and iOS (`android.calendar`, `ios.calendar`), the photo gallery on Android and iOS (`android.gallery`, `ios.photos`: the photos and videos the phone lists, with trash and hidden state, position and linked file), the photo and video files themselves (`media.files`: the capture time, camera and position stored inside the file), Telegram on iOS (`ios.telegram`) and on Android (`android.telegram`, through the pure TL decoder `decode/tl`) and Google Messages on Android (`android.googlemessages`: `bugle_db` by the AOSP core signature, a transport that no cited code decides is `unknown`, never merged with `android.mmssms`) and Signal on Android and iOS (`android.signal`, `ios.signal`: messages, reactions, calls and contacts of the copy `sqlite decrypt` writes) and Instagram on Android and iOS (`android.instagram`, `ios.instagram`: direct messages, calls and contacts) and Snapchat on both (`snapchat.messages`, `android.snapchat`, `ios.snapchat`: messages and accounts) and Facebook Messenger on both (`messenger.messages`, `android.messenger`: messages, encrypted ones too, reactions, calls and contacts); `parse list` prints them. See [Known limitations](docs/limitations.md)
 - **Reports** — `report create` writes a case as HTML pages, CSV tables and, with `--pdf`, PDF files that open anywhere: every record with its source, hashes and audit entry, the chain of custody and a hash list; deleted, recovered, incomplete and unchecked data is always called that, and text from a device can neither run nor hide anything; see [Known limitations](docs/limitations.md)
+- **Case window** — `gui` opens a case in a window: overview, records with filters and text search, each record with its source and hashes, the timeline and the artifacts; it only reads, and no other program or web page can read the case through it
 - **Windows-safe evidence names** — device file names that are illegal on Windows (`:`, `?`, `CON`, case/8.3 collisions, names over 200 bytes) are stored under safe local names while the original remote path is preserved
 - **Single static binary** — pure Go by default (static, no C dependency in the default build; optional cgo capabilities such as decryption and device hooks where a platform needs them); one cross-platform `go run ./tools/check` gate (tidy, vet, lint, build, cross-builds, tests)
 
@@ -443,6 +444,22 @@ report before the audit log says it started.
 
 Every command accepts `--json` for machine-readable output.
 
+### Look through a case in a window
+
+```bash
+minutiae gui --case ./cases/CASE01
+```
+
+Opens a window with an overview of the case, its records (filters and text search),
+each record with its source, hashes and audit entry, the timeline and the
+artifacts. It only reads: nothing in the window changes the case. The window is
+one of the Chrome, Edge or Chromium browser installed on the computer (`--browser`
+names another one); its pages come from Minutiae itself and need no network. The
+command ends when the window is closed, and until then no other command can use the
+case. If a page meets damaged data it says so, and the command then exits 4.
+Pictures, conversations, the graph and the map are not in it yet
+([limitations](docs/limitations/gui.md)).
+
 ### Exit codes
 
 | Code | Meaning |
@@ -496,6 +513,7 @@ device ──► backend (android | ios | serial) ──► evidence.Case.Captur
 | SQLite | `internal/sqlitefile` | Pure-Go read-only SQLite file library: pages, freelist, WAL, rollback journal, `Live()` (engine semantics, hot journal rolled back in memory) and `History()` (recovered-row leads with provenance); imports no Minutiae package and no engine; `sqlitetest` is its independent test builder |
 | Records | `internal/records` | Unified record database: record model and type registry, the audited batch writer and ingest lifecycle (the only code that writes the record tables), supersession, and the read-only reader behind `records list\|show\|stats`; `recordstest` holds its fixtures and tamper helpers |
 | Report | `internal/report`, `internal/browserpdf` | A case as HTML pages, CSV tables, PDF files printed by an installed browser, chain of custody and hash list; reads the case, writes only its own folder |
+| Window | `internal/gui`, `internal/present` | The pages of a case for one browser window on the same computer, read-only; `present` is how a record is shown, shared with the report |
 | Arch test | `internal/archtest` | Enforces the package dependency rule and the single-writer rule for the record tables |
 
 Image analysis follows the same rule: the parsers (`image`, `volume`,
@@ -577,14 +595,12 @@ analysis foundation is in place, APFS, F2FS, ext2/3/4, FAT12/16/32, exFAT and HF
 read and verified, which completes sub-project 2. **Sub-project 3: Deleted-data recovery**
 is complete: deleted-file recovery on FAT/exFAT/ext4/F2FS, signature carving, slack, the ext4 journal
 and F2FS roll-forward, and SQLite record recovery, each verified by `case verify` (see
-[docs/ROADMAP.md](docs/ROADMAP.md)). Next up:
-artifact parsers, analytics, reporting, protocol drivers (EDL/BROM/AT), a
-desktop GUI, automatic artifact classification, and AI-assisted search and
+[docs/ROADMAP.md](docs/ROADMAP.md)). The unified
+artifact database, the artifact parsers, analytics, reporting and encrypted
+backups are done, and the desktop GUI is in progress. Next up: protocol drivers
+(EDL/BROM/AT), automatic artifact classification, and AI-assisted search and
 analysis over the artifact collection (offline by default, every answer cites
-its source records). **Sub-project 5: Unified artifact database** is in
-progress: its core (the audited, verifiable record store, `case upgrade` and
-`records list|show|stats`, full-text `records search` and `records reindex`) is in place; the provenance chain
-with image-offset translation, and scale work follow. See
+its source records). See
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---

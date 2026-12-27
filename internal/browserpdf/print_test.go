@@ -40,6 +40,9 @@ func standIn(mode string, args []string) int {
 		return ""
 	}
 	write := func(s string) {
+		if get("--print-to-pdf") == "" {
+			return // a window
+		}
 		if err := os.WriteFile(get("--print-to-pdf"), []byte(s), 0o600); err != nil { //nolint:gosec // the path the test gave the stand-in
 			panic(err)
 		}
