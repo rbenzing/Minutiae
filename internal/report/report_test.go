@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/csv"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -20,16 +19,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/present"
+
 	"github.com/rbenzing/minutiae/internal/artparse"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
-	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
-	"github.com/rbenzing/minutiae/internal/recordtypes/call"
-	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
-	"github.com/rbenzing/minutiae/internal/recordtypes/media"
-	"github.com/rbenzing/minutiae/internal/recordtypes/message"
-	"github.com/rbenzing/minutiae/internal/recordtypes/web"
 )
 
 var (
@@ -159,7 +154,7 @@ func TestReportHoldsEveryRecord(t *testing.T) {
 			"type": rec.Type, "summary": rec.Summary, "state": "live", "artifact": art.ID, "artifact sha256": art.SHA256, "source path": rec.SourcePath,
 			"locator": rec.Locator, "offset": strconv.Itoa(i), "length": "5", "parser": parser.Name, "parser version": "1", "ingest": full.IngestID,
 			"batch digest": full.Batch.Digest, "batch audit entry": strconv.FormatInt(full.Batch.AuditSeq, 10), "stored data": string(full.Payload),
-			"provenance problems": "", "parser hash": noneRecorded, escapedColumn: "",
+			"provenance problems": "", "parser hash": present.NoneRecorded, escapedColumn: "",
 		} {
 			if rows[0][col] != want {
 				t.Errorf("%s: column %q is %q, want %q", rec.Type, col, rows[0][col], want)
@@ -296,79 +291,6 @@ func TestReportHostileText(t *testing.T) {
 	}
 }
 
-// Each layout puts every field of a full record where the reader looks for it.
-func TestLayoutValues(t *testing.T) {
-	ptr := func(n int64) *int64 { return &n }
-	yes, dur, lat := true, 61.5, 1.5
-	for typ, tc := range map[string]struct {
-		payload map[string]any
-		want    []string
-	}{
-		message.Type: {message.Message{
-			Channel: "sms", Direction: "in", Kind: "text", Subject: "S", Status: "received", Read: &yes,
-			Participants: []message.Participant{{Role: "from", Address: "+15550100", Name: "Ann"}, {Role: "to", Address: "+15550101"}},
-			Thread:       &message.Thread{ID: "7", Title: "Family"},
-			Attachments:  []message.Attachment{{Name: "a.jpg", Mime: "image/jpeg", ArtifactID: "art1", ArtifactSHA256: strings.Repeat("ab12", 16)}, {SourceRef: "content://x"}},
-		}.Payload(), []string{
-			"sms", "in", "text", "from: Ann <+15550100>\nto: +15550101", "Family", "S",
-			"a.jpg (image/jpeg), artifact art1, sha256 ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12\ncontent://x, no file linked (see the stored data)", "received", "yes",
-		}},
-		call.Type: {call.Call{
-			Direction: "in", Outcome: "answered", Address: "+15550100", NameCached: "Ann", DurationS: &dur, Service: "gsm", Kind: "voice", Read: &yes,
-		}.Payload(), []string{"in", "answered", "+15550100", "Ann", "61.5 s", "gsm", "voice", "yes"}},
-		contact.Type: {contact.Contact{
-			Names: &contact.Names{Given: "Ann", Family: "Example"}, Organization: &contact.Organization{Name: "Org", Title: "Boss"},
-			Phones: []contact.Value{{Value: "+15550100", Label: "home"}, {Value: "+15550101"}}, Emails: []contact.Value{{Value: "a@example.com", Kind: "work"}},
-			Addresses: []contact.Address{{Street: "1 Road", City: "Town", Label: "home"}}, Accounts: []contact.Account{{Type: "t", Name: "n"}},
-			Birthday: "1990-01-02", URLs: []contact.Value{{Value: "http://example.com"}}, IMs: []contact.Value{{Value: "ann"}},
-		}.Payload(), []string{
-			"Ann Example", "home: +15550100\n+15550101", "work: a@example.com", "home: 1 Road Town", "Org, Boss", "t: n", "1990-01-02", "http://example.com", "ann",
-		}},
-		calendar.Type: {calendar.Event{
-			Source: "android", Timing: calendar.TimingAllDay, Title: "T", Status: "confirmed", StartDate: "2026-01-02", EndDate: "2026-01-03",
-			Location: &calendar.Location{Text: "Here", Latitude: &lat, Longitude: &lat}, Organizer: &calendar.Person{Address: "o@example.com"},
-			Attendees: []calendar.Attendee{{Address: "a@example.com", Name: "Ann", Status: "accepted"}}, AttendeesTotal: ptr(1),
-			Calendar: &calendar.CalendarRef{ID: "1", Title: "Home"}, Recurrence: &calendar.Recurrence{RRule: "FREQ=DAILY"},
-		}.Payload(), []string{
-			"T", "all_day", "2026-01-02", "2026-01-03", "Here (latitude 1.5, longitude 1.5)", "o@example.com", "accepted: Ann <a@example.com>", "confirmed", "Home", "FREQ=DAILY",
-		}},
-		media.Type: {media.Item{
-			Source: "ios_photos", Kind: media.KindImage, Subtype: "live_photo", Path: "DCIM/100APPLE/IMG_1.HEIC", Name: "IMG_1.HEIC",
-			OriginalName: "Holiday.HEIC", Size: ptr(9), Favorite: &yes, Hidden: new(bool), Trashed: &yes, CreatorApp: "com.example.camera", CameraMake: "Acme", CameraModel: "Phone 1",
-			Location: &media.Location{Latitude: &lat, Longitude: &lat}, File: &media.File{ArtifactID: "art1", SHA256: strings.Repeat("ab12", 16)},
-			Deleted: map[string]any{"source": "ZTRASHEDSTATE"},
-		}.Payload(), []string{
-			"iOS photo library", "IMG_1.HEIC\nat import: Holiday.HEIC", "image (live photo)", "DCIM/100APPLE/IMG_1.HEIC", "yes", "no", "yes", "latitude 1.5, longitude 1.5",
-			"Acme Phone 1", "com.example.camera", "", "9", "artifact art1, sha256 ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12",
-		}},
-		web.VisitType: {web.Visit{
-			URL: "http://example.com", Browser: "chrome", Title: "T", Profile: "P", Referrer: &web.Referrer{URL: "http://r"},
-		}.Payload(), []string{"http://example.com", "T", "chrome", "P", "http://r"}},
-		web.SearchType: {web.Search{Term: "x y", Engine: "e", URL: "http://s", Browser: "chrome"}.Payload(), []string{"x y", "e", "http://s", "chrome"}},
-		web.DownloadType: {web.Download{
-			URL: "http://d", TargetPath: "/t", State: "complete", Mime: "a/b", TotalBytes: ptr(9), ReceivedBytes: ptr(4), Browser: "chrome",
-		}.Payload(), []string{"http://d", "/t", "complete", "a/b", "4 of 9", "chrome"}},
-	} {
-		info, _ := records.LookupType(typ)
-		b, err := json.Marshal(tc.payload)
-		if err != nil {
-			t.Fatal(err)
-		}
-		l := layoutOf(typ)
-		got, err := l.values(info.PayloadVersion, b)
-		if err != nil {
-			t.Errorf("%s: %v", typ, err)
-			continue
-		}
-		if len(l.fields) != len(got) || !slices.Equal(got, tc.want) {
-			t.Errorf("%s %v:\n got %q\nwant %q", typ, l.fields, got, tc.want)
-		}
-	}
-	if len(layouts) != len(typed) {
-		t.Errorf("%d layouts, %d tested", len(layouts), len(typed))
-	}
-}
-
 func FuzzCell(f *testing.F) {
 	number := regexp.MustCompile(`\A-[0-9]+(\.[0-9]+)?\z`)
 	for _, s := range []string{"", "=1", "-5", "-1.5", "-1.5+1", "-1.", "-5+1", "+1", "@x", "\t=1", "\r=1", "a\x00", "＝1", "\n=1", "\u3164", hostile} {
@@ -391,8 +313,8 @@ func FuzzRecordPage(f *testing.F) {
 	f.Add("\u05d3 <b> 5", "\u0645 +1 \u202e5<b>")
 	f.Fuzz(func(t *testing.T, a, b string) {
 		var sb strings.Builder
-		it := item{
-			State: a, Summary: a, Body: b, Unreadable: b, Problems: []string{a}, Altered: []string{b}, Payload: b, Fields: []field{{"f", a}}, Source: []field{{"s", b}},
+		it := present.Item{
+			State: a, Summary: a, Body: b, Unreadable: b, Problems: []string{a}, Altered: []string{b}, Payload: b, Fields: []present.Field{{Name: "f", Value: a}}, Source: []present.Field{{Name: "s", Value: b}},
 		}
 		if err := templates.ExecuteTemplate(&sb, "record", it); err != nil {
 			t.Fatal(err)
@@ -451,7 +373,7 @@ func TestReportStates(t *testing.T) {
 		}
 	}
 	for _, r := range rowsOf(t, dir, "csv/other-01-note.csv") {
-		want := noneRecorded
+		want := present.NoneRecorded
 		if r["summary"] == "old run" {
 			want = newRun
 		}
@@ -473,17 +395,6 @@ func TestReportStates(t *testing.T) {
 	dir, res := mustCreate(t, c, Options{})
 	if first := read(t, dir, "report.html"); res.Records != 4 || !strings.Contains(first, "1 of 5 stored") {
 		t.Errorf("%d records; the first page must say that 1 of 5 is left out", res.Records)
-	}
-}
-
-// A payload the layout cannot read is named and kept.
-func TestItemUnreadablePayloadIsKept(t *testing.T) {
-	it := itemOf(records.Full{Row: records.Row{ID: 1, Type: "message", PayloadV: 99}, Payload: []byte(`{"x":1}`)})
-	if it.Unreadable == "" || it.Payload != `{"x":1}` || len(it.Fields) != len(layoutOf("message").fields) {
-		t.Errorf("%+v", it)
-	}
-	if len(it.row()) != len(recordCols)+len(it.Fields)+len(sourceNames)+len(recordEndCols) {
-		t.Error("the row does not match the columns")
 	}
 }
 
@@ -661,6 +572,18 @@ func TestReportRefusals(t *testing.T) {
 }
 
 // A type name of a hostile database is no path and no two of them share a file.
+// The row of a record in a table has a value for every column, and names what was cut.
+func TestRowHoldsEveryColumn(t *testing.T) {
+	it := present.ItemOf(records.Full{Row: records.Row{ID: 1, Type: "message", PayloadV: 99}, Payload: []byte(`{"x":1,"body_truncated":true}`)})
+	row := rowOf(it)
+	if len(row) != len(recordCols)+len(it.Fields)+len(present.SourceNames)+len(recordEndCols) {
+		t.Errorf("%d values: %q", len(row), row)
+	}
+	if !slices.Contains(row, "body cut") {
+		t.Errorf("the cut is not in %q", row)
+	}
+}
+
 func TestFileName(t *testing.T) {
 	a, b := fileName(7, "../../evil<script>"), fileName(8, "../../evil<script|")
 	if a != "other-08-------evil-script-" || b != "other-09-------evil-script-" {
@@ -706,72 +629,5 @@ func TestReportDeterministic(t *testing.T) {
 	}
 	if len(fa) != len(fb) {
 		t.Errorf("%d files, then %d", len(fa), len(fb))
-	}
-}
-
-func TestCount(t *testing.T) {
-	for n, want := range map[int64]string{0: "0", 999: "999", 1000: "1,000", 1234567: "1,234,567", -5: "-5", -1000: "-1,000", -100: "-100"} {
-		if got := count(n); got != want {
-			t.Errorf("count(%d) = %q, want %q", n, got, want)
-		}
-	}
-}
-
-// A photo without a position or a linked file says so, with the reason the parser gives; what is not known is left empty.
-func TestPhotoWithoutPositionOrFile(t *testing.T) {
-	b, err := json.Marshal(media.Item{Source: "android_gallery", Kind: media.KindVideo, Path: "/a.mp4", Raw: map[string]any{"location_state": "not-indexed", "file_state": "missing"}}.Payload())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := layoutOf(media.Type).values(media.PayloadVersion, b)
-	want := []string{"Android gallery", "", "video", "/a.mp4", "", "", "", "none (the gallery does not store positions)", "", "", "", "", "no file linked (the case holds no file at this path)"}
-	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("%v\n got %q\nwant %q", err, got, want)
-	}
-	yes := true
-	b, err = json.Marshal(media.Item{
-		Source: "android_gallery", Kind: media.KindImage, Path: "/a.jpg", Hidden: &yes, File: &media.File{ArtifactID: "art1", SHA256: strings.Repeat("ab", 32)},
-		Raw: map[string]any{"file_state": "linked", "file_incomplete": true, "store_state": "successor-from-another-source"},
-	}.Payload())
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err = layoutOf(media.Type).values(media.PayloadVersion, b)
-	want = []string{
-		"Android gallery", "", "image", "/a.jpg\nfrom the gallery database that Android 11 replaced; the case holds the newer one from another source", "",
-		"yes (the gallery does not index it as a photo)", "", "", "", "", "", "", "artifact art1 (incomplete: only a part of the file was copied), sha256 " + strings.Repeat("ab", 32),
-	}
-	if err != nil || !slices.Equal(got, want) {
-		t.Errorf("%v\n got %q\nwant %q", err, got, want)
-	}
-}
-
-// What a photo file states about itself is told apart from what a gallery says, and a second position is not passed over.
-func TestPhotoFileIsNamedAsTheSource(t *testing.T) {
-	lat := 1.5
-	for _, c := range []struct {
-		item  media.Item
-		where string
-	}{
-		{media.Item{Raw: map[string]any{"location_state": "none-in-file"}}, "none (the file states none)"},
-		{media.Item{Raw: map[string]any{"location_state": "unknown-damaged"}}, "none (not known: a part of the file could not be read)"},
-		{
-			media.Item{Location: &media.Location{Latitude: &lat, Longitude: &lat}, Raw: map[string]any{"gps_status": "V"}},
-			"latitude 1.5, longitude 1.5\nthe file marks this position as not measured (GPS status V)",
-		},
-		{
-			media.Item{Location: &media.Location{Latitude: &lat, Longitude: &lat}, Raw: map[string]any{"location_conflict": true}},
-			"latitude 1.5, longitude 1.5\nthe file also states another position: see the stored data",
-		},
-	} {
-		c.item.Source, c.item.Kind = "file", media.KindImage
-		b, err := json.Marshal(c.item.Payload())
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := layoutOf(media.Type).values(media.PayloadVersion, b)
-		if err != nil || got[0] != "the file itself" || got[7] != c.where {
-			t.Errorf("%v: source %q, position %q, want %q", err, got[0], got[7], c.where)
-		}
 	}
 }

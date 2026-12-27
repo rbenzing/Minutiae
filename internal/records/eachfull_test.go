@@ -114,3 +114,40 @@ func TestEachFullStops(t *testing.T) {
 		t.Errorf("during an ingest: %v", err)
 	}
 }
+
+// The records of one page equal what Get returns, in the order of the rows given, however often a row is given; damage to
+// the log is an error and never a page without records.
+func TestEachOfEqualsGet(t *testing.T) {
+	c, r := bigDataset(t, 40)
+	list, err := r.List(ctx, records.Filter{}, records.Page{Limit: 7, Desc: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := append(slices.Clone(list.Rows), list.Rows[0])
+	var got []int64
+	err = r.EachOf(ctx, rows, func(full records.Full) error {
+		want, err := r.Get(ctx, full.ID)
+		if err != nil {
+			return err
+		}
+		if !reflect.DeepEqual(full, want) {
+			t.Errorf("record %d:\npage %+v\nget  %+v", full.ID, full, want)
+		}
+		got = append(got, full.ID)
+		return nil
+	})
+	if err != nil || !slices.Equal(got, ids(rows)) {
+		t.Fatalf("got %v, want %v; %v", got, ids(rows), err)
+	}
+	stop := errors.New("stop")
+	if err := r.EachOf(ctx, rows, func(records.Full) error { return stop }); !errors.Is(err, stop) {
+		t.Errorf("the error of fn: %v", err)
+	}
+	if err := r.EachOf(ctx, []records.Row{{ID: 1 << 40}}, func(records.Full) error { return nil }); !errors.Is(err, records.ErrNotFound) {
+		t.Errorf("a record that is not there: %v", err)
+	}
+	appendTo(t, filepath.Join(c.Dir, "audit.jsonl"), "this is not json\n")
+	if err := r.EachOf(ctx, rows, func(records.Full) error { return nil }); !errors.Is(err, evidence.ErrIntegrity) {
+		t.Errorf("a damaged log: %v", err)
+	}
+}

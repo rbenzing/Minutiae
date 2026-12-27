@@ -20,11 +20,8 @@ const (
 // The walk needs a case nothing writes to: the case lock excludes other processes, and an ingest of this process is
 // refused with evidence.ErrIngestActive.
 func (r *Reader) EachFull(ctx context.Context, f Filter, fn func(Full) error) error {
-	v, err := r.manifestView()
+	v, err := r.loadedView()
 	if err != nil {
-		return fmt.Errorf("records: %w", err)
-	}
-	if err := v.loadAudit(r); err != nil {
 		return err
 	}
 	rc := newRunCache()
@@ -37,27 +34,60 @@ func (r *Reader) EachFull(ctx context.Context, f Filter, fn func(Full) error) er
 		if err != nil {
 			return err
 		}
-		for rows := res.Rows; len(rows) > 0; {
-			chunk, err := r.fullChunk(ctx, rows, rc)
-			if err != nil {
-				return r.integrity(err)
-			}
-			rows = rows[len(chunk):]
-			for i := range chunk {
-				if err := r.attach(&chunk[i], v); err != nil {
-					return err
-				}
-				if err := fn(chunk[i]); err != nil {
-					return err
-				}
-				chunk[i] = Full{} // its text is free before the next is read
-			}
+		if err := r.eachOf(ctx, res.Rows, v, rc, fn); err != nil {
+			return err
 		}
 		if res.NextCursor == "" {
 			return nil
 		}
 		p.Cursor = res.NextCursor
 	}
+}
+
+// EachOf calls fn with the whole record of each of rows, in their order, each equal to what Get returns for it. It is for
+// the rows of one page: the manifest and the audit log are read once for all of them. What EachFull says of memory, of
+// shared pointers, of fn and of a case nothing writes to holds here too.
+func (r *Reader) EachOf(ctx context.Context, rows []Row, fn func(Full) error) error {
+	if len(rows) == 0 {
+		return nil
+	}
+	if id := r.c.LiveIngest(); id != "" {
+		return fmt.Errorf("records: %w: %s", evidence.ErrIngestActive, id)
+	}
+	v, err := r.loadedView()
+	if err != nil {
+		return err
+	}
+	return r.eachOf(ctx, rows, v, newRunCache(), fn)
+}
+
+// loadedView is the manifest and the audit log, read.
+func (r *Reader) loadedView() (*caseView, error) {
+	v, err := r.manifestView()
+	if err != nil {
+		return nil, fmt.Errorf("records: %w", err)
+	}
+	return v, v.loadAudit(r)
+}
+
+func (r *Reader) eachOf(ctx context.Context, rows []Row, v *caseView, rc *runCache, fn func(Full) error) error {
+	for len(rows) > 0 {
+		chunk, err := r.fullChunk(ctx, rows, rc)
+		if err != nil {
+			return r.integrity(err)
+		}
+		rows = rows[len(chunk):]
+		for i := range chunk {
+			if err := r.attach(&chunk[i], v); err != nil {
+				return err
+			}
+			if err := fn(chunk[i]); err != nil {
+				return err
+			}
+			chunk[i] = Full{} // its text is free before the next is read
+		}
+	}
+	return nil
 }
 
 // fullChunk reads the first of rows in one read transaction, at least one, until eachBytes is passed.

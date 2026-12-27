@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/present"
+
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/hashsets"
 	"github.com/rbenzing/minutiae/internal/keywords"
@@ -150,7 +152,7 @@ func (w *writer) survey(ctx context.Context) (err error) {
 	if w.types, err = w.r.Stats(ctx, w.o.Filter, "type"); err != nil {
 		return err
 	}
-	slices.SortFunc(w.types, func(a, b records.StatRow) int { return typeOrder(a.Key, b.Key) })
+	slices.SortFunc(w.types, func(a, b records.StatRow) int { return present.TypeOrder(a.Key, b.Key) })
 	for _, t := range w.types {
 		w.total += t.Count
 	}
@@ -237,15 +239,15 @@ var (
 
 // writeType writes the records of one type as pages and as a table.
 func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l listed, err error) {
-	lay := layoutOf(t.Key)
+	lay := present.LayoutOf(t.Key)
 	name := fileName(no, t.Key)
-	l = listed{Title: lay.title, Count: t.Count, Table: "csv/" + name + ".csv"}
-	csv, err := newTable(w.f, l.Table, slices.Concat(recordCols, lay.fields, sourceNames, recordEndCols))
+	l = listed{Title: lay.Title, Count: t.Count, Table: "csv/" + name + ".csv"}
+	csv, err := newTable(w.f, l.Table, slices.Concat(recordCols, lay.Fields, present.SourceNames, recordEndCols))
 	if err != nil {
 		return l, err
 	}
 	defer func() { err = errors.Join(err, csv.Close()) }()
-	head := w.head(lay.title, "records")
+	head := w.head(lay.Title, "records")
 	head.Total = t.Count
 	p := newPages(w.f, path.Join("records", name), "record", head)
 	defer func() { err = errors.Join(err, p.end()) }()
@@ -262,7 +264,7 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 				to = ts
 			}
 		}
-		it := itemOf(full)
+		it := present.ItemOf(full)
 		if err := p.add(it); err != nil {
 			return err
 		}
@@ -270,17 +272,17 @@ func (w *writer) writeType(ctx context.Context, no int, t records.StatRow) (l li
 		if err := w.addLocations(full, p.current(), w.index[len(w.index)-1].state); err != nil {
 			return err
 		}
-		return csv.add(it.row())
+		return csv.add(rowOf(it))
 	})
 	if err != nil {
 		return l, err
 	}
-	l.First, l.Last = timeText(from), timeText(to)
+	l.First, l.Last = present.TimeText(from), present.TimeText(to)
 	return l, p.Close()
 }
 
 // row is the item as a row of its table.
-func (it item) row() []string {
+func rowOf(it present.Item) []string {
 	out := []string{strconv.FormatInt(it.ID, 10), it.Type, it.Time, it.Ended, it.State, it.Summary, it.Body}
 	for _, f := range it.Fields {
 		out = append(out, f.Value)
@@ -298,7 +300,7 @@ func (it item) row() []string {
 // fileName is a file name for a record type. A type name can come from a hostile database, so anything but plain
 // characters is replaced, and the number keeps two such names apart.
 func fileName(no int, typ string) string {
-	if _, known := layouts[typ]; known {
+	if present.HasLayout(typ) {
 		return typ
 	}
 	safe := strings.Map(func(r rune) rune {

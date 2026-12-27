@@ -7,6 +7,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/present"
+
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/version"
@@ -54,7 +56,7 @@ func (w *writer) describe(ov *overview) {
 	case v.OK():
 		ov.Verified = true
 		ov.Integrity = fmt.Sprintf("Integrity checked for this report, no problem found: %s artifacts, %s audit entries and %s records.",
-			count(int64(v.ArtifactsChecked)), count(int64(v.AuditEntries)), count(int64(v.RecordsChecked)))
+			present.Count(int64(v.ArtifactsChecked)), present.Count(int64(v.AuditEntries)), present.Count(int64(v.RecordsChecked)))
 	default:
 		ov.Integrity = fmt.Sprintf("THE INTEGRITY CHECK FAILED: %d problem(s). What this report shows cannot be relied on until they are explained.", len(v.Problems))
 	}
@@ -83,13 +85,13 @@ func (w *writer) describe(ov *overview) {
 	}
 	ov.Scope = []field{
 		{"Filter", filter},
-		{"Records in this report", count(w.total)},
-		{"Records left out", fmt.Sprintf("%s of %s stored", count(w.all-w.total), count(w.all))},
-		{"Deleted", count(w.over.Deleted) + " (recovered ones included)"},
-		{"Recovered", count(w.over.Recovered)},
-		{"Without a time", count(w.over.Untimed)},
-		{"Without any time (not in the timeline)", count(w.untimedAll)},
-		{"From superseded runs", count(w.over.SupersededRecords) + " match the filter; without --all-runs or --ingest they are left out"},
+		{"Records in this report", present.Count(w.total)},
+		{"Records left out", fmt.Sprintf("%s of %s stored", present.Count(w.all-w.total), present.Count(w.all))},
+		{"Deleted", present.Count(w.over.Deleted) + " (recovered ones included)"},
+		{"Recovered", present.Count(w.over.Recovered)},
+		{"Without a time", present.Count(w.over.Untimed)},
+		{"Without any time (not in the timeline)", present.Count(w.untimedAll)},
+		{"From superseded runs", present.Count(w.over.SupersededRecords) + " match the filter; without --all-runs or --ingest they are left out"},
 	}
 	ov.Scope = append(ov.Scope,
 		field{"Ingest runs by outcome", byOutcome(w.over.Runs, "the database holds no ended run")},
@@ -100,7 +102,7 @@ func (w *writer) describe(ov *overview) {
 		"Times end in Z when they are UTC, in ~local when the source gives a local time of an unknown zone, and in ~local with an offset when the zone is known. Earliest and latest compare a local time of an unknown zone as if it were UTC.",
 		"live means present in the source as an ordinary entry. deleted, recovered, superseded and incomplete are always written out next to the record.",
 		"A recovered record was rebuilt from leftover data. Its confidence is an estimate of the method, not a probability that the event took place.",
-		`"` + noneRecorded + `" means the case holds no value. An empty or absent field means the source says nothing, not that the answer is no.`,
+		`"` + present.NoneRecorded + `" means the case holds no value. An empty or absent field means the source says nothing, not that the answer is no.`,
 		"Control and invisible characters in text from a device are shown as codes such as \\u202e, so hidden text cannot mislead.",
 		"In the CSV tables the column " + escapedColumn + " names, with ; between them, the cells that were changed to be safe in a spreadsheet: a leading apostrophe, or such a code.",
 		"Links and pictures from the device are never opened or loaded: addresses are printed as text.",

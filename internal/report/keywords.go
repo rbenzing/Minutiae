@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strconv"
 
+	"github.com/rbenzing/minutiae/internal/present"
+
 	"github.com/rbenzing/minutiae/internal/keywords"
 )
 
@@ -86,9 +88,9 @@ func (w *writer) writeKeywords(ov *overview) (err error) {
 		head := w.head(fmt.Sprintf("Hits of the term on line %d", tr.Line), "hits")
 		head.Total, head.Cols = tr.Listed, keywordHitCols
 		head.Term = tr.Text
-		head.Note = fmt.Sprintf("Hits: %s. Listed: %s, the lowest record ids first.", count(tr.Count), count(tr.Listed))
+		head.Note = fmt.Sprintf("Hits: %s. Listed: %s, the lowest record ids first.", present.Count(tr.Count), present.Count(tr.Listed))
 		if tr.More > 0 {
-			head.Note += fmt.Sprintf(" %s more hits are not listed here.", count(tr.More))
+			head.Note += fmt.Sprintf(" %s more hits are not listed here.", present.Count(tr.More))
 		}
 		p := newPages(w.f, "keywords/"+termPage(tr.Line), "kwhit", head)
 		for _, h := range tr.Hits {
@@ -96,7 +98,7 @@ func (w *writer) writeKeywords(ov *overview) (err error) {
 			if !ok {
 				return errors.Join(fmt.Errorf("report: the term on line %d hits record %d, which no record page of the report shows", tr.Line, h.ID), p.end())
 			}
-			when := timeText(h.Time)
+			when := present.TimeText(h.Time)
 			if err := p.add(keywordHitItem{
 				ID: h.ID, Link: "../" + w.index[i].page + "#r" + strconv.FormatInt(h.ID, 10), Type: h.Type, Time: when, State: h.State, Summary: h.Summary,
 			}); err != nil {
@@ -117,12 +119,12 @@ func (w *writer) writeKeywords(ov *overview) (err error) {
 	}
 	ov.KeywordsList = []field{
 		{"List", l.Name},
-		{"Size", count(l.Size) + " bytes"},
+		{"Size", present.Count(l.Size) + " bytes"},
 		{"SHA-256", l.SHA256},
-		{"Lines", count(int64(l.Lines))},
-		{"Terms", count(int64(len(l.Terms)))},
+		{"Lines", present.Count(int64(l.Lines))},
+		{"Terms", present.Count(int64(len(l.Terms)))},
 		{"Mode", keywordMode(l)},
-		{"Terms with hits", count(int64(res.WithHits))},
+		{"Terms with hits", present.Count(int64(res.WithHits))},
 	}
 	return nil
 }

@@ -1,0 +1,19 @@
+{{define "style"}}<style>
+{{css}}</style>{{end}}
+{{/* value is for an element with dir="auto"; anywhere else a value is a text of its own in the line: inline */}}
+{{define "value"}}{{range runs .}}{{if .Mark}}<span class="{{.Mark}}"><bdo dir="ltr">{{.Text}}</bdo></span>{{else if .LTR}}<bdo dir="ltr">{{.Text}}</bdo>{{else}}{{.Text}}{{end}}{{end}}{{end}}
+{{define "inline"}}<bdi>{{template "value" .}}</bdi>{{end}}
+{{define "json"}}{{range json .}}{{if .Own}}{{template "inline" .Text}}{{else}}{{template "value" .Text}}{{end}}{{end}}{{end}}
+
+{{define "record"}}<article id="r{{.ID}}"><h3><span>{{.Time}}</span>{{if .Ended}} to <span>{{.Ended}}</span>{{end}} <span class="state">[{{template "inline" .State}}]</span> <span class="note">record {{.ID}}</span></h3>
+{{if .Unreadable}}<div class="warn">{{template "inline" .Unreadable}}</div>{{end}}
+{{range .Problems}}<div class="warn">{{template "inline" .}}</div>{{end}}
+{{if .Altered}}<div class="warn">{{range .Altered}}{{template "inline" .}}
+{{end}}</div>{{end}}
+{{if .Fields}}<dl>{{range .Fields}}{{if .Value}}<dt>{{.Name}}</dt><dd dir="auto">{{template "value" .Value}}</dd>{{end}}{{end}}</dl>{{end}}
+{{if .Body}}<div class="body" dir="auto">{{template "value" .Body}}</div>{{else if .Summary}}<div class="body" dir="auto">{{template "value" .Summary}}</div>{{end}}
+<dl class="source">{{range .Source}}<dt>{{.Name}}</dt><dd>{{template "inline" .Value}}</dd>{{end}}</dl>
+<details><summary>All stored data</summary>{{if and .Body .Summary}}<p class="sum">Summary: {{template "inline" .Summary}}</p>{{end}}<div class="payload">{{template "json" .Payload}}</div></details>
+</article>
+{{end}}
+

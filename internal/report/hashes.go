@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"strconv"
 
+	"github.com/rbenzing/minutiae/internal/present"
+
 	"github.com/rbenzing/minutiae/internal/hashsets"
 )
 
@@ -54,20 +56,20 @@ func (w *writer) writeHashes(ov *overview) error {
 	}
 	ov.Hashes = []listed{sets, matches, unmatched}
 	for i, s := range res.Sets {
-		text := fmt.Sprintf("%s\nSHA-256 %s\n%s entries; %s artifacts match, %s of them by MD5 only", s.Name, s.SHA256, count(s.Entries), count(int64(s.Matched)), count(int64(s.MatchedByMD5)))
+		text := fmt.Sprintf("%s\nSHA-256 %s\n%s entries; %s artifacts match, %s of them by MD5 only", s.Name, s.SHA256, present.Count(s.Entries), present.Count(int64(s.Matched)), present.Count(int64(s.MatchedByMD5)))
 		if s.SHA1Only > 0 {
-			text += fmt.Sprintf("\n%s entries hold only a SHA-1 and were NOT compared", count(s.SHA1Only))
+			text += fmt.Sprintf("\n%s entries hold only a SHA-1 and were NOT compared", present.Count(s.SHA1Only))
 		}
 		if s.MD5Conflicts > 0 {
-			text += fmt.Sprintf("\n%s times an entry has the MD5 of an artifact and another SHA-256: no match", count(s.MD5Conflicts))
+			text += fmt.Sprintf("\n%s times an entry has the MD5 of an artifact and another SHA-256: no match", present.Count(s.MD5Conflicts))
 		}
 		ov.HashSets = append(ov.HashSets, field{fmt.Sprintf("Set %d, %s", i+1, s.Role), text})
 	}
 	ov.HashSets = append(ov.HashSets,
-		field{"Artifacts compared", count(int64(res.Artifacts))},
-		field{"In a notable set", count(int64(res.Notable))},
-		field{"In a known set", count(int64(res.Known))},
-		field{"In no set", count(int64(len(res.Unmatched) - res.Undecided))},
-		field{"Undecided", count(int64(res.Undecided)) + " without a match, and not known to hold the whole original file"})
+		field{"Artifacts compared", present.Count(int64(res.Artifacts))},
+		field{"In a notable set", present.Count(int64(res.Notable))},
+		field{"In a known set", present.Count(int64(res.Known))},
+		field{"In no set", present.Count(int64(len(res.Unmatched) - res.Undecided))},
+		field{"Undecided", present.Count(int64(res.Undecided)) + " without a match, and not known to hold the whole original file"})
 	return nil
 }

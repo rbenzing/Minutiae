@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/present"
+
 	"github.com/rbenzing/minutiae/internal/artparse"
 	"github.com/rbenzing/minutiae/internal/evidence"
 )
@@ -194,7 +196,7 @@ func parseJobs(entries []evidence.AuditEntry) (parsing, error) {
 
 func orNone(s string) string {
 	if s == "" {
-		return noneRecorded
+		return present.NoneRecorded
 	}
 	return s
 }

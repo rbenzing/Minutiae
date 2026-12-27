@@ -1,4 +1,4 @@
-package report
+package present
 
 import (
 	"fmt"
@@ -9,37 +9,37 @@ import (
 	"github.com/rbenzing/minutiae/internal/records"
 )
 
-// noneRecorded stands where the case holds no value, so that a gap never looks like a value.
-const noneRecorded = "none recorded"
+// NoneRecorded stands where the case holds no value, so that a gap never looks like a value.
+const NoneRecorded = "none recorded"
 
-// field is one named value.
-type field struct{ Name, Value string }
+// Field is one named value.
+type Field struct{ Name, Value string }
 
-// item is one record as the report shows it.
-type item struct {
+// Item is one record as a reader is shown it.
+type Item struct {
 	ID                       int64
 	Type, Time, Ended, State string
 	Summary, Body            string
-	Fields                   []field  // the layout's fields, "" where the source says nothing
+	Fields                   []Field  // the layout's fields, "" where the source says nothing
 	Unreadable               string   // why the payload could not be laid out; "" when it was
-	Source                   []field  // where the record came from and how it can be checked
+	Source                   []Field  // where the record came from and how it can be checked
 	Altered                  []string // the values the parser cut or altered
 	Problems                 []string
 	Payload                  string // the stored payload, canonical JSON
 }
 
-// itemOf is the report form of f. It drops nothing: a payload the layout cannot read is named as such and is still in
+// ItemOf is the form of f a reader is shown. It drops nothing: a payload the layout cannot read is named as such and is still in
 // Payload.
-func itemOf(f records.Full) item {
-	l := layoutOf(f.Type)
-	it := item{
-		ID: f.ID, Type: f.Type, Time: timeText(f.TS), State: f.State(), Summary: f.Summary, Body: f.Body,
+func ItemOf(f records.Full) Item {
+	l := LayoutOf(f.Type)
+	it := Item{
+		ID: f.ID, Type: f.Type, Time: TimeText(f.TS), State: f.State(), Summary: f.Summary, Body: f.Body,
 		Altered: alterations(f.Payload), Payload: string(f.Payload),
 	}
 	if f.TSEnd != nil {
-		it.Ended = timeText(f.TSEnd)
+		it.Ended = TimeText(f.TSEnd)
 	}
-	values := make([]string, len(l.fields))
+	values := make([]string, len(l.Fields))
 	if l.values != nil {
 		got, err := l.values(f.PayloadV, f.Payload)
 		if err != nil {
@@ -48,8 +48,8 @@ func itemOf(f records.Full) item {
 			values = got
 		}
 	}
-	for i, name := range l.fields {
-		it.Fields = append(it.Fields, field{name, values[i]})
+	for i, name := range l.Fields {
+		it.Fields = append(it.Fields, Field{name, values[i]})
 	}
 	it.Source = sourceOf(f)
 	for _, p := range f.Provenance.Problems {
@@ -62,13 +62,13 @@ func itemOf(f records.Full) item {
 }
 
 // The names of the source fields, in order; they are columns of every record table.
-var sourceNames = []string{
+var SourceNames = []string{
 	"artifact", "artifact path", "artifact sha256", "source path", "locator", "offset", "length", "image offsets",
 	"parser", "parser version", "parser hash", "payload version", "ingest", "ingest outcome", "superseded by", "batch", "batch digest",
 	"batch audit entry", "other times", "notes",
 }
 
-func sourceOf(f records.Full) []field {
+func sourceOf(f records.Full) []Field {
 	offset, length := "", ""
 	if f.Range != nil {
 		offset, length = strconv.FormatInt(f.Range.Offset, 10), strconv.FormatInt(f.Range.Length, 10)
@@ -97,12 +97,12 @@ func sourceOf(f records.Full) []field {
 		f.Parser.Name, f.Parser.Version, f.Parser.Hash, strconv.Itoa(f.PayloadV), f.IngestID, outcome, f.SupersededBy, batch, f.Batch.Digest, seq,
 		strings.Join(times, "\n"), strings.Join(f.Provenance.Notes, "\n"),
 	}
-	out := make([]field, len(values))
+	out := make([]Field, len(values))
 	for i, v := range values {
 		if v == "" {
-			v = noneRecorded
+			v = NoneRecorded
 		}
-		out[i] = field{sourceNames[i], v}
+		out[i] = Field{SourceNames[i], v}
 	}
 	return out
 }
@@ -126,7 +126,7 @@ func imageOffsets(o records.OffsetInfo) string {
 	return strings.Join(parts, "\n")
 }
 
-func timeText(t *records.Time) string {
+func TimeText(t *records.Time) string {
 	if t == nil {
 		return "no time"
 	}

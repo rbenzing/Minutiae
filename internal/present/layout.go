@@ -1,4 +1,4 @@
-package report
+package present
 
 import (
 	"cmp"
@@ -16,16 +16,16 @@ import (
 	"github.com/rbenzing/minutiae/internal/recordtypes/web"
 )
 
-// A layout names the fields of one record type that a reader wants first. It never decides what is shown: every record
+// A Layout names the fields of one record type that a reader wants first. It never decides what is shown: every record
 // also carries its whole payload, so a field without a column is not lost.
-type layout struct {
-	title  string
-	fields []string
-	// values are the values of fields, "" where the source says nothing.
+type Layout struct {
+	Title  string
+	Fields []string
+	// values are the values of Fields, "" where the source says nothing.
 	values func(payloadV int, payload []byte) ([]string, error)
 }
 
-var layouts = map[string]layout{
+var layouts = map[string]Layout{
 	message.Type: {"Messages", []string{"app", "direction", "kind", "people", "conversation", "subject", "attachments", "status", "read"}, messageValues},
 	call.Type:    {"Calls", []string{"direction", "outcome", "address", "name", "duration", "service", "kind", "read"}, callValues},
 	contact.Type: {"Contacts", []string{"name", "phones", "emails", "addresses", "organization", "accounts", "birthday", "urls", "handles"}, contactValues},
@@ -40,17 +40,23 @@ var layouts = map[string]layout{
 	web.DownloadType: {"Downloads", []string{"url", "target path", "download state", "mime type", "bytes", "browser"}, downloadValues},
 }
 
-// layoutOf is the layout of a record type; a type without one has no fields of its own (summary, body and payload say
+// LayoutOf is the layout of a record type; a type without one has no fields of its own (summary, body and payload say
 // everything).
-func layoutOf(typ string) layout {
+func LayoutOf(typ string) Layout {
 	if l, ok := layouts[typ]; ok {
 		return l
 	}
-	return layout{title: "Records of type " + typ}
+	return Layout{Title: "Records of type " + typ}
 }
 
-// typeOrder puts the types with a layout first, in the order a reader looks for them, then the others by name.
-func typeOrder(a, b string) int {
+// HasLayout reports whether the type has fields of its own.
+func HasLayout(typ string) bool {
+	_, ok := layouts[typ]
+	return ok
+}
+
+// TypeOrder puts the types with a layout first, in the order a reader looks for them, then the others by name.
+func TypeOrder(a, b string) int {
 	order := []string{message.Type, call.Type, contact.Type, calendar.Type, media.Type, web.VisitType, web.SearchType, web.DownloadType}
 	rank := func(s string) int {
 		if i := slices.Index(order, s); i >= 0 {
