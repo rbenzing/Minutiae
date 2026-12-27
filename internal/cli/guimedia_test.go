@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"image"
 	"image/png"
 	"io"
 	"net/http"
@@ -47,11 +48,26 @@ func TestRealBrowserShowsMedia(t *testing.T) {
 	}
 	err = s.Run(t.Context(), func(ctx context.Context, address string) error {
 		for name, id := range ids {
-			n := colouredIn(ctx, t, found.Path, address, "/artifact?id="+id)
+			n := coloured(photoOf(ctx, t, found.Path, address, "/artifact?id="+id, false), image.Rect(24, 100, 88, 200))
 			t.Logf("%s: %d coloured pixels", name, n)
 			if n < 64*48/2 {
 				t.Errorf("%s: %d coloured pixels where it should be", name, n)
 			}
+		}
+		// the last frame of this video differs from its first in the coloured band at the bottom
+		film := "/artifact?id=" + ids["mp4-h264.mp4"]
+		still, played := photoOf(ctx, t, found.Path, address, film, false), photoOf(ctx, t, found.Path, address, film, true)
+		n := 0
+		for y := 113; y < 353; y++ {
+			for x := 24; x < 340; x++ {
+				if still.At(x, y) != played.At(x, y) {
+					n++
+				}
+			}
+		}
+		t.Logf("played: %d pixels changed", n)
+		if n < 5000 { // the clock and the buttons are far fewer
+			t.Errorf("the video did not play: %d pixels changed", n)
 		}
 		return nil
 	})
@@ -62,9 +78,9 @@ func TestRealBrowserShowsMedia(t *testing.T) {
 
 var windowJar = map[string]http.CookieJar{} // address to the cookies of its one session
 
-// colouredIn opens the page at path in a headless browser and counts the pixels of its photo, where a picture of 64 x 48 is, that are not grey. The browser
-// asks a stand-in that has the session, as the key opens it only once.
-func colouredIn(ctx context.Context, t *testing.T, browser, address, path string) int {
+// photoOf opens the page at path in a headless browser and returns a photo of it. With play its videos start by themselves,
+// as if the reader had pressed the button. The browser asks a stand-in that has the session, as the key opens it only once.
+func photoOf(ctx context.Context, t *testing.T, browser, address, path string, play bool) image.Image {
 	t.Helper()
 	u, err := url.Parse(address)
 	if err != nil {
@@ -96,7 +112,15 @@ func colouredIn(ctx context.Context, t *testing.T, browser, address, path string
 		},
 		ModifyResponse: func(r *http.Response) error { // the photo is taken when the page has loaded: a slow picture gives the script time
 			if strings.HasPrefix(r.Header.Get("Content-Type"), "text/html") {
-				r.Body = io.NopCloser(io.MultiReader(r.Body, strings.NewReader(`<img src="/slow" width="1" height="1">`)))
+				page, err := io.ReadAll(r.Body)
+				if err != nil {
+					return err
+				}
+				text := string(page) + `<img src="/slow" width="1" height="1">`
+				if play {
+					text = strings.ReplaceAll(text, "<video ", "<video autoplay muted ")
+				}
+				r.Body = io.NopCloser(strings.NewReader(text))
 				r.ContentLength = -1
 				r.Header.Del("Content-Length")
 			}
@@ -129,9 +153,14 @@ func colouredIn(ctx context.Context, t *testing.T, browser, address, path string
 	if err != nil {
 		t.Fatal(err)
 	}
+	return img
+}
+
+// coloured counts the pixels in part that are not grey.
+func coloured(img image.Image, part image.Rectangle) int {
 	n := 0
-	for y := 100; y < 200; y++ { // below the title, where the picture begins
-		for x := 24; x < 88; x++ {
+	for y := part.Min.Y; y < part.Max.Y; y++ {
+		for x := part.Min.X; x < part.Max.X; x++ {
 			r, g, b, _ := img.At(x, y).RGBA()
 			if max(r, g, b)-min(r, g, b) > 0x3000 {
 				n++

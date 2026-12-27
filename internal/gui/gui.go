@@ -83,6 +83,7 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	s.mux.HandleFunc("/records", s.page(s.records, append(listFields, "q", "mode", "untimed")...))
 	s.mux.HandleFunc("/record", s.page(s.record, "id"))
 	s.mux.HandleFunc("/timeline", s.page(s.timeline, append(listFields, "q", "zone")...))
+	s.mux.HandleFunc("/media", s.page(s.media, append(listFields, "untimed")...))
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
 	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
 	s.mux.HandleFunc("/file", s.raw(s.file))

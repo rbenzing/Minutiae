@@ -4,6 +4,8 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -137,5 +139,59 @@ func TestHEICParts(t *testing.T) {
 	})
 	if !errors.Is(err, evidence.ErrIntegrity) {
 		t.Errorf("the window ended with %v", err)
+	}
+}
+
+// The page of photos and videos shows every media record on exactly one of its pages, with its state, its file or the
+// reason why there is none; a video is not read before it is played.
+func TestMediaPage(t *testing.T) {
+	c := recordstest.NewCase(t)
+	db := recordstest.AddArtifact(t, c, "d.db", make([]byte, 64)).ID
+	photo := recordstest.AddArtifact(t, c, "a.jpg", object(t, "jpeg-baseline.jpg")).ID
+	film := recordstest.AddArtifact(t, c, "b.mov", object(t, "mov-h264.mov")).ID
+	heic := recordstest.AddArtifact(t, c, "c.heic", object(t, "heic.heic")).ID
+	recs := make([]records.Record, 0, 131)
+	for i := range 130 {
+		r := note(db, "photo", time.Unix(int64(1e9+i), 0))
+		r.Type, r.Payload = "media", map[string]any{"source": "test", "kind": "image"}
+		if id := []string{photo, film, heic}; i < len(id) {
+			r.Payload["file"] = map[string]any{"artifact_id": id[i]}
+		}
+		recs = append(recs, r)
+	}
+	recs = append(recs, note(db, "no photo", time.Unix(1e9, 0)))
+	recordstest.Ingest(t, c, parser, []string{db}, recs)
+	next := regexp.MustCompile(`<a rel="next" href="([^"]+)"`)
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		first := b.must("/media")
+		contains(t, "the page", first, "130 records", `<img loading="lazy" src="/file?id=`+photo+`"`, `<video controls preload="none" src="/file?id=`+film+`"`,
+			`<canvas data-heic="`+heic+`" data-small="yes"`, "[<bdi>live</bdi>]", "does not name its file", `href="/media"`)
+		if strings.Count(first, "<script") != 1 {
+			t.Error("not one script")
+		}
+		var got []int
+		pages := 0
+		for path := "/media"; path != ""; pages++ {
+			page := b.must(path)
+			got = append(got, listed(page)...)
+			path = ""
+			if m := next.FindStringSubmatch(page); m != nil {
+				path = strings.ReplaceAll(m[1], "&amp;", "&")
+			}
+		}
+		slices.Sort(got)
+		if pages != 3 || len(got) != 130 || len(slices.Compact(got)) != 130 {
+			t.Errorf("%d pages, %d records", pages, len(got))
+		}
+		if page := b.must("/media?to=2001-09-09T01:46:41Z"); len(listed(page)) != 1 || !strings.Contains(page, "Until before") {
+			t.Errorf("a period: %s", page)
+		}
+		if code, page := b.get("/media?order=x"); code != 400 || !strings.Contains(page, "Order") || len(listed(page)) != 0 {
+			t.Errorf("a bad value: %d", code)
+		}
+	})
+	if err != nil {
+		t.Error(err)
 	}
 }

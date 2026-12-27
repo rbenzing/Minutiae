@@ -12,7 +12,69 @@ import (
 
 	"github.com/rbenzing/minutiae/internal/decode/photometa"
 	"github.com/rbenzing/minutiae/internal/evidence"
+	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/media"
 )
+
+const tilesPerPage = 60
+
+// tile is one record of the page of photos and videos.
+type tile struct {
+	line
+	Files []shown
+}
+
+// media is the page of the photos and videos: the records of that type, each with the file it names.
+func (s *Server) media(r *http.Request) (view, error) {
+	const title = "Photos and videos"
+	q, err := s.ask(r)
+	l := list{Form: q.form, Later: q.page.Cursor != ""}
+	if _, typed := q.form.values["type"]; typed {
+		err = errors.Join(err, badField{"Type", "this page shows photos and videos only"})
+	}
+	if err != nil {
+		return rejected("media", title, l, err)
+	}
+	q.filter.Types, q.page.Limit = []string{media.Type}, tilesPerPage
+	res, err := s.r.List(r.Context(), q.filter, q.page)
+	if err != nil {
+		return rejected("media", title, l, err)
+	}
+	n, capped, err := s.r.Count(r.Context(), q.filter, countTo)
+	if err != nil {
+		return view{}, err
+	}
+	l.Count, l.Next = counted(n, capped, "record"), q.form.next(res.NextCursor)
+	l.Notes = periodNotes(q)
+	man, err := s.c.Manifest()
+	if err != nil {
+		return view{}, err
+	}
+	byID := index(man)
+	err = s.r.EachOf(r.Context(), res.Rows, func(f records.Full) error {
+		t := tile{line: line{ID: f.ID, Time: when(f.TS), State: f.State(), Summary: f.Summary}}
+		of := filesOf(f.Payload)
+		if len(of) == 0 {
+			t.Files = []shown{{Reason: "The record does not name its file: it is not in the case, or was not found."}}
+		}
+		for _, x := range of {
+			v := s.look(r, x, byID)
+			v.Small = true
+			t.Files = append(t.Files, v)
+		}
+		l.Tiles = append(l.Tiles, t)
+		return nil
+	})
+	if err != nil {
+		return view{}, err
+	}
+	return view{Title: title, Name: "media", Data: l}, nil
+}
+
+// Drawn says whether the page holds a picture that the script draws.
+func (l list) Drawn() bool {
+	return slices.ContainsFunc(l.Tiles, func(t tile) bool { return anyHEIC(t.Files) })
+}
 
 // notShown is the reason for a file that is no picture, video or sound the window knows.
 const notShown = "The window does not show files of this format."
@@ -21,6 +83,7 @@ const notShown = "The window does not show files of this format."
 type shown struct {
 	ID, Name, Kind string // Kind is image, video, audio, heic, or "" when Reason says why there is nothing to see
 	State, Reason  string
+	Small          bool // on a page of many: loaded when it comes into view, and a video when it is played
 }
 
 // named is a file that a record names. ID is empty when the case does not hold it.

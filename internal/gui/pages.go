@@ -165,6 +165,7 @@ type line struct {
 type list struct {
 	Form      form
 	Lines     []line
+	Tiles     []tile
 	Count     string
 	Next      string
 	Later     bool // not the first page
@@ -240,15 +241,22 @@ func (s *Server) records(r *http.Request) (view, error) {
 	return v, nil
 }
 
+// periodNotes say what a list of records between two times holds.
+func periodNotes(q question) []string {
+	p := period(q.filter.From, q.filter.To)
+	if p == "" {
+		return nil
+	}
+	p += " A local time of unknown zone (~local) counts here as if it were UTC."
+	if !q.form.Untimed {
+		p += " Records without a time are left out."
+	}
+	return []string{p}
+}
+
 // found is the page of the records q selects.
 func (s *Server) found(ctx context.Context, title string, q question, l list) (view, error) {
-	if p := period(q.filter.From, q.filter.To); p != "" {
-		p += " A local time of unknown zone (~local) counts here as if it were UTC."
-		if !q.form.Untimed {
-			p += " Records without a time are left out."
-		}
-		l.Notes = append(l.Notes, p)
-	}
+	l.Notes = append(l.Notes, periodNotes(q)...)
 	var rows []records.Row
 	hits := map[int64][]*records.Snippet{}
 	var cursor string

@@ -1,10 +1,10 @@
 {{define "page"}}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{text .Title}} - {{text .Case}}</title><link rel="stylesheet" href="/style.css"></head><body>
-<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
+<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/media" "Photos and videos" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
 <main><h1>{{template "inline" .Title}}</h1>
 {{if .Warning}}<div class="warn">{{template "inline" .Warning}}</div>
-{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
+{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
 </main></body></html>
 {{end}}
 
@@ -27,34 +27,54 @@
 {{if not $t}}<label class="wide">Search<input type="search" name="q" value="{{.Form.Text}}" autocomplete="off"></label>
 <label>Search for<select name="mode">{{template "options" .Form.Mode}}</select></label>
 {{end}}<label>Type<select name="type">{{template "options" .Form.Types}}</select></label>
-{{if not .Unplaced}}<label>From (UTC)<input name="from" value="{{.Form.From}}" placeholder="2026-03-01 12:30" autocomplete="off"></label>
-<label>To (UTC)<input name="to" value="{{.Form.To}}" placeholder="2026-03-02" autocomplete="off"></label>
-{{else}}<input type="hidden" name="zone" value="unknown">
-{{end}}<label>Deleted<select name="deleted">{{template "options" .Form.Deleted}}</select></label>
-<label>Recovered<select name="recovered">{{template "options" .Form.Recovered}}</select></label>
-<label>Runs<select name="runs">{{template "options" .Form.Runs}}</select></label>
-<label>Order<select name="order">{{template "options" .Form.Order}}</select></label>
-<label class="wide">Artifact<input name="artifact" value="{{.Form.Artifact}}" autocomplete="off"></label>
-{{if not $t}}<label class="check"><input type="checkbox" name="untimed" value="yes"{{if .Form.Untimed}} checked{{end}}> with From or To, also records without a time</label>
-{{end}}<button>Show</button> <a href="{{.Form.Path}}">Clear</a></form>
+{{if not .Unplaced}}{{template "between" .}}{{else}}<input type="hidden" name="zone" value="unknown">
+{{end}}{{template "choices" .}}{{if not $t}}{{template "untimed" .}}{{end}}<button>Show</button> <a href="{{.Form.Path}}">Clear</a></form>
 {{if .Count}}<p>{{.Count}}{{if .Unplaced}} of unknown zone{{end}}</p>{{end}}
 {{range .Notes}}<p class="note">{{.}}</p>{{end}}
 {{if .OtherView}}<p><a href="{{.OtherView}}">{{if .Unplaced}}The timeline{{else}}Times of unknown zone{{end}}</a></p>{{end}}
 {{if .Lines}}<table><thead><tr><th scope="col">time</th>{{if $t}}<th scope="col">kind</th>{{end}}<th scope="col">record</th><th scope="col">type</th><th scope="col">state</th><th scope="col">summary</th></tr></thead><tbody>
 {{range .Lines}}<tr><td class="when">{{.Time}}</td>{{if $t}}<td dir="auto">{{template "value" .Kind}}</td>{{end}}<td><a href="/record?id={{.ID}}">{{.ID}}</a></td><td dir="auto">{{template "value" .Type}}</td><td class="state">[{{template "inline" .State}}]</td><td dir="auto">{{if .Hits}}{{range .Hits}}<div class="hit" dir="auto">{{template "snippet" .}}</div>{{end}}{{else}}{{template "value" .Summary}}{{end}}</td></tr>
 {{end}}</tbody></table>{{else if .Count}}<p>No record is on this page.</p>{{end}}
-<nav>{{if .Later}}<a href="{{.Form.First}}">First page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
+{{template "turn" .}}{{end}}
+
+{{define "between"}}<label>From (UTC)<input name="from" value="{{.Form.From}}" placeholder="2026-03-01 12:30" autocomplete="off"></label>
+<label>To (UTC)<input name="to" value="{{.Form.To}}" placeholder="2026-03-02" autocomplete="off"></label>
+{{end}}
+
+{{define "choices"}}<label>Deleted<select name="deleted">{{template "options" .Form.Deleted}}</select></label>
+<label>Recovered<select name="recovered">{{template "options" .Form.Recovered}}</select></label>
+<label>Runs<select name="runs">{{template "options" .Form.Runs}}</select></label>
+<label>Order<select name="order">{{template "options" .Form.Order}}</select></label>
+<label class="wide">Artifact<input name="artifact" value="{{.Form.Artifact}}" autocomplete="off"></label>
+{{end}}
+
+{{define "untimed"}}<label class="check"><input type="checkbox" name="untimed" value="yes"{{if .Form.Untimed}} checked{{end}}> with From or To, also records without a time</label>
+{{end}}
+
+{{define "turn"}}<nav>{{if .Later}}<a href="{{.Form.First}}">First page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
+{{end}}
+
+{{define "media"}}<form method="get" action="{{.Form.Path}}">
+{{template "between" .}}{{template "choices" .}}{{template "untimed" .}}<button>Show</button> <a href="{{.Form.Path}}">Clear</a></form>
+{{if .Count}}<p>{{.Count}}</p>{{end}}
+{{range .Notes}}<p class="note">{{.}}</p>{{end}}
+<p class="note">Here are the records of photos and videos, from gallery databases and from the files themselves: one photo can be here more than once. Attachments of messages are on the pages of the messages.</p>
+{{if .Tiles}}<div class="tiles">{{range .Tiles}}<section>{{range .Files}}{{template "file" .}}{{end}}<p><a href="/record?id={{.ID}}">{{.ID}}</a> {{.Time}} <span class="state">[{{template "inline" .State}}]</span></p><p dir="auto">{{template "value" .Summary}}</p></section>
+{{end}}</div>{{else if .Count}}<p>No record is on this page.</p>{{end}}
+{{template "turn" .}}{{if .Drawn}}<script>{{script}}</script>{{end}}
 {{end}}
 
 {{define "snippet"}}{{if .LeadingCut}}... {{end}}{{range marked .}}{{if .Match}}<mark>{{template "value" .Text}}</mark>{{else}}{{template "value" .Text}}{{end}}{{end}}{{if .TrailingCut}} ...{{end}}{{end}}
 
-{{define "files"}}{{range .}}<figure>{{if eq .Kind "image"}}<a href="/file?id={{.ID}}"><img src="/file?id={{.ID}}" alt="This picture could not be shown: it is damaged, or the browser cannot read it."></a>
-{{else if eq .Kind "heic"}}<canvas data-heic="{{.ID}}" width="1" height="1"></canvas>
-{{else if eq .Kind "video"}}<video controls preload="metadata" src="/file?id={{.ID}}"></video>
-{{else if eq .Kind "audio"}}<audio controls preload="metadata" src="/file?id={{.ID}}"></audio>
-{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if eq .Kind "heic"}}<span class="drawn">Drawn by the browser from the HEIC original: please wait.</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}{{if or (eq .Kind "video") (eq .Kind "audio")}} <span class="note">If it does not play, it is damaged or the browser cannot read its format: <a href="/file?id={{.ID}}">open it alone</a> to see the reason of an integrity failure.</span>{{end}}</figcaption></figure>
-{{end}}{{if heic .}}<script>{{script}}</script>
+{{define "files"}}{{range .}}{{template "file" .}}{{end}}{{if heic .}}<script>{{script}}</script>
 {{end}}{{end}}
+
+{{define "file"}}<figure>{{if eq .Kind "image"}}<a href="/file?id={{.ID}}"><img {{if .Small}}loading="lazy" {{end}}src="/file?id={{.ID}}" alt="This picture could not be shown: it is damaged, or the browser cannot read it."></a>
+{{else if eq .Kind "heic"}}<canvas data-heic="{{.ID}}"{{if .Small}} data-small="yes"{{end}} width="1" height="1"></canvas>
+{{else if eq .Kind "video"}}<video controls preload="{{if .Small}}none{{else}}metadata{{end}}" src="/file?id={{.ID}}"></video>
+{{else if eq .Kind "audio"}}<audio controls preload="metadata" src="/file?id={{.ID}}"></audio>
+{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if eq .Kind "heic"}}<span class="drawn">Drawn by the browser from the HEIC original: please wait.</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}{{if and (not .Small) (or (eq .Kind "video") (eq .Kind "audio"))}} <span class="note">If it does not play, it is damaged or the browser cannot read its format: <a href="/file?id={{.ID}}">open it alone</a> to see the reason of an integrity failure.</span>{{end}}</figcaption></figure>
+{{end}}
 
 {{define "one"}}<p>{{template "inline" .Title}}</p>
 {{template "files" .Files}}{{template "record" .Item}}

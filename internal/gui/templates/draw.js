@@ -27,7 +27,8 @@
         m = new DOMMatrix(n === 0 ? [1, 0, 0, -1, 0, h] : [-1, 0, 0, 1, w, 0]).multiply(m);
       }
     }
-    const less = Math.ceil(Math.max(w, h) / 4096); // a whole number, so that the edges of the tiles fall on pixels
+    let less = 1; // a power of two, as the sizes of tiles are: other edges fall between pixels and show as lines
+    while (Math.max(w, h) / less > (canvas.dataset.small ? 640 : 4096)) less *= 2;
     canvas.width = Math.ceil(w / less);
     canvas.height = Math.ceil(h / less);
     const on = canvas.getContext("2d");
@@ -58,7 +59,9 @@
     }
     return p.width + " x " + p.height + " pixels" + (less > 1 ? ", shown at 1/" + less + " of its size." : ".");
   };
-  for (const canvas of document.querySelectorAll("canvas[data-heic]")) {
+  // one at a time, each when it is near the part of the page that is seen: a photo takes much memory while it is drawn
+  let last = Promise.resolve();
+  const show = async (canvas) => {
     const says = canvas.parentElement.querySelector(".drawn");
     try {
       says.textContent = "Drawn by the browser from the HEIC original: " + await draw(canvas);
@@ -66,5 +69,13 @@
       says.textContent = "Not shown, or not whole: " + e.message;
       says.className = "why";
     }
-  }
+  };
+  const seen = new IntersectionObserver((all) => {
+    for (const x of all) {
+      if (!x.isIntersecting) continue;
+      seen.unobserve(x.target);
+      last = last.then(() => show(x.target));
+    }
+  }, {rootMargin: "400px"});
+  for (const canvas of document.querySelectorAll("canvas[data-heic]")) seen.observe(canvas);
 })();
