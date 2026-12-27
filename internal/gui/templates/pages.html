@@ -1,10 +1,10 @@
 {{define "page"}}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{text .Title}} - {{text .Case}}</title><link rel="stylesheet" href="/style.css"></head><body>
-<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/media" "Photos and videos" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
+<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/conversations" "Conversations" .Path)}}{{template "tab" (tab "/media" "Photos and videos" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
 <main><h1>{{template "inline" .Title}}</h1>
 {{if .Warning}}<div class="warn">{{template "inline" .Warning}}</div>
-{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
+{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "conversations"}}{{template "conversations" .Data}}{{else if eq .Name "conversation"}}{{template "conversation" .Data}}{{else if eq .Name "bytes"}}{{template "bytes" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
 </main></body></html>
 {{end}}
 
@@ -64,6 +64,34 @@
 {{template "turn" .}}{{if .Drawn}}<script>{{script}}</script>{{end}}
 {{end}}
 
+{{define "around"}}<nav>{{if .Prev}}<a rel="prev" href="{{.Prev}}">Previous page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
+{{end}}
+
+{{define "conversations"}}<p>{{.Count}}</p>
+<p class="note">A conversation is one thread of one app in one database. The same chat in two databases is two conversations, and people are never merged. Results replaced by a later run are left out.</p>
+{{if .Talks}}<table><thead><tr><th scope="col">latest message</th><th scope="col">conversation</th><th scope="col">people</th><th scope="col">channel</th><th scope="col">messages</th></tr></thead><tbody>
+{{range .Talks}}<tr><td class="when">{{.Last}}</td><td dir="auto"><a href="/conversation?no={{.No}}">{{if .Title}}{{template "value" .Title}}{{else}}no title{{end}}</a></td><td class="people" dir="auto">{{template "value" .People}}</td><td>{{template "inline" .Channel}}</td><td>{{count .Messages}}{{if .NotLive}} <span class="why">{{count .NotLive}} not live</span>{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p>The case holds no message.</p>{{end}}
+{{template "around" .}}
+{{end}}
+
+{{define "conversation"}}{{with .Talk}}<h2>{{if .Title}}{{template "inline" .Title}}{{else}}No title{{end}}</h2>
+{{if not .Thread}}<p class="why">These messages of one app and database name no conversation. They need not belong together.</p>{{end}}
+<dl><dt>messages</dt><dd>{{count .Messages}}{{if .NotLive}}, {{count .NotLive}} of them not live{{end}}</dd><dt>first to last</dt><dd>{{.First}} to {{.Last}}</dd>{{if .NoPlace}}<dt>place unknown</dt><dd>{{count .NoPlace}} have no time or one of unknown zone: their place in the order is not certain</dd>{{end}}{{if .People}}<dt>people named</dt><dd class="people">{{template "inline" .People}}</dd>{{end}}<dt>channel</dt><dd>{{template "inline" .Channel}}</dd>{{if .Thread}}<dt>thread</dt><dd>{{template "inline" .Thread}}</dd>{{end}}<dt>from</dt><dd><a href="/artifact?id={{.Artifact}}">{{template "inline" .Artifact}}</a></dd></dl>{{end}}
+<div class="talk">{{range .Said}}<div class="msg{{if .Side}} {{.Side}}{{end}}"><p><strong>{{template "inline" .From}}</strong> {{if not .Side}}<span class="why">direction unknown</span> {{end}}<span class="note">{{.Time}}</span> <span class="state">[{{template "inline" .State}}]</span> <a href="/record?id={{.ID}}">{{.ID}}</a></p>
+{{if .Body}}<div class="text" dir="auto">{{template "value" .Body}}</div>{{else}}<div class="text note" dir="auto">{{template "value" .Summary}}</div>{{end}}{{range .Files}}{{template "file" .}}{{end}}</div>
+{{end}}</div>
+{{template "around" .}}{{if .Drawn}}<script>{{script}}</script>{{end}}
+{{end}}
+
+{{define "bytes"}}<p><a href="/artifact?id={{.ID}}">{{template "inline" .Path}}</a>, {{.Size}} bytes</p>
+<p class="note">{{if .Compared}}The whole file had the SHA-256 of the manifest when it was read in this window.{{else}}The file was not compared with its hash for this page, only its size. minutiae case verify does that.{{end}}</p>
+<form method="get" action="/bytes"><input type="hidden" name="id" value="{{.ID}}"><label>Offset, such as 4096 or 0x1000<input name="at" value="{{.At}}" autocomplete="off"></label><button>Show</button></form>
+{{if .Rows}}<pre>
+{{.Rows}}</pre>{{else}}<p>The file is empty.</p>{{end}}
+{{template "around" .}}
+{{end}}
+
 {{define "snippet"}}{{if .LeadingCut}}... {{end}}{{range marked .}}{{if .Match}}<mark>{{template "value" .Text}}</mark>{{else}}{{template "value" .Text}}{{end}}{{end}}{{if .TrailingCut}} ...{{end}}{{end}}
 
 {{define "files"}}{{range .}}{{template "file" .}}{{end}}{{if heic .}}<script>{{script}}</script>
@@ -78,7 +106,7 @@
 
 {{define "one"}}<p>{{template "inline" .Title}}</p>
 {{template "files" .Files}}{{template "record" .Item}}
-<nav><a href="/artifact?id={{.Artifact}}">The artifact it is from</a><a href="/records?artifact={{.Artifact}}">All records of this artifact</a></nav>
+<nav><a href="/artifact?id={{.Artifact}}">The artifact it is from</a><a href="/records?artifact={{.Artifact}}">All records of this artifact</a>{{if .Bytes}}<a href="{{.Bytes}}">Its bytes</a>{{end}}</nav>
 {{end}}
 
 {{define "artifacts"}}<form method="get" action="/artifacts"><label class="wide">Path, id or hash<input type="search" name="q" value="{{.Text}}" autocomplete="off"></label><button>Show</button> <a href="/artifacts">Clear</a></form>
@@ -86,11 +114,10 @@
 {{if .Artifacts}}<table><thead><tr><th scope="col">artifact</th><th scope="col">path in the case</th><th scope="col">kind</th><th scope="col">bytes</th><th scope="col">state</th></tr></thead><tbody>
 {{range .Artifacts}}<tr><td><a href="/artifact?id={{.ID}}">{{template "inline" .ID}}</a></td><td dir="auto">{{template "value" .Path}}</td><td>{{template "inline" .Source.Kind}}</td><td>{{count .Size}}</td><td class="state">{{.State}}</td></tr>
 {{end}}</tbody></table>{{end}}
-<nav>{{if .Prev}}<a rel="prev" href="{{.Prev}}">Previous page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
-{{end}}
+{{template "around" .}}{{end}}
 
 {{define "artifact"}}{{if .Incomplete}}<div class="warn">This artifact is incomplete: {{template "inline" .Error}}</div>{{end}}
 {{template "files" .Files}}{{template "fields" .Fields}}
 <details><summary>The whole entry in the manifest</summary><div class="payload">{{template "json" .Entry}}</div></details>
-<nav><a href="/records?artifact={{.ID}}">Records of this artifact</a>{{if .Parent}}<a href="/artifact?id={{.Parent}}">The artifact it was made from</a>{{end}}</nav>
+<nav><a href="/records?artifact={{.ID}}">Records of this artifact</a><a href="/bytes?id={{.ID}}">Its bytes</a>{{if .Parent}}<a href="/artifact?id={{.Parent}}">The artifact it was made from</a>{{end}}</nav>
 {{end}}

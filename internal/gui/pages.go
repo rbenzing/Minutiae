@@ -395,6 +395,10 @@ func (s *Server) record(r *http.Request) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
+	bytesOf := ""
+	if full.Range != nil {
+		bytesOf = bytesAt(full.ArtifactID, full.Range.Offset)
+	}
 	var files []shown
 	if of := filesOf(full.Payload); len(of) > 0 {
 		man, err := s.c.Manifest()
@@ -411,5 +415,6 @@ func (s *Server) record(r *http.Request) (view, error) {
 		Title    string
 		Artifact string
 		Files    []shown
-	}{present.ItemOf(full), title(full.Type), full.ArtifactID, files}}, nil
+		Bytes    string
+	}{present.ItemOf(full), title(full.Type), full.ArtifactID, files, bytesOf}}, nil
 }

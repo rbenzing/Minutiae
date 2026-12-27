@@ -111,6 +111,21 @@ func (s *Server) verify(ctx context.Context, f fs.File, a evidence.ManifestRecor
 	return nil
 }
 
+// wasVerified says whether verify read f in this session, and the file is as it was then.
+func (s *Server) wasVerified(f fs.File, a evidence.ManifestRecord) bool {
+	v, ok := s.checks.Load(a.ID)
+	if !ok {
+		return false
+	}
+	c := v.(*checked) //nolint:errcheck,forcetypeassert // the map holds nothing else
+	if !c.mu.TryLock() {
+		return false // it is being read
+	}
+	defer c.mu.Unlock()
+	st, err := f.Stat()
+	return err == nil && c.ok && c.size == st.Size() && c.time.Equal(st.ModTime())
+}
+
 // reader ends when the request does: a file can take long to read.
 type reader struct {
 	ctx context.Context

@@ -24,6 +24,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/comms"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/present"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -67,6 +68,10 @@ type Server struct {
 
 	searchLimit time.Duration
 
+	reading       chan struct{} // holds one: the request that reads the conversations, which are below
+	conversations []comms.Conversation
+	haveTalks     bool
+
 	mu        sync.Mutex
 	summary   *summary // the numbers of the first page: nothing changes them while the case is held
 	integrity error    // the first integrity failure a page met
@@ -78,14 +83,17 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit}
+	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, reading: make(chan struct{}, 1)}
 	s.mux.HandleFunc("/{$}", s.page(s.overview))
 	s.mux.HandleFunc("/records", s.page(s.records, append(listFields, "q", "mode", "untimed")...))
 	s.mux.HandleFunc("/record", s.page(s.record, "id"))
 	s.mux.HandleFunc("/timeline", s.page(s.timeline, append(listFields, "q", "zone")...))
+	s.mux.HandleFunc("/conversations", s.page(s.conversationList, "page"))
+	s.mux.HandleFunc("/conversation", s.page(s.conversation, "no", "page"))
 	s.mux.HandleFunc("/media", s.page(s.media, append(listFields, "untimed")...))
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
 	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
+	s.mux.HandleFunc("/bytes", s.page(s.bytes, "id", "at"))
 	s.mux.HandleFunc("/file", s.raw(s.file))
 	s.mux.HandleFunc("/heic", s.raw(s.heic))
 	s.mux.HandleFunc("/", s.page(func(*http.Request) (view, error) {

@@ -8,7 +8,6 @@ import (
 	"maps"
 	"net/http"
 	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
@@ -16,8 +15,9 @@ import (
 )
 
 type artifactList struct {
-	Text, Count, Prev, Next string
-	Artifacts               []artifactLine
+	part
+	Text, Count string
+	Artifacts   []artifactLine
 }
 
 type artifactLine struct {
@@ -84,39 +84,24 @@ func index(man []evidence.ManifestRecord) map[string]evidence.ManifestRecord {
 }
 
 func (s *Server) artifacts(r *http.Request) (view, error) {
-	v := r.URL.Query()
-	no := 1
-	if p := v.Get("page"); p != "" {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 1 {
-			return view{}, failure{http.StatusBadRequest, "The address names no page of the list."}
-		}
-		no = n
-	}
 	man, err := s.c.Manifest()
 	if err != nil {
 		return view{}, err
 	}
 	byID := index(man)
-	d := artifactList{Text: v.Get("q")}
+	d := artifactList{Text: r.URL.Query().Get("q")}
 	if want := strings.ToLower(d.Text); want != "" {
 		man = slices.DeleteFunc(man, func(a evidence.ManifestRecord) bool {
 			return !strings.Contains(strings.ToLower(a.Path+"\n"+a.ID+"\n"+a.SHA256+"\n"+a.MD5+"\n"+a.Source.RemotePath), want)
 		})
 	}
 	d.Count = number(int64(len(man)), "artifact")
-	pages := max(1, (len(man)+pageSize-1)/pageSize)
-	if no > pages {
-		return view{}, failure{http.StatusNotFound, fmt.Sprintf("The list has %d page(s).", pages)}
+	p, err := pageOf(r, len(man), pageSize)
+	if err != nil {
+		return view{}, err
 	}
-	f := form{Path: r.URL.Path, values: v}
-	if no > 1 {
-		d.Prev = f.with("page", strconv.Itoa(no-1))
-	}
-	if no < pages {
-		d.Next = f.with("page", strconv.Itoa(no+1))
-	}
-	for _, a := range man[(no-1)*pageSize : min(no*pageSize, len(man))] {
+	d.part = p
+	for _, a := range man[p.From:p.To] {
 		d.Artifacts = append(d.Artifacts, artifactLine{a, artifactState(a, byID)})
 	}
 	return view{Title: "Artifacts", Name: "artifacts", Data: d}, nil

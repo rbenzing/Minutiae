@@ -344,9 +344,9 @@ func (b *builder) addMessage(f records.Full, m message.Message, notLive bool) er
 // only the thread names becomes an address of the summary; the message counts as its ThreadOnly, in its times and in
 // its state.
 func (b *builder) conversation(f records.Full, m message.Message, listed []string, notLive bool) error {
-	k := convKey{record: f.ID}
-	if m.Thread != nil && m.Thread.ID != "" {
-		k = convKey{artifact: f.ArtifactID, channel: m.Channel, thread: m.Thread.ID}
+	k, named := threadOf(f, m)
+	if !named {
+		k = convKey{record: f.ID}
 	}
 	c := b.convs[k]
 	if c == nil {
