@@ -4004,6 +4004,19 @@ python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out intern
 python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out internal/cli/testdata --encrypt internal/parsers/iossignal/testdata/signal-ios-new.db.gz --profile rawkey-v4 --text model_TSInteraction.body
 ```
 
+## Encrypted iOS backup (plan 10B)
+
+`ios_backup_encrypted.py` (Python 3.13, no Docker, not part of `gen.sh all`) writes one encrypted backup with a cipher of its
+own, which checks itself against FIPS 197 and RFC 3394 first, and `expect.json`, the hashes of the plain contents. It holds
+the `ios17-wal` messages database with its log, and one file for each thing that can go wrong (padding, a cut end, a key
+bound to the device, no key, no row, a damaged row, another size). The password and the keys protect nothing. No real backup
+was used. The tests of `internal/decode/{backupcrypt,iosbackup}`, `internal/examine`, `internal/artparse` and `internal/cli`
+share the file. Regenerate it whenever `ios17-wal` changes:
+
+```
+python -B -I tools/fixtures/ios_backup_encrypted.py --sms internal/parsers/iossms/testdata/ios17-wal --out internal/decode/backupcrypt/testdata/backup.zip
+```
+
 ## Signal for Android (plan 4L1)
 
 `signal_android.py` (family `signal-android`) builds six variants from `schemas/signal-android/{215,333}.sql`, whose headers

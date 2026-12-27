@@ -166,7 +166,9 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 	parent.Source = evidence.Source{Kind: "extract", Derived: &evidence.Derivation{ParentIncomplete: true}}
 	copied := art("copied", "copied")
 	copied.Source = evidence.Source{Kind: evidence.KindDecrypt, Derived: &evidence.Derivation{Decryption: &evidence.Decryption{}}}
-	man := []evidence.ManifestRecord{art("whole", "whole"), cut, carved, gaps, enc, art("empty", ""), backup, parent, copied}
+	fromBackup := art("frombackup", "frombackup")
+	fromBackup.Source = evidence.Source{Kind: evidence.KindDecrypt, Derived: &evidence.Derivation{Decryption: &evidence.Decryption{Scheme: evidence.SchemeIOSBackup, Role: evidence.DecryptedFile}}}
+	man := []evidence.ManifestRecord{art("whole", "whole"), cut, carved, gaps, enc, art("empty", ""), backup, parent, copied, fromBackup}
 	res := compare(t, man, src(Known, s256("nothing")+"\n"))
 	want := []struct {
 		state     string
@@ -181,8 +183,9 @@ func TestCompareStatesAndUndecided(t *testing.T) {
 		{"backup file, encryption not checked", true},
 		{"complete, from an incomplete image", false},
 		{"decrypted copy, not the hash of the original file", true},
+		{"complete, decrypted from a backup", false},
 	}
-	if len(res.Unmatched) != len(want) || res.Undecided != 6 || res.Artifacts != 9 {
+	if len(res.Unmatched) != len(want) || res.Undecided != 6 || res.Artifacts != 10 {
 		t.Fatalf("result %+v", res)
 	}
 	for i, w := range want {

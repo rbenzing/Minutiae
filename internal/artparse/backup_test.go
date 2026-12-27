@@ -32,7 +32,7 @@ const (
 	plistNo   = plistHead + `<key>IsEncrypted</key><false/>` + plistTail
 	plistYes  = plistHead + `<key>IsEncrypted</key><true/>` + plistTail
 
-	encryptedReason = "encrypted backup (sub-project 10)"
+	encryptedReason = "encrypted backup: decrypt it with its password (ios backup-decrypt)"
 )
 
 // frow is one row of the Files table of a test Manifest.db; id is any so a test can store a BLOB.

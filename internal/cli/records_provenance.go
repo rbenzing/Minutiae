@@ -93,6 +93,10 @@ func printProvHop(w io.Writer, p records.Provenance, i int, h records.Hop) {
 		if x := d.Decryption; x != nil {
 			text = fmt.Sprintf("decrypted %s of %s (%s, profile %s): %d pages, %d empty, %d failed their check", printable(x.Role), printable(d.ParentID),
 				printable(x.Scheme), printable(x.Profile), x.Pages, x.ZeroPages, x.FailedPages)
+			if x.Scheme == evidence.SchemeIOSBackup {
+				text = fmt.Sprintf("decrypted %s of %s (%s, %s, protection class %d), padding %s", printable(x.Role), printable(d.ParentID),
+					printable(x.Scheme), printable(x.Profile), x.Class, printable(x.Padding))
+			}
 		}
 		if d.Snapshot != nil {
 			text += fmt.Sprintf(", snapshot \"%s\" (xid %d)", escapeText(d.Snapshot.Name), d.Snapshot.Xid)

@@ -33,7 +33,7 @@ const (
 
 // Reasons the host gives (the text after the status of a plan line).
 const (
-	reasonEncrypted  = "encrypted backup (sub-project 10)"
+	reasonEncrypted  = "encrypted backup: decrypt it with its password (ios backup-decrypt)"
 	reasonMetadata   = "backup metadata file"
 	reasonNotAPath   = "not a backup file path"
 	reasonUnresolved = "backup not resolved in this snapshot"
@@ -61,6 +61,16 @@ type BackupResolution struct {
 	Integrity        bool
 	Mapped, Unmapped int // backup artifacts of this backup given / not given a logical path
 	FileIDMismatch   int
+	DecryptedDB      *ArtifactRef // the decrypted copy of ManifestDB that names the files, nil when there is none
+	NoCopy           int          // held files of a mapped encrypted backup without a decrypted copy
+}
+
+// namedFrom is the database whose rows name the files: the decrypted copy when there is one.
+func (res *BackupResolution) namedFrom() *ArtifactRef {
+	if res.DecryptedDB != nil {
+		return res.DecryptedDB
+	}
+	return res.ManifestDB
 }
 
 // BackupMap is the mapping of one resolved backup: its resolution and, for each backup file of the
@@ -345,6 +355,13 @@ func (h *Host) resolveGroup(ctx context.Context, snap *Snapshot, g *backupGroup,
 	if err != nil {
 		return nil, err
 	}
+	if files != nil && res.Encryption == encEncrypted {
+		for _, bf := range g.files {
+			if snap.copyOf(bf.rec.ID) == "" {
+				res.NoCopy++
+			}
+		}
+	}
 	return h.nameBackup(g, res, files), nil
 }
 
@@ -426,6 +443,26 @@ func (h *Host) decideBackup(ctx context.Context, snap *Snapshot, g *backupGroup,
 	}
 	if len(journals) == 1 {
 		in.Journal, in.JournalSize = srcs[len(srcs)-1], journals[0].Size
+	}
+	if enc != iosbackup.EncNo {
+		dec, why := decryptedManifest(snap, db.ID)
+		if why != "" {
+			res.set(BackupUnparsed, encEncrypted, why)
+			return nil, nil
+		}
+		if dec != nil {
+			s, fd, err := h.load(ctx, snap, *dec, h.limits.MemInputMax, lg)
+			if err != nil {
+				return nil, err
+			}
+			if fd != nil {
+				res.refuse(fd)
+				return nil, nil
+			}
+			// a log beside the encrypted database was not decrypted; the run that wrote the copy warned about it
+			in = sqlitedb.Files{DB: s, DBSize: dec.Size}
+			res.DecryptedDB, enc = refOf(*dec), iosbackup.EncYes
+		}
 	}
 
 	// want is built before the read and never changes: Lookup asks it to tell "not listed" from
@@ -660,8 +697,10 @@ func backupWarnings(parseID string, rs []BackupResolution) []HostWarning {
 		switch {
 		case r.Status != BackupMapped:
 			reason = r.Reason
+		case r.Encryption == encEncrypted && r.NoCopy == 0:
+			continue
 		case r.Encryption == encEncrypted:
-			reason = "encrypted backup: Manifest.db is readable but the file contents are encrypted and are not parsed (sub-project 10)"
+			reason = fmt.Sprintf("encrypted backup: %d of %d files have no decrypted copy and are not parsed (ios backup-decrypt)", r.NoCopy, r.Mapped+r.Unmapped)
 		case r.Encryption == encUnknown:
 			reason = "encryption unknown: " + r.Reason + "; each database's Probe decides"
 		default:
@@ -690,7 +729,7 @@ func auditBackups(rs []BackupResolution) []AuditBackup {
 			Acquisition: cleanAuditText(r.Acquisition, maxPathText), Dir: cleanAuditText(r.Dir, maxPathText),
 			ManifestDB: auditRef(r.ManifestDB), ManifestPlist: auditRef(r.ManifestPlist),
 			Encryption: r.Encryption, Status: r.Status, Reason: cleanAuditText(r.Reason, maxReason),
-			Mapped: r.Mapped, Unmapped: r.Unmapped, FileIDMismatch: r.FileIDMismatch,
+			Mapped: r.Mapped, Unmapped: r.Unmapped, FileIDMismatch: r.FileIDMismatch, DecryptedDB: auditRef(r.DecryptedDB), NoCopy: r.NoCopy,
 		})
 	}
 	return out
@@ -738,9 +777,10 @@ type BackupSiblings struct {
 	Logical      string       // the database's logical path in the backup (when Named)
 
 	// Unknown is never absent (4h-R8): what the Manifest.db says that the case cannot confirm.
-	WalListedNotHeld, JournalListedNotHeld bool  // the Manifest.db lists <logical>-wal / -journal, the case holds no such file
-	UnmappedHeld                           int   // held files of this backup with no logical path (a companion may be among them)
-	ListedUnchecked                        int64 // listed companion paths beyond the bound, not checked
+	WalListedNotHeld, JournalListedNotHeld bool     // the Manifest.db lists <logical>-wal / -journal, the case holds no such file
+	UnmappedHeld                           int      // held files of this backup with no logical path (a companion may be among them)
+	ListedUnchecked                        int64    // listed companion paths beyond the bound, not checked
+	HeldEncrypted                          []string // companions of a decrypted copy that are held without a decrypted copy of their own
 }
 
 // BackupSiblings resolves the case's backups (snapshotFor) and returns the siblings of artifactID. A Manifest.db
@@ -761,6 +801,10 @@ func (h *Host) BackupSiblings(ctx context.Context, artifactID string) (BackupSib
 	if !ok {
 		return BackupSiblings{}, fmt.Errorf("%w: %q", evidence.ErrUnknownArtifact, artifactID)
 	}
+	isCopy := evidence.IsDecryptedBackupFile(rec) // its companions are the copies of the companions of its original
+	if isCopy {
+		rec = snap.namedBy(rec)
+	}
 	acq, dir, fileID, ok := backupPathOf(rec)
 	if !ok {
 		return BackupSiblings{Reason: whyNoBackupLogical(rec, snap.env)}, nil
@@ -769,7 +813,7 @@ func (h *Host) BackupSiblings(ctx context.Context, artifactID string) (BackupSib
 	switch {
 	case bm == nil:
 		return BackupSiblings{Reason: reasonNoManifest}, nil
-	case bm.Resolution.Encryption == encEncrypted:
+	case bm.Resolution.Encryption == encEncrypted && !isCopy:
 		return BackupSiblings{Reason: reasonEncrypted}, nil
 	case bm.Resolution.Status != BackupMapped:
 		return BackupSiblings{Reason: bm.Resolution.Reason}, nil
@@ -781,7 +825,7 @@ func (h *Host) BackupSiblings(ctx context.Context, artifactID string) (BackupSib
 		}
 		return BackupSiblings{Reason: why}, nil
 	}
-	out := BackupSiblings{Named: true, ManifestDB: bm.Resolution.ManifestDB, Logical: logical}
+	out := BackupSiblings{Named: true, ManifestDB: bm.Resolution.namedFrom(), Logical: logical}
 	out.ListedUnchecked = bm.listedDropped
 	for _, m := range snap.records { // held files of this backup that the Manifest.db gave no logical path
 		if a2, d2, f2, ok := backupPathOf(m); ok && a2 == acq && d2 == dir {
@@ -810,6 +854,11 @@ func (h *Host) BackupSiblings(ctx context.Context, artifactID string) (BackupSib
 			_, *c.notHeld = bm.listed[logical+c.suffix]
 		case 1:
 			*c.into = found[0]
+			if isCopy {
+				if *c.into = snap.copyOf(found[0]); *c.into == "" {
+					out.HeldEncrypted = append(out.HeldEncrypted, logical+c.suffix)
+				}
+			}
 		default:
 			return BackupSiblings{Reason: fmt.Sprintf("ambiguous: %d files of the backup are listed as %s%s", len(found), cleanAuditText(logical, maxPathText), c.suffix)}, nil
 		}
@@ -825,6 +874,9 @@ func (b BackupSiblings) Warnings() []string {
 	}
 	if b.JournalListedNotHeld {
 		out = append(out, fmt.Sprintf("the Manifest.db lists %s-journal but the case holds no such file", b.Logical))
+	}
+	for _, p := range b.HeldEncrypted {
+		out = append(out, fmt.Sprintf("the case holds %s only encrypted: it has no decrypted copy", p))
 	}
 	if b.UnmappedHeld > 0 {
 		out = append(out, fmt.Sprintf("%d backup files of this backup have no logical path; a companion may be among them", b.UnmappedHeld))

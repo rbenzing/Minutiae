@@ -59,6 +59,12 @@ type Decryption struct {
 	DeclaredSize *int64 `json:"declared_size,omitempty"`
 }
 
+// IsDecryptedBackupFile says whether r is the decrypted copy of a file of an iOS backup, other than its Manifest.db.
+func IsDecryptedBackupFile(r ManifestRecord) bool {
+	return r.Source.Kind == KindDecrypt && isDecrypted(r.Source) && r.Source.Derived.Decryption.Scheme == SchemeIOSBackup &&
+		r.Source.Derived.Decryption.Role == DecryptedFile
+}
+
 func isDecrypted(src Source) bool { return src.Derived != nil && src.Derived.Decryption != nil }
 
 // checkDecryptions requires that a decrypted artifact and its description belong together, that it has the size of its

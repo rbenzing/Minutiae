@@ -178,6 +178,14 @@ func WhyNoLogical(m evidence.ManifestRecord, env Env) string {
 	case "extract", "recover":
 		return "filesystem type or path has no platform mapping"
 	case evidence.KindDecrypt:
+		if d := m.Source.Derived; d != nil && d.Decryption != nil && d.Decryption.Scheme == evidence.SchemeIOSBackup {
+			if env.record != nil {
+				if p, ok := env.record(d.ParentID); ok && p.Source.Kind == "backup" {
+					return whyNoBackupLogical(p, env)
+				}
+			}
+			return "the encrypted backup file it was decrypted from has no logical path"
+		}
 		return "the encrypted database it was decrypted from has no logical path"
 	case "carve":
 		return "carved data has no filesystem path"

@@ -246,6 +246,9 @@ func scanOne(man []evidence.ManifestRecord, db evidence.ManifestRecord, suffix s
 			}
 		}
 	case "decrypt": // a copy names the encrypted database it belongs to; the logs of the same run are its companions
+		if evidence.IsDecryptedBackupFile(db) {
+			return noID("the companions of a decrypted backup file are named by the Manifest.db of its backup")
+		}
 		key, ok := acquisitionKey(db.Path)
 		if d := db.Source.Derived; d == nil || d.Decryption == nil || d.Decryption.Role != evidence.DecryptedDatabase || !ok {
 			return noID("a decrypted artifact that is not described as a database")

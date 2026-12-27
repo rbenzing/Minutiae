@@ -106,7 +106,7 @@ func (mb *member) artifact() parse.Artifact {
 	rec := mb.src.rec
 	a := parse.Artifact{
 		ID: rec.ID, SHA256: rec.SHA256, Platform: mb.m.Platform, Logical: mb.m.Logical,
-		Acquisition: acquisitionOf(rec),
+		Acquisition: mb.m.acquisitionOf(),
 		Size:        rec.Size, Incomplete: rec.Incomplete, Source: SourceInfo(rec),
 	}
 	if mb.recovery != nil {

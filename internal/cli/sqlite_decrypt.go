@@ -109,31 +109,38 @@ func logSearch(res dbrecover.Resolved, bsib *backupSiblingsJSON) string {
 	return string(res.Siblings.WAL.Status)
 }
 
-// readKeyFile reads the key. No error quotes what the file holds, or its name: that may be the key, typed in the wrong
-// place.
 func readKeyFile(stdin io.Reader, name string) (sqlcipher.Key, error) {
-	r := stdin
-	if name != "-" {
-		f, err := os.Open(name)
+	b, err := readSecretFile(stdin, name, "--key-file", sqlcipher.MaxKeyFile)
+	if err != nil {
+		return sqlcipher.Key{}, err
+	}
+	return sqlcipher.ParseKey(b)
+}
+
+// readSecretFile reads a file that holds a secret, or standard input for "-", up to one byte more than limit. No error
+// quotes what the file holds, or its name: that may be the secret, typed in the wrong place.
+func readSecretFile(stdin io.Reader, name, flag string, limit int64) ([]byte, error) {
+	bare := func(err error) error {
 		var pe *fs.PathError
 		if errors.As(err, &pe) {
 			err = pe.Err
 		}
+		return usageErrorf("%s: %w", flag, err)
+	}
+	r := stdin
+	if name != "-" {
+		f, err := os.Open(name)
 		if err != nil {
-			return sqlcipher.Key{}, usageErrorf("--key-file: %w", err)
+			return nil, bare(err)
 		}
 		defer func() { _ = f.Close() }()
 		r = f
 	}
-	b, err := io.ReadAll(io.LimitReader(r, sqlcipher.MaxKeyFile+1))
-	var pe *fs.PathError
-	if errors.As(err, &pe) {
-		err = pe.Err
-	}
+	b, err := io.ReadAll(io.LimitReader(r, limit+1))
 	if err != nil {
-		return sqlcipher.Key{}, usageErrorf("--key-file: %w", err)
+		return nil, bare(err)
 	}
-	return sqlcipher.ParseKey(b)
+	return b, nil
 }
 
 func printDecrypted(w io.Writer, sum examine.Summary, res dbrecover.Resolved, bsib *backupSiblingsJSON, asJSON bool) error {

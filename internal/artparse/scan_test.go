@@ -448,7 +448,7 @@ func TestScanAbandonedCountsTheProbesItSkipped(t *testing.T) {
 
 func TestScanJoinedReasonStillHoldsForEveryParser(t *testing.T) {
 	for _, r := range []string{
-		"encrypted backup (sub-project 10)", "manifest path outside the acquisition layout",
+		"encrypted backup: decrypt it with its password (ios backup-decrypt)", "manifest path outside the acquisition layout",
 		"ambiguous companion for role wal: a, b; encrypted content (sub-project 10)",
 	} {
 		if !artparse.AllParserReason(r) {

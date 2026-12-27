@@ -32,6 +32,9 @@ type Snapshot struct {
 	indexOnce sync.Once
 	index     map[string][]*candidate
 
+	copiesOnce sync.Once
+	copies     map[string]string // the decrypted copy that stands for an encrypted backup file, by the id of that file
+
 	byRecOnce sync.Once
 	byRec     map[string]evidence.ManifestRecord // by id, built on first use for the derivation walks
 }
@@ -78,8 +81,8 @@ func (s *Snapshot) Record(id string) (evidence.ManifestRecord, bool) {
 // namedBy returns the record that gives m its logical path: for a decrypted copy the encrypted database it belongs to
 // (see nameDecrypted), for anything else m itself.
 func (s *Snapshot) namedBy(m evidence.ManifestRecord) evidence.ManifestRecord {
-	if d := m.Source.Derived; m.Source.Kind == evidence.KindDecrypt && d != nil && d.Decryption != nil {
-		if db, ok := s.Record(d.Decryption.Database); ok {
+	if id := namingID(m); id != "" {
+		if db, ok := s.Record(id); ok {
 			return db
 		}
 	}

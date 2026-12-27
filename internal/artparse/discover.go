@@ -183,6 +183,8 @@ type Member struct {
 	Logical, Platform, Namer string
 	Snapshot                 *parse.SnapshotInfo
 	NamerSource              *ArtifactRef // the Manifest.db that named it (the ios-backup namer only)
+
+	original string // of a decrypted backup file: the acquisition of its encrypted original
 }
 
 // Reasons decided from the manifest alone, which hold for every parser (a scan lists them once per artifact).
@@ -220,6 +222,7 @@ type Counts struct {
 	Manifest, NotParserInput, SnapshotExcluded, RecoveredExcluded int
 	ByKind                                                        map[string]int    // every manifest record, by source kind
 	MissingRole                                                   map[string]int    // discovered jobs dropped for a missing required role, by parser name
+	ReadAsCopy                                                    int               // encrypted backup files, and repeated copies, that another decrypted copy stands for
 	Unnamed                                                       map[string]int    // eligible artifacts with no logical path, by reason
 	UnnamedList                                                   []UnnamedArtifact // the same artifacts, by artifact id
 }
@@ -241,8 +244,13 @@ type candidate struct {
 func (c *candidate) member(role string, env Env) Member {
 	m := Member{Role: role, Artifact: c.rec, Logical: c.logical.Path, Platform: c.logical.Platform, Namer: c.logical.Namer, Snapshot: c.snapshot}
 	if bm := env.Backups[c.backup]; c.backup != "" && bm != nil && bm.Resolution.ManifestDB != nil {
-		src := *bm.Resolution.ManifestDB
+		src := *bm.Resolution.namedFrom()
 		m.NamerSource = &src
+	}
+	if evidence.IsDecryptedBackupFile(c.rec) && env.record != nil {
+		if p, ok := env.record(namingID(c.rec)); ok {
+			m.original = acquisitionOf(p)
+		}
 	}
 	if !c.named {
 		switch c.rec.Source.Kind {
@@ -318,6 +326,8 @@ func (h *Host) discoverFull(ctx context.Context, snap *Snapshot, sel Selection, 
 			counts.RecoveredExcluded++
 		case !ok:
 			counts.NotParserInput++
+		case snap.readAsCopy(m) && !explicit[m.ID]:
+			counts.ReadAsCopy++
 		default:
 			cands = append(cands, h.name(m, snap.env))
 		}
@@ -464,11 +474,11 @@ func (h *Host) name(m evidence.ManifestRecord, env Env) *candidate {
 // nameDecrypted gives a decrypted copy the logical path of the encrypted database it belongs to (a log: that path and
 // "-wal"). Its own file name is a label and is never read.
 func (h *Host) nameDecrypted(c *candidate, env Env) {
-	d := c.rec.Source.Derived
-	if d == nil || d.Decryption == nil || env.record == nil {
+	id := namingID(c.rec)
+	if id == "" || env.record == nil {
 		return
 	}
-	db, ok := env.record(d.Decryption.Database)
+	db, ok := env.record(id)
 	if !ok || db.Source.Kind == evidence.KindDecrypt {
 		return
 	}
@@ -477,8 +487,11 @@ func (h *Host) nameDecrypted(c *candidate, env Env) {
 		return
 	}
 	c.logical, c.named, c.backup = p.logical, true, p.backup
-	if d.Decryption.Role == evidence.DecryptedLog {
+	if c.rec.Source.Derived.Decryption.Role == evidence.DecryptedLog {
 		c.logical.Path += "-wal"
+	}
+	if evidence.IsDecryptedBackupFile(c.rec) {
+		c.group = p.group + "\x04" // the copies of one backup belong together, whichever run wrote them
 	}
 }
 

@@ -22,7 +22,7 @@ const (
 	cliPlistHead = `<?xml version="1.0" encoding="UTF-8"?><!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd"><plist version="1.0"><dict>`
 	cliPlistNo   = cliPlistHead + `<key>IsEncrypted</key><false/></dict></plist>`
 	cliPlistYes  = cliPlistHead + `<key>IsEncrypted</key><true/></dict></plist>`
-	cliEncReason = "encrypted backup (sub-project 10)"
+	cliEncReason = "encrypted backup: decrypt it with its password (ios backup-decrypt)"
 )
 
 // iosCliParser is a well-behaved fake over an iOS sms.db.

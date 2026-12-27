@@ -280,6 +280,7 @@ type countsJSON struct {
 	Manifest          int             `json:"manifest"`
 	NotParserInput    int             `json:"not_parser_input"`
 	SnapshotExcluded  int             `json:"snapshot_excluded"`
+	ReadAsCopy        int             `json:"read_as_decrypted_copy"` // encrypted backup files, and repeated copies of them, that another copy stands for
 	ByKind            map[string]int  `json:"by_kind"`
 	MissingRole       map[string]int  `json:"missing_role"`
 	Unnamed           map[string]int  `json:"unnamed"`
@@ -341,7 +342,7 @@ func nonNilMap(m map[string]int) map[string]int {
 
 func planCountsJSON(c artparse.Counts, byStatus map[string]int) countsJSON {
 	out := countsJSON{
-		Manifest: c.Manifest, NotParserInput: c.NotParserInput, SnapshotExcluded: c.SnapshotExcluded, RecoveredExcluded: c.RecoveredExcluded,
+		Manifest: c.Manifest, NotParserInput: c.NotParserInput, SnapshotExcluded: c.SnapshotExcluded, RecoveredExcluded: c.RecoveredExcluded, ReadAsCopy: c.ReadAsCopy,
 		ByKind: nonNilMap(c.ByKind), MissingRole: nonNilMap(c.MissingRole), Unnamed: nonNilMap(c.Unnamed), ByStatus: nonNilMap(byStatus),
 		UnnamedList: []unnamedJSON{},
 	}
@@ -437,6 +438,9 @@ func writePlanText(w io.Writer, p artparse.Plan) error {
 		fmt.Fprintf(w, ", %s %d", escapeText(k), c.ByStatus[k])
 	}
 	fmt.Fprintf(w, "; manifest records %d, not parser input %d, snapshot artifacts excluded %d\n", c.Manifest, c.NotParserInput, c.SnapshotExcluded)
+	if c.ReadAsCopy > 0 {
+		fmt.Fprintf(w, "  %d files of encrypted backups are read through their decrypted copy\n", c.ReadAsCopy)
+	}
 	if c.RecoveredExcluded > 0 {
 		fmt.Fprintf(w, "  %d recovered or carved artifacts are not discovered (use --include-recovered)\n", c.RecoveredExcluded)
 	}
@@ -583,6 +587,7 @@ func parseSize(s string) (int64, error) {
 type partialRunError struct {
 	n       int
 	backups int // backups not parsed (encrypted, unreadable or refused)
+	noCopy  int // files of encrypted backups without a decrypted copy
 	stopped string
 }
 
@@ -593,6 +598,9 @@ func (e partialRunError) Error() string {
 	}
 	if e.backups > 0 {
 		parts = append(parts, fmt.Sprintf("%d backup(s) not parsed (see the BACKUP lines)", e.backups))
+	}
+	if e.noCopy > 0 {
+		parts = append(parts, fmt.Sprintf("%d file(s) of encrypted backups have no decrypted copy and were not read", e.noCopy))
 	}
 	if len(parts) == 0 {
 		return "the run stopped early: " + e.stopped
@@ -921,7 +929,11 @@ func runOutcome(d Deps, sum artparse.RunSummary, runErr error) error {
 			n++
 		}
 	}
-	return partialRunError{n: n, backups: notParsedBackups(sum.Backups), stopped: sum.Stopped}
+	noCopy := 0
+	for _, b := range sum.Backups {
+		noCopy += b.NoCopy
+	}
+	return partialRunError{n: n, backups: notParsedBackups(sum.Backups), noCopy: noCopy, stopped: sum.Stopped}
 }
 
 // planOutcome maps a plan to the error that sets the exit code: an integrity finding (a job or a backup's
@@ -975,6 +987,9 @@ type backupJSON struct {
 	Unmapped       int              `json:"unmapped"`
 	FileIDMismatch int              `json:"fileid_mismatch"`
 	Integrity      bool             `json:"integrity"`
+	// DecryptedDB is the decrypted copy of the Manifest.db that names the files, null when there is none.
+	DecryptedDB *artifactRefJSON `json:"decrypted_manifest_db"`
+	NoCopy      int              `json:"without_decrypted_copy"` // held files of a mapped encrypted backup that are still unreadable
 }
 
 func refJSON(r *artparse.ArtifactRef) *artifactRefJSON {
@@ -991,7 +1006,7 @@ func backupsToJSON(bs []artparse.BackupResolution) []backupJSON {
 		out = append(out, backupJSON{
 			Acquisition: b.Acquisition, Dir: b.Dir, Status: b.Status, Reason: b.Reason, Encryption: b.Encryption,
 			ManifestDB: refJSON(b.ManifestDB), ManifestPlist: refJSON(b.ManifestPlist), Mapped: b.Mapped, Unmapped: b.Unmapped,
-			FileIDMismatch: b.FileIDMismatch, Integrity: b.Integrity,
+			FileIDMismatch: b.FileIDMismatch, Integrity: b.Integrity, DecryptedDB: refJSON(b.DecryptedDB), NoCopy: b.NoCopy,
 		})
 	}
 	return out
@@ -1009,6 +1024,8 @@ func writeBackupsText(w io.Writer, bs []artparse.BackupResolution) {
 			enc += " note=" + escapeText(b.Reason)
 		case b.Reason != "":
 			status += ":" + b.Reason
+		case b.DecryptedDB != nil:
+			enc += fmt.Sprintf(" decrypted_manifest=%s without_copy=%d", printable(b.DecryptedDB.ArtifactID), b.NoCopy)
 		}
 		fmt.Fprintf(w, "BACKUP %s/%s  %s  %s  manifest=%s  mapped=%d  unmapped=%d  fileid_mismatch=%d\n",
 			printable(b.Acquisition), printable(b.Dir), escapeText(status), enc, printable(backupRefID(b.ManifestDB)), b.Mapped, b.Unmapped, b.FileIDMismatch)

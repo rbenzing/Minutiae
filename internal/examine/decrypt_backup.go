@@ -43,6 +43,7 @@ func (b *memBudget) Free(n int64) { b.left += n }
 // BackupSummary is the Summary of DecryptBackup and what became of the files that have no copy.
 type BackupSummary struct {
 	Summary
+	HeldFiles      int      // files of the backup the case holds, without its Manifest files
 	NotDecrypted   int      // held files without a copy, each with a warning
 	OtherDomain    int      // held files of domains that were not asked for
 	UnknownDomains []string // domains asked for that name no held file
@@ -125,6 +126,7 @@ func DecryptBackup(ctx context.Context, c *evidence.Case, dbID string, domains [
 		"parent_id": set.db.ID, "parent_sha256": set.db.SHA256, "plist_id": set.plist.ID, "plist_sha256": set.plist.SHA256,
 		"held_files": len(set.files), "domains": append([]string{}, domains...),
 	}
+	b.out.HeldFiles = len(set.files)
 	b.out.Summary, err = runAnalysis(c, set.db.Source.DeviceID, "backup-decrypt", details, func(a *analysis) error {
 		b.a = a
 		err := b.run(material, pw)

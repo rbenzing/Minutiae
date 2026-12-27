@@ -243,4 +243,6 @@ type AuditBackup struct {
 	Mapped         int               `json:"mapped"`
 	Unmapped       int               `json:"unmapped"`
 	FileIDMismatch int               `json:"fileid_mismatch"`
+	DecryptedDB    *AuditArtifactRef `json:"decrypted_manifest_db,omitempty"`
+	NoCopy         int               `json:"without_decrypted_copy,omitempty"`
 }

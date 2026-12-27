@@ -442,7 +442,7 @@ func pairBackupSiblings(ctx context.Context, d Deps, c *evidence.Case, in dbreco
 		return in, nil, err
 	}
 	ix := slices.IndexFunc(man, func(r evidence.ManifestRecord) bool { return r.ID == res.DB })
-	if ix < 0 || man[ix].Source.Kind != "backup" {
+	if ix < 0 || man[ix].Source.Kind != "backup" && !evidence.IsDecryptedBackupFile(man[ix]) {
 		return in, nil, nil
 	}
 	regs, err := d.parserRegistry()
