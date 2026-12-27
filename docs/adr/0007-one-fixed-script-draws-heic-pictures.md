@@ -14,9 +14,10 @@ has an HEVC decoder, through an interface that only a script can use (WebCodecs)
 
 ## Decision
 
-A page that holds a HEIC picture also holds one script, a fixed file of this program. The policy of every answer names it by
-its SHA-256, so no other script runs. It is given numbers, a codec name and the coded data, never text of the case, and can
-ask only this program. This program reads the structure of the file (`photometa.ReadPicture`) and decodes nothing.
+A page that shows a picture, a video or a sound also holds one script, a fixed file of this program. It draws the HEIC
+pictures, and puts the reason in the place of a file that the browser fails to show: without it that is an empty player. The policy of every answer names it by
+its SHA-256, so no other script runs. It is given numbers, words of a fixed set and the coded data, never text of the case,
+and can ask only this program. This program reads the structure of the file (`photometa.ReadPicture`) and decodes nothing.
 
 ## Consequences
 

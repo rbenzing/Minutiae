@@ -35,13 +35,18 @@ type grid struct {
 	tiles            int // the tiles that iref names
 	more             [][]byte
 	essential        byte
-	tail             int  // bytes cut off the end
-	same             bool // every tile is all of the file
+	tail             int    // bytes cut off the end
+	same             bool   // every tile is all of the file
+	config           []byte // of the decoder; hvcc when nil
 }
 
 func (g grid) bytes() []byte {
 	infe := func(id int, typ string) []byte {
 		return bx("infe", []byte{2, 0, 0, 0}, n16(id, 0), []byte(typ), []byte{0})
+	}
+	decoder := g.config
+	if decoder == nil {
+		decoder = hvcc
 	}
 	build := func(data int) []byte {
 		items, locs := infe(1, "grid"), slices.Concat(n16(1, 1, 0, 1), n32(0, 8))
@@ -61,7 +66,7 @@ func (g grid) bytes() []byte {
 			assoc = slices.Concat(assoc, n16(id), []byte{2, 0x81, 4 + byte(len(g.more)) - 1})
 			ref = append(ref, n16(id)...)
 		}
-		props := bx("ipco", slices.Concat(bx("hvcC", hvcc), bx("ispe", n32(0, g.w, g.h)), bytes.Join(g.more, nil), bx("ispe", n32(0, 512, 512))))
+		props := bx("ipco", slices.Concat(bx("hvcC", decoder), bx("ispe", n32(0, g.w, g.h)), bytes.Join(g.more, nil), bx("ispe", n32(0, 512, 512))))
 		meta := bx("meta", n32(0), bx("pitm", n32(0), n16(1)), bx("iinf", n32(0), n16(1+g.tiles), items),
 			bx("iloc", []byte{1, 0, 0, 0, 0x44, 0}, n16(1+g.tiles), locs), bx("iref", n32(0), bx("dimg", ref)),
 			bx("iprp", props, bx("ipma", n32(0, 1+g.tiles), assoc)), bx("idat", []byte{0, 0, byte(g.rows - 1), byte(g.cols - 1)}, n16(g.w, g.h)))

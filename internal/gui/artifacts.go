@@ -128,8 +128,8 @@ func (s *Server) artifact(r *http.Request) (view, error) {
 	}
 	byID := index(man)
 	var files []shown
-	if x := s.look(r, named{ID: id}, byID); x.Reason != notShown { // most artifacts are no pictures
-		files = append(files, x)
+	if s.isMedia(evidence.NewManifestIndex(man), a) { // most artifacts are not
+		files = append(files, s.look(r, named{ID: id}, byID))
 	}
 	var entry bytes.Buffer
 	enc := json.NewEncoder(&entry)

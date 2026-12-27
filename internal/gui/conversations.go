@@ -20,23 +20,11 @@ const (
 	noThread     = "Messages that name no conversation"
 )
 
-// talks are the conversations of the case. They are read once, when they are first asked for: nothing changes them while
-// the case is held. A request that is given up leaves nothing behind.
+// talks are the conversations of the case.
 func (s *Server) talks(ctx context.Context) ([]comms.Conversation, error) {
-	select {
-	case s.reading <- struct{}{}:
-		defer func() { <-s.reading }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if !s.haveTalks {
-		all, err := comms.Conversations(ctx, s.r, records.Filter{})
-		if err != nil {
-			return nil, err
-		}
-		s.conversations, s.haveTalks = all, true
-	}
-	return s.conversations, nil
+	return s.conversations.get(ctx, func(ctx context.Context) ([]comms.Conversation, error) {
+		return comms.Conversations(ctx, s.r, records.Filter{})
+	})
 }
 
 // part is page no of n things, size a page, and the addresses of the pages around it.
@@ -79,8 +67,11 @@ type talk struct {
 
 func talkOf(no int, c comms.Conversation) talk {
 	out := talk{
-		No: no, Title: strings.Join(c.Titles, "; "), Channel: c.Channel, Artifact: c.Artifact, Thread: c.Thread,
+		No: no, Title: strings.Join(c.Titles, "; "), Channel: strings.Join(c.Channels, ", "), Artifact: c.Artifact, Thread: c.Thread,
 		Messages: int64(len(c.Records)), NotLive: c.NotLive, NoPlace: c.Unplaced + c.Untimed, First: "no time", Last: "no time",
+	}
+	if c.TitlesCut {
+		out.Title += "; and more"
 	}
 	if c.Thread == "" {
 		out.Title = noThread
@@ -134,8 +125,25 @@ func (s *Server) conversationList(r *http.Request) (view, error) {
 // said is one message of a conversation. Side is in, out, or "" when its direction is not known.
 type said struct {
 	line
-	Side, From, Body string
-	Files            []shown
+	Side, From, Subject, Body string
+	Channel                   string // only in a conversation of several
+	Notes                     []string
+	Files                     []shown
+}
+
+// placeText is a position sent in a message. It says nothing of where a device was.
+func placeText(l message.Location) string {
+	at := l.State
+	if l.Latitude != nil && l.Longitude != nil {
+		at = fmt.Sprintf("%v, %v", *l.Latitude, *l.Longitude)
+	}
+	out := "position (" + l.Kind + "): " + at
+	for _, x := range []string{l.Name, l.Address} {
+		if x != "" {
+			out += ", " + x
+		}
+	}
+	return out
 }
 
 func (s *Server) conversation(r *http.Request) (view, error) {
@@ -175,7 +183,17 @@ func (s *Server) conversation(r *http.Request) (view, error) {
 		if err != nil {
 			return fmt.Errorf("%w: record %d: the stored message does not decode: %w", evidence.ErrIntegrity, f.ID, err)
 		}
-		x := said{line: line{ID: f.ID, Time: when(f.TS), State: f.State(), Summary: f.Summary}, Body: f.Body, From: sender(m)}
+		it := present.ItemOf(f)
+		x := said{line: line{ID: f.ID, Time: when(f.TS), State: it.State, Summary: f.Summary}, Subject: m.Subject, Body: f.Body, From: sender(m)}
+		if len(c.Channels) > 1 {
+			x.Channel = m.Channel
+		}
+		for _, l := range m.Locations {
+			x.Notes = append(x.Notes, placeText(l))
+		}
+		if len(it.Altered) > 0 {
+			x.Notes = append(x.Notes, "Not as it was in the source: "+strings.Join(it.Altered, "; "))
+		}
 		switch m.Direction {
 		case message.DirIn:
 			x.Side = "in"
@@ -187,7 +205,7 @@ func (s *Server) conversation(r *http.Request) (view, error) {
 			v.Small = true
 			x.Files = append(x.Files, v)
 		}
-		d.Drawn = d.Drawn || anyHEIC(x.Files)
+		d.Drawn = d.Drawn || anyShown(x.Files)
 		d.Said = append(d.Said, x)
 		return nil
 	})

@@ -50,7 +50,7 @@ var templateFiles embed.FS
 //go:embed templates/gui.css
 var ownStyle string
 
-var templates = template.Must(present.Templates().Funcs(template.FuncMap{"tab": newTab, "script": script, "heic": anyHEIC, "marked": marked}).ParseFS(templateFiles, "templates/*.html"))
+var templates = template.Must(present.Templates().Funcs(template.FuncMap{"tab": newTab, "script": script, "anyShown": anyShown, "marked": marked}).ParseFS(templateFiles, "templates/*.html"))
 
 // Server serves the pages of one case.
 type Server struct {
@@ -68,9 +68,8 @@ type Server struct {
 
 	searchLimit time.Duration
 
-	reading       chan struct{} // holds one: the request that reads the conversations, which are below
-	conversations []comms.Conversation
-	haveTalks     bool
+	conversations once[[]comms.Conversation]
+	mediaFiles    once[[]evidence.ManifestRecord] // every picture, video and sound among the artifacts
 
 	mu        sync.Mutex
 	summary   *summary // the numbers of the first page: nothing changes them while the case is held
@@ -83,7 +82,7 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, reading: make(chan struct{}, 1)}
+	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, conversations: newOnce[[]comms.Conversation](), mediaFiles: newOnce[[]evidence.ManifestRecord]()}
 	s.mux.HandleFunc("/{$}", s.page(s.overview))
 	s.mux.HandleFunc("/records", s.page(s.records, append(listFields, "q", "mode", "untimed")...))
 	s.mux.HandleFunc("/record", s.page(s.record, "id"))
@@ -91,6 +90,7 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	s.mux.HandleFunc("/conversations", s.page(s.conversationList, "page"))
 	s.mux.HandleFunc("/conversation", s.page(s.conversation, "no", "page"))
 	s.mux.HandleFunc("/media", s.page(s.media, append(listFields, "untimed")...))
+	s.mux.HandleFunc("/files", s.page(s.files, "page"))
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
 	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
 	s.mux.HandleFunc("/bytes", s.page(s.bytes, "id", "at"))

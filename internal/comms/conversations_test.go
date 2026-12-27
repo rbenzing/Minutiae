@@ -3,6 +3,7 @@ package comms_test
 import (
 	"errors"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -12,7 +13,8 @@ import (
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
-// A conversation is a thread of one channel in one artifact. Every message is in exactly one, in the order of the list,
+// A conversation is a thread that one parser found in one artifact, whatever the channels of its messages: a phone keeps
+// the texts and the pictures sent to a person in one. Every message is in exactly one, in the order of the list,
 // and messages that name no thread are kept apart, never put into a conversation by a guess.
 func TestConversations(t *testing.T) {
 	c := recordstest.NewCase(t)
@@ -26,7 +28,7 @@ func TestConversations(t *testing.T) {
 		m.ParticipantsUnknown = len(m.Participants) == 0
 		return msg(art, m, tm)
 	}
-	recordstest.Ingest(t, c, parser, []string{one, two}, []records.Record{
+	recs := []records.Record{
 		msg(one, message.Message{Thread: th("7", "Trip"), Participants: []message.Participant{named}}, at(2*time.Minute)), // 1
 		msg(one, message.Message{Thread: th("7", "Holiday", "+1", "+2")}, at(time.Minute)),                                // 2
 		msg(two, message.Message{Thread: th("7", "")}, at(9*time.Minute)),                                                 // 3
@@ -34,7 +36,11 @@ func TestConversations(t *testing.T) {
 		msg(one, message.Message{Participants: []message.Participant{to("+3")}}, at(time.Hour)),                           // 5
 		msg(one, message.Message{Thread: th("7", ""), Deleted: map[string]any{"source": "flag"}}, at(3*time.Minute)),      // 6
 		msg(one, message.Message{}, at(0)), // 7
-	})
+	}
+	for i := range 9 { // 8 to 16
+		recs = append(recs, msg(two, message.Message{Thread: th("9", strconv.Itoa(i))}, at(-time.Hour)))
+	}
+	recordstest.Ingest(t, c, parser, []string{one, two}, recs)
 	r, err := records.NewReader(c)
 	if err != nil {
 		t.Fatal(err)
@@ -47,19 +53,19 @@ func TestConversations(t *testing.T) {
 	for _, x := range got {
 		ids = append(ids, x.Records)
 	}
-	want := [][]int64{{7, 5}, {3}, {2, 1, 6}, {4}} // the latest first, one without a time last
+	want := [][]int64{{7, 5}, {3}, {2, 1, 6, 4}, {8, 9, 10, 11, 12, 13, 14, 15, 16}} // the latest first
 	if !slices.EqualFunc(ids, want, slices.Equal) {
 		t.Fatalf("conversations of %v, want %v", ids, want)
 	}
 	x := got[2]
-	if x.Artifact != one || x.Channel != message.ChannelSMS || x.Thread != "7" || !slices.Equal(x.Titles, []string{"Holiday", "Trip"}) || x.NotLive != 1 ||
+	if x.Artifact != one || !slices.Equal(x.Channels, []string{message.ChannelSMS, message.ChannelMMS}) || x.Untimed != 1 || x.Thread != "7" || !slices.Equal(x.Titles, []string{"Holiday", "Trip"}) || x.NotLive != 1 ||
 		x.First == nil || !x.First.Equal(t0.Add(time.Minute)) || x.Last == nil || !x.Last.Equal(t0.Add(3*time.Minute)) {
 		t.Errorf("%+v", x)
 	}
 	if !slices.Equal(x.Members, []comms.Member{{Address: "+1", Name: "Ann"}, {Address: "+2"}}) {
 		t.Errorf("members %+v", x.Members)
 	}
-	if got[0].Thread != "" || got[3].First != nil || got[3].Untimed != 1 {
+	if got[0].Thread != "" || x.TitlesCut || !got[3].TitlesCut || len(got[3].Titles) != 8 {
 		t.Errorf("%+v, %+v", got[0], got[3])
 	}
 	defer comms.SetBounds(1, 1, 1)()

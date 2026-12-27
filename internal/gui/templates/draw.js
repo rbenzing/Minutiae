@@ -1,16 +1,46 @@
 "use strict";
-// Draws the HEIC pictures of a page. The browser decodes the tiles, which are HEVC pictures; this puts them in their place.
-(async () => {
+// Says why a picture, a video or a sound is not shown, and draws the HEIC pictures of a page: the browser decodes their
+// tiles, which are HEVC pictures, and this puts them in their place. It stands before the files of the page, to miss no
+// failure of one, and is told no text of the case.
+(() => {
+  const whyNot = (r) => {
+    if (r.headers.get("Minutiae-Integrity")) return "INTEGRITY FAILURE: the bytes of this file are not those that were recorded, so it is not shown.";
+    return r.status === 415 ? "This file is of no format that is shown." : "The file could not be read (" + r.status + ").";
+  };
+  const say = (el, text) => {
+    const says = el.closest("figure").querySelector(".says");
+    says.textContent = text;
+    says.className = "says why";
+  };
+  // failures and the start of a video do not bubble: they are seen on their way down
+  document.addEventListener("error", async (e) => {
+    const el = e.target;
+    if (!["IMG", "VIDEO", "AUDIO"].includes(el.tagName) || !el.closest("figure")) return;
+    let text = "The browser cannot show this file: it is damaged, or of a format that this browser does not read.";
+    try {
+      const r = await fetch(el.src, {headers: {Range: "bytes=0-0"}});
+      if (!r.ok) text = whyNot(r);
+    } catch {
+      text = "The file could not be read: the window has no answer.";
+    }
+    say(el, text);
+    el.remove(); // an empty player looks like a video that waits
+  }, true);
+  document.addEventListener("loadedmetadata", (e) => {
+    if (e.target.tagName === "VIDEO" && !e.target.videoWidth) say(e.target, "Only the sound is played: this browser cannot read the pictures of this video, or it has none.");
+  }, true);
+
   const bytes = async (r) => new Uint8Array(await r.arrayBuffer());
   const ask = async (address) => {
     const r = await fetch(address);
-    if (!r.ok) throw new Error(await r.text());
+    if (!r.ok) throw new Error(whyNot(r));
     return r;
   };
   const draw = async (canvas) => {
     const address = "/heic?id=" + canvas.dataset.heic;
     const p = await (await ask(address)).json();
     const set = {codec: p.codec, codedWidth: p.tileWidth, codedHeight: p.tileHeight, description: Uint8Array.from(atob(p.config), (c) => c.charCodeAt(0))};
+    if (p.colour) set.colorSpace = p.colour; // a browser would guess those of a television
     if (!("VideoDecoder" in window) || !(await VideoDecoder.isConfigSupported(set)).supported) {
       throw new Error("This browser cannot decode HEVC, the format inside this HEIC picture.");
     }
@@ -33,9 +63,10 @@
     canvas.height = Math.ceil(h / less);
     const on = canvas.getContext("2d");
     on.setTransform(new DOMMatrix([1 / less, 0, 0, 1 / less, 0, 0]).multiply(m));
-    let drawn = 0, failed = null;
+    let drawn = 0, odd = 0, failed = null;
     const decoder = new VideoDecoder({
       output: (frame) => {
+        if (frame.displayWidth !== p.tileWidth || frame.displayHeight !== p.tileHeight) odd++;
         on.drawImage(frame, (frame.timestamp % p.columns) * p.tileWidth, Math.floor(frame.timestamp / p.columns) * p.tileHeight);
         frame.close();
         drawn++;
@@ -57,17 +88,16 @@
     if (drawn !== p.sizes.length) {
       throw new Error("Only " + drawn + " of " + p.sizes.length + " parts of this picture could be decoded" + (failed ? ": " + failed.message : "."));
     }
-    return p.width + " x " + p.height + " pixels" + (less > 1 ? ", shown at 1/" + less + " of its size." : ".");
+    if (odd) throw new Error("Its parts have another size than the file states: they may be in the wrong place.");
+    return p.width + " x " + p.height + " pixels" + (less > 1 ? ", shown at 1/" + less + " of its size." : ".") + (p.colourKnown ? "" : " Its colours can be a little off: how they are meant could not be read.");
   };
   // one at a time, each when it is near the part of the page that is seen: a photo takes much memory while it is drawn
   let last = Promise.resolve();
   const show = async (canvas) => {
-    const says = canvas.parentElement.querySelector(".drawn");
     try {
-      says.textContent = "Drawn by the browser from the HEIC original: " + await draw(canvas);
+      canvas.closest("figure").querySelector(".says").textContent = "Drawn by the browser from the HEIC original: " + await draw(canvas);
     } catch (e) {
-      says.textContent = "Not shown, or not whole: " + e.message;
-      says.className = "why";
+      say(canvas, "Not shown, or not whole: " + e.message);
     }
   };
   const seen = new IntersectionObserver((all) => {
@@ -77,5 +107,7 @@
       last = last.then(() => show(x.target));
     }
   }, {rootMargin: "400px"});
-  for (const canvas of document.querySelectorAll("canvas[data-heic]")) seen.observe(canvas);
+  document.addEventListener("DOMContentLoaded", () => {
+    for (const canvas of document.querySelectorAll("canvas[data-heic]")) seen.observe(canvas);
+  });
 })();

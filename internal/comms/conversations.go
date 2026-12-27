@@ -11,15 +11,18 @@ import (
 	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
-// Conversation is the messages of one thread: a thread of one channel in one artifact, as thread ids are local to their
-// database. With an empty Thread it is the messages of that channel and artifact that name no thread, which are no
+// Conversation is the messages of one thread: a thread that one parser found in one artifact, as thread ids are local to
+// their database. Its messages can have several channels: a phone keeps the texts and the pictures sent to a person in one
+// thread. With an empty Thread it is the messages of one channel, parser and artifact that name no thread, which are no
 // conversation.
 type Conversation struct {
-	Artifact, Channel, Thread string
-	Titles                    []string // the distinct titles its messages give it, at most maxNames
-	Members                   []Member // everyone its messages name, in the order they are first named
-	Records                   []int64  // the ids of its messages, in the order of records.Reader.List
-	NotLive                   int64    // those records.Full.State does not call live
+	Artifact, Parser, Thread string
+	Channels                 []string // of its messages, in the order they are first met
+	Titles                   []string // the distinct titles its messages give it, at most maxNames
+	TitlesCut                bool     // there are more titles
+	Members                  []Member // everyone its messages name, in the order they are first named
+	Records                  []int64  // the ids of its messages, in the order of records.Reader.List
+	NotLive                  int64    // those records.Full.State does not call live
 	// First and Last are the earliest and latest instants of its messages whose instant is known; Unplaced and Untimed
 	// count the messages with a time of unknown zone and with none.
 	First, Last       *time.Time
@@ -30,12 +33,14 @@ type Conversation struct {
 // address is a member of its own.
 type Member struct{ Address, Name string }
 
-// threadOf is the conversation that a message names, and whether it names one.
-func threadOf(f records.Full, m message.Message) (convKey, bool) {
+// talkKey names a Conversation. The channel is set only for messages that name no thread.
+type talkKey struct{ artifact, parser, thread, channel string }
+
+func talkOf(f records.Full, m message.Message) talkKey {
 	if m.Thread == nil || m.Thread.ID == "" {
-		return convKey{artifact: f.ArtifactID, channel: m.Channel}, false
+		return talkKey{artifact: f.ArtifactID, parser: f.Parser.Name, channel: m.Channel}
 	}
-	return convKey{artifact: f.ArtifactID, channel: m.Channel, thread: m.Thread.ID}, true
+	return talkKey{artifact: f.ArtifactID, parser: f.Parser.Name, thread: m.Thread.ID}
 }
 
 // Conversations are the conversations of the messages f selects, the one with the latest message first. Its errors are
@@ -45,23 +50,26 @@ func Conversations(ctx context.Context, r *records.Reader, f records.Filter) ([]
 		return nil, fmt.Errorf("%w: conversations take no full-text condition", records.ErrInvalidFilter)
 	}
 	f.Types = []string{message.Type}
-	byKey := map[convKey]*Conversation{}
-	people := map[convKey]map[string]int{} // address, or name without one, to its place in Members
-	var order []convKey
+	byKey := map[talkKey]*Conversation{}
+	people := map[talkKey]map[string]int{} // address, or name without one, to its place in Members
+	var order []talkKey
 	memberships := 0
 	err := r.EachFull(ctx, f, func(f records.Full) error {
 		m, err := message.Decode(f.PayloadV, f.Payload)
 		if err != nil {
 			return undecodable(f, err)
 		}
-		k, _ := threadOf(f, m)
+		k := talkOf(f, m)
 		c := byKey[k]
 		if c == nil {
-			c = &Conversation{Artifact: k.artifact, Channel: k.channel, Thread: k.thread}
+			c = &Conversation{Artifact: k.artifact, Parser: k.parser, Thread: k.thread}
 			byKey[k], people[k] = c, map[string]int{}
 			order = append(order, k)
 		}
 		c.Records = append(c.Records, f.ID)
+		if !slices.Contains(c.Channels, m.Channel) {
+			c.Channels = append(c.Channels, m.Channel)
+		}
 		if f.State() != "live" {
 			c.NotLive++
 		}
@@ -71,8 +79,10 @@ func Conversations(ctx context.Context, r *records.Reader, f records.Filter) ([]
 			named = append(named, Member{p.Address, p.Name})
 		}
 		if m.Thread != nil {
-			if x := m.Thread.Title; x != "" && !slices.Contains(c.Titles, x) && len(c.Titles) < maxNames {
-				c.Titles = append(c.Titles, x)
+			if x := m.Thread.Title; x != "" && !slices.Contains(c.Titles, x) {
+				if c.TitlesCut = len(c.Titles) == maxNames; !c.TitlesCut {
+					c.Titles = append(c.Titles, x)
+				}
 			}
 			for _, a := range m.Thread.Members {
 				named = append(named, Member{Address: a})

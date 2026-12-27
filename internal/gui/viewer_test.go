@@ -54,7 +54,7 @@ func TestPagesShowMedia(t *testing.T) {
 		contains(t, "the record of the photo", b.must("/record?id=1"), img, "/artifact?id="+photo)
 		page := b.must("/record?id=2")
 		contains(t, "the message", page, video, "incomplete", audio, "gone.jpg", "The case does not hold this file")
-		if strings.Contains(page, "<script") {
+		if strings.Contains(page, "<script>alert") {
 			t.Error("a name became markup")
 		}
 		for _, p := range []string{"/record?id=3", "/artifact?id=" + db} {
@@ -80,7 +80,7 @@ func TestViewerSaysWhyNot(t *testing.T) {
 		contains(t, "HEIC", b.must("/artifact?id="+heic), `<canvas data-heic="`+heic+`"`, "Drawn by the browser from the HEIC original")
 		contains(t, "a damaged HEIC", b.must("/artifact?id="+cut), "This HEIC picture cannot be read")
 		if page := b.must("/artifact?id=" + tiff); strings.Contains(page, "<script") {
-			t.Error("a script where nothing is drawn")
+			t.Error("a script where nothing is shown")
 		}
 		contains(t, "TIFF", b.must("/artifact?id="+tiff), "TIFF")
 		contains(t, "an empty file", b.must("/artifact?id="+empty), "The file is empty")

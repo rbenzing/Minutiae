@@ -4,7 +4,7 @@
 <header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/conversations" "Conversations" .Path)}}{{template "tab" (tab "/media" "Photos and videos" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
 <main><h1>{{template "inline" .Title}}</h1>
 {{if .Warning}}<div class="warn">{{template "inline" .Warning}}</div>
-{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "conversations"}}{{template "conversations" .Data}}{{else if eq .Name "conversation"}}{{template "conversation" .Data}}{{else if eq .Name "bytes"}}{{template "bytes" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
+{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "files"}}{{template "everyfile" .Data}}{{else if eq .Name "conversations"}}{{template "conversations" .Data}}{{else if eq .Name "conversation"}}{{template "conversation" .Data}}{{else if eq .Name "bytes"}}{{template "bytes" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
 </main></body></html>
 {{end}}
 
@@ -58,17 +58,18 @@
 {{template "between" .}}{{template "choices" .}}{{template "untimed" .}}<button>Show</button> <a href="{{.Form.Path}}">Clear</a></form>
 {{if .Count}}<p>{{.Count}}</p>{{end}}
 {{range .Notes}}<p class="note">{{.}}</p>{{end}}
-<p class="note">Here are the records of photos and videos, from gallery databases and from the files themselves: one photo can be here more than once. Attachments of messages are on the pages of the messages.</p>
-{{if .Tiles}}<div class="tiles">{{range .Tiles}}<section>{{range .Files}}{{template "file" .}}{{end}}<p><a href="/record?id={{.ID}}">{{.ID}}</a> {{.Time}} <span class="state">[{{template "inline" .State}}]</span></p><p dir="auto">{{template "value" .Summary}}</p></section>
+<p class="note">Here are the records of photos and videos, from gallery databases and from the files themselves: one photo can be here more than once. Attachments of messages are on the pages of the messages. A photo that no record names, such as one without a date, is not here: <a href="/files">all picture, video and sound files of the case</a></p>
+{{if .Script}}<script>{{script}}</script>
+{{end}}{{if .Tiles}}<div class="tiles">{{range .Tiles}}<section>{{range .Files}}{{template "file" .}}{{end}}<p><a href="/record?id={{.ID}}">{{.ID}}</a> {{.Time}} <span class="state">[{{template "inline" .State}}]</span></p><p dir="auto">{{template "value" .Summary}}</p></section>
 {{end}}</div>{{else if .Count}}<p>No record is on this page.</p>{{end}}
-{{template "turn" .}}{{if .Drawn}}<script>{{script}}</script>{{end}}
+{{template "turn" .}}
 {{end}}
 
 {{define "around"}}<nav>{{if .Prev}}<a rel="prev" href="{{.Prev}}">Previous page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
 {{end}}
 
 {{define "conversations"}}<p>{{.Count}}</p>
-<p class="note">A conversation is one thread of one app in one database. The same chat in two databases is two conversations, and people are never merged. Results replaced by a later run are left out.</p>
+<p class="note">A conversation is one thread as one parser found it in one database, with all its channels, such as SMS and MMS. The same chat in two databases is two conversations, and people are never merged. Results replaced by a later run are left out.</p>
 {{if .Talks}}<table><thead><tr><th scope="col">latest message</th><th scope="col">conversation</th><th scope="col">people</th><th scope="col">channel</th><th scope="col">messages</th></tr></thead><tbody>
 {{range .Talks}}<tr><td class="when">{{.Last}}</td><td dir="auto"><a href="/conversation?no={{.No}}">{{if .Title}}{{template "value" .Title}}{{else}}no title{{end}}</a></td><td class="people" dir="auto">{{template "value" .People}}</td><td>{{template "inline" .Channel}}</td><td>{{count .Messages}}{{if .NotLive}} <span class="why">{{count .NotLive}} not live</span>{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p>The case holds no message.</p>{{end}}
@@ -78,10 +79,11 @@
 {{define "conversation"}}{{with .Talk}}<h2>{{if .Title}}{{template "inline" .Title}}{{else}}No title{{end}}</h2>
 {{if not .Thread}}<p class="why">These messages of one app and database name no conversation. They need not belong together.</p>{{end}}
 <dl><dt>messages</dt><dd>{{count .Messages}}{{if .NotLive}}, {{count .NotLive}} of them not live{{end}}</dd><dt>first to last</dt><dd>{{.First}} to {{.Last}}</dd>{{if .NoPlace}}<dt>place unknown</dt><dd>{{count .NoPlace}} have no time or one of unknown zone: their place in the order is not certain</dd>{{end}}{{if .People}}<dt>people named</dt><dd class="people">{{template "inline" .People}}</dd>{{end}}<dt>channel</dt><dd>{{template "inline" .Channel}}</dd>{{if .Thread}}<dt>thread</dt><dd>{{template "inline" .Thread}}</dd>{{end}}<dt>from</dt><dd><a href="/artifact?id={{.Artifact}}">{{template "inline" .Artifact}}</a></dd></dl>{{end}}
-<div class="talk">{{range .Said}}<div class="msg{{if .Side}} {{.Side}}{{end}}"><p><strong>{{template "inline" .From}}</strong> {{if not .Side}}<span class="why">direction unknown</span> {{end}}<span class="note">{{.Time}}</span> <span class="state">[{{template "inline" .State}}]</span> <a href="/record?id={{.ID}}">{{.ID}}</a></p>
-{{if .Body}}<div class="text" dir="auto">{{template "value" .Body}}</div>{{else}}<div class="text note" dir="auto">{{template "value" .Summary}}</div>{{end}}{{range .Files}}{{template "file" .}}{{end}}</div>
+{{if .Drawn}}<script>{{script}}</script>
+{{end}}<div class="talk">{{range .Said}}<div class="msg{{if .Side}} {{.Side}}{{end}}"><p><strong>{{template "inline" .From}}</strong> {{if not .Side}}<span class="why">direction unknown</span> {{end}}<span class="note">{{.Time}}</span> <span class="state">[{{template "inline" .State}}]</span> {{if .Channel}}<span class="note">[{{template "inline" .Channel}}]</span> {{end}}<a href="/record?id={{.ID}}">{{.ID}}</a></p>
+{{if .Subject}}<div class="text" dir="auto"><strong>{{template "value" .Subject}}</strong></div>{{end}}{{if .Body}}<div class="text" dir="auto">{{template "value" .Body}}</div>{{else}}<div class="text note" dir="auto">{{template "value" .Summary}}</div>{{end}}{{range .Notes}}<div class="why">{{template "inline" .}}</div>{{end}}{{range .Files}}{{template "file" .}}{{end}}</div>
 {{end}}</div>
-{{template "around" .}}{{if .Drawn}}<script>{{script}}</script>{{end}}
+{{template "around" .}}
 {{end}}
 
 {{define "bytes"}}<p><a href="/artifact?id={{.ID}}">{{template "inline" .Path}}</a>, {{.Size}} bytes</p>
@@ -94,15 +96,22 @@
 
 {{define "snippet"}}{{if .LeadingCut}}... {{end}}{{range marked .}}{{if .Match}}<mark>{{template "value" .Text}}</mark>{{else}}{{template "value" .Text}}{{end}}{{end}}{{if .TrailingCut}} ...{{end}}{{end}}
 
-{{define "files"}}{{range .}}{{template "file" .}}{{end}}{{if heic .}}<script>{{script}}</script>
-{{end}}{{end}}
+{{define "files"}}{{if anyShown .}}<script>{{script}}</script>
+{{end}}{{range .}}{{template "file" .}}{{end}}{{end}}
 
-{{define "file"}}<figure>{{if eq .Kind "image"}}<a href="/file?id={{.ID}}"><img {{if .Small}}loading="lazy" {{end}}src="/file?id={{.ID}}" alt="This picture could not be shown: it is damaged, or the browser cannot read it."></a>
+{{define "file"}}<figure>{{if eq .Kind "image"}}<a href="{{.Address}}"><img {{if .Small}}loading="lazy" {{end}}src="{{.Address}}" alt="This picture is not shown."></a>
 {{else if eq .Kind "heic"}}<canvas data-heic="{{.ID}}"{{if .Small}} data-small="yes"{{end}} width="1" height="1"></canvas>
-{{else if eq .Kind "video"}}<video controls preload="{{if .Small}}none{{else}}metadata{{end}}" src="/file?id={{.ID}}"></video>
-{{else if eq .Kind "audio"}}<audio controls preload="metadata" src="/file?id={{.ID}}"></audio>
-{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if eq .Kind "heic"}}<span class="drawn">Drawn by the browser from the HEIC original: please wait.</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}{{if and (not .Small) (or (eq .Kind "video") (eq .Kind "audio"))}} <span class="note">If it does not play, it is damaged or the browser cannot read its format: <a href="/file?id={{.ID}}">open it alone</a> to see the reason of an integrity failure.</span>{{end}}</figcaption></figure>
+{{else if eq .Kind "video"}}<video controls preload="{{if .Small}}none{{else}}metadata{{end}}" src="{{.Address}}"></video>
+{{else if eq .Kind "audio"}}<audio controls preload="{{if .Small}}none{{else}}metadata{{end}}" src="{{.Address}}"></audio>
+{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if .Preview}}<span class="note">The JPEG picture inside this TIFF or raw camera file, {{.Preview}} pixels: browsers do not show the file itself.</span> {{end}}{{if .Kind}}<span class="says">{{if eq .Kind "heic"}}Drawn by the browser from the HEIC original: please wait.{{end}}</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}</figcaption></figure>
 {{end}}
+
+{{define "everyfile"}}<p>{{.Count}}</p>
+<p class="note">Here is every artifact of the case that is a picture, a video or a sound by its first bytes or its name, also those that no record names. Files inside an image or a backup are here once they are extracted. A file is compared with its hash when it is shown or played. <a href="/media">The records of photos and videos</a></p>
+{{if anyShown .Files}}<script>{{script}}</script>
+{{end}}{{if .Files}}<div class="tiles">{{range .Files}}<section>{{template "file" .}}</section>
+{{end}}</div>{{end}}
+{{template "around" .}}{{end}}
 
 {{define "one"}}<p>{{template "inline" .Title}}</p>
 {{template "files" .Files}}{{template "record" .Item}}

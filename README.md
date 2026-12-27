@@ -485,7 +485,7 @@ conversations, the photos and videos, and the artifacts with their bytes. Photos
 show and videos and sound play in the window, also inside the conversation they were
 sent in; the whole file is compared with its hash first, and a file that does not
 match is not shown. Which formats show depends on the browser: the common ones do,
-and HEIC photos and HEVC videos need an HEVC decoder on the computer. Where a photo
+and HEIC photos and HEVC videos need an HEVC decoder on the computer. Where a file
 cannot be shown the window says why. It only reads: nothing in the window changes the case. The window is
 one of the Chrome, Edge or Chromium browser installed on the computer (`--browser`
 names another one); its pages come from Minutiae itself and need no network. The

@@ -27,6 +27,8 @@ type Picture struct {
 	Config                []byte   // the decoder configuration, the content of the hvcC box
 	Turns                 []string // done in this order to show it: "rotate-N", N quarter turns against the clock; "mirror-0" top to bottom, "mirror-1" left to right
 	Tiles                 []Extent // the coded data, rows from the top
+	Colour                *Colour  // what to tell the decoder of the colours; nil when the stream states them, or ColourKnown is false
+	ColourKnown           bool     // false when they are stated in a way that is not read
 }
 
 // PictureError says why the picture of a HEIC file cannot be shown.
@@ -132,6 +134,7 @@ func (f *file) picture() (Picture, bool) {
 		return Picture{}, false
 	}
 	p.Codec = codecOf(p.Config)
+	f.colour(&p, whole.colour, tile.colour)
 	total := int64(0)
 	for _, id := range tiles {
 		x, ok := f.shape(props, id)
@@ -235,6 +238,7 @@ func (f *file) properties(iprp box) (out properties, ok bool) {
 type shape struct {
 	w, h   int64
 	config *box
+	colour *box // the one that states numbers, not a profile
 	turns  []string
 }
 
@@ -268,7 +272,11 @@ func (f *file) shape(p properties, id int64) (out shape, ok bool) {
 			} else {
 				out.turns = append(out.turns, "mirror-"+strconv.Itoa(int(v[0]&1)))
 			}
-		case "colr", "pixi", "pasp":
+		case "colr":
+			if v := f.content(where, b, 4); len(v) >= 4 && string(v[:4]) == "nclx" {
+				out.colour = b
+			}
+		case "pixi", "pasp":
 		default:
 			if use.necessary {
 				f.problem(where, Unsupported)

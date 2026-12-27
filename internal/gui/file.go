@@ -16,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/decode/photometa"
 	"github.com/rbenzing/minutiae/internal/evidence"
 )
 
@@ -40,8 +41,12 @@ func mediaType(head []byte) string {
 		return "image/bmp"
 	case at(0, "OggS\x00"):
 		return "audio/ogg"
-	case at(0, "ID3"):
+	case at(0, "ID3"), at(0, "\xff") && isMP3Frame(head):
 		return "audio/mpeg"
+	case at(0, "\xff\xf1"), at(0, "\xff\xf9"):
+		return "audio/aac"
+	case at(0, "fLaC"):
+		return "audio/flac"
 	case at(0, "\x1a\x45\xdf\xa3"):
 		return "video/webm"
 	case at(4, "ftyp") && len(head) >= 12:
@@ -50,6 +55,12 @@ func mediaType(head []byte) string {
 		return "video/mp4"
 	}
 	return ""
+}
+
+// isMP3Frame says whether head begins with the header of a sound frame, layer III, with a bit rate and a sample rate.
+func isMP3Frame(head []byte) bool {
+	return len(head) >= 4 && head[0] == 0xFF && head[1]&0xE6 == 0xE2 && head[1]&0x18 != 0x08 &&
+		head[2]>>4 != 0 && head[2]>>4 != 15 && head[2]>>2&3 != 3
 }
 
 // brandType is the type for the major brand of an ISO media file. QuickTime is served as MP4, which it is close enough to:
@@ -78,18 +89,28 @@ type checked struct {
 	time time.Time
 }
 
+func (s *Server) checkOf(a evidence.ManifestRecord) *checked {
+	v, _ := s.checks.LoadOrStore(a.ID, &checked{})
+	return v.(*checked) //nolint:errcheck,forcetypeassert // the map holds nothing else
+}
+
+// holds says whether f was checked and is as it was then. The caller holds mu.
+func (c *checked) holds(f fs.File) bool {
+	st, err := f.Stat()
+	return err == nil && c.ok && c.size == st.Size() && c.time.Equal(st.ModTime())
+}
+
 // verify reads the whole of f, unless that was done and the file is as it was, and returns an integrity failure when its
 // bytes are not those of the manifest.
 func (s *Server) verify(ctx context.Context, f fs.File, a evidence.ManifestRecord) error {
-	v, _ := s.checks.LoadOrStore(a.ID, &checked{})
-	c := v.(*checked) //nolint:errcheck,forcetypeassert // the map holds nothing else
+	c := s.checkOf(a)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	before, err := f.Stat()
 	if err != nil {
 		return err
 	}
-	if c.ok && c.size == before.Size() && c.time.Equal(before.ModTime()) {
+	if c.holds(f) {
 		return nil
 	}
 	c.ok = false
@@ -113,17 +134,12 @@ func (s *Server) verify(ctx context.Context, f fs.File, a evidence.ManifestRecor
 
 // wasVerified says whether verify read f in this session, and the file is as it was then.
 func (s *Server) wasVerified(f fs.File, a evidence.ManifestRecord) bool {
-	v, ok := s.checks.Load(a.ID)
-	if !ok {
-		return false
-	}
-	c := v.(*checked) //nolint:errcheck,forcetypeassert // the map holds nothing else
+	c := s.checkOf(a)
 	if !c.mu.TryLock() {
 		return false // it is being read
 	}
 	defer c.mu.Unlock()
-	st, err := f.Stat()
-	return err == nil && c.ok && c.size == st.Size() && c.time.Equal(st.ModTime())
+	return c.holds(f)
 }
 
 // reader ends when the request does: a file can take long to read.
@@ -144,47 +160,83 @@ func (s *Server) raw(serve func(http.ResponseWriter, *http.Request) error) http.
 	return func(w http.ResponseWriter, r *http.Request) {
 		if err := serve(w, r); err != nil {
 			v := s.failed(r, err)
+			if errors.Is(err, evidence.ErrIntegrity) {
+				w.Header().Set("Minutiae-Integrity", "failure") // for the script, which is told no text of the case
+			}
 			http.Error(w, fmt.Sprintf("%s: %v", v.Title, v.Data), v.Code)
 		}
 	}
 }
 
-// stored opens the artifact that r names, after its hash was checked.
-func (s *Server) stored(r *http.Request) (*os.File, evidence.ManifestRecord, error) {
+// stored opens the artifact that r names, after its hash was checked. Its function returns an integrity failure when the
+// file changed since.
+func (s *Server) stored(r *http.Request) (*os.File, evidence.ManifestRecord, func() error, error) {
 	f, a, err := s.c.OpenArtifact(r.URL.Query().Get("id"))
 	if errors.Is(err, evidence.ErrUnknownArtifact) {
-		return nil, a, failure{http.StatusNotFound, "The case holds no artifact with this id."}
+		return nil, a, nil, failure{http.StatusNotFound, "The case holds no artifact with this id."}
 	}
 	if err != nil {
-		return nil, a, err
+		return nil, a, nil, err
 	}
 	if err := s.verify(r.Context(), f, a); err != nil {
 		_ = f.Close()
-		return nil, a, err
+		return nil, a, nil, err
 	}
-	return f, a, nil
+	return f, a, func() error {
+		c := s.checkOf(a)
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		if !c.holds(f) {
+			return fmt.Errorf("%w: artifact %s (%s) changed while it was sent to the window", evidence.ErrIntegrity, a.ID, a.Path)
+		}
+		return nil
+	}, nil
 }
 
-// file serves the stored bytes of a picture, a video or a sound, whole or in parts.
+// sent reports what unchanged says after an answer was sent. The window cannot take it back, but its result tells.
+func (s *Server) sent(r *http.Request, unchanged func() error) {
+	if err := unchanged(); err != nil {
+		s.failed(r, err)
+	}
+}
+
+// file serves the stored bytes of a picture, a video or a sound, whole or in parts, or with part=preview the JPEG picture
+// inside a TIFF or raw camera file.
 func (s *Server) file(w http.ResponseWriter, r *http.Request) error {
-	if err := understood(r, []string{"id"}); err != nil {
+	if err := understood(r, []string{"id", "part"}); err != nil {
 		return err
 	}
-	f, _, err := s.stored(r)
+	part := r.URL.Query().Get("part")
+	if part != "" && part != "preview" {
+		return failure{http.StatusBadRequest, "The address does not say what to serve."}
+	}
+	f, a, unchanged, err := s.stored(r)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	head := make([]byte, headSize)
-	n, err := f.ReadAt(head, 0)
-	if err != nil && !errors.Is(err, io.EOF) {
-		return err
-	}
-	typ := mediaType(head[:n])
-	if typ == "" {
-		return failure{http.StatusUnsupportedMediaType, notShown}
+	var typ string
+	var data io.ReadSeeker = f
+	if part != "" {
+		p, err := photometa.ReadPreview(r.Context(), f, a.Size)
+		if errors.Is(err, photometa.ErrNoPreview) || errors.Is(err, photometa.ErrNotMedia) {
+			return failure{http.StatusUnsupportedMediaType, "The file holds no JPEG picture for a preview."}
+		}
+		if err != nil {
+			return err
+		}
+		typ, data = "image/jpeg", io.NewSectionReader(f, p.Off, p.Size)
+	} else {
+		head, err := headOf(f)
+		if err != nil {
+			return err
+		}
+		if typ = mediaType(head); typ == "" {
+			return failure{http.StatusUnsupportedMediaType, notShown}
+		}
 	}
 	w.Header().Set("Content-Type", typ)
-	http.ServeContent(w, r, "", time.Time{}, f)
+	http.ServeContent(w, r, "", time.Time{}, data)
+	s.sent(r, unchanged)
 	return nil
 }
