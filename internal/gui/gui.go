@@ -1,5 +1,5 @@
 // Package gui shows a case in a window: pages this program serves to one browser window on the same computer. It reads
-// the case through records.Reader, Case.Manifest and nothing else, and writes nothing to it.
+// the case through records.Reader, Case.Manifest and Case.OpenArtifact, and writes nothing to it.
 package gui
 
 import (
@@ -30,9 +30,9 @@ import (
 	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
-// policy lets a page load the style sheet and send its form back here, and nothing else: no script, no picture, no other
-// address.
-const policy = "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+// policy lets a page load the style sheet, pictures, videos and sound from here and send its form back here, and nothing
+// else: no script, no other address.
+const policy = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 const (
 	cookieName  = "minutiae"
@@ -63,6 +63,8 @@ type Server struct {
 	session    string // the cookie of the window
 	keyIsTaken atomic.Bool
 
+	checks sync.Map // artifact id to *checked: the files whose bytes were compared with the manifest
+
 	searchLimit time.Duration
 
 	mu        sync.Mutex
@@ -83,6 +85,7 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	s.mux.HandleFunc("/timeline", s.page(s.timeline, append(listFields, "q", "zone")...))
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
 	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
+	s.mux.HandleFunc("/file", s.file)
 	s.mux.HandleFunc("/", s.page(func(*http.Request) (view, error) {
 		return view{}, failure{http.StatusNotFound, "There is no such page."}
 	}))

@@ -136,7 +136,7 @@ func TestOnlyTheWindowReadsTheCase(t *testing.T) {
 	err := opened(t, c, func(address string) {
 		b := open(t, address)
 		stranger := &browser{t: t, base: b.base}
-		for _, path := range []string{"/", "/records", "/record?id=1", "/timeline", "/artifacts", "/artifact?id=x", "/style.css", "/nothing", "/open", "/open?key=", strings.TrimPrefix(address, b.base)} {
+		for _, path := range []string{"/", "/records", "/record?id=1", "/timeline", "/artifacts", "/artifact?id=x", "/file?id=x", "/style.css", "/nothing", "/open", "/open?key=", strings.TrimPrefix(address, b.base)} {
 			if code, page := stranger.get(path); code != http.StatusForbidden || strings.Contains(page, "RECCASE") {
 				t.Errorf("a stranger at %s: %d %s", path, code, page)
 			}
