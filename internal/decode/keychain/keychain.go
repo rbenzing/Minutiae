@@ -21,6 +21,8 @@ import (
 var (
 	ErrFile    = errors.New("keychain: unreadable keychain-backup.plist")
 	ErrContent = errors.New("keychain: unreadable content of an item")
+	// ErrUnread: the data may be sound, but this program does not read it.
+	ErrUnread = errors.New("keychain: not read")
 )
 
 // The bounds of a file and of one item.
@@ -44,10 +46,10 @@ var shown = map[string]bool{
 // Attribute is one named value of an item.
 type Attribute struct {
 	Name     string `json:"name"`
-	Type     string `json:"type"`               // text, data, integer, real, boolean, date, null or other
-	Encoding string `json:"encoding,omitempty"` // of Value for text and data: text or hex
+	Type     string `json:"type"`               // text, data, integer, real, boolean, date, null, dictionary, array, uid or other
+	Encoding string `json:"encoding,omitempty"` // of Value: text, hex, utf-16be hex, or notation for a compound value (see notation)
 	Value    string `json:"value"`
-	Size     int    `json:"size,omitempty"` // bytes of a text or data
+	Size     *int   `json:"size,omitempty"` // bytes of a text or data, or of the notation of a compound value
 	Withheld bool   `json:"withheld,omitempty"`
 
 	encoding, value string
@@ -65,9 +67,17 @@ func (a Attribute) Reveal() Attribute {
 	return a
 }
 
-func attribute(name, kind, encoding, value string, size int) Attribute {
+// scalar is an attribute without a size: a number, a date, a truth value.
+func scalar(name, kind, value string) Attribute { return attribute(name, kind, "", value, nil) }
+
+// compound is a value whose form says that it is no plain name: it is withheld whatever its name is.
+func compound(name, kind, encoding, value string, size int) Attribute {
+	return Attribute{Name: name, Type: kind, Size: &size, Withheld: true, value: value, encoding: encoding}
+}
+
+func attribute(name, kind, encoding, value string, size *int) Attribute {
 	a := Attribute{Name: name, Type: kind, Size: size, value: value, encoding: encoding}
-	if shown[name] && kind != "other" {
+	if shown[name] {
 		return a.Reveal()
 	}
 	a.Withheld = true
@@ -76,10 +86,11 @@ func attribute(name, kind, encoding, value string, size int) Attribute {
 
 // bytesAttribute shows bytes as text when they are printable text and as hexadecimal digits otherwise.
 func bytesAttribute(name, kind string, b []byte) Attribute {
+	size := len(b)
 	if utf8.Valid(b) && !slices.ContainsFunc([]rune(string(b)), func(r rune) bool { return !unicode.IsPrint(r) }) {
-		return attribute(name, kind, "text", string(b), len(b))
+		return attribute(name, kind, "text", string(b), &size)
 	}
-	return attribute(name, kind, "hex", hex.EncodeToString(b), len(b))
+	return attribute(name, kind, "hex", hex.EncodeToString(b), &size)
 }
 
 // Entry is one entry of a table, still encrypted.
@@ -89,6 +100,7 @@ type Entry struct {
 	Ref     []byte      // v_PersistentRef
 	Clear   []Attribute // what the file states beside the encrypted item
 	Problem string      // why there is no Data
+	Unread  bool        // the Problem is a limit of this program, not damage
 }
 
 // File is the content of a keychain-backup.plist.
@@ -100,14 +112,14 @@ type File struct {
 // Read lists every entry of every table, in the order of the table names. An error of the budget is returned as it is.
 func Read(b []byte, budget plist.Budget) (File, error) {
 	if len(b) > MaxFile {
-		return File{}, fmt.Errorf("%w: it has %d bytes, the limit is %d", ErrFile, len(b), MaxFile)
+		return File{}, fmt.Errorf("%w: the file has %d bytes, the limit is %d", ErrUnread, len(b), MaxFile)
 	}
 	v, err := plist.Decode(b, budget)
 	if errors.Is(err, plist.ErrNoBudget) {
 		return File{}, err
 	}
 	if err != nil {
-		return File{}, fmt.Errorf("%w: it is damaged or no property list", ErrFile)
+		return File{}, plistError(err, ErrFile)
 	}
 	tables, ok := v.(map[string]any)
 	if !ok {
@@ -121,7 +133,7 @@ func Read(b []byte, budget plist.Budget) (File, error) {
 			continue
 		}
 		if len(out.Entries)+len(list) > MaxEntries {
-			return File{}, fmt.Errorf("%w: it has more than %d entries", ErrFile, MaxEntries)
+			return File{}, fmt.Errorf("%w: the file has more than %d entries", ErrUnread, MaxEntries)
 		}
 		for _, x := range list {
 			out.Entries = append(out.Entries, entry(table, x))
@@ -143,7 +155,7 @@ func entry(table string, v any) Entry {
 		case name == Secret && isData && len(b) <= MaxItem:
 			e.Data = b
 		case name == Secret && isData:
-			e.Problem = fmt.Sprintf("it has %d bytes, the limit is %d", len(b), MaxItem)
+			e.Problem, e.Unread = fmt.Sprintf("it has %d bytes, the limit is %d", len(b), MaxItem), true
 		case name == Secret:
 			e.Problem = "its v_Data is no data"
 		case name == "v_PersistentRef" && isData:
@@ -151,7 +163,7 @@ func entry(table string, v any) Entry {
 		case len(e.Clear) < MaxAttributes:
 			e.Clear = append(e.Clear, plistAttribute(name, m[name]))
 		default:
-			e.Problem = fmt.Sprintf("it has more than %d attributes", MaxAttributes)
+			e.Problem, e.Unread = fmt.Sprintf("it has more than %d attributes", MaxAttributes), true
 		}
 	}
 	if e.Problem != "" {
@@ -160,6 +172,18 @@ func entry(table string, v any) Entry {
 		e.Problem = "it has no v_Data"
 	}
 	return e
+}
+
+// plistError is the error for a property list that did not decode: damage, or ErrUnread when the data may be sound. The
+// error of the library may quote the data and is not passed on.
+func plistError(err, damage error) error {
+	switch {
+	case errors.Is(err, plist.ErrLimit):
+		return fmt.Errorf("%w: its property list is larger or deeper than this program reads", ErrUnread)
+	case errors.Is(err, plist.ErrUnsupported):
+		return fmt.Errorf("%w: its property list has a form this program does not read, such as a name given twice", ErrUnread)
+	}
+	return fmt.Errorf("%w: it is damaged or no property list", damage)
 }
 
 func sortedKeys(m map[string]any) []string {
@@ -177,20 +201,75 @@ func plistAttribute(name string, v any) Attribute {
 		return bytesAttribute(name, "text", []byte(x))
 	case []byte:
 		return bytesAttribute(name, "data", x)
-	case int64:
-		return attribute(name, "integer", "", strconv.FormatInt(x, 10), 0)
-	case uint64:
-		return attribute(name, "integer", "", strconv.FormatUint(x, 10), 0)
+	case int64, uint64:
+		return scalar(name, "integer", notation(x))
 	case float64:
-		return attribute(name, "real", "", strconv.FormatFloat(x, 'g', -1, 64), 0)
+		return scalar(name, "real", notation(x))
 	case bool:
-		return attribute(name, "boolean", "", strconv.FormatBool(x), 0)
-	case time.Time:
-		return attribute(name, "date", "", x.UTC().Format(time.RFC3339Nano), 0)
+		return scalar(name, "boolean", notation(x))
+	case time.Time, plist.RawDate:
+		return scalar(name, "date", notation(x))
 	case plist.RawString:
-		return attribute(name, "other", "hex", hex.EncodeToString(x.Bytes), len(x.Bytes))
+		size, encoding := len(x.Bytes), "hex"
+		if x.UTF16 {
+			encoding = "utf-16be hex"
+		}
+		return attribute(name, "text", encoding, hex.EncodeToString(x.Bytes), &size)
 	}
-	return attribute(name, "other", "", "a value of the kind "+fmt.Sprintf("%T", v), 0)
+	kind, text := "other", notation(v)
+	switch v.(type) {
+	case map[string]any:
+		kind = "dictionary"
+	case []any:
+		kind = "array"
+	case plist.UID:
+		kind = "uid"
+	}
+	return compound(name, kind, "notation", text, len(text))
+}
+
+// notation writes a value of a property list whole: {"name": value}, [value], "text", <hexadecimal digits> for data,
+// uid(n), and utf16(<digits>), bytes(<digits>) and cocoa_seconds(n) for what is no valid text or date. The decoder has
+// bounded the depth.
+func notation(v any) string {
+	switch x := v.(type) {
+	case string:
+		return strconv.Quote(x)
+	case []byte:
+		return "<" + hex.EncodeToString(x) + ">"
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
+	case float64:
+		return strconv.FormatFloat(x, 'g', -1, 64)
+	case bool:
+		return strconv.FormatBool(x)
+	case time.Time:
+		return x.UTC().Format(time.RFC3339Nano)
+	case plist.RawDate:
+		return "cocoa_seconds(" + strconv.FormatFloat(x.Seconds, 'g', -1, 64) + ")"
+	case plist.RawString:
+		if x.UTF16 {
+			return "utf16(<" + hex.EncodeToString(x.Bytes) + ">)"
+		}
+		return "bytes(<" + hex.EncodeToString(x.Bytes) + ">)"
+	case plist.UID:
+		return "uid(" + strconv.FormatUint(uint64(x), 10) + ")"
+	case []any:
+		parts := make([]string, len(x))
+		for i, e := range x {
+			parts[i] = notation(e)
+		}
+		return "[" + strings.Join(parts, ", ") + "]"
+	case map[string]any:
+		parts := make([]string, 0, len(x))
+		for _, k := range sortedKeys(x) {
+			parts = append(parts, strconv.Quote(k)+": "+notation(x[k]))
+		}
+		return "{" + strings.Join(parts, ", ") + "}"
+	}
+	return fmt.Sprintf("unknown(%T)", v) // the decoder gives no other kind
 }
 
 // Attributes reads the decrypted content of an item of the given version, in the order of the names. An error means that
@@ -205,11 +284,14 @@ func Attributes(version uint32, plain []byte, budget plist.Budget) ([]Attribute,
 			return nil, err
 		}
 		m, ok := v.(map[string]any)
-		if err != nil || !ok {
-			return nil, fmt.Errorf("%w: it is no property list of a dictionary", ErrContent)
+		if err != nil {
+			return nil, plistError(err, ErrContent)
+		}
+		if !ok {
+			return nil, fmt.Errorf("%w: it is no dictionary", ErrContent)
 		}
 		if len(m) > MaxAttributes {
-			return nil, fmt.Errorf("%w: it has more than %d attributes", ErrContent, MaxAttributes)
+			return nil, fmt.Errorf("%w: it has more than %d attributes", ErrUnread, MaxAttributes)
 		}
 		out := make([]Attribute, 0, len(m))
 		for _, name := range sortedKeys(m) {
@@ -263,9 +345,9 @@ func derAttributes(plain []byte) ([]Attribute, error) {
 		case len(rest) > 0 || !isUniversal(name, false, asn1.TagUTF8String, asn1.TagPrintableString, asn1.TagIA5String) || !utf8.ValidString(key):
 			return nil, fmt.Errorf("%w: an attribute is no pair of a name and a value", ErrContent)
 		case seen[key]:
-			return nil, fmt.Errorf("%w: it has two attributes of one name", ErrContent)
+			return nil, fmt.Errorf("%w: it has two attributes of one name", ErrUnread)
 		case len(out) >= MaxAttributes:
-			return nil, fmt.Errorf("%w: it has more than %d attributes", ErrContent, MaxAttributes)
+			return nil, fmt.Errorf("%w: it has more than %d attributes", ErrUnread, MaxAttributes)
 		}
 		seen[key] = true
 		out = append(out, derAttribute(key, value))
@@ -307,21 +389,21 @@ func derAttribute(name string, v asn1.RawValue) Attribute {
 	case isUniversal(v, false, asn1.TagOctetString):
 		return bytesAttribute(name, "data", v.Bytes)
 	case isUniversal(v, false, asn1.TagNull):
-		return attribute(name, "null", "", "", 0)
+		return scalar(name, "null", "")
 	case isUniversal(v, false, asn1.TagInteger):
 		var n int64
 		if _, err := asn1.Unmarshal(v.FullBytes, &n); err == nil {
-			return attribute(name, "integer", "", strconv.FormatInt(n, 10), 0)
+			return scalar(name, "integer", strconv.FormatInt(n, 10))
 		}
 	case isUniversal(v, false, asn1.TagBoolean):
 		var x bool
 		if _, err := asn1.Unmarshal(v.FullBytes, &x); err == nil {
-			return attribute(name, "boolean", "", strconv.FormatBool(x), 0)
+			return scalar(name, "boolean", strconv.FormatBool(x))
 		}
 	case isUniversal(v, false, asn1.TagGeneralizedTime):
 		if x, ok := generalizedTime(string(v.Bytes)); ok {
-			return attribute(name, "date", "", x.Format(time.RFC3339Nano), 0)
+			return scalar(name, "date", x.Format(time.RFC3339Nano))
 		}
 	}
-	return attribute(name, "other", "hex", hex.EncodeToString(v.FullBytes), len(v.FullBytes))
+	return compound(name, "other", "hex", hex.EncodeToString(v.FullBytes), len(v.FullBytes)) // the whole DER value
 }

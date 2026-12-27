@@ -151,8 +151,8 @@ func (b *backupRun) keychain(in evidence.ManifestRecord, secrets bool, out *Keyc
 	if err != nil {
 		return err
 	}
-	for _, p := range file.Problems {
-		if err := b.a.warn(in.Path, p); err != nil {
+	if n := len(file.Problems); n > 0 { // the names come from the file: the list has them, the audit log does not
+		if err := b.a.warn(in.Path, fmt.Sprintf("%d tables of the keychain file are no list and were not read; the list of items names them", n)); err != nil {
 			return err
 		}
 	}
@@ -247,6 +247,9 @@ func (b *backupRun) item(e keychain.Entry, secrets bool) keychainItemJSON {
 	out := keychainItemJSON{Table: e.Table, Reference: hex.EncodeToString(e.Ref), Attributes: []keychain.Attribute{}, Beside: reveal(e.Clear)}
 	if e.Problem != "" {
 		out.State, out.Reason = ItemDamaged, e.Problem
+		if e.Unread {
+			out.State = ItemUnsupported
+		}
 		return out
 	}
 	it, err := b.keys.OpenItem(e.Data)
@@ -269,6 +272,8 @@ func (b *backupRun) item(e keychain.Entry, secrets bool) keychainItemJSON {
 	switch {
 	case errors.Is(err, plist.ErrNoBudget):
 		out.State, out.Reason = ItemUnsupported, "its content needs more memory than one item may take"
+	case errors.Is(err, keychain.ErrUnread):
+		out.State, out.Reason = ItemUnsupported, err.Error()
 	case err != nil:
 		out.State, out.Reason = ItemDamaged, err.Error()
 	case it.Authenticated:

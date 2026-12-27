@@ -133,7 +133,7 @@ func TestAttributesOfBothForms(t *testing.T) {
 		}
 		for name, want := range map[string]string{"zzzz": "SECRET-a", "v_Data": "SECRET-b"} {
 			a := find(t, as, name)
-			if !a.Withheld || a.Value != "" || a.Size != 8 {
+			if !a.Withheld || a.Value != "" || a.Size == nil || *a.Size != 8 {
 				t.Errorf("version %d %s is not withheld with its size: %+v", version, name, a)
 			}
 			if r := a.Reveal(); r.Value != want || r.Withheld || r.Encoding != "text" {
@@ -156,7 +156,6 @@ func TestAttributesRefusesDamage(t *testing.T) {
 	bad := map[string][]byte{
 		"empty": nil, "cut": good[:len(good)-1], "more": append(append([]byte{}, good...), 0), "no pairs": der(t, 0, asn1.TagSet, true, []byte{5, 0}),
 		"huge length": {0x31, 0x84, 0xFF, 0xFF, 0xFF, 0xF0, 0x30}, "three values": set(t, der(t, 0, asn1.TagSequence, true, append(pair(t, "a", 12, nil)[2:], 5, 0))),
-		"same name twice": set(t, pair(t, "acct", 12, []byte("a")), pair(t, "acct", 12, []byte("b"))),
 	}
 	for name, b := range bad {
 		as, err := keychain.Attributes(3, b, room())
@@ -169,6 +168,9 @@ func TestAttributesRefusesDamage(t *testing.T) {
 	}
 	if _, err := keychain.Attributes(7, good, room()); !errors.Is(err, keychain.ErrContent) {
 		t.Errorf("unknown version: %v", err)
+	}
+	if as, err := keychain.Attributes(3, set(t, pair(t, "acct", 12, []byte("a")), pair(t, "acct", 12, []byte("b"))), room()); !errors.Is(err, keychain.ErrUnread) || as != nil {
+		t.Errorf("one name twice: %v, want ErrUnread: which value counts cannot be decided", err)
 	}
 	as, err := keychain.Attributes(3, set(t, pair(t, "acct", asn1.TagBitString, []byte{0, 1}), pair(t, "cdat", asn1.TagGeneralizedTime, []byte("not a time"))), room())
 	if err != nil || len(as) != 2 || !as[0].Withheld || !as[1].Withheld {
@@ -185,6 +187,47 @@ func TestDates(t *testing.T) {
 		if err != nil || len(as) != 1 || as[0].Value != want || as[0].Withheld != (want == "") {
 			t.Errorf("%s: %+v %v, want %q", in, as, err, want)
 		}
+	}
+}
+
+// A value that is no plain text, number or date is withheld whole and revealed whole.
+func TestCompoundValuesAreNeverLost(t *testing.T) {
+	plain := bin(t, map[string]any{
+		"acct": map[string]any{"a": []any{"SECRET-x", int64(5), []byte{0xFF, 1}, true}, "b": plist.UID(7)},
+		"list": []any{1.5, time.Date(2024, 5, 6, 0, 0, 0, 0, time.UTC)}, "ref": plist.UID(9), "v_Data": []byte{},
+	})
+	as, err := keychain.Attributes(2, plain, room())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string][2]string{
+		"acct": {"dictionary", `{"a": ["SECRET-x", 5, <ff01>, true], "b": uid(7)}`}, "list": {"array", "[1.5, 2024-05-06T00:00:00Z]"}, "ref": {"uid", "uid(9)"}, "v_Data": {"data", ""},
+	} {
+		a := find(t, as, name)
+		if !a.Withheld || a.Value != "" || a.Type != want[0] || a.Size == nil || *a.Size != len(want[1]) {
+			t.Errorf("%s: %+v", name, a)
+		}
+		if r := a.Reveal(); r.Value != want[1] || r.Withheld {
+			t.Errorf("%s revealed: %+v, want %s", name, r, want[1])
+		}
+	}
+}
+
+// What this program does not read is not called damaged.
+func TestLimitsAreNotDamage(t *testing.T) {
+	deep := any("x")
+	for range 80 {
+		deep = []any{deep}
+	}
+	if _, err := keychain.Attributes(2, bin(t, map[string]any{"a": deep}), room()); !errors.Is(err, keychain.ErrUnread) || errors.Is(err, keychain.ErrContent) {
+		t.Errorf("deep item: %v, want ErrUnread", err)
+	}
+	if _, err := keychain.Read(bin(t, map[string]any{"genp": deep}), room()); !errors.Is(err, keychain.ErrUnread) || errors.Is(err, keychain.ErrFile) {
+		t.Errorf("deep file: %v, want ErrUnread", err)
+	}
+	got, err := keychain.Read(bin(t, map[string]any{"genp": []any{map[string]any{"v_Data": make([]byte, keychain.MaxItem+1)}}}), room())
+	if err != nil || !got.Entries[0].Unread || got.Entries[0].Problem == "" {
+		t.Errorf("large item: %v %v", got.Entries, err)
 	}
 }
 

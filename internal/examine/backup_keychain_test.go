@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/rbenzing/minutiae/internal/decode/backupcrypt"
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/examine"
 )
 
@@ -108,5 +109,53 @@ func TestReadBackupKeychain(t *testing.T) {
 	rep, err := c.Verify()
 	if err != nil || len(rep.Problems) != 0 {
 		t.Errorf("verify: %v %v", err, rep.Problems)
+	}
+}
+
+// Only a whole copy is read, and only while it is the one the manifest records.
+func TestReadBackupKeychainNeedsASoundCopy(t *testing.T) {
+	fx := loadBackup(t)
+	c := newCase(t)
+	ctx := context.Background()
+	recs := fx.add(t, c, "acq")
+	db := recs["Manifest.db"].ID
+	var in evidence.ManifestRecord
+	for _, f := range fx.expect.Files {
+		if f.Domain == "KeychainDomain" {
+			in = recs[f.FileID[:2]+"/"+f.FileID]
+		}
+	}
+	w, err := c.NewArtifact("DEV", "cut", "backup/x", evidence.Source{Kind: evidence.KindDecrypt, DeviceID: "DEV", Derived: &evidence.Derivation{
+		ParentID: in.ID, ParentSHA256: in.SHA256,
+		Decryption: &evidence.Decryption{Scheme: evidence.SchemeIOSBackup, Role: evidence.DecryptedFile, Database: db},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("bplist00 cut")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Abort(errors.New("stopped")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := examine.ReadBackupKeychain(ctx, c, db, false, fx.password(t)); !errors.Is(err, examine.ErrKeychainNotDecrypted) {
+		t.Errorf("a cut copy alone: %v", err)
+	}
+	dec, err := examine.DecryptBackup(ctx, c, db, []string{"KeychainDomain"}, fx.password(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	whole := byParent(dec.Summary)[in.ID]
+	res, err := examine.ReadBackupKeychain(ctx, c, db, false, fx.password(t))
+	if err != nil || res.Artifacts[0].Source.Derived.ParentID != whole.ID {
+		t.Fatalf("a cut copy before a whole one: %v", err)
+	}
+	b := readArtifact(t, c, whole)
+	b[len(b)/2] ^= 1
+	if err := os.WriteFile(filepath.Join(c.Dir, filepath.FromSlash(whole.Path)), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := examine.ReadBackupKeychain(ctx, c, db, false, fx.password(t)); !errors.Is(err, evidence.ErrIntegrity) || len(res.Artifacts) != 0 {
+		t.Errorf("a changed copy: %d artifacts, %v", len(res.Artifacts), err)
 	}
 }

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -40,7 +41,14 @@ func TestIOSBackupKeychain(t *testing.T) {
 	if code, out := run(t, Deps{}, "case", "verify", "--case", b.dir); code != 0 {
 		t.Errorf("verify: %d %s", code, out)
 	}
-	if code, out := run(t, Deps{}, "parse", "plan", "--case", b.dir); code != 0 && code != 1 || strings.Contains(out, got.ID+" ios") {
-		t.Errorf("plan: %d %s", code, out)
+	_, out := run(t, Deps{}, "parse", "plan", "--json", "--case", b.dir)
+	var plan struct {
+		Counts countsJSON `json:"counts"`
+	}
+	if err := json.Unmarshal([]byte(out[max(strings.Index(out, "{"), 0):]), &plan); err != nil { // a note comes first
+		t.Fatal(err, out)
+	}
+	if !slices.ContainsFunc(plan.Counts.UnnamedList, func(u unnamedJSON) bool { return u.ArtifactID == got.ID && strings.Contains(u.Reason, "keychain") }) {
+		t.Errorf("the plan does not say that the list is no file of the device: %+v", plan.Counts.UnnamedList)
 	}
 }

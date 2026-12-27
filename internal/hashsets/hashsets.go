@@ -211,12 +211,16 @@ func artifactOf(m evidence.ManifestRecord) Artifact {
 	if m.Source.Kind == "backup" { // the manifest does not say whether the device encrypted its backup
 		why = append(why, "backup file, encryption not checked")
 	}
-	if m.Source.Kind == evidence.KindDecrypt && !evidence.IsDecryptedBackupFile(m) { // this tool wrote it: the device held the ciphertext
+	list := d != nil && d.Decryption != nil && d.Decryption.Scheme == evidence.SchemeIOSKeychain
+	if m.Source.Kind == evidence.KindDecrypt && !list && !evidence.IsDecryptedBackupFile(m) { // this tool wrote it: the device held the ciphertext
 		why = append(why, "decrypted copy, not the hash of the original file")
 	}
 	a.Undecided = len(why) > 0
 	if !a.Undecided {
 		why = append(why, "complete")
+	}
+	if list {
+		why = append(why, "list written by this tool, no file of the device")
 	}
 	if evidence.IsDecryptedBackupFile(m) { // the device held this very file: the backup encrypted it on the way out
 		why = append(why, "decrypted from a backup")
