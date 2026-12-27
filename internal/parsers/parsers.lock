@@ -192,6 +192,7 @@ ios.whatsapp.contacts.recover 1.0.0 src1:sha256:74e3996943e35cbc6eb40c0dff8b93f3
 ios.whatsapp.contacts.recover 1.0.1 src1:sha256:a0225eaceadd968469954b467a1160bd0cca010b6b988cb4546b024b174835f2
 ios.whatsapp.contacts.recover 1.0.2 src1:sha256:8665df4ce3dca424074014965ec50826646484f12ae81d707120824cde440140
 media.files 1.0.0 src1:sha256:0cd6ba4ad6f1a27ee8258fa654d56f779d8da18eb0314d8f8300954f8c9ffd29
+media.files 1.0.1 src1:sha256:13d8d75d3f890342691d7f142e6adfdd755ccf83aac2823a80748f1a9e48094e
 messenger.messages 1.0.0 src1:sha256:93ca05af45748848ae7290c5c3747ebb413fdb09edc39ca76393ecac3228c83e
 messenger.messages.recover 1.0.0 src1:sha256:47490dac11f40ee570afd7560141ac18fc5b7a01c80c1825a0b52bdda059121f
 safari.history 1.0.0 src1:sha256:c80ac54e6d9f7ac82280a88255a52e60722093cd1e41b9f4b3438d3463b20bfe

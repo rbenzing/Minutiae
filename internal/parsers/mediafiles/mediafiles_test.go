@@ -256,7 +256,7 @@ func TestGlobs(t *testing.T) {
 
 func TestIdentity(t *testing.T) {
 	m := mediafiles.Parser{}.Meta()
-	if m.Name != "media.files" || m.Version != "1.0.0" || m.Emits[0] != (parse.Emit{Type: media.Type, PayloadVersion: 1}) || m.Inputs[0].Batch != parse.MaxBatch {
+	if m.Name != "media.files" || m.Version != "1.0.1" || m.Emits[0] != (parse.Emit{Type: media.Type, PayloadVersion: 1}) || m.Inputs[0].Batch != parse.MaxBatch {
 		t.Errorf("%s %s %v %d", m.Name, m.Version, m.Emits, m.Inputs[0].Batch)
 	}
 	if err := parse.ValidateMeta(m); err != nil {

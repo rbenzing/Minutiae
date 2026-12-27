@@ -1,4 +1,4 @@
-// Package mediafiles is the parser "media.files" 1.0.0: the date, camera and position that photo and video files state about
+// Package mediafiles is the parser "media.files" 1.0.1: the date, camera and position that photo and video files state about
 // themselves, on Android and iOS. It reads files in batches (parse.InputSpec.Batch) and writes one media record, with the source
 // "file", for each file that states at least one of them. The decoding is that of internal/decode/photometa.
 //
@@ -24,7 +24,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "media.files"
-	Version = "1.0.0"
+	Version = "1.0.1"
 )
 
 // headBytes are enough to know every format.
