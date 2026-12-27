@@ -49,9 +49,11 @@
 {{define "snippet"}}{{if .LeadingCut}}... {{end}}{{range marked .}}{{if .Match}}<mark>{{template "value" .Text}}</mark>{{else}}{{template "value" .Text}}{{end}}{{end}}{{if .TrailingCut}} ...{{end}}{{end}}
 
 {{define "files"}}{{range .}}<figure>{{if eq .Kind "image"}}<a href="/file?id={{.ID}}"><img src="/file?id={{.ID}}" alt="This picture could not be shown: it is damaged, or the browser cannot read it."></a>
+{{else if eq .Kind "heic"}}<canvas data-heic="{{.ID}}" width="1" height="1"></canvas>
 {{else if eq .Kind "video"}}<video controls preload="metadata" src="/file?id={{.ID}}"></video>
 {{else if eq .Kind "audio"}}<audio controls preload="metadata" src="/file?id={{.ID}}"></audio>
-{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}{{if or (eq .Kind "video") (eq .Kind "audio")}} <span class="note">If it does not play, it is damaged or the browser cannot read its format: <a href="/file?id={{.ID}}">open it alone</a> to see the reason of an integrity failure.</span>{{end}}</figcaption></figure>
+{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if eq .Kind "heic"}}<span class="drawn">Drawn by the browser from the HEIC original: please wait.</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}{{if or (eq .Kind "video") (eq .Kind "audio")}} <span class="note">If it does not play, it is damaged or the browser cannot read its format: <a href="/file?id={{.ID}}">open it alone</a> to see the reason of an integrity failure.</span>{{end}}</figcaption></figure>
+{{end}}{{if heic .}}<script>{{script}}</script>
 {{end}}{{end}}
 
 {{define "one"}}<p>{{template "inline" .Title}}</p>

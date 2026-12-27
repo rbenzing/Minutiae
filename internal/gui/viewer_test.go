@@ -70,11 +70,16 @@ func TestPagesShowMedia(t *testing.T) {
 func TestViewerSaysWhyNot(t *testing.T) {
 	c := recordstest.NewCase(t)
 	heic := recordstest.AddArtifact(t, c, "a.heic", object(t, "heic.heic")).ID
+	cut := recordstest.AddArtifact(t, c, "b.heic", object(t, "heic.heic")[:300]).ID
 	tiff := recordstest.AddArtifact(t, c, "a.tif", object(t, "tiff-le.tif")).ID
 	empty := recordstest.AddArtifact(t, c, "a.jpg", nil).ID
 	err := opened(t, c, func(address string) {
 		b := open(t, address)
-		contains(t, "HEIC", b.must("/artifact?id="+heic), "HEIC")
+		contains(t, "HEIC", b.must("/artifact?id="+heic), `<canvas data-heic="`+heic+`"`, "Drawn by the browser from the HEIC original")
+		contains(t, "a damaged HEIC", b.must("/artifact?id="+cut), "This HEIC picture cannot be read")
+		if page := b.must("/artifact?id=" + tiff); strings.Contains(page, "<script") {
+			t.Error("a script where nothing is drawn")
+		}
 		contains(t, "TIFF", b.must("/artifact?id="+tiff), "TIFF")
 		contains(t, "an empty file", b.must("/artifact?id="+empty), "The file is empty")
 	})
@@ -97,6 +102,38 @@ func TestViewerOfALostFile(t *testing.T) {
 	}
 	err := opened(t, c, func(address string) {
 		contains(t, "the record", open(t, address).must("/record?id=1"), "the holiday", "INTEGRITY FAILURE")
+	})
+	if !errors.Is(err, evidence.ErrIntegrity) {
+		t.Errorf("the window ended with %v", err)
+	}
+}
+
+// The parts of a HEIC picture are served for the script that draws it, only after the hash of the file was checked.
+func TestHEICParts(t *testing.T) {
+	c := recordstest.NewCase(t)
+	data := object(t, "heic.heic")
+	good := recordstest.AddArtifact(t, c, "a.heic", data).ID
+	jpeg := recordstest.AddArtifact(t, c, "a.jpg", object(t, "jpeg-baseline.jpg")).ID
+	bad := recordstest.AddArtifact(t, c, "b.heic", data)
+	name := filepath.Join(c.Dir, filepath.FromSlash(bad.Path))
+	data[len(data)-1] ^= 1
+	if err := errors.Join(os.Chmod(name, 0o600), os.WriteFile(name, data, 0o600)); err != nil {
+		t.Fatal(err)
+	}
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		contains(t, "the structure", b.must("/heic?id="+good), `"width":64`, `"height":48`, `"codec":"hvc1.3.e.L30"`, `"sizes":[`)
+		if got := b.ranged("/heic?id="+good+"&data=yes", ""); got.typ != "application/octet-stream" || got.body == "" || !strings.HasSuffix(string(object(t, "heic.heic")), got.body) {
+			t.Errorf("the tiles: %q, %d bytes", got.typ, len(got.body))
+		}
+		for path, want := range map[string]int{
+			"/heic?id=" + jpeg: 415, "/heic?id=x": 404, "/heic?id=" + good + "&data=1": 400,
+			"/heic?id=" + bad.ID: 500, "/heic?id=" + bad.ID + "&data=yes": 500,
+		} {
+			if code, _ := b.get(path); code != want {
+				t.Errorf("%s: %d, want %d", path, code, want)
+			}
+		}
 	})
 	if !errors.Is(err, evidence.ErrIntegrity) {
 		t.Errorf("the window ended with %v", err)

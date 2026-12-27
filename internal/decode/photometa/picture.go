@@ -6,7 +6,6 @@ import (
 	"io"
 	"math/bits"
 	"strconv"
-	"strings"
 )
 
 const (
@@ -355,10 +354,9 @@ func codecOf(c []byte) string {
 	for len(limits) > 0 && limits[len(limits)-1] == 0 {
 		limits = limits[:len(limits)-1]
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "hvc1.%s%d.%x.%s%d", space, c[1]&31, flags, tier, c[12])
+	out := fmt.Sprintf("hvc1.%s%d.%x.%s%d", space, c[1]&31, flags, tier, c[12])
 	for _, x := range limits {
-		fmt.Fprintf(&b, ".%x", x)
+		out += fmt.Sprintf(".%x", x)
 	}
-	return b.String()
+	return out
 }

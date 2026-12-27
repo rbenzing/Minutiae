@@ -45,6 +45,7 @@ named here; what is from memory, and how far it is checked, is in the item the l
 | Safari `History.db`, the Chromium package-to-browser table | `internal/parsers/safari`, `internal/parsers/chromium` | [parsers](limitations/parsers.md): "Browser history parsers" |
 | The legacy typedstream archive | `internal/decode/typedstream` | [parsers](limitations/parsers.md): "Decoders" |
 | Carving layouts: JPEG, PNG, GIF, RIFF/WebP, WAV, Ogg, gzip, BMP, ICO and CUR, TIFF and camera raw, ISO-BMFF, the JPEG XL container, SQLite, binary plist, ZIP and PDF | `internal/carve/validate_*.go` | [recovery](limitations/recovery.md): the "Carving, …" items |
+| The structure of a HEIC picture: items, the grid, the property associations, the mirror and rotation properties (plan 9B; one file of another writer and built ones) | `internal/decode/photometa/picture.go` | [gui](limitations/gui.md): "A HEIC picture larger" |
 | F2FS deleted-file recovery (the node scan) | `internal/filesys/f2fs/recover*.go` | [recovery](limitations/recovery.md): "F2FS deleted-file recovery" |
 | F2FS roll-forward (the warm-node chain and the replay rules) | `internal/filesys/f2fs/rollforward*.go` | [recovery](limitations/recovery.md): "F2FS roll-forward" |
 | The ext4 jbd2 journal (superblock, block types, tag formats, checksums, the scan and revoke rules) | `internal/filesys/ext4/journal*.go`, `recover_journal.go` | [recovery](limitations/recovery.md): "ext4 journal (plan 3G)" |

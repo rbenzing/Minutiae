@@ -10,6 +10,7 @@ import (
 	"io"
 	"io/fs"
 	"net/http"
+	"os"
 	"slices"
 	"strings"
 	"sync"
@@ -123,29 +124,42 @@ func (r reader) Read(b []byte) (int, error) {
 	return r.r.Read(b)
 }
 
-// file serves the stored bytes of a picture, a video or a sound, whole or in parts, after their hash was checked.
-func (s *Server) file(w http.ResponseWriter, r *http.Request) {
-	if err := s.serve(w, r); err != nil {
-		v := s.failed(r, err)
-		http.Error(w, fmt.Sprintf("%s: %v", v.Title, v.Data), v.Code)
+// raw answers with what serve writes, or with its error as text.
+func (s *Server) raw(serve func(http.ResponseWriter, *http.Request) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if err := serve(w, r); err != nil {
+			v := s.failed(r, err)
+			http.Error(w, fmt.Sprintf("%s: %v", v.Title, v.Data), v.Code)
+		}
 	}
 }
 
-func (s *Server) serve(w http.ResponseWriter, r *http.Request) error {
+// stored opens the artifact that r names, after its hash was checked.
+func (s *Server) stored(r *http.Request) (*os.File, evidence.ManifestRecord, error) {
+	f, a, err := s.c.OpenArtifact(r.URL.Query().Get("id"))
+	if errors.Is(err, evidence.ErrUnknownArtifact) {
+		return nil, a, failure{http.StatusNotFound, "The case holds no artifact with this id."}
+	}
+	if err != nil {
+		return nil, a, err
+	}
+	if err := s.verify(r.Context(), f, a); err != nil {
+		_ = f.Close()
+		return nil, a, err
+	}
+	return f, a, nil
+}
+
+// file serves the stored bytes of a picture, a video or a sound, whole or in parts.
+func (s *Server) file(w http.ResponseWriter, r *http.Request) error {
 	if err := understood(r, []string{"id"}); err != nil {
 		return err
 	}
-	f, a, err := s.c.OpenArtifact(r.URL.Query().Get("id"))
-	if errors.Is(err, evidence.ErrUnknownArtifact) {
-		return failure{http.StatusNotFound, "The case holds no artifact with this id."}
-	}
+	f, _, err := s.stored(r)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = f.Close() }()
-	if err := s.verify(r.Context(), f, a); err != nil {
-		return err
-	}
 	head := make([]byte, headSize)
 	n, err := f.ReadAt(head, 0)
 	if err != nil && !errors.Is(err, io.EOF) {

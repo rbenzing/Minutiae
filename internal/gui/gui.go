@@ -30,9 +30,9 @@ import (
 	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
-// policy lets a page load the style sheet, pictures, videos and sound from here and send its form back here, and nothing
-// else: no script, no other address.
-const policy = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+// policy lets a page load the style sheet, pictures, videos and sound from here, send its form back here and run the one
+// script of this program, which can ask only here. Nothing else: no other script, no other address.
+var policy = "default-src 'none'; style-src 'self'; img-src 'self'; media-src 'self'; connect-src 'self'; script-src " + scriptHash() + "; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 const (
 	cookieName  = "minutiae"
@@ -49,7 +49,7 @@ var templateFiles embed.FS
 //go:embed templates/gui.css
 var ownStyle string
 
-var templates = template.Must(present.Templates().Funcs(template.FuncMap{"tab": newTab, "marked": marked}).ParseFS(templateFiles, "templates/*.html"))
+var templates = template.Must(present.Templates().Funcs(template.FuncMap{"tab": newTab, "script": script, "heic": anyHEIC, "marked": marked}).ParseFS(templateFiles, "templates/*.html"))
 
 // Server serves the pages of one case.
 type Server struct {
@@ -85,7 +85,8 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	s.mux.HandleFunc("/timeline", s.page(s.timeline, append(listFields, "q", "zone")...))
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
 	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
-	s.mux.HandleFunc("/file", s.file)
+	s.mux.HandleFunc("/file", s.raw(s.file))
+	s.mux.HandleFunc("/heic", s.raw(s.heic))
 	s.mux.HandleFunc("/", s.page(func(*http.Request) (view, error) {
 		return view{}, failure{http.StatusNotFound, "There is no such page."}
 	}))

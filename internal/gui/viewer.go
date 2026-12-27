@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 
+	"github.com/rbenzing/minutiae/internal/decode/photometa"
 	"github.com/rbenzing/minutiae/internal/evidence"
 )
 
@@ -17,7 +19,7 @@ const notShown = "The window does not show files of this format."
 
 // shown is a file of the case as a page shows it: as a picture, a player, or the reason why it is not shown.
 type shown struct {
-	ID, Name, Kind string // Kind is image, video, audio, or "" when Reason says why there is nothing to see
+	ID, Name, Kind string // Kind is image, video, audio, heic, or "" when Reason says why there is nothing to see
 	State, Reason  string
 }
 
@@ -79,6 +81,14 @@ func (s *Server) look(r *http.Request, x named, byID map[string]evidence.Manifes
 	out.State = artifactState(a, byID)
 	if typ := mediaType(head); typ != "" {
 		out.Kind, _, _ = strings.Cut(typ, "/")
+	} else if isHEIC(head) {
+		out.Kind = "heic"
+		if _, err := photometa.ReadPicture(r.Context(), f, a.Size); err != nil {
+			out.Kind, out.Reason = "", heicReason(err)
+			if out.Reason == "" {
+				out.Reason = fmt.Sprintf("%v", s.failed(r, err).Data)
+			}
+		}
 	} else {
 		out.Reason = whyNot(head)
 	}
@@ -90,12 +100,14 @@ func whyNot(head []byte) string {
 	switch {
 	case len(head) == 0:
 		return "The file is empty."
-	case isHEIC(head):
-		return "This is a HEIC picture. The window cannot show this format."
 	case bytes.HasPrefix(head, []byte("II*\x00")), bytes.HasPrefix(head, []byte("MM\x00*")), bytes.HasPrefix(head, []byte("II+\x00")), bytes.HasPrefix(head, []byte("MM\x00+")):
 		return "This is a TIFF or raw camera picture. Browsers do not show this format."
 	}
 	return notShown
+}
+
+func anyHEIC(files []shown) bool {
+	return slices.ContainsFunc(files, func(x shown) bool { return x.Kind == "heic" })
 }
 
 func isHEIC(head []byte) bool {

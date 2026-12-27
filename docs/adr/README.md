@@ -48,3 +48,4 @@ below in numeric order, and link the record from the rule it explains.
 | [0004](0004-residue-in-live-rows-is-stamped-by-a-hashed-host-runner.md) | Residue inside live rows is stamped as recovered by a hashed host runner in the typed pass | Accepted | 2026-12-07 |
 | [0005](0005-an-installed-browser-prints-the-pdf-report.md) | An installed browser prints the PDF files of a report | Accepted | 2026-12-20 |
 | [0006](0006-the-window-of-a-case-is-an-installed-browser.md) | The window of a case is an installed browser showing pages of this program | Accepted | 2026-12-27 |
+| [0007](0007-one-fixed-script-draws-heic-pictures.md) | One fixed script lets the browser draw HEIC pictures | Accepted | 2026-12-27 |
