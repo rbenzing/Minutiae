@@ -133,6 +133,40 @@ func TestVerifyChecksDecryptedBackupFiles(t *testing.T) {
 	}
 }
 
+// keychainRecs is a keychain list (4) beside the sound backup of backupRecs.
+func keychainRecs() []ManifestRecord {
+	recs := backupRecs()
+	return append(recs, ManifestRecord{ID: "k", Path: "artifacts/d/k/list", Size: 9, Source: Source{Kind: KindDecrypt, Derived: &Derivation{
+		ParentID: recs[3].ID, Decryption: &Decryption{Scheme: SchemeIOSKeychain, Profile: SecretsWithheld, Role: DecryptedKeychain, Database: recs[0].ID},
+	}}})
+}
+
+func TestVerifyChecksKeychainLists(t *testing.T) {
+	x := func(r []ManifestRecord) *Decryption { return r[4].Source.Derived.Decryption }
+	for name, tc := range map[string]struct {
+		change func(r []ManifestRecord)
+		want   string
+	}{
+		"sound":            {func([]ManifestRecord) {}, ""},
+		"with secrets":     {func(r []ManifestRecord) { x(r).Profile = SecretsIncluded }, ""},
+		"profile":          {func(r []ManifestRecord) { x(r).Profile = "x" }, `unknown profile "x"`},
+		"role":             {func(r []ManifestRecord) { x(r).Role = DecryptedFile }, "unknown role"},
+		"of the encrypted": {func(r []ManifestRecord) { r[4].Source.Derived.ParentID = r[1].ID }, "is not a decrypted file of a backup"},
+		"other manifest":   {func(r []ManifestRecord) { x(r).Database = r[1].ID }, "names Manifest.db"},
+		"of a cut copy": {func(r []ManifestRecord) {
+			r[3].Incomplete, r[4].Source.Derived.ParentIncomplete = true, true
+		}, "original is incomplete"},
+	} {
+		recs := keychainRecs()
+		tc.change(recs)
+		var rep VerifyReport
+		checkDecryptions(&rep, recs)
+		if got := strings.Join(rep.Problems, "\n"); tc.want == "" && got != "" || !strings.Contains(got, tc.want) {
+			t.Errorf("%s: %q, want %q", name, got, tc.want)
+		}
+	}
+}
+
 func TestVerifyBoundsDecryptionProblems(t *testing.T) {
 	var recs []ManifestRecord
 	for i := range 3 * verifyMaxPerKind {

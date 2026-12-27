@@ -186,6 +186,9 @@ func WhyNoLogical(m evidence.ManifestRecord, env Env) string {
 			}
 			return "the encrypted backup file it was decrypted from has no logical path"
 		}
+		if d := m.Source.Derived; d != nil && d.Decryption != nil && d.Decryption.Scheme == evidence.SchemeIOSKeychain {
+			return "it is the list of keychain items this tool wrote, no file of the device"
+		}
 		return "the encrypted database it was decrypted from has no logical path"
 	case "carve":
 		return "carved data has no filesystem path"

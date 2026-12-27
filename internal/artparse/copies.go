@@ -6,14 +6,18 @@ import (
 )
 
 // namingID is the id of the record that gives a decrypted copy its logical path: for a file of an iOS backup its own
-// encrypted original, for an SQLCipher copy the encrypted database, and "" for anything else.
+// encrypted original, for an SQLCipher copy the encrypted database, and "" for anything else, such as the list of
+// keychain items, which this tool wrote and no device held.
 func namingID(m evidence.ManifestRecord) string {
 	d := m.Source.Derived
 	if m.Source.Kind != evidence.KindDecrypt || d == nil || d.Decryption == nil {
 		return ""
 	}
-	if d.Decryption.Scheme == evidence.SchemeIOSBackup {
+	switch d.Decryption.Scheme {
+	case evidence.SchemeIOSBackup:
 		return d.ParentID
+	case evidence.SchemeIOSKeychain:
+		return ""
 	}
 	return d.Decryption.Database
 }

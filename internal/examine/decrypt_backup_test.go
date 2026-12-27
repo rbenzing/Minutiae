@@ -23,6 +23,7 @@ type backupFixture struct {
 	expect struct {
 		UDID, Password string
 		ManifestSHA256 string `json:"manifest_sha256"`
+		Keychain       []struct{ Table, Label, State string }
 		Files          []struct {
 			Domain, Path, Special, SHA256 string
 			FileID                        string `json:"file_id"`
@@ -144,7 +145,7 @@ func TestDecryptBackupWritesEveryFileItCan(t *testing.T) {
 			t.Errorf("%s: warned %v, want the reason %q in %+v", f.Path, warned, w.reason, res.Warnings)
 		}
 	}
-	if len(res.Artifacts) != copies || res.Files != 8 || res.NotDecrypted != 4 || res.OtherDomain != 0 {
+	if len(res.Artifacts) != copies || res.Files != 9 || res.NotDecrypted != 4 || res.OtherDomain != 0 {
 		t.Errorf("%d artifacts, want %d; %d whole, %d not decrypted, %d of other domains", len(res.Artifacts), copies, res.Files, res.NotDecrypted, res.OtherDomain)
 	}
 	reasons := 0
@@ -181,7 +182,7 @@ func TestDecryptBackupOfOneDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Artifacts) != 2 || res.Files != 2 || res.OtherDomain != 11 && res.OtherDomain != 10 {
+	if len(res.Artifacts) != 2 || res.Files != 2 || res.OtherDomain != 12 && res.OtherDomain != 11 {
 		t.Errorf("%d artifacts, %d whole, %d of other domains", len(res.Artifacts), res.Files, res.OtherDomain)
 	}
 	if len(res.UnknownDomains) != 1 || res.UnknownDomains[0] != "NoSuchDomain" {

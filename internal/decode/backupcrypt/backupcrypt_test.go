@@ -352,7 +352,8 @@ func TestSecretsAreNeverShown(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, v := range map[string]any{"Password": password(t, fx.expect.Password), "Keys": *keys, "*Keys": keys, "FileKey": fk, "*FileKey": &fk, "KeyBag": *bag, "*KeyBag": bag} {
+	item := backupcrypt.Item{Version: 3, Plain: []byte("SECRET")}
+	for name, v := range map[string]any{"Password": password(t, fx.expect.Password), "Keys": *keys, "*Keys": keys, "FileKey": fk, "*FileKey": &fk, "KeyBag": *bag, "*KeyBag": bag, "Item": item, "*Item": &item} {
 		want := "[secret]"
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%d"} {
 			if got := fmt.Sprintf(verb, v); got != want {

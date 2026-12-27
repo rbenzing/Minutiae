@@ -15,6 +15,7 @@ func newIOSCmd(d Deps, opts *rootOptions) *cobra.Command {
 		newPullCmd(d, opts, k, f),
 		newLogicalCmd(d, opts, k, f, "backup", "Logical acquisition via a full mobilebackup2 (iTunes-style) backup", false),
 		newIOSBackupDecryptCmd(d, opts),
+		newIOSBackupKeychainCmd(d, opts),
 	)
 	return cmd
 }

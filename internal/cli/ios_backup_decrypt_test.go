@@ -104,12 +104,12 @@ func TestMessagesOfAnEncryptedBackup(t *testing.T) {
 	if code, out = b.decrypt(t, "--domain", "HomeDomain"); code != 0 {
 		t.Fatalf("decrypt: %d %s", code, out)
 	}
-	if !strings.Contains(out, "1 of other domains") {
+	if !strings.Contains(out, "2 of other domains") {
 		t.Errorf("the summary does not count the files of other domains: %s", out)
 	}
-	// four files of the fixture cannot be decrypted and one was not asked for: the run says so and is not clean
+	// four files of the fixture cannot be decrypted and two were not asked for: the run says so and is not clean
 	code, out = run(t, Deps{}, "parse", "run", "--case", b.dir, "--parser", "ios.sms")
-	if code != 1 || !strings.Contains(out, "5 file(s) of encrypted backups") || !strings.Contains(out, "complete 1") || strings.Contains(out, "unparsed 1") {
+	if code != 1 || !strings.Contains(out, "6 file(s) of encrypted backups") || !strings.Contains(out, "complete 1") || strings.Contains(out, "unparsed 1") {
 		t.Fatalf("parse the copies: %d %s", code, out)
 	}
 	if got := recordTexts(t, b.dir); len(want) < 3 || !slices.Equal(got, want) {
@@ -140,7 +140,7 @@ func TestBackupDecryptJSONAndTheLogOfACopy(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &res); code != 0 || err != nil {
 		t.Fatalf("exit %d, %v: %s", code, err, out)
 	}
-	if res.HeldFiles != 13 || res.Whole != 6 || res.NotDecryptedBy["the file record holds no key"] != 1 || res.Incomplete != 2 || res.NotDecrypted != 4 || res.OtherDomains != 1 || !slices.Equal(res.UnknownDomains, []string{"Nowhere"}) {
+	if res.HeldFiles != 14 || res.Whole != 6 || res.NotDecryptedBy["the file record holds no key"] != 1 || res.Incomplete != 2 || res.NotDecrypted != 4 || res.OtherDomains != 2 || !slices.Equal(res.UnknownDomains, []string{"Nowhere"}) {
 		t.Errorf("%+v", res)
 	}
 	byParent := map[string]string{}

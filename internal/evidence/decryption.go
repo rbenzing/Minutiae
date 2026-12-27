@@ -16,12 +16,21 @@ const (
 	DecryptedLog      = "log"
 	DecryptedManifest = "manifest" // the Manifest.db of an iOS backup
 	DecryptedFile     = "file"     // another file of an iOS backup
+	DecryptedKeychain = "keychain" // the list of the keychain items of an iOS backup, made from the decrypted copy of its file
 )
 
 // The schemes of a Decryption.
 const (
 	SchemeSQLCipher = "sqlcipher"
 	SchemeIOSBackup = "ios-backup"
+	// SchemeIOSKeychain is that of the items of a backup's keychain, each encrypted with a key of its own (plan 10C).
+	SchemeIOSKeychain = "ios-keychain"
+)
+
+// The profiles of a list of keychain items: whether it holds passwords and keys.
+const (
+	SecretsWithheld = "secrets-withheld"
+	SecretsIncluded = "secrets-included"
 )
 
 // ErrDecryptNeedsDecryption: an artifact of kind decrypt must say how it was made.
@@ -142,7 +151,7 @@ func decryptionProblems(r ManifestRecord, byID map[string]ManifestRecord) (out [
 	d := r.Source.Derived
 	x := d.Decryption
 	parent, known := byID[d.ParentID] // a missing parent is a problem of checkDerived
-	if known && parent.Source.Kind == KindDecrypt {
+	if known && parent.Source.Kind == KindDecrypt && x.Scheme != SchemeIOSKeychain {
 		add("is decrypted from an artifact that is itself decrypted")
 	}
 	if known && parent.Incomplete && !r.Incomplete {
@@ -154,6 +163,8 @@ func decryptionProblems(r ManifestRecord, byID map[string]ManifestRecord) (out [
 	switch x.Scheme {
 	case SchemeIOSBackup:
 		return append(out, backupProblems(r, parent, known, byID)...)
+	case SchemeIOSKeychain:
+		return append(out, keychainProblems(x, parent, known)...)
 	case SchemeSQLCipher:
 	default:
 		add("has the unknown scheme %q", x.Scheme)
@@ -197,6 +208,24 @@ func decryptionProblems(r ManifestRecord, byID map[string]ManifestRecord) (out [
 		}
 	default:
 		add("has the unknown role %q", x.Role)
+	}
+	return out
+}
+
+// keychainProblems are the rules of a list of keychain items. Its size says nothing about that of its parent.
+func keychainProblems(x *Decryption, parent ManifestRecord, known bool) (out []string) {
+	if x.Role != DecryptedKeychain {
+		out = append(out, fmt.Sprintf("has the unknown role %q", x.Role))
+	}
+	if x.Profile != SecretsWithheld && x.Profile != SecretsIncluded {
+		out = append(out, fmt.Sprintf("has the unknown profile %q", x.Profile))
+	}
+	switch {
+	case !known:
+	case !IsDecryptedBackupFile(parent):
+		out = append(out, fmt.Sprintf("its parent %q is not a decrypted file of a backup", parent.ID))
+	case parent.Source.Derived.Decryption.Database != x.Database:
+		out = append(out, fmt.Sprintf("names Manifest.db %q, its parent names %q", x.Database, parent.Source.Derived.Decryption.Database))
 	}
 	return out
 }

@@ -103,6 +103,7 @@ const (
 	dirDecodeCensus = "internal/decode/sqlitedb/census"
 	dirDecodeCipher = "internal/decode/sqlcipher"
 	dirDecodeBackup = "internal/decode/backupcrypt"
+	dirDecodeKeys   = "internal/decode/keychain"
 	dirRTAll        = "internal/recordtypes/all"
 	dirSqlitefile   = "internal/sqlitefile"
 	dirParsers      = "internal/parsers"
@@ -349,7 +350,8 @@ var stdDirAllow = map[string]map[string]bool{
 	"crypto/aes": {dirDecodeCipher: true, dirDecodeBackup: true}, "crypto/cipher": {dirDecodeCipher: true, dirDecodeBackup: true},
 	"crypto/pbkdf2": {dirDecodeCipher: true, dirDecodeBackup: true}, "crypto/sha1": {dirDecodeCipher: true, dirDecodeBackup: true},
 	"crypto/hmac": {dirDecodeCipher: true}, "crypto/sha512": {dirDecodeCipher: true},
-	"hash": {dirDecodeCipher: true},
+	"hash":          {dirDecodeCipher: true},
+	"encoding/asn1": {dirDecodeKeys: true}, // the content of a keychain item (plan 10C)
 }
 
 func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
@@ -1320,6 +1322,7 @@ var purityRequired = []string{
 	"internal/decode/fts5",
 	"internal/decode/sqlcipher",
 	"internal/decode/backupcrypt",
+	"internal/decode/keychain",
 	"internal/decode/chat",
 	"internal/decode/flatbuf",
 	"internal/decode/jsontext",
@@ -1540,6 +1543,10 @@ func TestPurityAllowlistSelfTest(t *testing.T) {
 		{pcDecode, dirDecodeBackup, "crypto/aes", true},
 		{pcDecode, dirDecodeBackup, "crypto/hmac", false},
 		{pcParser, fixtureParserDir, m + dirDecodeBackup, false},
+		{pcDecode, dirDecodeKeys, "encoding/asn1", true},
+		{pcDecode, dirDecodeKeys, "crypto/aes", false},
+		{pcDecode, dirDecodeKeys, m + dirDecodeBackup, false},
+		{pcDecode, dirDecodeSQL, "encoding/asn1", false},
 		{pcDecode, dirDecodeSQL + "/cellx", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL + "/rowrun", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL, m + "internal/parse", true},
@@ -2028,6 +2035,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/decode/fts5":               pcDecode,
 		"internal/decode/sqlcipher":          pcDecode,
 		"internal/decode/backupcrypt":        pcDecode,
+		"internal/decode/keychain":           pcDecode,
 		"internal/decode/chat":               pcDecode,
 		"internal/decode/flatbuf":            pcDecode,
 		"internal/decode/jsontext":           pcDecode,

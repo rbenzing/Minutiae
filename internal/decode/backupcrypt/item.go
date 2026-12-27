@@ -112,7 +112,7 @@ func openEmptyNonce(block cipher.Block, b []byte) ([]byte, error) {
 		cipher.NewCTR(block, c[:]).XORKeyStream(out, content)
 		return out
 	}
-	sealed := aead.Seal(nil, make([]byte, aead.NonceSize()), stream(2), nil)
+	sealed := aead.Seal(nil, make([]byte, aead.NonceSize()), stream(2), nil) //nolint:gosec // nothing is encrypted for use: this recomputes a check value whose nonce the format fixes
 	got, zero, one := sealed[len(content):], counter(0), counter(1)
 	block.Encrypt(zero[:], zero[:])
 	block.Encrypt(one[:], one[:])
