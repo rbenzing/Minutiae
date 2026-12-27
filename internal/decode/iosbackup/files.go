@@ -74,6 +74,7 @@ func (s State) String() string {
 // kept is what is retained of the first row of a wanted ID.
 type kept struct {
 	entry  Entry
+	crypt  Crypt
 	state  State
 	reason string
 	seen   int
@@ -98,7 +99,13 @@ type Files struct {
 
 // Options can only tighten the bounds: MaxRows 0 means MaxFilesRows; a value above MaxFilesRows or
 // below 0 is ErrBadOptions (nothing exported may loosen a bound).
-type Options struct{ MaxRows int }
+//
+// Keys keeps the wrapped key and the size of every wanted regular file too (Files.Crypt); the table then needs its file
+// column.
+type Options struct {
+	MaxRows int
+	Keys    bool
+}
 
 // damage are the row flags that say the row itself is suspect. FlagExtraValues (more values than
 // declared columns) and FlagUnknownValues (judged per column below) do not.
@@ -133,7 +140,11 @@ func ReadFiles(ctx context.Context, f sqlitedb.Files, b sqlitedb.Budget, want fu
 		return nil, err
 	}
 	defer db.Release()
-	t, err := db.Table(ctx, "Files", []string{"fileID", "domain", "relativePath", "flags"}, nil)
+	required := []string{"fileID", "domain", "relativePath", "flags"}
+	if opt.Keys {
+		required = append(required, "file")
+	}
+	t, err := db.Table(ctx, "Files", required, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -179,7 +190,12 @@ func ReadFiles(ctx context.Context, f sqlitedb.Files, b sqlitedb.Budget, want fu
 			k = &kept{state: Undecided, reason: "the Files row is damaged"}
 		}
 		k.seen = 1
-		cost := int64(len(id)+len(k.entry.Domain)+len(k.entry.RelativePath)) + entryCharge
+		if opt.Keys && k.state != NotAFile {
+			if k.crypt, err = readCrypt(r, t.Col("file"), damaged, b); err != nil {
+				return err
+			}
+		}
+		cost := int64(len(id)+len(k.entry.Domain)+len(k.entry.RelativePath)+len(k.crypt.WrappedKey)) + entryCharge
 		if err := b.Alloc(cost); err != nil {
 			return err
 		}

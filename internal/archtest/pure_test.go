@@ -102,6 +102,7 @@ const (
 	dirDecodeChat   = "internal/decode/chat"
 	dirDecodeCensus = "internal/decode/sqlitedb/census"
 	dirDecodeCipher = "internal/decode/sqlcipher"
+	dirDecodeBackup = "internal/decode/backupcrypt"
 	dirRTAll        = "internal/recordtypes/all"
 	dirSqlitefile   = "internal/sqlitefile"
 	dirParsers      = "internal/parsers"
@@ -341,12 +342,13 @@ var stdDirAllow = map[string]map[string]bool{
 	"crypto/sha256": {
 		"internal/parsers/androidwhatsapp": true, "internal/parsers/ioswhatsapp": true, "internal/parsers/androidcalendar": true,
 		"internal/parsers/ioscalendar": true, "internal/parsers/androidtelegram": true, "internal/parsers/androidgooglemessages": true,
-		"internal/parsers/iostelegram": true,
+		"internal/parsers/iostelegram": true, dirDecodeBackup: true, // the last one: the first round of the key derivation
 	},
-	// The decryption of an SQLCipher database (plan 10A) needs its cipher, its MAC and its key derivation. No parser may
-	// import any of them: a parser has no key.
-	"crypto/aes": {dirDecodeCipher: true}, "crypto/cipher": {dirDecodeCipher: true}, "crypto/hmac": {dirDecodeCipher: true},
-	"crypto/pbkdf2": {dirDecodeCipher: true}, "crypto/sha1": {dirDecodeCipher: true}, "crypto/sha512": {dirDecodeCipher: true},
+	// The decryption of an SQLCipher database (plan 10A) and of an iOS backup (plan 10B) needs a cipher and a key
+	// derivation. No parser may import any of them: a parser has no key.
+	"crypto/aes": {dirDecodeCipher: true, dirDecodeBackup: true}, "crypto/cipher": {dirDecodeCipher: true, dirDecodeBackup: true},
+	"crypto/pbkdf2": {dirDecodeCipher: true, dirDecodeBackup: true}, "crypto/sha1": {dirDecodeCipher: true, dirDecodeBackup: true},
+	"crypto/hmac": {dirDecodeCipher: true}, "crypto/sha512": {dirDecodeCipher: true},
 	"hash": {dirDecodeCipher: true},
 }
 
@@ -367,7 +369,7 @@ func moduleImportAllowed(rel string, class pureClass, dirRel string) bool {
 		// the one exception: the all package, which only blank-imports the type packages so that one import
 		// installs every validator (it holds no code of its own: it has no other import and no declaration)
 		return class == pcParser || dirRel == dirRTAll && recordTypePackages[rel]
-	case under(dirDecodeCipher): // decryption needs a key, which no parser and no other decoder has
+	case under(dirDecodeCipher), under(dirDecodeBackup): // decryption needs a key, which no parser and no other decoder has
 		return false
 	case under(dirDecode): // decoders
 		return class == pcDecode || class == pcParser
@@ -1317,6 +1319,7 @@ var purityRequired = []string{
 	"internal/decode/postbox",
 	"internal/decode/fts5",
 	"internal/decode/sqlcipher",
+	"internal/decode/backupcrypt",
 	"internal/decode/chat",
 	"internal/decode/flatbuf",
 	"internal/decode/jsontext",
@@ -1534,6 +1537,9 @@ func TestPurityAllowlistSelfTest(t *testing.T) {
 		{pcDecode, dirDecodeSQL, "crypto/aes", false},
 		{pcParser, fixtureParserDir, "crypto/hmac", false},
 		{pcParser, fixtureParserDir, m + dirDecodeCipher, false},
+		{pcDecode, dirDecodeBackup, "crypto/aes", true},
+		{pcDecode, dirDecodeBackup, "crypto/hmac", false},
+		{pcParser, fixtureParserDir, m + dirDecodeBackup, false},
 		{pcDecode, dirDecodeSQL + "/cellx", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL + "/rowrun", m + "internal/sqlitefile", false},
 		{pcDecode, dirDecodeSQL, m + "internal/parse", true},
@@ -2021,6 +2027,7 @@ func TestPurityClassOf(t *testing.T) {
 		"internal/decode/postbox":            pcDecode,
 		"internal/decode/fts5":               pcDecode,
 		"internal/decode/sqlcipher":          pcDecode,
+		"internal/decode/backupcrypt":        pcDecode,
 		"internal/decode/chat":               pcDecode,
 		"internal/decode/flatbuf":            pcDecode,
 		"internal/decode/jsontext":           pcDecode,

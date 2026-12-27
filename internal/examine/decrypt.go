@@ -110,7 +110,7 @@ func DecryptDatabase(ctx context.Context, c *evidence.Case, dbID, walID, logSear
 			}
 		}
 		name := decryptedName(db.rec)
-		note := evidence.Decryption{Scheme: "sqlcipher", Profile: d.Profile(), Role: evidence.DecryptedDatabase, Database: db.rec.ID, PageSize: sqlcipher.PageSize, LogSearch: logSearch}
+		note := evidence.Decryption{Scheme: evidence.SchemeSQLCipher, Profile: d.Profile(), Role: evidence.DecryptedDatabase, Database: db.rec.ID, PageSize: sqlcipher.PageSize, LogSearch: logSearch}
 		if err := a.writeDecrypted(ctx, db, name, note, mainStats, mainPass); err != nil {
 			return err
 		}

@@ -10,7 +10,7 @@ import (
 
 func decryptRecs() []ManifestRecord {
 	note := func(role string) *Decryption {
-		return &Decryption{Scheme: "sqlcipher", Profile: "p", Role: role, Database: "db", PageSize: 4096, Pages: 2}
+		return &Decryption{Scheme: SchemeSQLCipher, Profile: "p", Role: role, Database: "db", PageSize: 4096, Pages: 2}
 	}
 	rec := func(id string, size int64) ManifestRecord {
 		return ManifestRecord{ID: id, Path: "artifacts/d/a/" + id, SHA256: "sha-" + id, Size: size, Source: Source{Kind: "file"}}
@@ -70,6 +70,59 @@ func TestVerifyChecksDecryptedArtifacts(t *testing.T) {
 		}
 		if name == "sound" && !slices.ContainsFunc(rep.Notices, func(s string) bool { return strings.Contains(s, "not repeated") }) {
 			t.Errorf("verify does not say that the decryption is not repeated: %q", rep.Notices)
+		}
+	}
+}
+
+func backupRecs() []ManifestRecord {
+	rec := func(id, parent string, size int64, x *Decryption) ManifestRecord {
+		r := ManifestRecord{ID: id, Path: "artifacts/d/a/" + id, SHA256: "sha-" + id, Size: size, Source: Source{Kind: "backup"}}
+		if x != nil {
+			x.Scheme, x.Database = SchemeIOSBackup, "db"
+			r.Source = Source{Kind: KindDecrypt, Derived: &Derivation{ParentID: parent, ParentSHA256: "sha-" + parent, Decryption: x}}
+		}
+		return r
+	}
+	return []ManifestRecord{
+		rec("db", "", 8208, nil), rec("f", "", 32, nil), rec("ddb", "db", 8192, &Decryption{Role: DecryptedManifest, Padding: "valid"}),
+		rec("df", "f", 20, &Decryption{Role: DecryptedFile, Padding: "valid"}),
+	}
+}
+
+func TestVerifyChecksDecryptedBackupFiles(t *testing.T) {
+	x := func(r []ManifestRecord) *Decryption { return r[3].Source.Derived.Decryption }
+	for name, tc := range map[string]struct {
+		change func(r []ManifestRecord)
+		want   string
+	}{
+		"sound":                {func([]ManifestRecord) {}, ""},
+		"too short":            {func(r []ManifestRecord) { r[3].Size = 15 }, "holds 15 bytes"},
+		"no padding removed":   {func(r []ManifestRecord) { r[3].Size = 32 }, "holds 32 bytes"},
+		"bad padding, whole":   {func(r []ManifestRecord) { x(r).Padding, r[3].Size = "invalid", 32 }, "not flagged incomplete"},
+		"bad padding":          {func(r []ManifestRecord) { x(r).Padding, r[3].Size, r[3].Incomplete = "invalid", 32, true }, ""},
+		"larger":               {func(r []ManifestRecord) { x(r).Padding, r[3].Size, r[3].Incomplete = "invalid", 33, true }, "holds 33 bytes"},
+		"stopped":              {func(r []ManifestRecord) { x(r).Padding, r[3].Size, r[3].Incomplete = "", 16, true }, ""},
+		"stopped, whole":       {func(r []ManifestRecord) { x(r).Padding = "" }, "not flagged incomplete"},
+		"empty":                {func(r []ManifestRecord) { x(r).Padding, r[1].Size, r[3].Size = "empty", 0, 0 }, ""},
+		"empty of a full file": {func(r []ManifestRecord) { x(r).Padding, r[3].Size = "empty", 0 }, "holds 0 bytes"},
+		"padding word":         {func(r []ManifestRecord) { x(r).Padding = "x" }, `unknown padding state "x"`},
+		"role":                 {func(r []ManifestRecord) { x(r).Role = DecryptedDatabase }, "unknown role"},
+		"scheme":               {func(r []ManifestRecord) { x(r).Scheme = "x" }, `unknown scheme "x"`},
+		"manifest gone":        {func(r []ManifestRecord) { x(r).Database = "gone" }, `names Manifest.db "gone"`},
+		"manifest is itself":   {func(r []ManifestRecord) { x(r).Database = "f" }, `names Manifest.db "f"`},
+		"of another manifest":  {func(r []ManifestRecord) { r[2].Source.Derived.Decryption.Database = "f" }, `names Manifest.db "f"`},
+		"parent incomplete":    {func(r []ManifestRecord) { r[1].Incomplete, r[3].Source.Derived.ParentIncomplete = true, true }, "original is incomplete"},
+		"twice decrypted":      {func(r []ManifestRecord) { r[1].Source.Kind = KindDecrypt }, "itself decrypted"},
+	} {
+		recs := backupRecs()
+		tc.change(recs)
+		var rep VerifyReport
+		checkDecryptions(&rep, recs)
+		switch got := strings.Join(rep.Problems, "\n"); {
+		case tc.want == "" && got != "":
+			t.Errorf("%s: %s", name, got)
+		case !strings.Contains(got, tc.want):
+			t.Errorf("%s: %q lacks %q", name, got, tc.want)
 		}
 	}
 }
