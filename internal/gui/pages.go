@@ -387,9 +387,21 @@ func (s *Server) record(r *http.Request) (view, error) {
 	if err != nil {
 		return view{}, err
 	}
+	var files []shown
+	if of := filesOf(full.Payload); len(of) > 0 {
+		man, err := s.c.Manifest()
+		if err != nil {
+			return view{}, err
+		}
+		byID := index(man)
+		for _, x := range of {
+			files = append(files, s.look(r, x, byID))
+		}
+	}
 	return view{Title: fmt.Sprintf("Record %d", id), Name: "one", Data: struct {
 		Item     present.Item
 		Title    string
 		Artifact string
-	}{present.ItemOf(full), title(full.Type), full.ArtifactID}}, nil
+		Files    []shown
+	}{present.ItemOf(full), title(full.Type), full.ArtifactID, files}}, nil
 }

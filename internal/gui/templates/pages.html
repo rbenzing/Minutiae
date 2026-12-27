@@ -48,8 +48,14 @@
 
 {{define "snippet"}}{{if .LeadingCut}}... {{end}}{{range marked .}}{{if .Match}}<mark>{{template "value" .Text}}</mark>{{else}}{{template "value" .Text}}{{end}}{{end}}{{if .TrailingCut}} ...{{end}}{{end}}
 
+{{define "files"}}{{range .}}<figure>{{if eq .Kind "image"}}<a href="/file?id={{.ID}}"><img src="/file?id={{.ID}}" alt="This picture could not be shown: it is damaged, or the browser cannot read it."></a>
+{{else if eq .Kind "video"}}<video controls preload="metadata" src="/file?id={{.ID}}"></video>
+{{else if eq .Kind "audio"}}<audio controls preload="metadata" src="/file?id={{.ID}}"></audio>
+{{end}}<figcaption>{{if .Name}}{{template "inline" .Name}} {{end}}{{if .State}}<span class="state">[{{.State}}]</span> {{end}}{{if .Reason}}<span class="why">{{template "inline" .Reason}}</span> {{end}}{{if .ID}}<a href="/artifact?id={{.ID}}">The file</a>{{end}}{{if or (eq .Kind "video") (eq .Kind "audio")}} <span class="note">If it does not play, it is damaged or the browser cannot read its format: <a href="/file?id={{.ID}}">open it alone</a> to see the reason of an integrity failure.</span>{{end}}</figcaption></figure>
+{{end}}{{end}}
+
 {{define "one"}}<p>{{template "inline" .Title}}</p>
-{{template "record" .Item}}
+{{template "files" .Files}}{{template "record" .Item}}
 <nav><a href="/artifact?id={{.Artifact}}">The artifact it is from</a><a href="/records?artifact={{.Artifact}}">All records of this artifact</a></nav>
 {{end}}
 
@@ -62,7 +68,7 @@
 {{end}}
 
 {{define "artifact"}}{{if .Incomplete}}<div class="warn">This artifact is incomplete: {{template "inline" .Error}}</div>{{end}}
-{{template "fields" .Fields}}
+{{template "files" .Files}}{{template "fields" .Fields}}
 <details><summary>The whole entry in the manifest</summary><div class="payload">{{template "json" .Entry}}</div></details>
 <nav><a href="/records?artifact={{.ID}}">Records of this artifact</a>{{if .Parent}}<a href="/artifact?id={{.Parent}}">The artifact it was made from</a>{{end}}</nav>
 {{end}}

@@ -141,6 +141,11 @@ func (s *Server) artifact(r *http.Request) (view, error) {
 	if d := a.Source.Derived; d != nil {
 		parent = d.ParentID
 	}
+	byID := index(man)
+	var files []shown
+	if x := s.look(r, named{ID: id}, byID); x.Reason != notShown { // most artifacts are no pictures
+		files = append(files, x)
+	}
 	var entry bytes.Buffer
 	enc := json.NewEncoder(&entry)
 	enc.SetEscapeHTML(false) // the template does
@@ -154,7 +159,8 @@ func (s *Server) artifact(r *http.Request) (view, error) {
 		Error      string
 		Fields     []present.Field
 		Entry      string
-	}{id, parent, a.Incomplete, cmp.Or(a.Error, "no reason recorded"), append([]present.Field{{Name: "state", Value: artifactState(a, index(man))}}, artifactFields(a)...), entry.String()}}, nil
+		Files      []shown
+	}{id, parent, a.Incomplete, cmp.Or(a.Error, "no reason recorded"), append([]present.Field{{Name: "state", Value: artifactState(a, byID)}}, artifactFields(a)...), entry.String(), files}}, nil
 }
 
 // artifactFields are the main facts of the manifest on one artifact. The page shows its whole entry below them.

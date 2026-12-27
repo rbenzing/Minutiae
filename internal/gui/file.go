@@ -153,7 +153,7 @@ func (s *Server) serve(w http.ResponseWriter, r *http.Request) error {
 	}
 	typ := mediaType(head[:n])
 	if typ == "" {
-		return failure{http.StatusUnsupportedMediaType, "The window does not show files of this format."}
+		return failure{http.StatusUnsupportedMediaType, notShown}
 	}
 	w.Header().Set("Content-Type", typ)
 	http.ServeContent(w, r, "", time.Time{}, f)
