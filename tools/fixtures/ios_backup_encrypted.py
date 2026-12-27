@@ -5,11 +5,12 @@ Usage: python -B -I tools/fixtures/ios_backup_encrypted.py --sms internal/parser
            --out internal/decode/backupcrypt/testdata/backup.zip
 
 The cipher here is written from FIPS 197 and RFC 3394 and shares nothing with the Go code: it checks itself against the
-vectors of both documents before it writes. Python's sqlite3 writes Manifest.db. The output is byte-reproducible for one
+vectors of both documents, and AES-GCM (SP 800-38D) against those of its specification, before it writes. Python's sqlite3 writes Manifest.db. The output is byte-reproducible for one
 SQLite version. The password and all keys are test values and protect nothing.
 """
 
 import argparse
+import datetime
 import gzip
 import hashlib
 import io
@@ -106,7 +107,41 @@ def wrap(kek, key):
     return a + b"".join(r)
 
 
+def gf_mul(x, y):
+    """The product in GF(2^128) as SP 800-38D, 6.3 defines it, on integers whose highest bit is bit 0."""
+    z = 0
+    for i in range(127, -1, -1):
+        if x >> i & 1:
+            z ^= y
+        y = y >> 1 ^ (0xE1 << 120 if y & 1 else 0)
+    return z
+
+
+def ghash(h, data):
+    y = 0
+    for i in range(0, len(data), 16):
+        y = gf_mul(y ^ int.from_bytes(data[i : i + 16], "big"), h)
+    return y
+
+
+def gcm(key, nonce, data):
+    """AES-GCM without further data (SP 800-38D, 7.1): the ciphertext and the 16-byte tag. The nonce may be empty."""
+    aes = AES(key)
+    h = int.from_bytes(aes.block(bytes(16)), "big")
+    fill = lambda b: b + bytes(-len(b) % 16)
+    j0 = nonce + b"\0\0\0\1" if len(nonce) == 12 else ghash(h, fill(nonce) + struct.pack(">QQ", 0, 8 * len(nonce))).to_bytes(16, "big")
+    count, out = int.from_bytes(j0[12:], "big"), bytearray()
+    for i in range(0, len(data), 16):
+        count = (count + 1) & 0xFFFFFFFF
+        out += bytes(a ^ b for a, b in zip(data[i : i + 16], aes.block(j0[:12] + struct.pack(">I", count))))
+    tag = ghash(h, fill(bytes(out)) + struct.pack(">QQ", 0, 8 * len(data)))
+    return bytes(out) + (tag ^ int.from_bytes(aes.block(j0), "big")).to_bytes(16, "big")
+
+
 def self_check():
+    # the GCM specification, test cases 13 and 14
+    assert gcm(bytes(32), bytes(12), b"").hex() == "530f8afbc74536b9a963b4f1c4cb738b"
+    assert gcm(bytes(32), bytes(12), bytes(16)).hex() == "cea7403d4d606b6e074ec5d3baf39d18d0d1c8a799996bf0265b98b5d48ab919"
     k = bytes(range(32))
     pt = bytes.fromhex("00112233445566778899aabbccddeeff")
     assert AES(k).block(pt).hex() == "8ea2b7ca516745bfeafc49904b496089"  # FIPS 197, C.3
@@ -124,7 +159,7 @@ def tlv(tag, value):
     return tag.encode("ascii") + struct.pack(">I", len(value)) + value
 
 
-CLASSES = {1: 2, 2: 2, 3: 2, 4: 2, 11: 3}  # protection class: WRAP; bit 1 means bound to the device
+CLASSES = {1: 2, 2: 2, 3: 2, 4: 2, 6: 2, 7: 2, 9: 3, 11: 3}  # protection class: WRAP; bit 1 means bound to the device
 
 
 def class_key(c):
@@ -177,6 +212,59 @@ def manifest_db(rows):
         return p.read_bytes()
 
 
+def der(tag, body):
+    n = len(body)
+    size = bytes([n]) if n < 128 else bytes([0x80 + (n.bit_length() + 7) // 8]) + n.to_bytes((n.bit_length() + 7) // 8, "big")
+    return bytes([tag]) + size + body
+
+
+def der_items(attrs):
+    out = b""
+    for name, v in attrs.items():
+        if isinstance(v, int):
+            enc = der(2, v.to_bytes(v.bit_length() // 8 + 1, "big"))
+        elif isinstance(v, bytes):
+            enc = der(4, v)
+        elif isinstance(v, datetime.datetime):
+            enc = der(24, v.strftime("%Y%m%d%H%M%SZ").encode())
+        else:
+            enc = der(12, v.encode())
+        out += der(0x30, der(12, name.encode()) + enc)
+    return der(0x31, out)
+
+
+def keychain():
+    """keychain-backup.plist, and what each item of it must come to."""
+    when = datetime.datetime(2024, 5, 6, 7, 8, 9)
+    tables = {"genp": [], "inet": [], "cert": [], "keys": []}
+    expect = []
+
+    def add(table, label, version, c, attrs, state, change=None, outer=None):
+        key, head = secret("item " + label), struct.pack("<II", version, c)
+        w = wrap(class_key(c), key)
+        if version == 0:
+            blob = head + w + cbc(key, pad(attrs["v_Data"]))
+        else:
+            plain = plistlib.dumps(attrs, fmt=plistlib.FMT_BINARY) if version == 2 else der_items(attrs)
+            blob = head + struct.pack("<I", len(w)) + w + gcm(key, b"", plain)
+        blob = change(blob) if change else blob
+        ref = table.encode() + struct.pack("<Q", len(tables[table]) + 1)
+        tables[table].append({**(outer or {}), "v_Data": blob, "v_PersistentRef": ref})
+        expect.append({"table": table, "label": label, "version": version, "class": c, "state": state})
+
+    add("genp", "wifi", 3, 7, {"acct": "Cafe Network", "svce": "AirPort", "agrp": "apple", "cdat": when, "tomb": 0,
+                               "zzzz": "SECRET-unknown-attribute", "v_Data": b"SECRET-wifi"}, "read")
+    add("genp", "mail", 2, 6, {"acct": b"ann@example.org", "svce": "com.example.mail", "agrp": "com.example", "mdat": when,
+                               "v_Data": b"SECRET-mail"}, "read")
+    add("genp", "device", 3, 9, {"acct": "device", "v_Data": b"SECRET-device"}, "unavailable")
+    add("genp", "tag", 3, 6, {"acct": "tag", "v_Data": b"SECRET-tag"}, "damaged", lambda b: b[:-1] + bytes([b[-1] ^ 1]))
+    add("genp", "new", 9, 6, {"acct": "new", "v_Data": b"SECRET-new"}, "unsupported")
+    add("genp", "short", 3, 6, {"acct": "short", "v_Data": b"SECRET-short"}, "damaged", lambda b: b[:30])
+    add("inet", "old", 0, 6, {"v_Data": b"SECRET-old"}, "unverified", outer={"acct": "bob", "srvr": "example.org", "yyyy": "SECRET-outer"})
+    add("keys", "key", 3, 7, {"labl": "a key", "kcls": 1, "v_Data": b"SECRET-" + bytes(range(128, 160))}, "read")
+    return plistlib.dumps(tables, fmt=plistlib.FMT_BINARY), expect
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--sms", required=True, help="prefix of a .db.gz and .db-wal.gz fixture")
@@ -184,6 +272,7 @@ def main():
     a = ap.parse_args()
     self_check()
     sms = [gzip.decompress(Path(a.sms + s).read_bytes()) for s in (".db.gz", ".db-wal.gz")]
+    chain, chain_items = keychain()
     photo = b"\xff\xd8\xff\xe0 not a photo " * 40
     H, C = "HomeDomain", "CameraRollDomain"
     # domain, path, content, class, what is special
@@ -201,6 +290,7 @@ def main():
         (H, "Library/no-key.bin", b"held without a key", 4, "nokey"),
         (H, "Library/not-listed.bin", b"held, not in Manifest.db", 4, "unlisted"),
         (H, "Library/bad-row.bin", b"its row is no archive", 4, "badrow"),
+        ("KeychainDomain", "keychain-backup.plist", chain, 3, ""),
     ]
     out, rows, expect = {}, [], []
     for domain, rel, data, c, special in files:
@@ -230,7 +320,7 @@ def main():
         out[name] = plistlib.dumps({"IsEncrypted": True, "Version": "10.0", "BackupKeyBag": key_bag(double),
                                     "ManifestKey": wrapped(3, dbkey), "Lockdown": {"ProductVersion": "17.0"}}, fmt=plistlib.FMT_BINARY)
     out["expect.json"] = json.dumps({"udid": UDID, "password": PASSWORD, "manifest_sha256": hashlib.sha256(db).hexdigest(),
-                                     "files": expect}, indent=1).encode()
+                                     "files": expect, "keychain": chain_items}, indent=1).encode()
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for name in sorted(out):

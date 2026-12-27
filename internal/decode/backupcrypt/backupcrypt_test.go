@@ -4,6 +4,8 @@ import (
 	"archive/zip"
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
@@ -33,6 +35,7 @@ type fixture struct {
 		Password       string
 		ManifestSHA256 string `json:"manifest_sha256"`
 		Files          []expectFile
+		Keychain       []expectItem
 	}
 }
 
@@ -95,6 +98,23 @@ func unlock(t testing.TB, fx fixture, name string) (*backupcrypt.Keys, manifestP
 	return k, m
 }
 
+func decryptFile(t testing.TB, fx fixture, f expectFile) []byte {
+	t.Helper()
+	// the wrapped key is in the file record, which this package does not read; the generator derives it from the path
+	key := sha256.Sum256([]byte("test key file " + f.Path))
+	block, err := aes.NewCipher(key[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := bytes.Clone(fx.files[f.FileID[:2]+"/"+f.FileID])
+	cipher.NewCBCDecrypter(block, make([]byte, aes.BlockSize)).CryptBlocks(out, out)
+	out = out[:len(out)-int(out[len(out)-1])]
+	if digest(out) != f.SHA256 {
+		t.Fatalf("%s: the fixture and its oracle differ", f.Path)
+	}
+	return out
+}
+
 func digest(b []byte) string { s := sha256.Sum256(b); return hex.EncodeToString(s[:]) }
 
 // The generator has its own cipher (checked against FIPS 197 and RFC 3394) and Python's own key derivation.
@@ -150,8 +170,8 @@ func TestWrongPasswordGivesNothing(t *testing.T) {
 func TestClassBoundToTheDeviceIsNamed(t *testing.T) {
 	keys, _ := unlock(t, load(t), "Manifest.plist")
 	ps := keys.Problems()
-	if len(ps) != 1 || ps[0].Class != 11 || ps[0].Reason != backupcrypt.ReasonDevice {
-		t.Fatalf("problems %+v, want class 11 bound to the device", ps)
+	if want := []backupcrypt.ClassProblem{{Class: 9, Reason: backupcrypt.ReasonDevice}, {Class: 11, Reason: backupcrypt.ReasonDevice}}; fmt.Sprint(ps) != fmt.Sprint(want) {
+		t.Fatalf("problems %+v, want classes 9 and 11 bound to the device", ps)
 	}
 	for _, c := range []struct {
 		name string
@@ -217,7 +237,7 @@ func TestUndecidedClassHasNoKey(t *testing.T) {
 	bag := fx.plist(t, "Manifest.plist").BackupKeyBag
 	i := bytes.Index(bag, num(tagClass, 4)) - 24 // its UUID record
 	one := bag[i : i+24+3*12+48]
-	noKey := bytes.Join([][]byte{tlv("UUID", make([]byte, 16)), num(tagClass, 7), num("WRAP", 2)}, nil)
+	noKey := bytes.Join([][]byte{tlv("UUID", make([]byte, 16)), num(tagClass, 5), num("WRAP", 2)}, nil)
 	b, err := backupcrypt.ParseKeyBag(bytes.Join([][]byte{bag, one, noKey}, nil))
 	if err != nil {
 		t.Fatal(err)
@@ -226,7 +246,7 @@ func TestUndecidedClassHasNoKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []backupcrypt.ClassProblem{{Class: 4, Reason: backupcrypt.ReasonTwice}, {Class: 7, Reason: backupcrypt.ReasonNoKey}, {Class: 11, Reason: backupcrypt.ReasonDevice}}
+	want := []backupcrypt.ClassProblem{{Class: 4, Reason: backupcrypt.ReasonTwice}, {Class: 5, Reason: backupcrypt.ReasonNoKey}, {Class: 9, Reason: backupcrypt.ReasonDevice}, {Class: 11, Reason: backupcrypt.ReasonDevice}}
 	if got := keys.Problems(); fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Errorf("problems %v, want %v", got, want)
 	}

@@ -37,19 +37,27 @@ func (k *Keys) FileKey(b []byte) (FileKey, error) {
 		return FileKey{}, fmt.Errorf("%w: it has %d bytes, not %d", ErrFileKey, len(b), fileKeyLen)
 	}
 	class := binary.LittleEndian.Uint32(b)
-	kek, ok := k.byClass[class]
-	if !ok {
-		why := k.problems[class]
-		if why == "" {
-			why = ReasonNoKey
-		}
-		return FileKey{}, fmt.Errorf("%w: class %d: %s", ErrClass, class, why)
+	kek, err := k.classKey(class)
+	if err != nil {
+		return FileKey{}, err
 	}
 	key, ok := unwrap(kek, b[4:])
 	if !ok {
 		return FileKey{}, fmt.Errorf("%w: it does not unwrap with the key of class %d", ErrFileKey, class)
 	}
 	return FileKey{class: class, key: key}, nil
+}
+
+// classKey is the key of a protection class, or ErrClass with the reason there is none.
+func (k *Keys) classKey(class uint32) ([]byte, error) {
+	if key, ok := k.byClass[class]; ok {
+		return key, nil
+	}
+	why := k.problems[class]
+	if why == "" {
+		why = ReasonNoKey
+	}
+	return nil, fmt.Errorf("%w: class %d: %s", ErrClass, class, why)
 }
 
 // Padding is what the end of the decrypted data shows.
