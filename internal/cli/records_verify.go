@@ -51,16 +51,9 @@ func verifyPreamble(ctx context.Context, d Deps, c *evidence.Case, verify bool, 
 // lastVerifyNotice is the notice text: history read from the audit log at open, never a verification.
 func lastVerifyNotice(a *evidence.AuditLog, read string) string {
 	head, _ := a.Head()
-	e, ok := a.Last("verify.run")
+	e, outcome, ok := a.LastVerify()
 	if !ok {
 		return fmt.Sprintf("NOTICE: not verified: %s; no case verify is recorded in the audit log (the log ends at seq %d); use --verify or minutiae case verify", read, head)
-	}
-	outcome := "outcome unknown"
-	if v, isBool := e.Details["ok"].(bool); isBool {
-		outcome = "FAILED"
-		if v {
-			outcome = "ok"
-		}
 	}
 	return fmt.Sprintf("NOTICE: not verified: %s; the last case verify in the audit log is seq %d (%s, %s); the log ends at seq %d; use --verify or minutiae case verify",
 		read, e.Seq, escapeText(e.Time), outcome, head)

@@ -7,8 +7,10 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 )
 
@@ -36,6 +38,9 @@ var (
 	orders = []choice{{Value: "oldest", Label: "oldest first"}, {Value: "newest", Label: "newest first"}}
 )
 
+// listFields are the fields that both lists have.
+var listFields = []string{"type", "from", "to", "deleted", "recovered", "runs", "order", "artifact", "cursor"}
+
 // badField is a value the form does not know: the page says which, and shows no records.
 type badField struct{ field, text string }
 
@@ -53,17 +58,38 @@ func pick(v url.Values, key, field string, from []choice) (string, []choice, err
 	return got, out, nil
 }
 
-// moment reads a date, a date with a time, or an RFC 3339 time. What names no zone is UTC, as the form says.
-func moment(s, field string) (*time.Time, error) {
+// moment reads a date, a date with a time, or an RFC 3339 time. What names no zone is UTC, as the form says. A date alone
+// is its first moment, or as the end of a period the first moment after it: the day is in the period.
+func moment(s, field string, end bool) (*time.Time, error) {
 	if s == "" {
 		return nil, nil
 	}
-	for _, layout := range []string{time.DateOnly, "2006-01-02 15:04", time.DateTime, time.RFC3339} {
+	if t, err := time.Parse(time.DateOnly, s); err == nil {
+		if end {
+			t = t.AddDate(0, 0, 1)
+		}
+		return &t, nil
+	}
+	for _, layout := range []string{"2006-01-02 15:04", time.DateTime, time.RFC3339} {
 		if t, err := time.Parse(layout, s); err == nil {
 			return &t, nil
 		}
 	}
 	return nil, badField{field, fmt.Sprintf("%q is no time; write 2026-03-01, 2026-03-01 12:30 or 2026-03-01T12:30:00+01:00", s)}
+}
+
+// period says which times from and to select, "" when both are nil.
+func period(from, to *time.Time) string {
+	at := func(t *time.Time) string { return t.UTC().Format(time.RFC3339) }
+	switch {
+	case from != nil && to != nil:
+		return "From " + at(from) + " until before " + at(to) + "."
+	case from != nil:
+		return "From " + at(from) + "."
+	case to != nil:
+		return "Until before " + at(to) + "."
+	}
+	return ""
 }
 
 // question is what a list page was asked.
@@ -74,20 +100,20 @@ type question struct {
 }
 
 // ask reads the fields of a list page. Every bad value is reported, and the form is filled whatever is wrong.
-func ask(r *http.Request) (question, error) {
+func (s *Server) ask(r *http.Request) (question, error) {
 	v := r.URL.Query()
 	q := question{form: form{
 		Path: r.URL.Path, Text: v.Get("q"), From: v.Get("from"), To: v.Get("to"), Artifact: v.Get("artifact"), values: v,
 	}, page: records.Page{Limit: pageSize, Cursor: v.Get("cursor")}}
-	var errs [8]error
+	var errs [9]error
 	var mode, deleted, recovered, run, order string
 	mode, q.form.Mode, errs[0] = pick(v, "mode", "Search", modes)
 	deleted, q.form.Deleted, errs[1] = pick(v, "deleted", "Deleted", tris)
 	recovered, q.form.Recovered, errs[2] = pick(v, "recovered", "Recovered", tris)
 	run, q.form.Runs, errs[3] = pick(v, "runs", "Runs", runs)
 	order, q.form.Order, errs[4] = pick(v, "order", "Order", orders)
-	q.filter.From, errs[5] = moment(q.form.From, "From")
-	q.filter.To, errs[6] = moment(q.form.To, "To")
+	q.filter.From, errs[5] = moment(q.form.From, "From", false)
+	q.filter.To, errs[6] = moment(q.form.To, "To", true)
 	switch u := v.Get("untimed"); u {
 	case "":
 	case "yes":
@@ -100,7 +126,14 @@ func ask(r *http.Request) (question, error) {
 	if typ != "" {
 		q.filter.Types = []string{typ}
 	}
-	if a := q.form.Artifact; a != "" {
+	if a := strings.TrimSpace(q.form.Artifact); a != "" {
+		man, err := s.c.Manifest()
+		if err != nil {
+			return q, err
+		}
+		if !slices.ContainsFunc(man, func(m evidence.ManifestRecord) bool { return m.ID == a }) {
+			errs[8] = badField{"Artifact", fmt.Sprintf("the case holds no artifact with the id %q", a)}
+		}
 		q.filter.ArtifactIDs = []string{a}
 	}
 	tri := map[string]records.Tri{"any": records.Any, "only": records.Only, "none": records.None}
@@ -161,8 +194,11 @@ func (f form) with(key, value string) string {
 
 // refused says whether err is about what was asked, not about the case: the reader can change it.
 func refused(err error) bool {
+	if errors.Is(err, evidence.ErrIntegrity) {
+		return false
+	}
 	var b badField
-	return errors.As(err, &b) || errors.Is(err, records.ErrInvalidFilter) || errors.Is(err, records.ErrInvalidQuery) ||
+	return errors.As(err, &b) || errors.Is(err, evidence.ErrNeedsUpgrade) || errors.Is(err, records.ErrInvalidFilter) || errors.Is(err, records.ErrInvalidQuery) ||
 		errors.Is(err, records.ErrNotIndexable) || errors.Is(err, records.ErrIndexNotCurrent) || errors.Is(err, records.ErrSearchTimeout) ||
 		errors.Is(err, records.ErrBadCursor)
 }

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
@@ -18,9 +17,10 @@ import (
 )
 
 const (
-	pageSize  = 100    // rows of a list page
-	countTo   = 10_000 // a list counts no further: a larger number is "more than"
-	maxGroups = 1000   // record types the first page lists
+	pageSize   = 100    // rows of a list page
+	countTo    = 10_000 // a list counts no further: a larger number is "more than"
+	maxGroups  = 1000   // record types the first page lists
+	maxPartial = 200    // incomplete artifacts, and as many unfinished runs, the first page lists
 )
 
 // title is the heading of a record type.
@@ -83,6 +83,7 @@ func (s *Server) overview(r *http.Request) (view, error) {
 		{Name: "Created", Value: m.Created + " with " + m.ToolVersion},
 		{Name: "Folder", Value: s.c.Dir},
 		{Name: "Artifacts", Value: present.Count(int64(len(man)))},
+		{Name: "Last check", Value: lastCheck(s.c.Audit)},
 	}
 	o := n.over
 	d.Records = []present.Field{
@@ -93,18 +94,33 @@ func (s *Server) overview(r *http.Request) (view, error) {
 		{Name: "Older results", Value: present.Count(o.SupersededRecords) + ", replaced by a later run of the same parser and left out of these numbers"},
 		{Name: "Text search", Value: "index " + n.index.Kind},
 	}
-	if n.index.Kind != string(evidence.IndexCurrent) {
+	switch n.index.Kind {
+	case string(evidence.IndexCurrent):
+	case "unavailable":
+		d.Records[len(d.Records)-1].Value += ": the case was made by an older version; run: minutiae case upgrade --case " + s.c.Dir
+	default:
 		d.Records[len(d.Records)-1].Value += "; build it with: minutiae records reindex --case " + s.c.Dir
 	}
 	for _, t := range n.types.Rows {
 		d.Types = append(d.Types, typeRow{t.Key, title(t.Key), micros(t.TSMin), micros(t.TSMax), t.Count})
 	}
+	partial := 0
 	for _, a := range man {
-		if a.Incomplete {
+		if !a.Incomplete {
+			continue
+		}
+		if partial++; partial <= maxPartial {
 			d.Partial = append(d.Partial, present.Field{Name: "Artifact " + a.ID, Value: a.Path + "\n" + cmp.Or(a.Error, "incomplete, no reason recorded")})
 		}
 	}
-	for _, g := range o.Gaps {
+	if partial > maxPartial {
+		d.Partial = append(d.Partial, present.Field{Name: "Artifacts", Value: present.Count(int64(partial-maxPartial)) + " more are incomplete and not listed here; the list of artifacts shows the state of each"})
+	}
+	for i, g := range o.Gaps {
+		if i == maxPartial {
+			d.Partial = append(d.Partial, present.Field{Name: "Runs", Value: present.Count(int64(len(o.Gaps)-maxPartial)) + " more did not end properly and are not listed here; minutiae records stats lists all"})
+			break
+		}
 		v := "never concluded"
 		if g.Recovered {
 			v = "interrupted, closed by a later run"
@@ -120,6 +136,15 @@ func (s *Server) overview(r *http.Request) (view, error) {
 		}
 	}
 	return view{Title: "Overview", Name: "overview", Data: d}, nil
+}
+
+// lastCheck is what the audit log says of the last case verify: history, not a check.
+func lastCheck(a *evidence.AuditLog) string {
+	e, outcome, found := a.LastVerify()
+	if !found {
+		return "no check is recorded in the audit log"
+	}
+	return fmt.Sprintf("%s, on %s (entry %d of the audit log)", outcome, e.Time, e.Seq)
 }
 
 func micros(us *int64) string {
@@ -182,6 +207,10 @@ func rejected(name, title string, l list, err error) (view, error) {
 	switch {
 	case errors.Is(err, records.ErrIndexNotCurrent):
 		text += "\nThe text index of this case must be built first: close this window and run minutiae records reindex."
+	case errors.Is(err, evidence.ErrNeedsUpgrade):
+		text = "This case was made by an older version and has no text index: close this window and run minutiae case upgrade."
+	case errors.Is(err, records.ErrSearchTimeout):
+		text = "The search did not end within 30 seconds, so nothing is shown. Ask for less, or use minutiae records search."
 	case errors.Is(err, records.ErrBadCursor):
 		text = "This page of the list is not one of this question. Go to the first page."
 	}
@@ -190,20 +219,43 @@ func rejected(name, title string, l list, err error) (view, error) {
 
 func (s *Server) records(r *http.Request) (view, error) {
 	const title = "Records"
-	q, err := ask(r)
+	q, err := s.ask(r)
 	l := list{Form: q.form, Later: q.page.Cursor != ""}
 	if err != nil {
 		return rejected("records", title, l, err)
 	}
-	ctx, cancel := context.WithTimeoutCause(r.Context(), searchLimit, records.ErrSearchTimeout)
-	defer cancel()
+	ctx := r.Context()
+	if q.filter.Text != nil {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeoutCause(ctx, s.searchLimit, records.ErrSearchTimeout)
+		defer cancel()
+	}
+	v, err := s.found(ctx, title, q, l)
+	if err != nil && errors.Is(context.Cause(ctx), records.ErrSearchTimeout) && !errors.Is(err, evidence.ErrIntegrity) {
+		err = fmt.Errorf("%w: %w", records.ErrSearchTimeout, err) // whichever read the time ran out in
+	}
+	if err != nil {
+		return rejected("records", title, l, err)
+	}
+	return v, nil
+}
+
+// found is the page of the records q selects.
+func (s *Server) found(ctx context.Context, title string, q question, l list) (view, error) {
+	if p := period(q.filter.From, q.filter.To); p != "" {
+		p += " A local time of unknown zone (~local) counts here as if it were UTC."
+		if !q.form.Untimed {
+			p += " Records without a time are left out."
+		}
+		l.Notes = append(l.Notes, p)
+	}
 	var rows []records.Row
 	hits := map[int64][]*records.Snippet{}
 	var cursor string
 	if q.filter.Text != nil {
 		res, err := s.r.Search(ctx, q.filter, q.page, records.SearchOptions{Snippets: true})
 		if err != nil {
-			return rejected("records", title, l, err)
+			return view{}, err
 		}
 		for _, h := range res.Hits {
 			rows = append(rows, h.Row)
@@ -217,18 +269,18 @@ func (s *Server) records(r *http.Request) (view, error) {
 	} else {
 		res, err := s.r.List(ctx, q.filter, q.page)
 		if err != nil {
-			return rejected("records", title, l, err)
+			return view{}, err
 		}
 		rows, cursor = res.Rows, res.NextCursor
 	}
 	n, capped, err := s.r.Count(ctx, q.filter, countTo)
 	if err != nil {
-		return rejected("records", title, l, err)
+		return view{}, err
 	}
 	l.Count, l.Next = counted(n, capped, "record"), q.form.next(cursor)
 	states, err := s.states(ctx, rows)
 	if err != nil {
-		return rejected("records", title, l, err)
+		return view{}, err
 	}
 	for _, x := range rows {
 		at := when(x.TS)
@@ -249,7 +301,7 @@ func counted(n int64, capped bool, one string) string {
 
 func (s *Server) timeline(r *http.Request) (view, error) {
 	const title = "Timeline"
-	q, err := ask(r)
+	q, err := s.ask(r)
 	l := list{Form: q.form, Later: q.page.Cursor != "", Timeline: true}
 	switch z := r.URL.Query().Get("zone"); z {
 	case "":
@@ -292,6 +344,9 @@ func (s *Server) timeline(r *http.Request) (view, error) {
 		first.values.Del("from")
 		first.values.Del("to")
 		l.OtherView = first.with("zone", "unknown")
+	}
+	if p := period(q.filter.From, q.filter.To); p != "" {
+		l.Notes = append(l.Notes, p)
 	}
 	if out.Untimed > 0 {
 		l.Notes = append(l.Notes, counted(out.Untimed, out.UntimedCapped, "record")+" without any time: in the list of records only.")
@@ -337,139 +392,4 @@ func (s *Server) record(r *http.Request) (view, error) {
 		Title    string
 		Artifact string
 	}{present.ItemOf(full), title(full.Type), full.ArtifactID}}, nil
-}
-
-type artifactList struct {
-	Text, Count, Prev, Next string
-	Artifacts               []evidence.ManifestRecord
-}
-
-func (s *Server) artifacts(r *http.Request) (view, error) {
-	v := r.URL.Query()
-	no := 1
-	if p := v.Get("page"); p != "" {
-		n, err := strconv.Atoi(p)
-		if err != nil || n < 1 {
-			return view{}, failure{http.StatusBadRequest, "The address names no page of the list."}
-		}
-		no = n
-	}
-	man, err := s.c.Manifest()
-	if err != nil {
-		return view{}, err
-	}
-	d := artifactList{Text: v.Get("q")}
-	if want := strings.ToLower(d.Text); want != "" {
-		man = slices.DeleteFunc(man, func(a evidence.ManifestRecord) bool {
-			return !strings.Contains(strings.ToLower(a.Path+"\n"+a.ID+"\n"+a.SHA256+"\n"+a.MD5+"\n"+a.Source.RemotePath), want)
-		})
-	}
-	d.Count = number(int64(len(man)), "artifact")
-	pages := max(1, (len(man)+pageSize-1)/pageSize)
-	if no > pages {
-		return view{}, failure{http.StatusNotFound, fmt.Sprintf("The list has %d page(s).", pages)}
-	}
-	f := form{Path: r.URL.Path, values: v}
-	if no > 1 {
-		d.Prev = f.with("page", strconv.Itoa(no-1))
-	}
-	if no < pages {
-		d.Next = f.with("page", strconv.Itoa(no+1))
-	}
-	d.Artifacts = man[(no-1)*pageSize : min(no*pageSize, len(man))]
-	return view{Title: "Artifacts", Name: "artifacts", Data: d}, nil
-}
-
-func (s *Server) artifact(r *http.Request) (view, error) {
-	id := r.URL.Query().Get("id")
-	man, err := s.c.Manifest()
-	if err != nil {
-		return view{}, err
-	}
-	is := func(a evidence.ManifestRecord) bool { return a.ID == id }
-	i := slices.IndexFunc(man, is)
-	if i < 0 {
-		return view{}, failure{http.StatusNotFound, "The case holds no artifact with this id."}
-	}
-	if slices.IndexFunc(man[i+1:], is) >= 0 {
-		return view{}, fmt.Errorf("%w: artifact id %q is in the manifest more than once", evidence.ErrIntegrity, id)
-	}
-	a := man[i]
-	parent := ""
-	if d := a.Source.Derived; d != nil {
-		parent = d.ParentID
-	}
-	return view{Title: "Artifact", Name: "artifact", Data: struct {
-		ID, Parent string
-		Incomplete bool
-		Error      string
-		Fields     []present.Field
-	}{id, parent, a.Incomplete, cmp.Or(a.Error, "no reason recorded"), artifactFields(a)}}, nil
-}
-
-// artifactFields are the lines of the manifest for one artifact, without those that say nothing.
-func artifactFields(a evidence.ManifestRecord) []present.Field {
-	s := a.Source
-	out := []present.Field{
-		{Name: "id", Value: a.ID},
-		{Name: "path in the case", Value: a.Path},
-		{Name: "bytes", Value: present.Count(a.Size)},
-		{Name: "sha256", Value: a.SHA256},
-		{Name: "md5", Value: a.MD5},
-		{Name: "kind", Value: s.Kind},
-		{Name: "device", Value: s.DeviceID},
-		{Name: "path on the device", Value: s.RemotePath},
-		{Name: "changed on the device", Value: s.RemoteMTime},
-		{Name: "partition", Value: s.Partition},
-		{Name: "imported from", Value: s.OriginalPath},
-		{Name: "started", Value: a.Started},
-		{Name: "finished", Value: a.Finished},
-	}
-	if s.Segments > 0 {
-		out = append(out, present.Field{Name: "segment", Value: fmt.Sprintf("%d of %d", s.Segment, s.Segments)})
-	}
-	if d := s.Derived; d != nil {
-		out = append(out, present.Field{Name: "made from artifact", Value: d.ParentID}, present.Field{Name: "path in the image", Value: d.FSPath})
-		if d.FSType != "" {
-			out = append(out, present.Field{Name: "file system", Value: fmt.Sprintf("%s, partition %d", d.FSType, d.Partition)})
-		}
-		for _, k := range slices.Sorted(maps.Keys(d.Times)) {
-			out = append(out, present.Field{Name: "time: " + k, Value: d.Times[k]})
-		}
-		if x := d.Recovery; x != nil {
-			out = append(out, present.Field{Name: "recovered", Value: recoveredText(x)})
-		}
-		if d.Snapshot != nil {
-			out = append(out, present.Field{Name: "snapshot", Value: "read from a snapshot, not from the live files"})
-		}
-		if d.Encrypted {
-			out = append(out, present.Field{Name: "encrypted", Value: "yes"})
-		}
-		if d.ParentIncomplete {
-			out = append(out, present.Field{Name: "source", Value: "the artifact it was made from is incomplete"})
-		}
-		if d.AcquisitionGaps != nil {
-			out = append(out, present.Field{Name: "gaps", Value: "it holds, or may hold, bytes the acquisition could not read (the manifest has the ranges)"})
-		}
-		if d.Decryption != nil {
-			out = append(out, present.Field{Name: "decrypted", Value: decryptedText(d.Decryption)})
-		}
-	}
-	return slices.DeleteFunc(out, func(f present.Field) bool { return f.Value == "" })
-}
-
-func recoveredText(x *evidence.Recovery) string {
-	out := x.Class + ", method " + x.Method
-	if x.Confidence != nil {
-		out += fmt.Sprintf(", confidence %d of 100", *x.Confidence)
-	}
-	return strings.Join(append([]string{out}, x.Basis...), "\n")
-}
-
-func decryptedText(x *evidence.Decryption) string {
-	out := "a decrypted copy (" + x.Scheme + "); the encrypted original stays in the case"
-	if x.FailedPages > 0 {
-		out += "\n" + number(x.FailedPages, "page") + " failed the check and hold zeros here: their content is not known"
-	}
-	return out
 }

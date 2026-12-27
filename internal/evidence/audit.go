@@ -293,6 +293,20 @@ func (a *AuditLog) Last(action string) (AuditEntry, bool) {
 	return e, ok
 }
 
+// LastVerify returns the entry of the last case verify and how it ended: "ok", "FAILED" or "outcome unknown". It is
+// history read from the log, never a verification.
+func (a *AuditLog) LastVerify() (e AuditEntry, outcome string, found bool) {
+	e, found = a.Last("verify.run")
+	outcome = "outcome unknown"
+	if ok, isBool := e.Details["ok"].(bool); isBool {
+		outcome = "FAILED"
+		if ok {
+			outcome = "ok"
+		}
+	}
+	return e, outcome, found
+}
+
 // Head returns the seq and hash of the last entry (0 and GenesisHash for an empty log).
 func (a *AuditLog) Head() (seq int64, hash string) {
 	a.mu.Lock()

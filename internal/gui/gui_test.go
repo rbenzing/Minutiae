@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -14,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -172,12 +175,24 @@ func TestLookingChangesNothing(t *testing.T) {
 	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{note(art.ID, "one", time.Unix(1e9, 0))})
 	state := func() map[string]string {
 		out := map[string]string{}
-		for _, name := range []string{"audit.jsonl", "manifest.jsonl", "artifacts.db", "case.json"} {
-			b, err := os.ReadFile(filepath.Join(c.Dir, name))
+		tree := os.DirFS(c.Dir)
+		err := fs.WalkDir(tree, ".", func(path string, d fs.DirEntry, err error) error {
 			if err != nil {
-				t.Fatal(err)
+				return err
 			}
-			out[name] = string(b)
+			if d.IsDir() {
+				out[path] = "folder"
+				return nil
+			}
+			b, err := fs.ReadFile(tree, path)
+			if err != nil && path != "case.lock" { // held, so it may not be readable
+				return err
+			}
+			out[path] = string(b)
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 		return out
 	}
@@ -191,10 +206,8 @@ func TestLookingChangesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for name, was := range before {
-		if state()[name] != was {
-			t.Errorf("%s changed", name)
-		}
+	if after := state(); !maps.Equal(before, after) {
+		t.Errorf("the case changed: %v, was %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
 	}
 }
 
@@ -262,10 +275,13 @@ func TestFilters(t *testing.T) {
 			"recovered=only":                      nil,
 			"from=2026-03-02":                     {2, 3},
 			"from=2026-03-02&untimed=yes":         {2, 3, 4},
-			"to=2026-03-02":                       {1},
-			"from=2026-03-01+12:00&to=2026-03-03": {1, 2},
+			"to=2026-03-02":                       {1, 2}, // a day as the end is that whole day
+			"from=2026-03-01&to=2026-03-01":       {1},
+			"to=2026-03-02+12:00":                 {1}, // a time as the end is before that time
+			"from=2026-03-01+12:00&to=2026-03-03": {1, 2, 3},
 			"from=2026-03-01T13:00:00%2B01:00":    {1, 2, 3},
 			"artifact=" + other.ID:                {4},
+			"artifact=+" + other.ID + "%09":       {4}, // as pasted
 			"runs=all":                            {1, 2, 3, 4},
 		} {
 			got := listed(b.must("/records?" + query))
@@ -277,11 +293,24 @@ func TestFilters(t *testing.T) {
 		for query, name := range map[string]string{
 			"deleted=maybe": "Deleted", "recovered=x": "Recovered", "from=yesterday": "From", "to=2026-13-01": "To", "order=up": "Order",
 			"runs=x": "Runs", "mode=x": "Search", "untimed=x": "time", "q=%22open": "Search", "cursor=x": "page", "q=ab&mode=substring": "Search",
+			"artifact=a.db": "Artifact", "type=note;deleted=only": "address", "colour=red": "colour", "type=note&type=message": "type", "zone=unknown": "zone",
 		} {
 			code, page := b.get("/records?" + query)
 			if code != http.StatusBadRequest || !strings.Contains(page, `class="warn"`) || !strings.Contains(page, name) || len(listed(page)) > 0 {
 				t.Errorf("%s: %d %s", query, code, page)
 			}
+		}
+		for path, want := range map[string]string{
+			"/records?from=2026-03-01&to=2026-03-01": "From 2026-03-01T00:00:00Z until before 2026-03-02T00:00:00Z",
+			"/timeline?to=2026-03-01+12:30":          "Until before 2026-03-01T12:30:00Z",
+			"/records?from=2026-03-01":               "of unknown zone",
+		} {
+			if page := b.must(path); !strings.Contains(page, want) {
+				t.Errorf("%s does not say %q", path, want)
+			}
+		}
+		if code, page := b.get("/timeline?untimed=yes"); code != http.StatusBadRequest || !strings.Contains(page, "untimed") {
+			t.Errorf("a field the timeline does not have: %d", code)
 		}
 		page := b.must("/records?q=%22al%22+OR+alpha&type=note&from=2026-03-01")
 		for _, want := range []string{`value="&#34;al&#34; OR alpha"`, `<option value="note" selected>`, `value="2026-03-01"`} {
@@ -430,5 +459,218 @@ func TestRunEnds(t *testing.T) {
 	broken := errors.New("no window")
 	if err := s.Run(context.Background(), func(context.Context, string) error { return broken }); !errors.Is(err, broken) {
 		t.Errorf("Run: %v", err)
+	}
+}
+
+// The list and the page of an artifact say what the manifest says against it: a finished copy is not called whole when
+// it was recovered, comes from a snapshot or may hold bytes that were never read, or is made from such an artifact.
+func TestArtifactStates(t *testing.T) {
+	c := recordstest.NewCase(t)
+	img := recordstest.AddArtifact(t, c, "a.img", make([]byte, 64))
+	conf := 40
+	back := recordstest.AddRecovered(t, c, img, "back.db", make([]byte, 16), &conf)
+	derived := func(name, kind string, d evidence.Derivation) string {
+		return recordstest.AddDerivedWith(t, c, name, evidence.Source{Kind: kind, DeviceID: "dev1", Derived: &d}, make([]byte, 8)).ID
+	}
+	snap := derived("snap.db", "extract", evidence.Derivation{
+		ParentID: img.ID, ParentSHA256: img.SHA256, ParentIncomplete: true, Snapshot: &evidence.SnapshotRef{Name: "daily.7", Xid: 4711},
+		AcquisitionGaps: &evidence.AcquisitionGapNote{Unknown: true},
+	})
+	open1 := derived("open.db", evidence.KindDecrypt, evidence.Derivation{
+		ParentID: back.ID, ParentSHA256: back.SHA256,
+		Decryption: &evidence.Decryption{Scheme: evidence.SchemeSQLCipher, Role: evidence.DecryptedDatabase, LogSearch: "none", Database: back.ID},
+	})
+	lost := derived("lost.db", "extract", evidence.Derivation{ParentID: "gone"})
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		rows := map[string]string{}
+		for _, m := range regexp.MustCompile(`(?s)<tr><td><a href="/artifact\?id=([^"]+)">.*?</tr>`).FindAllStringSubmatch(b.must("/artifacts"), -1) {
+			rows[m[1]] = m[0]
+		}
+		for id, want := range map[string][]string{
+			img.ID: {"complete"}, back.ID: {"recovered"}, snap: {"from a snapshot", "source incomplete", "may hold unread bytes"},
+			open1: {"recovered", "decrypted"}, lost: {"source not in the case"},
+		} {
+			for _, w := range want {
+				if !strings.Contains(rows[id], w) {
+					t.Errorf("the row does not say %q:\n%s", w, rows[id])
+				}
+				if page := b.must("/artifact?id=" + id); !strings.Contains(page, w) {
+					t.Errorf("the page of %s does not say %q", id, w)
+				}
+			}
+			if id != img.ID && strings.Contains(rows[id], ">complete<") {
+				t.Errorf("called complete:\n%s", rows[id])
+			}
+		}
+		for id, want := range map[string][]string{
+			snap: {"daily.7", "4711", "parent_sha256"}, open1: {"log_search", "none"}, back.ID: {"fat-contiguous", "confidence 40", "algorithm"},
+		} {
+			page := b.must("/artifact?id=" + id)
+			for _, w := range want {
+				if !strings.Contains(page, w) {
+					t.Errorf("the page of %s has no %q", id, w)
+				}
+			}
+		}
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// The first page says how the last check of the case ended, lists no more than a bounded number of incomplete artifacts
+// and says how many it leaves out, and says that a local time counts as UTC in its table.
+func TestOverviewSaysWhatIsKnown(t *testing.T) {
+	c := recordstest.NewCase(t)
+	err := opened(t, c, func(address string) {
+		if page := open(t, address).must("/"); !strings.Contains(page, "no check is recorded") {
+			t.Error("a case that was never verified")
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 64))
+	local := note(art.ID, "wall clock", time.Unix(1e9, 0))
+	local.Time.Basis = records.BasisLocalUnknown
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{local})
+	for i := range maxPartial + 3 {
+		recordstest.AddIncompleteArtifact(t, c, fmt.Sprintf("part%d", i), []byte("cut"))
+	}
+	if _, err := c.Audit.Append("verify.run", "", map[string]any{"ok": false}); err != nil {
+		t.Fatal(err)
+	}
+	err = opened(t, c, func(address string) {
+		page := open(t, address).must("/")
+		for _, want := range []string{"FAILED", "3 more", "unknown zone"} {
+			if !strings.Contains(page, want) {
+				t.Errorf("the first page does not say %q", want)
+			}
+		}
+		if n := strings.Count(page, "acquisition cut off"); n != maxPartial {
+			t.Errorf("%d incomplete artifacts are listed", n)
+		}
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// A search that takes too long says so with the form still there, at whichever of its reads the time ran out.
+func TestSlowSearchKeepsTheForm(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 64))
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{note(art.ID, "one", time.Unix(1e9, 0))})
+	s, err := New(c, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.searchLimit = time.Nanosecond
+	err = s.Run(context.Background(), func(_ context.Context, address string) error {
+		b := open(t, address)
+		if code, page := b.get("/records?q=one"); code != http.StatusBadRequest || !strings.Contains(page, `value="one"`) || !strings.Contains(page, "30 seconds") {
+			t.Errorf("%d %s", code, page)
+		}
+		b.must("/records") // only a search has the limit
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// A case of an older schema has no text index: the page names the command that adds one, not one that refuses the case.
+func TestOlderCase(t *testing.T) {
+	c, err := evidence.Open(recordstest.CopyV2Case(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	s, err := New(c, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Run(context.Background(), func(_ context.Context, address string) error {
+		jar, err := cookiejar.New(nil)
+		if err != nil {
+			return err
+		}
+		b := &browser{t: t, http: http.Client{Jar: jar, Timeout: time.Minute}}
+		if page := b.must(address); !strings.Contains(page, "case upgrade") || strings.Contains(page, "records reindex") {
+			t.Errorf("the first page: %s", page)
+		}
+		base, _, _ := strings.Cut(address, "/open")
+		if code, page := b.get(base + "/records?q=one"); code != http.StatusBadRequest || !strings.Contains(page, "case upgrade") || !strings.Contains(page, `value="one"`) {
+			t.Errorf("a search: %d %s", code, page)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// Pages asked for at the same time do not disturb each other, and one that is given up breaks nothing.
+func TestRequestsAtOnce(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, 64))
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{note(art.ID, "one", time.Unix(1e9, 0))})
+	var said strings.Builder
+	s, err := New(c, &said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Run(context.Background(), func(_ context.Context, address string) error {
+		b := open(t, address)
+		var wg sync.WaitGroup
+		for i := range 24 {
+			wg.Go(func() {
+				ctx, cancel := context.WithCancel(context.Background())
+				defer cancel()
+				path := []string{"/", "/records", "/records?q=one", "/timeline"}[i%4]
+				req, err := http.NewRequestWithContext(ctx, http.MethodGet, b.base+path, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if i%3 == 0 {
+					time.AfterFunc(time.Duration(i)*time.Millisecond/4, cancel)
+				}
+				res, err := b.http.Do(req)
+				if err != nil {
+					if i%3 != 0 {
+						t.Error(err)
+					}
+					return
+				}
+				defer func() { _ = res.Body.Close() }()
+				page, err := io.ReadAll(res.Body)
+				if i%3 != 0 && (err != nil || res.StatusCode != http.StatusOK || !strings.Contains(string(page), "RECCASE")) {
+					t.Errorf("%s: %d %v", path, res.StatusCode, err)
+				}
+			})
+		}
+		wg.Wait()
+		if got := listed(b.must("/records")); len(got) != 1 {
+			t.Errorf("afterwards: %v", got)
+		}
+		return nil
+	})
+	if err != nil || said.String() != "" {
+		t.Errorf("%v, said %q", err, said.String())
+	}
+}
+
+// What goes to the terminal holds no control character, whoever wrote it.
+func TestLogIsEscaped(t *testing.T) {
+	var said strings.Builder
+	s, err := New(recordstest.NewCase(t), &said)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.log.Print("a\x1b[2Jb\u202ec")
+	if got := said.String(); strings.ContainsAny(got, "\x1b\u202e") || !strings.HasSuffix(got, "c\n") {
+		t.Errorf("%q", got)
 	}
 }

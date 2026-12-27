@@ -110,8 +110,8 @@ func scaleReport(t *testing.T, kinds int) uint64 {
 	}
 	var placed, unplaced int64
 	err = c.ReadTx(ctx, func(h evidence.ReadHandle) error {
-		const q = `SELECT (SELECT present.Count(*) FROM records WHERE ts IS NOT NULL AND ts_basis %[1]s 'local-unknown') +
-			(SELECT present.Count(*) FROM record_times WHERE ts_basis %[1]s 'local-unknown')`
+		const q = `SELECT (SELECT count(*) FROM records WHERE ts IS NOT NULL AND ts_basis %[1]s 'local-unknown') +
+			(SELECT count(*) FROM record_times WHERE ts_basis %[1]s 'local-unknown')`
 		if err := h.QueryRow(fmt.Sprintf(q, "<>")).Scan(&placed); err != nil {
 			return err
 		}

@@ -8,7 +8,6 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rbenzing/minutiae/internal/browserpdf"
-	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/gui"
 )
 
@@ -49,10 +48,26 @@ func newGUICmd(d Deps, opts *rootOptions) *cobra.Command {
 		}
 		fmt.Fprintf(d.Out, "case %s is open in a window; it is held until the window is closed (or Ctrl-C here)\n", printable(c.Meta.ID))
 		err = s.Run(cmd.Context(), func(ctx context.Context, address string) error { return openWindow(b, ctx, address) })
-		if cmd.Context().Err() != nil && errors.Is(err, context.Canceled) && !errors.Is(err, evidence.ErrIntegrity) {
-			return nil // Ctrl-C is a way to end it
+		if cmd.Context().Err() != nil { // Ctrl-C is a way to end it
+			return besidesCancel(err)
 		}
 		return err
 	}
 	return cmd
+}
+
+// besidesCancel is err without the errors that only say that it was cancelled: what else went wrong stays.
+func besidesCancel(err error) error {
+	if !errors.Is(err, context.Canceled) {
+		return err
+	}
+	var many interface{ Unwrap() []error }
+	if !errors.As(err, &many) {
+		return nil
+	}
+	var rest []error
+	for _, e := range many.Unwrap() {
+		rest = append(rest, besidesCancel(e))
+	}
+	return errors.Join(rest...)
 }

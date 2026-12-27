@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/rbenzing/minutiae/internal/browserpdf"
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
 
@@ -51,7 +53,12 @@ func firstPage(ctx context.Context, address string) (string, error) {
 
 func TestGUICommand(t *testing.T) {
 	var page string
-	dir := windowCase(t, func(ctx context.Context, address string) (err error) {
+	var dir string
+	dir = windowCase(t, func(ctx context.Context, address string) (err error) {
+		if c, err := evidence.Open(dir); err == nil {
+			_ = c.Close()
+			t.Error("the case can be opened while the window shows it")
+		}
 		page, err = firstPage(ctx, address)
 		return err
 	})
@@ -96,6 +103,33 @@ func TestGUICommandIntegrity(t *testing.T) {
 	})
 	if _, errOut, code := runCLI(t, "gui", "--case", dir); code != ExitIntegrity {
 		t.Errorf("exit %d %s", code, errOut)
+	}
+}
+
+// Ctrl-C ends the window without an error, but does not hide what went wrong while it ended.
+func TestGUICommandCancelled(t *testing.T) {
+	left := errors.New("browser profile left behind: X")
+	for _, tc := range []struct {
+		also error
+		code int
+	}{{nil, ExitOK}, {left, ExitError}} {
+		ctx, cancel := context.WithCancel(context.Background())
+		dir := windowCase(t, func(ctx context.Context, address string) error {
+			if _, err := firstPage(ctx, address); err != nil {
+				return err
+			}
+			cancel()
+			<-ctx.Done()
+			return errors.Join(fmt.Errorf("window: %w", context.Cause(ctx)), tc.also)
+		})
+		var o, e strings.Builder
+		root := newRootCmd(Deps{In: strings.NewReader(""), Out: &o, Err: &e})
+		root.SetArgs([]string{"gui", "--case", dir})
+		err := root.ExecuteContext(ctx)
+		cancel()
+		if ExitCode(err) != tc.code || errors.Is(err, context.Canceled) || errors.Is(err, left) != (tc.also != nil) {
+			t.Errorf("%v: exit %d, %v", tc.also, ExitCode(err), err)
+		}
 	}
 }
 

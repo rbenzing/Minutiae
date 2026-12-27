@@ -14,8 +14,11 @@ import (
 	"html/template"
 	"io"
 	"log"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -24,6 +27,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/present"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
 // policy lets a page load the style sheet and send its form back here, and nothing else: no script, no picture, no other
@@ -59,6 +63,8 @@ type Server struct {
 	session    string // the cookie of the window
 	keyIsTaken atomic.Bool
 
+	searchLimit time.Duration
+
 	mu        sync.Mutex
 	summary   *summary // the numbers of the first page: nothing changes them while the case is held
 	integrity error    // the first integrity failure a page met
@@ -70,13 +76,13 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{c: c, r: r, log: log.New(logTo, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret()}
+	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit}
 	s.mux.HandleFunc("/{$}", s.page(s.overview))
-	s.mux.HandleFunc("/records", s.page(s.records))
-	s.mux.HandleFunc("/record", s.page(s.record))
-	s.mux.HandleFunc("/timeline", s.page(s.timeline))
-	s.mux.HandleFunc("/artifacts", s.page(s.artifacts))
-	s.mux.HandleFunc("/artifact", s.page(s.artifact))
+	s.mux.HandleFunc("/records", s.page(s.records, append(listFields, "q", "mode", "untimed")...))
+	s.mux.HandleFunc("/record", s.page(s.record, "id"))
+	s.mux.HandleFunc("/timeline", s.page(s.timeline, append(listFields, "q", "zone")...))
+	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
+	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
 	s.mux.HandleFunc("/", s.page(func(*http.Request) (view, error) {
 		return view{}, failure{http.StatusNotFound, "There is no such page."}
 	}))
@@ -85,6 +91,16 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 		_, _ = io.WriteString(w, present.Style+ownStyle) // a window that is gone needs no answer
 	})
 	return s, nil
+}
+
+// escaped writes to w what is given to it, with control and hidden characters escaped: an error can hold device text.
+type escaped struct{ w io.Writer }
+
+func (e escaped) Write(b []byte) (int, error) {
+	if _, err := io.WriteString(e.w, safetext.Multiline(string(b))); err != nil {
+		return 0, err
+	}
+	return len(b), nil
 }
 
 func secret() string {
@@ -180,10 +196,33 @@ type failure struct {
 
 func (f failure) Error() string { return f.text }
 
-// page writes what show returns. A page is made whole before the first byte is sent, so half a page is never shown.
-func (s *Server) page(show func(*http.Request) (view, error)) http.HandlerFunc {
+// understood refuses an address with a part that would be ignored: one that cannot be read, or a field that the page does
+// not have or that is there twice.
+func understood(r *http.Request, fields []string) error {
+	v, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return failure{http.StatusBadRequest, "The address cannot be read: " + err.Error()}
+	}
+	for _, k := range slices.Sorted(maps.Keys(v)) {
+		switch {
+		case !slices.Contains(fields, k):
+			return failure{http.StatusBadRequest, fmt.Sprintf("The address has the field %q, which this page does not have.", k)}
+		case len(v[k]) > 1:
+			return failure{http.StatusBadRequest, fmt.Sprintf("The address has the field %q more than once.", k)}
+		}
+	}
+	return nil
+}
+
+// page writes what show returns for an address that holds no other fields than these. A page is made whole before the
+// first byte is sent, so half a page is never shown.
+func (s *Server) page(show func(*http.Request) (view, error), fields ...string) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		v, err := show(r)
+		var v view
+		err := understood(r, fields)
+		if err == nil {
+			v, err = show(r)
+		}
 		if err != nil {
 			v = s.failed(r, err)
 		}

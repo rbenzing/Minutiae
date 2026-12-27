@@ -18,7 +18,7 @@
 <h2>Records</h2>{{template "fields" .Records}}
 {{if .Types}}<table><thead><tr><th scope="col">type</th><th scope="col">records</th><th scope="col">earliest</th><th scope="col">latest</th></tr></thead><tbody>
 {{range .Types}}<tr><td dir="auto"><a href="/records?type={{.Type}}">{{template "value" .Title}}</a></td><td>{{count .Count}}</td><td>{{.First}}</td><td>{{.Last}}</td></tr>
-{{end}}</tbody></table>{{if .More}}<p class="note">The case holds more types than are listed here.</p>{{end}}{{else}}<p>The case holds no record. Records come from minutiae parse.</p>{{end}}
+{{end}}</tbody></table><p class="note">A local time of unknown zone counts here as if it were UTC; the list of records marks it ~local.</p>{{if .More}}<p class="note">The case holds more types than are listed here.</p>{{end}}{{else}}<p>The case holds no record. Records come from minutiae parse.</p>{{end}}
 {{end}}
 
 {{define "options"}}{{range .}}<option value="{{.Value}}"{{if .On}} selected{{end}}>{{text .Label}}</option>{{end}}{{end}}
@@ -56,12 +56,13 @@
 {{define "artifacts"}}<form method="get" action="/artifacts"><label class="wide">Path, id or hash<input type="search" name="q" value="{{.Text}}" autocomplete="off"></label><button>Show</button> <a href="/artifacts">Clear</a></form>
 <p>{{.Count}}</p>
 {{if .Artifacts}}<table><thead><tr><th scope="col">artifact</th><th scope="col">path in the case</th><th scope="col">kind</th><th scope="col">bytes</th><th scope="col">state</th></tr></thead><tbody>
-{{range .Artifacts}}<tr><td><a href="/artifact?id={{.ID}}">{{template "inline" .ID}}</a></td><td dir="auto">{{template "value" .Path}}</td><td>{{template "inline" .Source.Kind}}</td><td>{{count .Size}}</td><td class="state">{{if .Incomplete}}incomplete{{else}}whole{{end}}</td></tr>
+{{range .Artifacts}}<tr><td><a href="/artifact?id={{.ID}}">{{template "inline" .ID}}</a></td><td dir="auto">{{template "value" .Path}}</td><td>{{template "inline" .Source.Kind}}</td><td>{{count .Size}}</td><td class="state">{{.State}}</td></tr>
 {{end}}</tbody></table>{{end}}
 <nav>{{if .Prev}}<a rel="prev" href="{{.Prev}}">Previous page</a>{{end}}{{if .Next}}<a rel="next" href="{{.Next}}">Next page</a>{{end}}</nav>
 {{end}}
 
 {{define "artifact"}}{{if .Incomplete}}<div class="warn">This artifact is incomplete: {{template "inline" .Error}}</div>{{end}}
 {{template "fields" .Fields}}
+<details><summary>The whole entry in the manifest</summary><div class="payload">{{template "json" .Entry}}</div></details>
 <nav><a href="/records?artifact={{.ID}}">Records of this artifact</a>{{if .Parent}}<a href="/artifact?id={{.Parent}}">The artifact it was made from</a>{{end}}</nav>
 {{end}}
