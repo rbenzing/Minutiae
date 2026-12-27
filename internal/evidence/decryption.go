@@ -3,6 +3,7 @@ package evidence
 import (
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // KindDecrypt is the Source.Kind of an artifact that holds the decrypted content of its parent (plan 10A). It is not a
@@ -63,6 +64,15 @@ type Decryption struct {
 func IsDecryptedBackupFile(r ManifestRecord) bool {
 	return r.Source.Kind == KindDecrypt && isDecrypted(r.Source) && r.Source.Derived.Decryption.Scheme == SchemeIOSBackup &&
 		r.Source.Derived.Decryption.Role == DecryptedFile
+}
+
+// AcquisitionOf is "artifacts/<device>/<acquisition>" of the path of an artifact, or "".
+func AcquisitionOf(path string) string {
+	parts := strings.SplitN(path, "/", 4)
+	if len(parts) != 4 {
+		return ""
+	}
+	return strings.Join(parts[:3], "/")
 }
 
 func isDecrypted(src Source) bool { return src.Derived != nil && src.Derived.Decryption != nil }
@@ -221,8 +231,13 @@ func backupProblems(r, parent ManifestRecord, known bool, byID map[string]Manife
 			add("names Manifest.db %q but is decrypted from %q", x.Database, r.Source.Derived.ParentID)
 		}
 	case DecryptedFile:
-		if _, ok := byID[x.Database]; !ok || x.Database == r.Source.Derived.ParentID {
+		db, ok := byID[x.Database]
+		dir, _, _ := strings.Cut(parent.Source.RemotePath, "/")
+		switch {
+		case !ok || x.Database == r.Source.Derived.ParentID:
 			add("names Manifest.db %q, which is not another artifact of this case", x.Database)
+		case known && (db.Source.Kind != "backup" || db.Source.RemotePath != dir+"/Manifest.db" || AcquisitionOf(db.Path) != AcquisitionOf(parent.Path)):
+			add("names artifact %q, which is not the Manifest.db of its backup", x.Database)
 		}
 	default:
 		add("has the unknown role %q", x.Role)

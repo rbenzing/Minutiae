@@ -184,7 +184,7 @@ type Member struct {
 	Snapshot                 *parse.SnapshotInfo
 	NamerSource              *ArtifactRef // the Manifest.db that named it (the ios-backup namer only)
 
-	original string // of a decrypted backup file: the acquisition of its encrypted original
+	original *evidence.ManifestRecord // of a decrypted backup file: its encrypted original
 }
 
 // Reasons decided from the manifest alone, which hold for every parser (a scan lists them once per artifact).
@@ -249,7 +249,7 @@ func (c *candidate) member(role string, env Env) Member {
 	}
 	if evidence.IsDecryptedBackupFile(c.rec) && env.record != nil {
 		if p, ok := env.record(namingID(c.rec)); ok {
-			m.original = acquisitionOf(p)
+			m.original = &p
 		}
 	}
 	if !c.named {

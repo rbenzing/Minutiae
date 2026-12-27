@@ -113,7 +113,7 @@ func TestDecryptBackupWritesEveryFileItCan(t *testing.T) {
 		reason      string
 	}{
 		"": {true, true, ""}, "size": {true, true, "20 bytes"}, "padding": {true, false, "padding"}, "cut": {true, false, "padding"},
-		"nokey": {reason: "holds no key"}, "unlisted": {reason: "not listed"}, "badrow": {reason: "unreadable"}, "device": {reason: "bound to the device"},
+		"nokey": {reason: "holds no key"}, "emptynokey": {true, true, ""}, "unlisted": {reason: "not listed"}, "badrow": {reason: "unreadable"}, "device": {reason: "bound to the device"},
 	}
 	copies := 1
 	for _, f := range fx.expect.Files {
@@ -144,8 +144,15 @@ func TestDecryptBackupWritesEveryFileItCan(t *testing.T) {
 			t.Errorf("%s: warned %v, want the reason %q in %+v", f.Path, warned, w.reason, res.Warnings)
 		}
 	}
-	if len(res.Artifacts) != copies || res.Files != 7 || res.NotDecrypted != 4 || res.OtherDomain != 0 {
+	if len(res.Artifacts) != copies || res.Files != 8 || res.NotDecrypted != 4 || res.OtherDomain != 0 {
 		t.Errorf("%d artifacts, want %d; %d whole, %d not decrypted, %d of other domains", len(res.Artifacts), copies, res.Files, res.NotDecrypted, res.OtherDomain)
+	}
+	reasons := 0
+	for _, n := range res.NotDecryptedBy {
+		reasons += n
+	}
+	if reasons != res.NotDecrypted || res.NotDecryptedBy["the file record holds no key"] != 1 {
+		t.Errorf("files without a copy by reason: %v", res.NotDecryptedBy)
 	}
 	acts := strings.Join(auditActions(t, c), " ")
 	if s, a := strings.Index(acts, "analysis.start"), strings.LastIndex(acts, "artifact.create"); s < 0 || a < s {
@@ -174,7 +181,7 @@ func TestDecryptBackupOfOneDomain(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(res.Artifacts) != 2 || res.Files != 2 || res.OtherDomain != 10 && res.OtherDomain != 9 {
+	if len(res.Artifacts) != 2 || res.Files != 2 || res.OtherDomain != 11 && res.OtherDomain != 10 {
 		t.Errorf("%d artifacts, %d whole, %d of other domains", len(res.Artifacts), res.Files, res.OtherDomain)
 	}
 	if len(res.UnknownDomains) != 1 || res.UnknownDomains[0] != "NoSuchDomain" {
@@ -247,5 +254,29 @@ func TestDecryptBackupChangedFileIsIntegrity(t *testing.T) {
 				t.Errorf("%s: the copy of a changed file is not incomplete", name)
 			}
 		}
+	}
+}
+
+// A backup whose Manifest.db is plain (no ManifestKey) and was only partly copied would name files as not listed that are.
+func TestDecryptBackupRefusesAPartlyCopiedPlainManifest(t *testing.T) {
+	fx := loadBackup(t)
+	fx.files["Manifest.plist"] = bytes.Replace(fx.files["Manifest.plist"], []byte("ManifestKey"), []byte("ManifestXey"), 1)
+	delete(fx.files, "Manifest.db")
+	c := newCase(t)
+	fx.add(t, c, "acq")
+	remote := fx.expect.UDID + "/Manifest.db"
+	w, err := c.NewArtifact("DEV", "acq", "backup/"+remote, evidence.Source{Kind: "backup", DeviceID: "DEV", RemotePath: remote})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.Write([]byte("SQLite format 3")); err != nil {
+		t.Fatal(err)
+	}
+	db, err := w.Abort(errors.New("cut short"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res, err := examine.DecryptBackup(context.Background(), c, db.ID, nil, fx.password(t)); !errors.Is(err, examine.ErrBackupManifestDamaged) || len(res.Artifacts) != 0 {
+		t.Errorf("%v, %d artifacts", err, len(res.Artifacts))
 	}
 }

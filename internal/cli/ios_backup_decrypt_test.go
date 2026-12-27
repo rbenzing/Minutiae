@@ -140,7 +140,7 @@ func TestBackupDecryptJSONAndTheLogOfACopy(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &res); code != 0 || err != nil {
 		t.Fatalf("exit %d, %v: %s", code, err, out)
 	}
-	if res.HeldFiles != 12 || res.Whole != 5 || res.Incomplete != 2 || res.NotDecrypted != 4 || res.OtherDomains != 1 || !slices.Equal(res.UnknownDomains, []string{"Nowhere"}) {
+	if res.HeldFiles != 13 || res.Whole != 6 || res.NotDecryptedBy["the file record holds no key"] != 1 || res.Incomplete != 2 || res.NotDecrypted != 4 || res.OtherDomains != 1 || !slices.Equal(res.UnknownDomains, []string{"Nowhere"}) {
 		t.Errorf("%+v", res)
 	}
 	byParent := map[string]string{}

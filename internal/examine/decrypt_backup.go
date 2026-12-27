@@ -21,8 +21,8 @@ var (
 	ErrNotBackupManifest = errors.New("not the Manifest.db of a complete iOS backup")
 	// ErrBackupNotEncrypted: the Manifest.plist says so.
 	ErrBackupNotEncrypted = errors.New("the backup is not encrypted")
-	// ErrBackupManifestDamaged: Manifest.db did not decrypt to a whole database, so it names no file.
-	ErrBackupManifestDamaged = errors.New("the decrypted Manifest.db is damaged")
+	// ErrBackupManifestDamaged: Manifest.db is not whole, so a file it does not name may still be listed in it.
+	ErrBackupManifestDamaged = errors.New("the Manifest.db is damaged or incomplete")
 )
 
 // backupMemory bounds what the reading of Manifest.plist and Manifest.db may hold.
@@ -43,10 +43,22 @@ func (b *memBudget) Free(n int64) { b.left += n }
 // BackupSummary is the Summary of DecryptBackup and what became of the files that have no copy.
 type BackupSummary struct {
 	Summary
-	HeldFiles      int      // files of the backup the case holds, without its Manifest files
-	NotDecrypted   int      // held files without a copy, each with a warning
-	OtherDomain    int      // held files of domains that were not asked for
-	UnknownDomains []string // domains asked for that name no held file
+	HeldFiles      int            // files of the backup the case holds, without its Manifest files
+	NotDecrypted   int            // held files without a copy, each with a warning
+	NotDecryptedBy map[string]int // the same files by reason
+	OtherDomain    int            // held files of domains that were not asked for
+	UnknownDomains []string       // domains asked for that name no held file
+}
+
+// maxReasons bounds the reasons NotDecryptedBy tells apart; the files of any further reason are counted together.
+const maxReasons = 32
+
+func (s *BackupSummary) countNotDecrypted(why string) {
+	s.NotDecrypted++
+	if _, has := s.NotDecryptedBy[why]; !has && len(s.NotDecryptedBy) >= maxReasons {
+		why = "other reasons"
+	}
+	s.NotDecryptedBy[why]++
 }
 
 // backupSet are the held files of one backup: one acquisition, one backup directory.
@@ -57,15 +69,6 @@ type backupSet struct {
 	logs      []evidence.ManifestRecord
 }
 
-// acquisitionOf is "artifacts/<device>/<acquisition>/" of a manifest path, or "".
-func acquisitionOf(p string) string {
-	parts := strings.SplitN(p, "/", 4)
-	if len(parts) != 4 {
-		return ""
-	}
-	return strings.Join(parts[:3], "/") + "/"
-}
-
 func findBackup(recs []evidence.ManifestRecord, dbID string) (backupSet, error) {
 	set := backupSet{ids: map[string]string{}}
 	i := slices.IndexFunc(recs, func(r evidence.ManifestRecord) bool { return r.ID == dbID })
@@ -74,13 +77,13 @@ func findBackup(recs []evidence.ManifestRecord, dbID string) (backupSet, error) 
 	}
 	set.db = recs[i]
 	dir, name, _ := strings.Cut(set.db.Source.RemotePath, "/")
-	acq := acquisitionOf(set.db.Path)
+	acq := evidence.AcquisitionOf(set.db.Path)
 	if set.db.Source.Kind != "backup" || name != "Manifest.db" || dir == "" || acq == "" {
 		return set, fmt.Errorf("%w: artifact %s", ErrNotBackupManifest, dbID)
 	}
 	plists := 0
 	for _, r := range recs {
-		if r.Source.Kind != "backup" || acquisitionOf(r.Path) != acq {
+		if r.Source.Kind != "backup" || evidence.AcquisitionOf(r.Path) != acq {
 			continue
 		}
 		switch r.Source.RemotePath {
@@ -126,11 +129,12 @@ func DecryptBackup(ctx context.Context, c *evidence.Case, dbID string, domains [
 		"parent_id": set.db.ID, "parent_sha256": set.db.SHA256, "plist_id": set.plist.ID, "plist_sha256": set.plist.SHA256,
 		"held_files": len(set.files), "domains": append([]string{}, domains...),
 	}
-	b.out.HeldFiles = len(set.files)
+	b.out.HeldFiles, b.out.NotDecryptedBy = len(set.files), map[string]int{}
 	b.out.Summary, err = runAnalysis(c, set.db.Source.DeviceID, "backup-decrypt", details, func(a *analysis) error {
 		b.a = a
 		err := b.run(material, pw)
 		a.setEnd("not_decrypted", b.out.NotDecrypted)
+		a.setEnd("not_decrypted_by", b.out.NotDecryptedBy)
 		a.setEnd("other_domain", b.out.OtherDomain)
 		return err
 	})
@@ -239,6 +243,9 @@ func (b *backupRun) manifest(wrapped []byte) (*iosbackup.Files, error) {
 		f, _, err := b.a.c.OpenArtifactIn(b.ix, id)
 		return f, err
 	}
+	if wrapped == nil && rec.Incomplete {
+		return nil, fmt.Errorf("%w: %s", ErrBackupManifestDamaged, rec.Error)
+	}
 	if wrapped != nil {
 		key, err := b.keys.FileKey(wrapped)
 		if err != nil {
@@ -295,7 +302,7 @@ func (b *backupRun) choose(files *iosbackup.Files) (todo []backupJob, planned in
 	for _, rec := range b.set.files {
 		id := b.set.ids[rec.ID]
 		skip := func(why string) error {
-			b.out.NotDecrypted++
+			b.out.countNotDecrypted(why)
 			return b.a.warn(rec.Path, "not decrypted: "+why)
 		}
 		entry, state, why := files.Lookup(id)
@@ -310,6 +317,11 @@ func (b *backupRun) choose(files *iosbackup.Files) (todo []backupJob, planned in
 		switch {
 		case state != iosbackup.Mapped:
 			err = skip(why)
+		case crypt.WrappedKey == nil && crypt.HasSize && crypt.Size == 0 && rec.Size == 0 && !rec.Incomplete:
+			// an empty file needs no key: its copy is the empty file, so that a database finds its empty log
+			note := b.note(evidence.DecryptedFile, backupcrypt.FileKey{})
+			note.DeclaredSize = &crypt.Size
+			todo = append(todo, backupJob{rec: rec, note: note})
 		case !has || crypt.WrappedKey == nil:
 			err = skip(crypt.Reason)
 		default:
@@ -354,7 +366,13 @@ func (b *backupRun) write(in evidence.ManifestRecord, key backupcrypt.FileKey, n
 		return evidence.ManifestRecord{}, &caseWriteError{err}
 	}
 	h := sha256.New()
-	res, err := key.Decrypt(b.ctx, io.TeeReader(io.LimitReader(f, in.Size+1), h), w)
+	enc := io.TeeReader(io.LimitReader(f, in.Size+1), h)
+	res := backupcrypt.Result{Padding: backupcrypt.PaddingEmpty}
+	if in.Size == 0 { // perhaps without a key; a byte that is there now fails the hash
+		_, err = io.Copy(io.Discard, enc)
+	} else {
+		res, err = key.Decrypt(b.ctx, enc, w)
+	}
 	note.Padding, note.TailBytes = string(res.Padding), res.Tail
 	if err == nil {
 		err = sameHash(in, [sha256.Size]byte(h.Sum(nil)))

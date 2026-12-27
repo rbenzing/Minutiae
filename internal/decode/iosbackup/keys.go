@@ -13,6 +13,10 @@ import (
 // ErrNoKeys: Manifest.plist holds no usable key bag.
 var ErrNoKeys = errors.New("iosbackup: no usable key bag in Manifest.plist")
 
+// maxFileRecord bounds the file record of one Files row. A real one has about 1 KB, more with extended attributes; decoded,
+// a record of this size stays far below the memory the whole backup may take.
+const maxFileRecord = 256 << 10
+
 // KeyMaterial are the wrapped keys of an encrypted backup, as Manifest.plist stores them.
 type KeyMaterial struct {
 	KeyBag      []byte
@@ -76,6 +80,8 @@ func readCrypt(r sqlitedb.Row, col int, damaged bool, b sqlitedb.Budget) (Crypt,
 		return Crypt{Reason: "the Files row has no file record"}, nil
 	case !ok:
 		return Crypt{Reason: "the file record is not readable as data"}, nil
+	case len(blob) > maxFileRecord:
+		return Crypt{Reason: "the file record is too large"}, nil
 	}
 	var c Crypt
 	state := keyed.Read(blob, b, func(a *keyed.Archive, root any) bool {

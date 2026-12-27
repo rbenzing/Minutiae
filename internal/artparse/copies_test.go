@@ -114,3 +114,61 @@ func TestCompanionWithoutACopyIsNamed(t *testing.T) {
 		t.Errorf("copies that differ: %+v, %v", sib, err)
 	}
 }
+
+// A parser sees a copy as the backup file it stands for, so two backups of one acquisition stay apart, and a file that has no
+// copy yet is still a file of its own backup.
+func TestLookupTellsTheBackupOfACopy(t *testing.T) {
+	bc := newBackupCase(t)
+	sms, att := smsDomain+"/"+smsRel, attDomain+"/"+attRel
+	mk := func(dir string, attCopy bool) (*bres, evidence.ManifestRecord) {
+		r := bc.add(bspec{dev: "UDID1", dir: dir, files: []bfile{{domain: smsDomain, rel: smsRel, data: "enc-" + dir}, {domain: attDomain, rel: attRel, data: "att-" + dir}}, plist: plistYes, manifest: randomBytes(4096)})
+		db := manifestBytes(false, []frow{
+			{id: r.fileIDOf[sms], domain: smsDomain, rel: smsRel, flags: 1}, {id: r.fileIDOf[att], domain: attDomain, rel: attRel, flags: 1},
+		})
+		run := "run-" + dir
+		bc.copyOf(run, evidence.DecryptedManifest, r.db, r.db, db, true)
+		bc.copyOf(run, evidence.DecryptedFile, r.files[sms], r.db, []byte("SMSDB"), true)
+		if !attCopy {
+			return r, r.files[att]
+		}
+		return r, bc.copyOf(run, evidence.DecryptedFile, r.files[att], r.db, []byte("JPG"), true)
+	}
+	r1, att1 := mk("UDID1", true)
+	r2, att2 := mk("UDID2", false)
+	h := bc.host(nil)
+	snap, err := h.TakeSnapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := h.ResolveBackups(t.Context(), snap); err != nil {
+		t.Fatal(err)
+	}
+	jobs, _, err := h.Discover(t.Context(), snap, artparse.Selection{})
+	if err != nil || len(jobs) != 2 {
+		t.Fatalf("%d jobs, %v", len(jobs), err)
+	}
+	for _, j := range jobs {
+		b, err := artparse.OpenBundle(t.Context(), h, snap, j, "p1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		in := b.Input(false)
+		own, file := r1, att1
+		if j.Primary.Artifact.Source.Derived.ParentID == r2.files[sms].ID {
+			own, file = r2, att2
+		}
+		if s := in.Primary.Source; s.Kind != "backup" || s.RemotePath != own.files[sms].Source.RemotePath || in.Primary.Acquisition != own.key {
+			t.Errorf("the database of %s: %+v of %q", own.dir, s, in.Primary.Acquisition)
+		}
+		found := in.Lookup.Find("ios:" + att)
+		if len(found) != 2 {
+			t.Fatalf("%d files, want that of each backup", len(found))
+		}
+		for _, a := range found {
+			if a.Source.Kind != "backup" || a.Acquisition != own.key || (a.ID == file.ID) != strings.HasPrefix(a.Source.RemotePath, own.dir+"/") {
+				t.Errorf("job of %s: %s is %+v of %q", own.dir, a.ID, a.Source, a.Acquisition)
+			}
+		}
+		b.Close()
+	}
+}

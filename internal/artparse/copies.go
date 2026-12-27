@@ -2,6 +2,7 @@ package artparse
 
 import (
 	"github.com/rbenzing/minutiae/internal/evidence"
+	"github.com/rbenzing/minutiae/internal/parse"
 )
 
 // namingID is the id of the record that gives a decrypted copy its logical path: for a file of an iOS backup its own
@@ -48,10 +49,20 @@ func (s *Snapshot) readAsCopy(m evidence.ManifestRecord) bool {
 // acquisitionOf is the acquisition a member belongs to: a decrypted backup file belongs to that of its backup, so files that
 // different runs decrypted are found from each other.
 func (m Member) acquisitionOf() string {
-	if m.original != "" {
-		return m.original
+	if m.original != nil {
+		return acquisitionOf(*m.original)
 	}
 	return acquisitionOf(m.Artifact)
+}
+
+// sourceInfo is what a parser sees as the source of a member: a decrypted backup file is the file of the backup it stands
+// for, so that a parser tells the backups of one acquisition apart by their directory.
+func (m Member) sourceInfo() parse.SourceInfo {
+	si := SourceInfo(m.Artifact)
+	if m.original != nil {
+		si.Kind, si.RemotePath = m.original.Source.Kind, m.original.Source.RemotePath
+	}
+	return si
 }
 
 // decryptedManifest is the decrypted copy of the Manifest.db id, nil when there is none. Copies that differ cannot both be

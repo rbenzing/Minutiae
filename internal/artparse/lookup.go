@@ -96,7 +96,7 @@ func (l *lookuper) artifactOf(c *candidate) parse.Artifact {
 	return parse.Artifact{
 		ID: rec.ID, SHA256: rec.SHA256, Platform: mb.Platform, Logical: mb.Logical,
 		Acquisition: mb.acquisitionOf(),
-		Size:        rec.Size, Incomplete: rec.Incomplete, Source: SourceInfo(rec),
+		Size:        rec.Size, Incomplete: rec.Incomplete, Source: mb.sourceInfo(),
 	}
 }
 

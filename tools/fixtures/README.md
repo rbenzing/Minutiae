@@ -4009,7 +4009,7 @@ python -B tools/fixtures/sqlcipher.py --module-dir <unpacked wheel> --out intern
 `ios_backup_encrypted.py` (Python 3.13, no Docker, not part of `gen.sh all`) writes one encrypted backup with a cipher of its
 own, which checks itself against FIPS 197 and RFC 3394 first, and `expect.json`, the hashes of the plain contents. It holds
 the `ios17-wal` messages database with its log, and one file for each thing that can go wrong (padding, a cut end, a key
-bound to the device, no key, no row, a damaged row, another size). The password and the keys protect nothing. No real backup
+bound to the device, no key, an empty file without a key, no row, a damaged row, another size). The password and the keys protect nothing. No real backup
 was used. The tests of `internal/decode/{backupcrypt,iosbackup}`, `internal/examine`, `internal/artparse` and `internal/cli`
 share the file. Regenerate it whenever `ios17-wal` changes:
 

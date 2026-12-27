@@ -12,6 +12,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/decode/iosbackup"
 	"github.com/rbenzing/minutiae/internal/decode/sqlitedb"
 	"github.com/rbenzing/minutiae/internal/parse"
+	"github.com/rbenzing/minutiae/internal/sqlitefile/sqlitetest"
 )
 
 func encryptedBackup(t *testing.T) map[string][]byte {
@@ -79,5 +80,24 @@ func TestFilesCryptStatesWhyAFileHasNoKey(t *testing.T) {
 	var ue *sqlitedb.UnsupportedSchemaError
 	if _, err := iosbackup.ReadFiles(context.Background(), filesOf(manifestBuilder(noFile, row).Bytes()), bud.View(), wantIDs(fid(1)), iosbackup.Options{Keys: true}); !errors.As(err, &ue) {
 		t.Errorf("no file column: %v", err)
+	}
+}
+
+// One huge file record is a file without a key; the other files of the backup keep theirs.
+func TestFilesCryptRefusesAHugeRecordAlone(t *testing.T) {
+	huge := []byte(xmlHead + "<array>" + strings.Repeat("<true/>", 600_000) + "</array></plist>")
+	b := sqlitetest.New(sqlitetest.Options{})
+	tb := b.CreateTable("Files", filesDDL)
+	tb.Insert(1, fid(1), "HomeDomain", "a", int64(1), huge)
+	tb.Insert(2, fid(2), "HomeDomain", "b", int64(1), nil)
+	f, err := iosbackup.ReadFiles(context.Background(), filesOf(b.Bytes()), budget(), wantIDs(fid(1), fid(2)), iosbackup.Options{Keys: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c, ok := f.Crypt(fid(1)); !ok || c.WrappedKey != nil || !strings.Contains(c.Reason, "too large") {
+		t.Errorf("the huge record: %+v %v", c, ok)
+	}
+	if _, ok := f.Crypt(fid(2)); !ok {
+		t.Error("the row after it is lost")
 	}
 }

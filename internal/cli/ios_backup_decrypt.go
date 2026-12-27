@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -28,11 +29,12 @@ type backupCopyJSON struct {
 
 type backupDecryptJSON struct {
 	AnalysisID     string           `json:"analysis_id"`
-	HeldFiles      int              `json:"held_files"`    // files of the backup in the case, without Manifest.db
-	Whole          int              `json:"whole"`         // of these, decrypted whole
-	Incomplete     int              `json:"incomplete"`    // decrypted, their end in doubt
-	NotDecrypted   int              `json:"not_decrypted"` // no copy, a warning each
-	OtherDomains   int              `json:"other_domains"` // not asked for
+	HeldFiles      int              `json:"held_files"`       // files of the backup in the case, without Manifest.db
+	Whole          int              `json:"whole"`            // of these, decrypted whole
+	Incomplete     int              `json:"incomplete"`       // decrypted, their end in doubt
+	NotDecrypted   int              `json:"not_decrypted"`    // no copy, a warning each
+	NotDecryptedBy map[string]int   `json:"not_decrypted_by"` // the same by reason
+	OtherDomains   int              `json:"other_domains"`    // not asked for
 	UnknownDomains []string         `json:"unknown_domains"`
 	Artifacts      []backupCopyJSON `json:"artifacts"`
 	Warnings       []warningJSON    `json:"warnings"` // the first ones; the audit log has more
@@ -113,7 +115,7 @@ func readPasswordFile(stdin io.Reader, name string) (backupcrypt.Password, error
 
 func printBackupDecrypted(w io.Writer, res examine.BackupSummary, asJSON bool) error {
 	out := backupDecryptJSON{
-		AnalysisID: res.AnalysisID, HeldFiles: res.HeldFiles, NotDecrypted: res.NotDecrypted, OtherDomains: res.OtherDomain,
+		AnalysisID: res.AnalysisID, HeldFiles: res.HeldFiles, NotDecrypted: res.NotDecrypted, NotDecryptedBy: res.NotDecryptedBy, OtherDomains: res.OtherDomain,
 		UnknownDomains: append([]string{}, res.UnknownDomains...), Artifacts: []backupCopyJSON{}, Warnings: []warningJSON{}, WarningsTotal: res.Skipped,
 	}
 	for _, a := range res.Artifacts {
@@ -138,6 +140,9 @@ func printBackupDecrypted(w io.Writer, res examine.BackupSummary, asJSON bool) e
 	fmt.Fprintf(w, "analysis %s\n", printable(out.AnalysisID))
 	fmt.Fprintf(w, "%d files of the backup are in the case: %d decrypted, %d decrypted but INCOMPLETE, %d not decrypted, %d of other domains\n",
 		out.HeldFiles, out.Whole, out.Incomplete, out.NotDecrypted, out.OtherDomains)
+	for _, why := range slices.Sorted(maps.Keys(out.NotDecryptedBy)) {
+		fmt.Fprintf(w, "  %d not decrypted: %s\n", out.NotDecryptedBy[why], printable(why))
+	}
 	for _, n := range out.UnknownDomains {
 		fmt.Fprintf(w, "no file of the domain %s was found\n", printable(n))
 	}

@@ -193,6 +193,7 @@ def main():
         (C, "Media/DCIM/100APPLE/IMG_0001.JPG", photo, 3, ""),
         (H, "Library/whole-blocks.bin", bytes(range(32)), 4, ""),
         (H, "Library/empty.bin", b"", 4, ""),
+        (H, "Library/empty-no-key.bin", b"", 0, "emptynokey"),
         (H, "Library/other-size.bin", b"longer than the row says", 4, "size"),
         (H, "Library/bad-padding.bin", b"p" * 40, 4, "padding"),
         (H, "Library/cut.bin", b"c" * 100, 4, "cut"),
@@ -211,8 +212,10 @@ def main():
         enc = cbc(key, body)
         if special == "cut":
             enc = enc[:-5]
+        if special == "emptynokey":
+            enc = b""
         size = len(data) - 4 if special == "size" else len(data)
-        blob = archive(rel, size, c, None if special == "nokey" else wrapped(c, key))
+        blob = archive(rel, size, c, None if special in ("nokey", "emptynokey") else wrapped(c, key))
         if special == "badrow":
             blob = b"bplist00 damaged"
         if special != "unlisted":

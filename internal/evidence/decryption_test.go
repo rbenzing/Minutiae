@@ -76,7 +76,10 @@ func TestVerifyChecksDecryptedArtifacts(t *testing.T) {
 
 func backupRecs() []ManifestRecord {
 	rec := func(id, parent string, size int64, x *Decryption) ManifestRecord {
-		r := ManifestRecord{ID: id, Path: "artifacts/d/a/" + id, SHA256: "sha-" + id, Size: size, Source: Source{Kind: "backup"}}
+		r := ManifestRecord{ID: id, Path: "artifacts/d/a/" + id, SHA256: "sha-" + id, Size: size, Source: Source{Kind: "backup", RemotePath: "U/" + id}}
+		if id == "db" {
+			r.Source.RemotePath = "U/Manifest.db"
+		}
 		if x != nil {
 			x.Scheme, x.Database = SchemeIOSBackup, "db"
 			r.Source = Source{Kind: KindDecrypt, Derived: &Derivation{ParentID: parent, ParentSHA256: "sha-" + parent, Decryption: x}}
@@ -109,6 +112,9 @@ func TestVerifyChecksDecryptedBackupFiles(t *testing.T) {
 		"role":                 {func(r []ManifestRecord) { x(r).Role = DecryptedDatabase }, "unknown role"},
 		"scheme":               {func(r []ManifestRecord) { x(r).Scheme = "x" }, `unknown scheme "x"`},
 		"manifest gone":        {func(r []ManifestRecord) { x(r).Database = "gone" }, `names Manifest.db "gone"`},
+		"not a manifest":       {func(r []ManifestRecord) { r[0].Source.RemotePath = "U/ab/photo" }, "is not the Manifest.db of its backup"},
+		"other backup":         {func(r []ManifestRecord) { r[0].Source.RemotePath = "V/Manifest.db" }, "is not the Manifest.db of its backup"},
+		"other acquisition":    {func(r []ManifestRecord) { r[0].Path = "artifacts/d/b/db" }, "is not the Manifest.db of its backup"},
 		"manifest is itself":   {func(r []ManifestRecord) { x(r).Database = "f" }, `names Manifest.db "f"`},
 		"of another manifest":  {func(r []ManifestRecord) { r[2].Source.Derived.Decryption.Database = "f" }, `names Manifest.db "f"`},
 		"parent incomplete":    {func(r []ManifestRecord) { r[1].Incomplete, r[3].Source.Derived.ParentIncomplete = true, true }, "original is incomplete"},
