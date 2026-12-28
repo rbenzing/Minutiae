@@ -76,14 +76,22 @@ type Answer struct {
 	Steps      []Step   `json:"steps"`
 }
 
+// CheckQuestion refuses a question that is empty or too long, with ErrQuestion.
+func CheckQuestion(question string) error {
+	if question = strings.TrimSpace(question); question == "" || utf8.RuneCountInString(question) > maxQuestion {
+		return ErrQuestion
+	}
+	return nil
+}
+
 // Ask lets the model search the case and answer the question. With an error the answer holds what was done until then.
 func Ask(ctx context.Context, m Model, t *Tools, question string) (Answer, error) {
 	return ask(ctx, m, t, question, questionTime)
 }
 
 func ask(ctx context.Context, m Model, t *Tools, question string, limit time.Duration) (Answer, error) {
-	if question = strings.TrimSpace(question); question == "" || utf8.RuneCountInString(question) > maxQuestion {
-		return Answer{}, ErrQuestion
+	if err := CheckQuestion(question); err != nil {
+		return Answer{}, err
 	}
 	ctx, cancel := context.WithTimeoutCause(ctx, limit, ErrTime)
 	defer cancel()

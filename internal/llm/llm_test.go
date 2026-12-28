@@ -11,11 +11,15 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/rbenzing/minutiae/internal/llm/llmtest"
 )
+
+func TestMain(m *testing.M) { os.Exit(llmtest.Main(m)) }
 
 func options(t *testing.T, how string) Options {
 	t.Helper()
-	model := modelFile(t, how)
+	model := llmtest.ModelFile(t, how)
 	sum, size, err := HashFile(t.Context(), model)
 	if err != nil || size != int64(len("GGUF "+how)) {
 		t.Fatal(size, err)
@@ -39,10 +43,10 @@ func started(t *testing.T, how string) (*Server, Options) {
 	return s, o
 }
 
-func whatItSaw(t *testing.T, o Options) seen {
+func whatItSaw(t *testing.T, o Options) llmtest.Seen {
 	t.Helper()
 	b, err := os.ReadFile(o.Model + ".seen")
-	var s seen
+	var s llmtest.Seen
 	if err = errors.Join(err, json.Unmarshal(b, &s)); err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +57,7 @@ func whatItSaw(t *testing.T, o Options) seen {
 func TestArgumentsArePinned(t *testing.T) {
 	_, o := started(t, "echo")
 	got := whatItSaw(t, o).Args
-	port := after(got, "--port")
+	port := llmtest.After(got, "--port")
 	want := []string{
 		"--host", "127.0.0.1", "--port", port, "--offline", "--no-ui", "--parallel", "1", "--ctx-size", "8192", "--cache-ram", "0",
 		"--log-verbosity", "1", "--jinja", "--seed", "1", "--model", o.Model,
@@ -191,7 +195,7 @@ func TestStartThatFails(t *testing.T) {
 			if how == "dies" && (!strings.Contains(err.Error(), "no memory for") || strings.Contains(err.Error(), "\x1b")) {
 				t.Errorf("what the server said is missing or not made safe: %q", err)
 			}
-			refused(t, after(whatItSaw(t, o).Args, "--port"))
+			refused(t, llmtest.After(whatItSaw(t, o).Args, "--port"))
 		})
 	}
 }
@@ -214,7 +218,7 @@ func TestCloseLeavesNothing(t *testing.T) {
 	if err := s.Close(); err != nil {
 		t.Error(err)
 	}
-	refused(t, after(whatItSaw(t, o).Args, "--port"))
+	refused(t, llmtest.After(whatItSaw(t, o).Args, "--port"))
 	if _, err := s.Chat(t.Context(), nil, nil); !errors.Is(err, ErrServerEnded) {
 		t.Errorf("a question after the end: %v", err)
 	}
