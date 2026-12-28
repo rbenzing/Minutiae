@@ -52,3 +52,4 @@ below in numeric order, and link the record from the rule it explains.
 | [0008](0008-the-map-has-no-street-map.md) | The map of the window has a coast line and no street map | Superseded by ADR-0009 | 2026-12-27 |
 | [0009](0009-the-map-carries-the-united-states.md) | The map carries the borders, highways and towns of the United States | Accepted | 2026-12-28 |
 | [0010](0010-the-program-is-under-the-gnu-agpl.md) | The program is under the GNU Affero General Public License, version 3 or later | Accepted | 2026-12-28 |
+| [0011](0011-a-local-model-server-answers-questions.md) | A model server on this computer answers questions, and Minutiae does the counting | Accepted | 2026-12-28 |

@@ -1,0 +1,17 @@
+# Invariants: questions to a language model
+
+Covers `internal/ask`, `internal/llm`, `internal/childproc` and the `ask` command. Part of the [forensic invariants](../invariants.md), which say how to add or change a row. Each row is enforced by the tests it names: keep them green. How the questions and answers are stored and verified is in [case](case.md); why it is built this way is in [ADR-0011](../adr/0011-a-local-model-server-answers-questions.md).
+
+| Invariant | Test |
+|---|---|
+| Minutiae counts, the model does not: every count, group and duration comes from a walk over the records, and equals it | `TestCountOfReceivedCalls`, `TestCountBy`, `TestPersonWithTwoNumbers` |
+| A citation stands only when the model was shown that record for this question. Every other one is taken out and counted, and one inside a quotation counts for nothing | `TestInventedCitationIsStruck`, `TestCitationOfARecordNotGiven`, `TestCitations`, `TestResultWithoutRoom`, `FuzzCheck` |
+| A number, day or time in an answer that is neither counted here nor in a cited record is marked in the text and listed | `TestNumberNotFromATool`, `TestDatesAndCitedNumbersAreNotMarked`, `TestCountIsSupport` |
+| "Nothing was found" is supported only by a search that was complete. A run that did not end, a payload that cannot be read or a time that is missing is said, and an index that is not current or a damaged case ends the question with an error | `TestZeroIsAnAnswer`, `TestIncompleteZeroIsNot`, `TestIncompleteCaseIsSaid`, `TestUntimedAreCounted`, `TestUnreadableCaseEndsTheQuestion` |
+| Text of the case reaches the model only as JSON in the result of a search, never among the instructions; what it says causes no search and no other act | `TestInstructionInARecord` |
+| The model can only read, through four searches with checked arguments: an unknown search or argument is an error told to it, never ignored | `TestToolsAreDescribed`, `TestBadArguments`, `TestUnknownToolIsToldToTheModel` |
+| A question is bounded: 8 searches, 50 records and 8 KiB a result, 5 minutes, 8,192 tokens. A bound that is reached is told to the examiner | `TestEightCallsAreTheLimit`, `TestTimeLimit`, `TestResultIsBounded`, `TestResultWithoutRoom`, `TestCutAnswerIsSaid`, `TestQuestionIsBounded` |
+| Nothing is started with a model file whose SHA-256 is not the one the examiner gave; the file stays open and is compared again after the start. The audit log names the model, the server and the libraries beside it by their hashes before the server starts | `TestWrongHashStartsNothing`, `TestAskWithoutHash`, `TestAskRefusals`, `TestAsk` |
+| The server gets exactly the arguments and environment of this program: 127.0.0.1, a key for each run that is on no command line, offline, no page of its own. The client follows no redirect and uses no proxy, and takes the server for ready only when it refuses who has no key | `TestArgumentsArePinned`, `TestEnvironmentIsOurs`, `TestRedirectIsRefused` |
+| The server and what it starts end with the command, also after an error or Ctrl-C, and on Windows when Minutiae is killed | `TestEndEndsTheGrandchild`, `TestTreeEndsWhenWeAreKilled`, `TestCloseLeavesNothing`, `TestAskCancelled`, `TestAskCancelledBetweenQuestions` |
+| An answer is shown only after it was stored and audited, always with the sentence that it is a lead and no evidence; what comes from the case or the model cannot control the terminal | `TestAsk`, `TestAskJSON`, `TestAskFailures` |

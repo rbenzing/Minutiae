@@ -53,6 +53,7 @@ Use Minutiae only on devices you are authorized to examine.
 - **Artifact parser host** — `parse list` shows the registered parsers, `parse plan` shows which parser would run on which artifact (nothing is parsed or stored), and `parse run` runs them in the same process, one job at a time, re-hashing every input against the manifest before and after the job, recovering panics, abandoning a parser that ignores cancellation, and writing every record through the audited records writer with the parser's name, version and a hash of its source. Parsers are trusted, reviewed code held to purity rules by tests (no case-write API, no clock, no goroutines); the isolation is mechanical, not an operating-system sandbox. The contract, the registry, the validators of the eight core record types and the host are in place; thirty parsers ship: Android SMS/MMS, call log and contacts (`android.mmssms`, `android.calllog`, `android.contacts`), iOS messages, call history and address book (`ios.sms`, `ios.calls`, `ios.addressbook`), browser history (`chromium.history`, `safari.history`) and WhatsApp on Android (`android.whatsapp.msgstore`, `android.whatsapp.contacts`) and on iOS (`ios.whatsapp.chats`, `ios.whatsapp.calls`, `ios.whatsapp.contacts`), calendars on Android and iOS (`android.calendar`, `ios.calendar`), the photo gallery on Android and iOS (`android.gallery`, `ios.photos`: the photos and videos the phone lists, with trash and hidden state, position and linked file), the photo and video files themselves (`media.files`: the capture time, camera and position stored inside the file), Telegram on iOS (`ios.telegram`) and on Android (`android.telegram`, through the pure TL decoder `decode/tl`) and Google Messages on Android (`android.googlemessages`: `bugle_db` by the AOSP core signature, a transport that no cited code decides is `unknown`, never merged with `android.mmssms`) and Signal on Android and iOS (`android.signal`, `ios.signal`: messages, reactions, calls and contacts of the copy `sqlite decrypt` writes) and Instagram on Android and iOS (`android.instagram`, `ios.instagram`: direct messages, calls and contacts) and Snapchat on both (`snapchat.messages`, `android.snapchat`, `ios.snapchat`: messages and accounts) and Facebook Messenger on both (`messenger.messages`, `android.messenger`: messages, encrypted ones too, reactions, calls and contacts); `parse list` prints them. See [Known limitations](docs/limitations.md)
 - **Reports** — `report create` writes a case as HTML pages, CSV tables and, with `--pdf`, PDF files that open anywhere: every record with its source, hashes and audit entry, the chain of custody and a hash list; deleted, recovered, incomplete and unchecked data is always called that, and text from a device can neither run nor hide anything; see [Known limitations](docs/limitations.md)
 - **Case window** — `gui` opens a case in a window: overview, records with filters and text search, each record with its source and hashes, the timeline, conversations, who shares them with whom, a map of the stored positions (drawn here: no map server is asked), photos and videos to look at and play, and the artifacts down to their bytes; it only reads, and no other program or web page can read the case through it
+- **Questions in plain words** — `ask` lets a language model on your own computer search a case and answer: Minutiae does the searching and counting, takes out citations of records the model was not shown, and marks numbers it cannot trace; a lead, never evidence
 - **Windows-safe evidence names** — device file names that are illegal on Windows (`:`, `?`, `CON`, case/8.3 collisions, names over 200 bytes) are stored under safe local names while the original remote path is preserved
 - **Single static binary** — pure Go by default (static, no C dependency; decryption is pure Go too, and no cgo package exists today); one cross-platform `go run ./tools/check` gate (tidy, vet, lint, build, cross-builds, tests)
 
@@ -69,6 +70,7 @@ Use Minutiae only on devices you are authorized to examine.
 | [usbmuxd](https://github.com/libimobiledevice/usbmuxd) | For iOS on Linux (built in on macOS) |
 | USB serial driver | For serial: the vendor driver for your adapter (FTDI, CP210x, CH340, Qualcomm, …) |
 | Chrome, Edge or Chromium | Only for `report create --pdf` and `gui` |
+| [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) and a model file (GGUF) | Only for `ask`; a graphics card with 8 GB is advised |
 
 ---
 
@@ -500,6 +502,26 @@ United States, borders, highways and towns down to views of about 11 km. All of 
 built in and there are no streets: no map server is asked, as it would learn the places of the case
 ([limitations](docs/limitations/gui.md)).
 
+### Ask a case a question
+
+```bash
+minutiae ask --case ./cases/CASE01 --server ./llama/llama-server --model ./Qwen3.5-9B-Q4_K_M.gguf \
+  --model-sha256 03b74727a860a56338e042c4420bb3f04b2fec5734175f4cb9fa853daf52b7e8 "How many calls came from Dana in March 2026?"
+```
+
+A language model on your computer chooses the searches and words the answer. Minutiae runs the searches, counts, and prints
+the records the answer cites. A citation of a record the model was not shown is taken out, and a number or date that Minutiae
+did not count and that no cited record holds is marked. **An answer is a lead, not evidence**: that a sentence follows from its
+record is yours to check. Without a question the command reads one from each line and keeps the model loaded.
+
+Minutiae downloads nothing. Install [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) and a model that can call tools
+yourself. Tried was `Qwen3.5-9B-Q4_K_M.gguf` (5.7 GB, from
+[unsloth/Qwen3.5-9B-GGUF](https://huggingface.co/unsloth/Qwen3.5-9B-GGUF), the hash above) with llama.cpp build b13758 for Vulkan.
+Without `--model-sha256` the command prints the hash of the file and stops, so that you can compare it with the publisher's.
+The server is open to this command alone and is told to use no network; a firewall rule that forbids it the network is still
+advised. Questions and answers are kept in the folder `ai` of the case, apart from the artifacts, and `case verify` checks them
+([limitations](docs/limitations/ask.md)).
+
 ### Exit codes
 
 | Code | Meaning |
@@ -557,6 +579,7 @@ device ──► backend (android | ios | serial) ──► evidence.Case.Captur
 | Analytics | `internal/comms`, `internal/locations`, `internal/keywords`, `internal/hashsets` | The communication graph, positions, keyword lists and hash sets, each used by a command and by the report |
 | Report | `internal/report`, `internal/browserpdf` | A case as HTML pages, CSV tables, PDF files printed by an installed browser, chain of custody and hash list; reads the case, writes only its own folder |
 | Window | `internal/gui`, `internal/present`, `internal/draw` | The pages of a case for one browser window on the same computer, read-only; `present` is how a record is shown, shared with the report; `draw` is where the shapes of the map and the graph stand |
+| Questions | `internal/ask`, `internal/llm`, `internal/childproc` | The searches a language model may choose and the check of its answers; its server, run on 127.0.0.1 for one command; running a program that leaves nothing behind |
 | Arch test | `internal/archtest` | Enforces the package dependency rule and the single-writer rule for the record tables |
 
 Image analysis follows the same rule: the parsers (`image`, `volume`,
