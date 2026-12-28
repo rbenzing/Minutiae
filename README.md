@@ -5,6 +5,7 @@
 [![Release](https://img.shields.io/github/v/release/rbenzing/Minutiae?style=for-the-badge)](https://github.com/rbenzing/Minutiae/releases/latest)
 [![Go](https://img.shields.io/badge/go-1.26-00ADD8?style=for-the-badge&logo=go&logoColor=white)](https://go.dev)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-lightgrey?style=for-the-badge)](https://github.com/rbenzing/Minutiae/releases)
+[![License](https://img.shields.io/badge/license-AGPL--3.0--or--later-blue?style=for-the-badge)](LICENSE)
 [![CGO](https://img.shields.io/badge/cgo-optional-success?style=for-the-badge)](#-building-from-source)
 [![Buy Me A Coffee](https://img.shields.io/badge/Buy%20Me%20A%20Coffee-FFDD00?style=for-the-badge&logo=buymeacoffee&logoColor=black)](https://buymeacoffee.com/russellbenzing)
 
@@ -647,8 +648,15 @@ its source records). See
 
 ## 📄 License
 
-No open-source license has been chosen yet. Until one is added, all rights are
-reserved by the author.
+Minutiae is free software under the [GNU Affero General Public License](LICENSE), version 3
+or, at your option, any later version (`AGPL-3.0-or-later`). Copyright © 2026 Russell Benzing.
+
+You may use, study, change and share it, also commercially. If you pass on a changed version,
+or let others use one over a network, you have to offer them its source under the same
+license. It comes without any warranty. Your cases, reports and exports are not covered by it.
+
+Contributions are taken under the same license. The libraries it uses keep their own licenses.
+Why this one: [ADR-0010](docs/adr/0010-the-program-is-under-the-gnu-agpl.md).
 
 ---
 

@@ -51,3 +51,4 @@ below in numeric order, and link the record from the rule it explains.
 | [0007](0007-one-fixed-script-draws-heic-pictures.md) | One fixed script lets the browser draw HEIC pictures | Accepted | 2026-12-27 |
 | [0008](0008-the-map-has-no-street-map.md) | The map of the window has a coast line and no street map | Superseded by ADR-0009 | 2026-12-27 |
 | [0009](0009-the-map-carries-the-united-states.md) | The map carries the borders, highways and towns of the United States | Accepted | 2026-12-28 |
+| [0010](0010-the-program-is-under-the-gnu-agpl.md) | The program is under the GNU Affero General Public License, version 3 or later | Accepted | 2026-12-28 |
