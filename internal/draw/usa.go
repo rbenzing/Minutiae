@@ -10,6 +10,7 @@ import (
 	"io"
 	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"unicode/utf8"
@@ -23,8 +24,8 @@ var usaFile []byte
 
 // The heights in degrees of the views that show the map of the United States, or a part of it.
 const (
-	// USASpan is the nearest one, about 11 km: a line can be off by 100 m, and nearer it would put a place on the wrong
-	// side of a road.
+	// USASpan is the nearest one, about 11 km: a line can be off by some hundred metres, and nearer it would put many a place
+	// on the wrong side of a road.
 	USASpan      = 0.1
 	usaFar       = 60 // farther, the coarse coast is enough
 	motorwaySpan = 30
@@ -197,8 +198,20 @@ func (b box) over(o box) bool {
 	return b.left < o.right && o.left < b.right && b.top < o.bottom && o.top < b.bottom
 }
 
+// touches says whether b lies over c, over the ring of a chosen circle, or over the number of what is not live under it.
 func (b box) touches(c Circle) bool {
-	return math.Hypot(c.X-min(max(c.X, b.left), b.right), c.Y-min(max(c.Y, b.top), b.bottom)) < c.R
+	const ring, under, letter = 6, 20, 7.0
+	if math.Hypot(c.X-min(max(c.X, b.left), b.right), c.Y-min(max(c.Y, b.top), b.bottom)) < c.R+ring {
+		return true
+	}
+	half := letter * float64(len(strconv.Itoa(c.NotLive))+3) / 2 // with its brackets and a comma
+	return c.NotLive > 0 && b.over(box{c.X - half, c.Y, c.X + half, c.Y + c.R + under})
+}
+
+// covers says whether b lies over the dot of a town.
+func (b box) covers(x, y float64) bool {
+	const r = 2
+	return b.left < x+r && x-r < b.right && b.top < y+r && y-r < b.bottom
 }
 
 // Land is what a view shows of the United States: lines as the data of SVG paths, "" for none, and names.
@@ -223,10 +236,7 @@ func USA(v View, circles []Circle) Land {
 	for i := range paths {
 		paths[i].seen = map[[4]float64]bool{}
 	}
-	type numbered struct {
-		x, y, long float64
-	}
-	numbers := map[int][]numbered{} // where the number of a road can stand: the middles of its lines
+	numbers := map[int][]numbered{} // where the number of a road can stand, on what is in view of its lines
 	for _, line := range l.lines {
 		if v.Span > least[line.kind] || !v.holds(line.low, line.high) {
 			continue
@@ -243,12 +253,11 @@ func USA(v View, circles []Circle) Land {
 		if line.road == 0 || v.Span > numberSpan {
 			continue
 		}
-		lat, lon := line.dots[len(line.dots)/2].at()
-		x, y, in := v.At(lat, lon)
-		x1, y1 := v.place(line.low.at())
-		x2, y2 := v.place(line.high.at())
-		if in {
-			numbers[line.road] = append(numbers[line.road], numbered{x, y, math.Hypot(x2-x1, y2-y1)})
+		for i, at := range v.along(line.dots, 0.5, 0.25, 0.75) {
+			if i > 0 {
+				at.long /= 2 // the middle is better
+			}
+			numbers[line.road] = append(numbers[line.road], at)
 		}
 	}
 	out := Land{
@@ -257,7 +266,8 @@ func USA(v View, circles []Circle) Land {
 	}
 	free := func(b box) bool {
 		return b.left >= 0 && b.right <= Width && b.top >= 0 && b.bottom <= Height &&
-			!slices.ContainsFunc(circles, b.touches) && !slices.ContainsFunc(out.Names, func(n Name) bool { return b.over(n.box()) })
+			!slices.ContainsFunc(circles, b.touches) &&
+			!slices.ContainsFunc(out.Names, func(n Name) bool { return b.over(n.box()) || (!n.Road && b.covers(n.DotX, n.DotY)) })
 	}
 	for _, t := range l.towns {
 		if len(out.Names) == maxTowns {
@@ -265,7 +275,7 @@ func USA(v View, circles []Circle) Land {
 		}
 		lat, lon := t.at()
 		x, y, in := v.At(lat, lon)
-		if !in {
+		if !in || slices.ContainsFunc(out.Names, func(n Name) bool { return n.box().covers(x, y) }) {
 			continue
 		}
 		n := Name{DotX: x, DotY: y, Text: t.name}
@@ -312,6 +322,53 @@ func USA(v View, circles []Circle) Land {
 }
 
 func interstate(road string) bool { return strings.HasPrefix(road, "I-") }
+
+// numbered is a place on a road, and how long the road is in the view.
+type numbered struct{ x, y, long float64 }
+
+// along is the places at these parts of the way along what is in v of a line. There are none when nothing is.
+func (v View) along(dots []dot, parts ...float64) []numbered {
+	type piece struct{ x, y, dx, dy, long float64 }
+	var in []piece
+	long := 0.0
+	for i := range dots[1:] {
+		x, y := v.place(dots[i].at())
+		x1, y1 := v.place(dots[i+1].at())
+		dx, dy := x1-x, y1-y
+		from, to := 0.0, 1.0
+		for _, side := range [][3]float64{{x, dx, Width}, {y, dy, Height}} {
+			at, d, most := side[0], side[1], side[2]
+			if d == 0 {
+				if at < 0 || at > most {
+					to = -1
+				}
+				continue
+			}
+			a, b := -at/d, (most-at)/d
+			from, to = max(from, min(a, b)), min(to, max(a, b))
+		}
+		if to <= from || math.Abs(dx) > 180*Width/v.lonSpan() { // outside, or around the world
+			continue
+		}
+		p := piece{x + from*dx, y + from*dy, (to - from) * dx, (to - from) * dy, (to - from) * math.Hypot(dx, dy)}
+		in = append(in, p)
+		long += p.long
+	}
+	if long == 0 {
+		return nil
+	}
+	out := make([]numbered, len(parts))
+	for i, part := range parts {
+		left := part * long
+		for _, p := range in {
+			if u := min(1, left/p.long); left >= 0 && p.long > 0 {
+				out[i] = numbered{p.x + u*p.dx, p.y + u*p.dy, long}
+			}
+			left -= p.long
+		}
+	}
+	return out
+}
 
 // holds says whether a part of what lies between two corners can be in v.
 func (v View) holds(low, high dot) bool {

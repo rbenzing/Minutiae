@@ -62,18 +62,44 @@ func TestUSALiesWhereItIs(t *testing.T) {
 	if d := l.away(31.846, -102.368, "I-20", motorway, highway); d < 0.02 { // its business road passes the middle of Odessa
 		t.Errorf("I-20 is %.4f degrees from the middle of Odessa: a business road has its number", d)
 	}
+	// a route in two branches has the letter of the branch, and no other road beside it has the number without one
+	for _, c := range []struct {
+		name     string
+		lat, lon float64
+		road     string
+	}{
+		{"Dallas", 32.77, -96.81, "I-35E"},
+		{"Fort Worth", 32.75, -97.32, "I-35W"},
+		{"Minneapolis", 44.95, -93.27, "I-35W"},
+		{"Indianola", 33.45, -90.65, "US 49W"},
+		{"Bardstown", 37.81, -85.467, "US 31E"},
+		{"Barbourville", 36.866, -83.889, "US 25E"},
+		{"Burnsville", 35.917, -82.30, "US 19E"},
+	} {
+		if d := l.away(c.lat, c.lon, c.road, motorway, highway); d > 0.04 {
+			t.Errorf("%s is %.4f degrees from %s", c.name, d, c.road)
+		}
+		if d := l.away(c.lat, c.lon, c.road[:len(c.road)-1], motorway, highway); d < 0.07 {
+			t.Errorf("%s is %.4f degrees from %s without its letter", c.name, d, c.road)
+		}
+	}
+	for _, none := range []string{"I-20W", "I-480N", "US 101N", "US 90W", "US 50E"} { // a direction of travel, no branch
+		if slices.Contains(l.roads, none) {
+			t.Errorf("%s is the number of a road", none)
+		}
+	}
 	for _, road := range l.roads[1:] {
 		if !regexp.MustCompile(`^(I-H?|US |[A-Z]{2} )[A-Z]?\d{1,4}[A-Z]?$`).MatchString(road) {
 			t.Errorf("%q is no number of a road", road)
 		}
 	}
-	for name, p := range map[string][2]float64{"New York": {40.7, -73.9}, "San Francisco": {37.77, -122.42}, "Honolulu": {21.3, -157.8}, "Anchorage": {61.2, -149.3}, "San Juan": {18.4, -66.1}, "Nashville": {36.2, -86.8}} {
+	for name, p := range map[string][2]float64{"New York": {40.7, -73.9}, "San Francisco": {37.77, -122.42}, "Honolulu": {21.3, -157.8}, "Anchorage": {61.2, -149.3}, "San Juan": {18.4, -66.1}, "Nashville": {36.2, -86.8}, "New Orleans": {29.95, -90.07}, "Corpus Christi": {27.8, -97.4}, "Augusta": {33.4, -82.1}, "Athens": {33.95, -83.4}, "Ventura": {34.28, -119.25}} {
 		i := slices.IndexFunc(l.towns, func(t town) bool { return t.name == name })
 		if i < 0 {
 			t.Errorf("no town %s", name)
 			continue
 		}
-		if lat, lon := l.towns[i].at(); math.Hypot(lat-p[0], lon-p[1]) > 0.3 {
+		if lat, lon := l.towns[i].at(); math.Hypot(lat-p[0], lon-p[1]) > 0.15 {
 			t.Errorf("%s is at %v %v", name, lat, lon)
 		}
 	}
@@ -129,7 +155,7 @@ func TestUSAByView(t *testing.T) {
 func TestNamesHaveRoom(t *testing.T) {
 	for _, at := range [][3]string{{"38.5", "-96", "28"}, {"40.7", "-74", "3"}, {"40.7", "-74", "0.35"}, {"34", "-118", "1"}, {"61", "-150", "9"}} {
 		v := view(t, at[0], at[1], at[2])
-		circles := Cluster(v, []Point{{Lat: v.Lat, Lon: v.Lon}, {Lat: v.Lat + v.Span/5, Lon: v.Lon}, {Lat: v.Lat, Lon: v.Lon - v.Span/3}})
+		circles := Cluster(v, []Point{{Lat: v.Lat, Lon: v.Lon}, {Lat: v.Lat + v.Span/5, Lon: v.Lon}, {Lat: v.Lat, Lon: v.Lon - v.Span/3}, {Lat: v.Lat, Lon: v.Lon - v.Span/3, NotLive: true}})
 		names := USA(v, circles).Names
 		if len(names) < 5 {
 			t.Errorf("%v: %d names", at, len(names))
@@ -140,13 +166,19 @@ func TestNamesHaveRoom(t *testing.T) {
 				t.Errorf("%v: %s is outside", at, n.Text)
 			}
 			for _, c := range circles {
-				if b.touches(c) {
+				under := box{c.X - 10, c.Y + c.R, c.X + 10, c.Y + c.R + 15} // how many are not live stands here
+				if b.touches(c) || (c.NotLive > 0 && b.over(under)) {
 					t.Errorf("%v: %s lies over a circle", at, n.Text)
 				}
 			}
 			for _, o := range names[:i] {
 				if b.over(o.box()) {
 					t.Errorf("%v: %s lies over %s", at, n.Text, o.Text)
+				}
+			}
+			for j, o := range names {
+				if i != j && !o.Road && b.left < o.DotX && o.DotX < b.right && b.top < o.DotY && o.DotY < b.bottom {
+					t.Errorf("%v: %s lies over the dot of %s", at, n.Text, o.Text)
 				}
 			}
 		}
@@ -168,6 +200,32 @@ func TestRoadsByView(t *testing.T) {
 	far, near := USA(view(t, "38.5", "-96", "28"), nil).Motorways, USA(view(t, "38.5", "-96", "9"), nil).Motorways
 	if far == "" || near == "" || len(far) > 300_000 {
 		t.Errorf("motorways: %d bytes from far, %d from near", len(far), len(near))
+	}
+}
+
+// A road that is alone in a view has its number, also where the middle of its line is outside.
+func TestRoadThroughAnEmptyViewHasItsNumber(t *testing.T) {
+	for want, at := range map[string][3]string{
+		"I-15": {"44.529", "-112.266", "0.15"}, "I-40": {"34.727", "-116.243", "0.25"}, "US 395": {"44.275", "-118.974", "0.15"}, "I-10": {"30.892", "-102.191", "0.1"},
+	} {
+		if names := USA(view(t, at[0], at[1], at[2]), nil).Names; !slices.ContainsFunc(names, func(n Name) bool { return n.Road && n.Text == want }) {
+			t.Errorf("%s has no number in %v: %+v", want, at, names)
+		}
+	}
+}
+
+// The first step from the world to one place, or to places close together, shows the map; from there it goes on.
+func TestFirstStepShowsTheLand(t *testing.T) {
+	for name, points := range map[string][]Point{
+		"one place": {{Lat: 39.74, Lon: -104.99}}, "a street": {{Lat: 39.74, Lon: -104.99}, {Lat: 39.741, Lon: -104.991}},
+	} {
+		v, more := Cluster(World, points)[0].Nearer(World, points)
+		if !more || !USA(v, nil).Any() {
+			t.Errorf("%s: %+v shows no map", name, v)
+		}
+		if next, more := Cluster(v, points)[0].Nearer(v, points); more != (len(points) > 1) || (more && next.Span >= USASpan) {
+			t.Errorf("%s: then %+v, %v", name, next, more)
+		}
 	}
 }
 
@@ -211,7 +269,7 @@ func fromPath(t *testing.T, path string, x, y float64) float64 {
 func TestUSAIsBounded(t *testing.T) {
 	most := 0
 	for _, span := range []string{"60", "30", "28", "9.4", "5", "3.2", "3.1", "1.05", "0.35", "0.1"} {
-		for _, p := range [][2]string{{"38.5", "-96"}, {"40.7", "-74"}, {"34", "-118"}, {"41.9", "-87.7"}, {"32.8", "-97"}, {"58", "-135"}} {
+		for _, p := range [][2]string{{"38.5", "-96"}, {"40.7", "-74"}, {"34", "-118"}, {"41.9", "-87.7"}, {"32.8", "-97"}, {"58", "-135"}, {"37.2", "-84.6"}} {
 			m := USA(view(t, p[0], p[1], span), nil)
 			most = max(most, len(m.Outline)+len(m.States)+len(m.Counties)+len(m.Motorways)+len(m.Highways))
 		}
@@ -229,6 +287,9 @@ func TestCoastBesideTheOutline(t *testing.T) {
 	}
 	if Coast(cuba) == "" {
 		t.Error("Cuba has no coast")
+	}
+	if Coast(view(t, "54.55", "-130.52", "2")) == "" { // by Prince Rupert, near the border and no part of the country
+		t.Error("British Columbia has no coast")
 	}
 	if Coast(view(t, "53", "-5", "10")) == "" {
 		t.Error("Ireland has no coast")

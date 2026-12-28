@@ -22,8 +22,9 @@ const (
 	MinSpan = 0.0005
 	// Step is how many times higher the next farther view is.
 	Step = 3
-	// placeSpan is the view that shows one single place: about 5 km.
-	placeSpan = 0.05
+	// placeSpan is the view that shows one single place, about 13 km high: a circle leads to no nearer one at first, as this one
+	// still has the map of the United States.
+	placeSpan = 0.12
 	cell      = 50.0    // the side of the squares whose points are one circle
 	degreeKM  = 111.195 // a degree of latitude on a sphere of 6371 km
 )
@@ -199,7 +200,7 @@ func Cluster(v View, points []Point) []Circle {
 	return out
 }
 
-// Nearer is the view that shows the points of c, a circle of v, apart from each other. It is false when there is none: they
+// Nearer is the view that shows the points of c, a circle of v, apart from each other, or the one of placeSpan on the way there. It is false when there is none: they
 // are at one place, or too near each other for any view.
 func (c Circle) Nearer(v View, points []Point) (View, bool) {
 	south, north, west, east := math.Inf(1), math.Inf(-1), math.Inf(1), math.Inf(-1)
@@ -213,6 +214,9 @@ func (c Circle) Nearer(v View, points []Point) (View, bool) {
 	span := placeSpan
 	if size > 0 {
 		span = max(size*1.4, MinSpan)
+	}
+	if v.Span > placeSpan*1.5 {
+		span = max(span, placeSpan)
 	}
 	switch {
 	case span*1.5 < v.Span:

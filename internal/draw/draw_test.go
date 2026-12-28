@@ -214,8 +214,14 @@ func TestNearerEnds(t *testing.T) {
 	}
 	edge := []Point{{Lon: 179.999}, {Lon: -179.999}} // 2 thousandths of a degree apart, across 180
 	v := view(t, "0", "180", "20")
-	if next, more := Cluster(v, edge)[0].Nearer(v, edge); !more || next.Span > 1 || len(Cluster(next, edge)) != 2 {
-		t.Errorf("across 180 degrees: %+v %v", next, more)
+	for range 2 { // the first step stops where there is still a map
+		v, more = Cluster(v, edge)[0].Nearer(v, edge)
+		if !more || v.Span > 1 {
+			t.Fatalf("across 180 degrees: %+v %v", v, more)
+		}
+	}
+	if len(Cluster(v, edge)) != 2 {
+		t.Errorf("across 180 degrees the places are not apart: %+v", v)
 	}
 }
 

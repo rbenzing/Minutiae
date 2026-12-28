@@ -138,7 +138,14 @@ def borders(path):
 
 
 NUMBER = re.compile(r"(?:[NSEW]{1,2} )?(I-|US Hwy|US Rte|State Hwy|State Rte|State Rd) ?-?(H-?|M ?-?)?([A-Z]?\d{1,4}[A-Za-z]?)"
-                    r"(?: [NSEW]{1,2})?(?: \(?(?:Hov|Express Lanes?|Express Toll)\)?)?")
+                    r"(?: ([NSEW]{1,2}))?(?: \(?(?:Hov|Express Lanes?|Express Toll)\)?)?")
+
+
+# The routes that run in two branches, or three, each with a letter of its own: with the letters, and the states in which they do.
+# The letter behind any other number is a direction of travel. The source writes both in the same ways, "35E" and "35 E".
+BRANCHES = {("I-", "35"): ("EW", "MN TX"), ("I-", "69"): ("ECW", "TX"), ("US", "9"): ("W", "NJ NY"), ("US", "11"): ("EW", "TN VA"),
+            ("US", "19"): ("EW", "NC TN"), ("US", "25"): ("EW", "KY TN"), ("US", "31"): ("EW", "KY TN"), ("US", "45"): ("EW", "TN"),
+            ("US", "49"): ("EW", "MS"), ("US", "70"): ("NS", "TN"), ("State", "99"): ("EW", "OR")}
 
 
 def number(row, state):
@@ -147,6 +154,11 @@ def number(row, state):
     m = NUMBER.fullmatch(row["FULLNAME"])
     if m and row["RTTYP"] in ("I", "U", "S"):
         sign, letter, digits = m[1], (m[2] or "").strip(" -"), m[3].upper()
+        letters, states = BRANCHES.get((sign.split()[0], digits.rstrip("NSEWC")), ("", ""))
+        if state in states.split() and m[4] and m[4] in letters:
+            digits += m[4]
+        elif not sign.startswith("State") and digits[-1] in "NSEW" and (state not in states.split() or digits[-1] not in letters):
+            digits = digits[:-1]
         if sign == "I-" and letter != "M":
             return 0, "I-" + letter + digits
         if sign.startswith("US") and not letter:
@@ -156,19 +168,50 @@ def number(row, state):
     return 3, ""
 
 
+def around(lines):
+    xs, ys = zip(*(p for line in lines for p in line))
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def branched(path, state):
+    """The routes that the source writes without a letter also on pieces of their branches, each with the corners around the
+    branches: a piece in there is of a branch, and nothing says of which. US 9 and US 70 also run beside their branches."""
+    signs = {"I-": "I-", "US": "US ", "State": state + " "}
+    names = {signs[sign] + digits + letter: signs[sign] + digits for (sign, digits), (letters, states) in BRANCHES.items()
+             if state in states.split() and digits not in ("9", "70") for letter in letters}
+    out = {}
+    for row, lines in shapes(path) if names else ():
+        route = names.get(number(row, state)[1])
+        if route:
+            a, b = around(lines), out.get(route, around(lines))
+            out[route] = (min(a[0], b[0]), min(a[1], b[1]), max(a[2], b[2]), max(a[3], b[3]))
+    return out
+
+
 def roads(job):
     path, state = job
-    best = {}
+    best, branches = {}, branched(path, state)
     for row, lines in shapes(path):
         rank, text = number(row, state)
-        this = (MOTORWAY if row["MTFCC"] == "S1100" else HIGHWAY, rank, text)
+        if text in branches:
+            a, b = around(lines), branches[text]
+            if a[0] >= b[0] and a[1] >= b[1] and a[2] <= b[2] and a[3] <= b[3]:
+                rank, text = 3, ""
+        this = (MOTORWAY if row["MTFCC"] == "S1100" else HIGHWAY, rank, text[-1:].isdigit(), text)  # a branch before its route
         for e in edges(lines):
             best[e] = min(best.get(e, this), this)
-    return coarse({e: (kind, text) for e, (kind, _, text) in best.items()})
+    return coarse({e: (kind, text) for e, (kind, _, _, text) in best.items()})
 
 
 KIND = re.compile(r" (city and borough|city|town|village|borough|CDP|municipality|zona urbana|comunidad|corporation|"
                   r"(consolidated|metropolitan|unified|metro|metro township|urban county) ?(government)?)$")
+
+
+NAMES = {"Urban Honolulu": "Honolulu", "Nashville-Davidson": "Nashville", "Louisville/Jefferson County": "Louisville",
+         "Athens-Clarke County": "Athens", "Augusta-Richmond County": "Augusta", "San Buenaventura (Ventura)": "Ventura",
+         "Hartsville/Trousdale County": "Hartsville"}
+# Large towns whose limits take in so much water that the point of the source is far from the town.
+MIDDLES = {"0667000": (-122.4194, 37.7749), "2255000": (-90.0715, 29.9511), "4817000": (-97.3964, 27.8006)}
 
 
 def table(path):
@@ -187,19 +230,35 @@ def towns(now, before):
     out = []
     for r in table(now):
         name = KIND.sub("", r["NAME"].removesuffix(" (balance)"))
-        name = {"Urban Honolulu": "Honolulu", "Nashville-Davidson": "Nashville", "Louisville/Jefferson County": "Louisville"}.get(name, name)
+        name = NAMES.get(name, name.removesuffix(" Town"))
         lon, lat = float(r["INTPTLONG"]), float(r["INTPTLAT"])
-        if r["GEOID"] == "0667000":  # San Francisco: islands far out are a part of it, and its middle is in the sea
-            lon, lat = -122.4194, 37.7749
+        lon, lat = MIDDLES.get(r["GEOID"], (lon, lat))
         out.append((-people.get(r["GEOID"], 0), r["GEOID"], round(lon * UNIT), round(lat * UNIT), name))
     return [t[2:] for t in sorted(out)]
 
 
 def replaced(coast, outline):
-    """The parts of the coarse coast that run along the finer outline: both ends and the middle are near it."""
-    size = UNIT // 4
-    cells = {(x // size, y // size) for line in outline for x, y in line}
-    near = lambda x, y: any((x * UNIT // 100 // size + i, y * UNIT // 100 // size + j) in cells for i in (-1, 0, 1) for j in (-1, 0, 1))
+    """The parts of the coarse coast that run along the finer outline: both ends and the middle are within 0.18 degrees of it."""
+    size, most = UNIT // 4, 0.18 * UNIT
+    cells = collections.defaultdict(list)
+    for line in outline:
+        for (ax, ay), (bx, by) in zip(line, line[1:]):
+            for i in range(min(ax, bx) // size, max(ax, bx) // size + 1):
+                for j in range(min(ay, by) // size, max(ay, by) // size + 1):
+                    cells[i, j].append((ax, ay, bx, by))
+
+    def near(x, y):
+        x, y = x * UNIT / 100, y * UNIT / 100
+        narrow = math.cos(math.radians(y / UNIT))
+        for i in range(-3, 4):  # three, as a degree of longitude is short in the north
+            for j in (-1, 0, 1):
+                for ax, ay, bx, by in cells.get((int(x // size) + i, int(y // size) + j), ()):
+                    px, py, dx, dy = (x - ax) * narrow, y - ay, (bx - ax) * narrow, by - ay
+                    u = min(1, max(0, (px * dx + py * dy) / (dx * dx + dy * dy)))
+                    if math.hypot(px - u * dx, py - u * dy) <= most:
+                        return True
+        return False
+
     numbers = struct.unpack(f"<{len(coast) // 2}h", coast)
     out, at, part = [], 0, 0
     while at < len(numbers):
@@ -207,7 +266,7 @@ def replaced(coast, outline):
         line = list(zip(numbers[at + 1:at + 1 + 2 * n:2], numbers[at + 2:at + 1 + 2 * n:2]))
         at += 1 + 2 * n
         for (ax, ay), (bx, by) in zip(line, line[1:]):
-            if near(ax, ay) and near(bx, by) and near((ax + bx) // 2, (ay + by) // 2):
+            if near(ax, ay) and near(bx, by) and near((ax + bx) / 2, (ay + by) / 2):
                 out.append(part)
             part += 1
     return out
