@@ -3,8 +3,8 @@ body{max-width:none;padding:0}main{max-width:90rem;margin:0 auto;padding:1rem 1.
 .bar a{white-space:nowrap;color:#cfe0f2;text-decoration:none;padding:.3rem .1rem}.bar a[aria-current]{color:#fff;border-bottom:2px solid #fff}
 form{display:flex;flex-wrap:wrap;gap:.7rem 1rem;align-items:end;padding:.9rem 1rem;margin:0 0 1rem;background:#f3f5f7;border-radius:4px}
 label{display:grid;gap:.2rem;font-size:.85rem;color:#4b5563}label.wide{flex:1 1 18rem}label.check{display:block}
-input,select,button{font:inherit;padding:.3rem .45rem;border:1px solid #9aa4b0;border-radius:3px;background:#fff;color:#1b1f24}label.check input{width:auto}
-button{background:#1b2a3a;color:#fff;padding:.35rem 1.1rem}a:focus-visible,input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid #2f7dd1;outline-offset:1px}
+input,select,button,textarea{font:inherit;padding:.3rem .45rem;border:1px solid #9aa4b0;border-radius:3px;background:#fff;color:#1b1f24}label.check input{width:auto}
+button{background:#1b2a3a;color:#fff;padding:.35rem 1.1rem}a:focus-visible,input:focus-visible,textarea:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid #2f7dd1;outline-offset:1px}
 tbody tr:hover{background:#f6f9fc}td.state{font-weight:400}.partial{border-left:6px solid #b7791f;background:#fffaf0;padding:.1rem 1rem}.hit+.hit{margin-top:.3rem}mark{background:#ffe58a}
 div.note{padding:.5rem 0}
 dt{overflow-wrap:anywhere}@media(min-width:60rem){td.when{white-space:nowrap}}
@@ -18,3 +18,4 @@ main nav a[aria-current]{font-weight:600;color:#1b1f24;text-decoration:none;bord
 .link{fill:none;stroke:#6b7f95;stroke-width:1;stroke-opacity:.75}.link.w2{stroke-width:2.5}.link.w3{stroke-width:5}.link.w4{stroke-width:8}.link.gone{stroke-dasharray:6 5}.link:hover{stroke:#b45309;stroke-opacity:1}
 .spot circle{fill:#1d5fa8;stroke:#fff;stroke-width:2}.spot.gone circle{fill:#fff;stroke:#1d5fa8;stroke-dasharray:4 3}.middle{fill:#b45309;stroke:#fff;stroke-width:2}.middle.gone{fill:#fff;stroke:#b45309;stroke-dasharray:4 3}.name{font-size:14px;line-height:26px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:#1b1f24}.name.left{text-align:right}.spot:hover .name{text-decoration:underline}
 .legend svg{width:2.6rem;height:.7rem;margin-left:.8rem}
+textarea{width:100%;box-sizing:border-box;resize:vertical}.asked{border-top:1px solid #d5dbe1;margin:1.2rem 0 0}.asked h2,.asked td{overflow-wrap:anywhere}.said{border-left:6px solid #7b8794;background:#f3f5f7;padding:.6rem 1rem;max-width:60rem;overflow-wrap:anywhere}

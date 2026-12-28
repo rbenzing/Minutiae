@@ -26,6 +26,7 @@ const (
 var (
 	citation   = regexp.MustCompile(`\[\s*(?i:(?:records?|ids?)\s*:?\s*)?(#?\d+(?:\s*(?:[,;]|and)\s*#?\d+)*)\s*\]`)
 	digits     = regexp.MustCompile(`\d+`)
+	oneRecord  = regexp.MustCompile(`\[(\d+)\]`) // a citation as cite writes it
 	quotation  = regexp.MustCompile(`"[^"\n]*"|“[^”\n]*”`)
 	listNumber = regexp.MustCompile(`(?m)^[ \t]*(\d+)[.)][ \t]`)
 	recordName = regexp.MustCompile(`(?i)\b(?:record|id)\s+#?(\d+)\b`)

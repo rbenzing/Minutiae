@@ -136,7 +136,7 @@ var allowed = map[string][]string{
 	"internal/hashsets":                    {"internal/evidence"},
 	"internal/present":                     {"internal/locations", "internal/records", "internal/recordtypes/calendar", "internal/recordtypes/call", "internal/recordtypes/common", "internal/recordtypes/contact", "internal/recordtypes/media", "internal/recordtypes/message", "internal/recordtypes/web", "internal/safetext"},
 	"internal/draw":                        {},
-	"internal/gui":                         {"internal/comms", "internal/decode/photometa", "internal/draw", "internal/evidence", "internal/locations", "internal/present", "internal/records", "internal/recordtypes/call", "internal/recordtypes/media", "internal/recordtypes/message", "internal/safetext"},
+	"internal/gui":                         {"internal/ask", "internal/comms", "internal/decode/photometa", "internal/draw", "internal/evidence", "internal/locations", "internal/present", "internal/records", "internal/recordtypes/call", "internal/recordtypes/media", "internal/recordtypes/message", "internal/safetext"},
 	"internal/report":                      {"internal/artparse", "internal/comms", "internal/evidence", "internal/hashsets", "internal/keywords", "internal/locations", "internal/present", "internal/records", "internal/safetext", "internal/version"},
 	"tools/check":                          {},
 	"tools/fuzzcampaign":                   {},

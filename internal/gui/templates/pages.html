@@ -1,10 +1,10 @@
 {{define "page"}}<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{text .Title}} - {{text .Case}}</title><link rel="stylesheet" href="/style.css"></head><body>
-<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/conversations" "Conversations" .Path)}}{{template "tab" (tab "/people" "People" .Path)}}{{template "tab" (tab "/map" "Map" .Path)}}{{template "tab" (tab "/media" "Photos and videos" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}</nav></header>
+<header class="bar"><strong>{{template "inline" .Case}}</strong><nav>{{template "tab" (tab "/" "Overview" .Path)}}{{template "tab" (tab "/records" "Records" .Path)}}{{template "tab" (tab "/timeline" "Timeline" .Path)}}{{template "tab" (tab "/conversations" "Conversations" .Path)}}{{template "tab" (tab "/people" "People" .Path)}}{{template "tab" (tab "/map" "Map" .Path)}}{{template "tab" (tab "/media" "Photos and videos" .Path)}}{{template "tab" (tab "/artifacts" "Artifacts" .Path)}}{{template "tab" (tab "/ask" "Ask" .Path)}}</nav></header>
 <main><h1>{{template "inline" .Title}}</h1>
 {{if .Warning}}<div class="warn">{{template "inline" .Warning}}</div>
-{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "files"}}{{template "everyfile" .Data}}{{else if eq .Name "conversations"}}{{template "conversations" .Data}}{{else if eq .Name "conversation"}}{{template "conversation" .Data}}{{else if eq .Name "people"}}{{template "people" .Data}}{{else if eq .Name "person"}}{{template "person" .Data}}{{else if eq .Name "graph"}}{{template "graph" .Data}}{{else if eq .Name "map"}}{{template "map" .Data}}{{else if eq .Name "bytes"}}{{template "bytes" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
+{{end}}{{if eq .Name "overview"}}{{template "overview" .Data}}{{else if eq .Name "records"}}{{template "records" .Data}}{{else if eq .Name "media"}}{{template "media" .Data}}{{else if eq .Name "files"}}{{template "everyfile" .Data}}{{else if eq .Name "conversations"}}{{template "conversations" .Data}}{{else if eq .Name "conversation"}}{{template "conversation" .Data}}{{else if eq .Name "people"}}{{template "people" .Data}}{{else if eq .Name "person"}}{{template "person" .Data}}{{else if eq .Name "graph"}}{{template "graph" .Data}}{{else if eq .Name "map"}}{{template "map" .Data}}{{else if eq .Name "bytes"}}{{template "bytes" .Data}}{{else if eq .Name "one"}}{{template "one" .Data}}{{else if eq .Name "artifacts"}}{{template "artifacts" .Data}}{{else if eq .Name "artifact"}}{{template "artifact" .Data}}{{else if eq .Name "ask"}}{{template "ask" .Data}}{{else}}<div class="warn">{{template "inline" .Data}}</div>{{end}}
 </main></body></html>
 {{end}}
 
@@ -202,4 +202,26 @@
 {{range .Places}}<tr><td class="when">{{.Time}}</td><td><a href="/record?id={{.ID}}">{{.ID}}</a></td><td dir="auto">{{template "value" .Type}}</td><td class="state">[{{template "inline" .State}}]</td><td>{{template "inline" .Kind}}</td><td>{{.Position}}</td><td>{{.Accuracy}}</td><td dir="auto">{{template "value" .Name}}</td></tr>
 {{end}}</tbody></table>{{end}}
 {{template "around" .}}{{end}}
+{{end}}
+
+{{define "ask"}}{{if .Off}}<p>This window was opened without a language model, so no question can be asked here. To ask, close it and open the case again with a model on this computer:</p>
+<p><code>minutiae gui --case &lt;folder&gt; --model &lt;file.gguf&gt; --model-sha256 &lt;hash&gt; --server &lt;llama-server&gt;</code></p>
+{{else}}<p class="note">{{.Note}} Questions and answers are kept in the case and in its audit log.</p>
+{{if .Ended}}<div class="warn">No more questions can be asked in this window: {{template "inline" .Ended}}</div>
+{{else if .Starting}}<div class="note" role="status">The model file is being checked and the model started. This can take a minute; the other pages work meanwhile.</div>
+{{end}}{{with .Running}}<section class="asked"><h2>{{template "inline" .Question}}</h2><p role="status">The model is searching the case, since {{.Asked}}. A question may take 5 minutes.</p>
+<form method="post" action="/ask/stop"><input type="hidden" name="token" value="{{$.Token}}"><button>Stop this question</button></form></section>
+{{end}}{{if .Form}}<form method="post" action="/ask"><input type="hidden" name="token" value="{{.Token}}"><label class="wide">Question about the records of this case; each one is answered by itself<textarea name="question" rows="3" required>
+{{.Text}}</textarea></label><button>Ask</button></form>
+{{end}}{{range .Answers}}{{template "answer" .}}{{end}}{{template "around" .Part}}{{end}}{{end}}
+
+{{define "answer"}}<section class="asked"><h2>{{template "inline" .Question}}</h2>
+{{if .Failed}}<div class="warn">No answer: {{template "inline" .Failed}}</div>
+{{else}}<h3>The model says</h3><div class="said text">{{range .Said}}{{if .Record}}<a href="/record?id={{.Record}}">{{.Text}}</a>{{else}}{{template "value" .Text}}{{end}}{{end}}</div>
+{{if .Warnings}}<div class="warn"><strong>Take care</strong><ul>{{range .Warnings}}<li>{{template "inline" .}}</li>{{end}}</ul></div>
+{{end}}{{if .Counts}}<h3>Counted by Minutiae</h3><table><tbody>{{range .Counts}}<tr><td>{{.N}}</td><td>{{template "inline" .What}}</td></tr>{{end}}</tbody></table>
+{{end}}{{if .Records}}<h3>Records cited</h3><table><thead><tr><th scope="col">time</th><th scope="col">record</th><th scope="col">type</th><th scope="col">state</th><th scope="col">summary</th><th scope="col">artifact</th></tr></thead><tbody>
+{{range .Records}}<tr><td class="when">{{if .Time}}{{.Time}}{{else}}no time{{end}}</td><td><a href="/record?id={{.ID}}">{{.ID}}</a></td><td>{{template "inline" .Type}}</td><td class="state">{{template "inline" .State}}</td><td>{{template "inline" .Summary}}</td><td><a href="/artifact?id={{.ArtifactID}}">{{template "inline" .ArtifactID}}</a></td></tr>
+{{end}}</tbody></table>
+{{end}}{{end}}<p class="note">Asked {{.Asked}}{{if .File}}, kept in the case as {{.File}}{{end}}</p></section>
 {{end}}

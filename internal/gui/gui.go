@@ -1,5 +1,6 @@
 // Package gui shows a case in a window: pages this program serves to one browser window on the same computer. It reads
-// the case through records.Reader, Case.Manifest and Case.OpenArtifact, and writes nothing to it.
+// the case through records.Reader, Case.Manifest and Case.OpenArtifact, and writes nothing to it. Only what AskWith is given
+// writes: the questions and answers of the page Ask.
 package gui
 
 import (
@@ -74,6 +75,8 @@ type Server struct {
 	contacts      once[*people]
 	allPlaces     once[*places] // the positions of all current records
 
+	asks *asking // nil without a language model
+
 	mu        sync.Mutex
 	summary   *summary // the numbers of the first page: nothing changes them while the case is held
 	integrity error    // the first integrity failure a page met
@@ -101,6 +104,8 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
 	s.mux.HandleFunc("/artifact", s.page(s.artifact, "id"))
 	s.mux.HandleFunc("/bytes", s.page(s.bytes, "id", "at"))
+	s.mux.HandleFunc("/ask", s.askPage)
+	s.mux.HandleFunc("/ask/stop", s.askStop)
 	s.mux.HandleFunc("/file", s.raw(s.file))
 	s.mux.HandleFunc("/heic", s.raw(s.heic))
 	s.mux.HandleFunc("/", s.page(func(*http.Request) (view, error) {
@@ -145,6 +150,7 @@ func (s *Server) Run(ctx context.Context, window func(ctx context.Context, addre
 		Handler: s, ReadHeaderTimeout: 10 * time.Second, MaxHeaderBytes: 64 << 10, ErrorLog: s.log,
 		BaseContext: func(net.Listener) context.Context { return ctx },
 	}
+	s.asks.begin(ctx)
 	served := make(chan error, 1)
 	go func() {
 		err := srv.Serve(l)
@@ -161,7 +167,7 @@ func (s *Server) Run(ctx context.Context, window func(ctx context.Context, addre
 	cancel(nil) // ends the requests still running: the case is closed after this
 	end, stop := context.WithTimeout(context.WithoutCancel(ctx), endLimit)
 	defer stop()
-	err = errors.Join(err, srv.Shutdown(end), <-served)
+	err = errors.Join(err, srv.Shutdown(end), <-served, s.asks.end())
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return errors.Join(s.integrity, err)
@@ -179,7 +185,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.Host != s.host, site != "" && site != "same-origin" && site != "none":
 		http.Error(w, "refused", http.StatusForbidden)
-	case r.Method != http.MethodGet && r.Method != http.MethodHead:
+	case r.Method != http.MethodGet && r.Method != http.MethodHead && !s.takes(r):
 		http.Error(w, "this window only reads", http.StatusMethodNotAllowed)
 	case r.URL.Path == "/open":
 		if !same(r.URL.Query().Get("key"), s.key) || !s.keyIsTaken.CompareAndSwap(false, true) {
@@ -206,6 +212,7 @@ type view struct {
 	Data        any
 	Code        int    // 0 = 200
 	Warning     string // what the reader asked for and cannot have; the page is shown with it
+	Again       bool   // the page loads itself again, as something is still being made
 }
 
 // failure is an answer in words instead of a page.
@@ -256,6 +263,9 @@ func (s *Server) page(show func(*http.Request) (view, error), fields ...string) 
 			return
 		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		if v.Again {
+			w.Header().Set("Refresh", "2")
+		}
 		if v.Code != 0 {
 			w.WriteHeader(v.Code)
 		}
@@ -272,16 +282,21 @@ func (s *Server) failed(r *http.Request, err error) view {
 		v.Code = f.code
 	case errors.Is(err, evidence.ErrIntegrity):
 		v.Title = "INTEGRITY FAILURE"
-		s.mu.Lock()
-		if s.integrity == nil {
-			s.integrity = err
-		}
-		s.mu.Unlock()
-		s.log.Print(err)
+		s.damaged(err)
 	case r.Context().Err() == nil:
 		s.log.Print(err)
 	}
 	return v
+}
+
+// damaged keeps the first integrity failure, which is the result of the window.
+func (s *Server) damaged(err error) {
+	s.mu.Lock()
+	if s.integrity == nil {
+		s.integrity = err
+	}
+	s.mu.Unlock()
+	s.log.Print(err)
 }
 
 // number is n with the word for what is counted.

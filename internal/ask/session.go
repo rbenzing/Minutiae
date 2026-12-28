@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/rbenzing/minutiae/internal/evidence"
@@ -87,7 +88,7 @@ func (s *Session) Ask(ctx context.Context, question string, encode func(io.Write
 		return Exchange{}, nil, err
 	}
 	if err := s.log.Answer(kept.Bytes(), a.Cited, a.Struck); err != nil {
-		return Exchange{}, nil, err
+		return Exchange{}, nil, errors.Join(err, ErrNotAudited)
 	}
 	return res, kept.Bytes(), nil
 }
@@ -127,4 +128,32 @@ func (a Answer) Warnings() []string {
 		out = append(out, "the case could not be searched completely, so records can be missing")
 	}
 	return append(out, a.Limits...)
+}
+
+// Part is a piece of an answer. One with a record is a citation of it that counts.
+type Part struct {
+	Text   string
+	Record int64
+}
+
+// Parts is the text of the answer in pieces, so that its citations can lead to their records.
+func (a Answer) Parts() []Part {
+	quoted := quotation.FindAllStringIndex(a.Text, -1)
+	var out []Part
+	at := 0
+	for _, m := range oneRecord.FindAllStringSubmatchIndex(a.Text, -1) {
+		id, err := strconv.ParseInt(a.Text[m[2]:m[3]], 10, 64)
+		if err != nil || !slices.Contains(a.Cited, id) || slices.ContainsFunc(quoted, func(q []int) bool { return q[0] < m[0] && m[1] < q[1] }) {
+			continue
+		}
+		if at < m[0] {
+			out = append(out, Part{Text: a.Text[at:m[0]]})
+		}
+		out = append(out, Part{Text: a.Text[m[0]:m[1]], Record: id})
+		at = m[1]
+	}
+	if at < len(a.Text) {
+		out = append(out, Part{Text: a.Text[at:]})
+	}
+	return out
 }
