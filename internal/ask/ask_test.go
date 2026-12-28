@@ -64,7 +64,7 @@ func TestCitedAnswer(t *testing.T) {
 	if a.Text != "Lee asked to meet there [5] and it was sold [8]." || !slices.Equal(a.Cited, []int64{5, 8}) || a.Struck != 0 || !a.Supported || len(a.Unchecked)+len(a.Limits) != 0 {
 		t.Errorf("%+v", a)
 	}
-	if len(a.Counts) != 1 || a.Counts[0].N != 2 {
+	if len(a.Counts) != 2 || a.Counts[0].N != 2 || a.Counts[1].N != 1 { // one of them is deleted
 		t.Errorf("%+v", a.Counts)
 	}
 	if len(a.Steps) != 1 || a.Steps[0].Tool != "search_records" || !json.Valid(a.Steps[0].Result) || a.Said != a.Text {

@@ -89,7 +89,7 @@ func TestCountOfReceivedCalls(t *testing.T) {
 	if m["total"] != 2.0 || m["longest_call_seconds"] != 1325.0 || m["call_seconds"] != 1389.0 || m["longest_call_id"] != 2.0 {
 		t.Errorf("%v", m)
 	}
-	if len(res.Counts) != 3 || res.Counts[0].N != 2 || !strings.Contains(res.Counts[0].What, "direction in") {
+	if len(res.Counts) != 5 || res.Counts[0].N != 2 || told(res, dana2) != 0 || !strings.Contains(res.Counts[0].What, "direction in") {
 		t.Errorf("%+v", res.Counts)
 	}
 	if !slices.Equal(res.Given, []int64{2}) {

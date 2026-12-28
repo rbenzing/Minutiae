@@ -22,6 +22,9 @@ import (
 
 const askNote = "This is a lead, not evidence. Minutiae checked that the cited records exist and were read, not that the text follows from them."
 
+// errNotAudited is a question whose end could not be written to the audit log. No other may follow it.
+var errNotAudited = errors.New("the end of the question is not in the audit log")
+
 // askResult is an answer as it is kept in the case and as --json shows it.
 type askResult struct {
 	Format   int           `json:"format"`
@@ -157,7 +160,10 @@ func (s *asking) one(ctx context.Context, question string, asJSON bool, write fu
 		err = write(&kept, res)
 	}
 	if err != nil {
-		return errors.Join(err, s.log.Failed(err.Error()))
+		if e := s.log.Failed(err.Error()); e != nil {
+			return errors.Join(err, errNotAudited, e)
+		}
+		return err
 	}
 	if err := s.log.Answer(kept.Bytes(), a.Cited, a.Struck); err != nil {
 		return err
@@ -202,6 +208,8 @@ func (s *asking) lines(ctx context.Context, asJSON bool) error {
 		err := s.one(ctx, q, asJSON, writeNDJSON)
 		switch {
 		case err == nil:
+		case errors.Is(err, evidence.ErrIntegrity), errors.Is(err, errNotAudited): // also when the question ran out of time
+			return err
 		case slices.ContainsFunc([]error{ask.ErrQuestion, ask.ErrTime, ask.ErrNoAnswer, llm.ErrBadReply, llm.ErrContextFull}, func(e error) bool { return errors.Is(err, e) }):
 			failed++
 			fmt.Fprintln(s.d.Err, "no answer:", escapeMultiline(err.Error()))
@@ -239,7 +247,11 @@ func readLines(ctx context.Context, in io.Reader) (<-chan string, *error) {
 
 func printAnswer(w io.Writer, res askResult) {
 	a := res.Answer
-	fmt.Fprintf(w, "%s\n", escapeMultiline(strings.TrimSpace(a.Text)))
+	// a record can make the model write what looks like our own lines, so each of its lines is marked
+	fmt.Fprintln(w, "The model says:")
+	for line := range strings.Lines(escapeMultiline(strings.TrimSpace(a.Text))) {
+		fmt.Fprintf(w, "  | %s\n", strings.TrimSuffix(line, "\n"))
+	}
 	if len(a.Counts) > 0 {
 		fmt.Fprintln(w, "\nCounted by Minutiae:")
 		for _, n := range a.Counts {

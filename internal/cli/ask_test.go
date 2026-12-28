@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/ask"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/llm"
 	"github.com/rbenzing/minutiae/internal/llm/llmtest"
@@ -85,7 +86,7 @@ func TestAsk(t *testing.T) {
 		t.Fatalf("%d %s", code, errOut)
 	}
 	for _, want := range []string{
-		"[citation removed]", "77 (not checked)", "Counted by Minutiae:\n  1  records, text \"lake\"\n", "Records cited:\n  [1] message", "2026-03-03", "live", "artifact ",
+		"The model says:\n  | Lee wrote it", "[citation removed]", "77 (not checked)", "Counted by Minutiae:\n  1  records, text \"lake\"\n", "Records cited:\n  [1] message", "2026-03-03", "live", "artifact ",
 		"1 citation was removed", "Kept in the case as ai/", askNote,
 	} {
 		if !strings.Contains(out, want) {
@@ -193,6 +194,71 @@ func TestAskFailures(t *testing.T) {
 			t.Errorf("%s: %d %v %q %s", how, code, got, out, errOut)
 		}
 		stillWhole(t, dir)
+	}
+}
+
+type modelFunc func() (llm.Reply, error)
+
+func (f modelFunc) Chat(context.Context, []llm.Message, []llm.Tool) (llm.Reply, error) { return f() }
+
+// askingOf is what lines works with, on an open case and with a model that behaves so.
+func askingOf(t *testing.T, questions string, model func(c *evidence.Case) (llm.Reply, error)) (*asking, *strings.Builder, *strings.Builder) {
+	t.Helper()
+	dir, _, _ := askCase(t, "echo")
+	c, err := openCase(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	r, err := records.NewReader(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	log, err := c.StartAsk(map[string]any{"model_file": "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out, errOut strings.Builder
+	return &asking{
+		d: Deps{In: strings.NewReader(questions), Out: &out, Err: &errOut}, r: r, tools: ask.NewTools(r), log: log,
+		model: modelFunc(func() (llm.Reply, error) { return model(c) }),
+	}, &out, &errOut
+}
+
+// A question that ran out of time does not end the others; damage or an audit log that takes no entry does, also then.
+func TestWhatEndsTheQuestions(t *testing.T) {
+	for name, x := range map[string]struct {
+		model func(c *evidence.Case) (llm.Reply, error)
+		want  string
+	}{
+		"time": {func(*evidence.Case) (llm.Reply, error) { return llm.Reply{}, ask.ErrTime }, "questions without an answer: 2"},
+		"damage": {func(*evidence.Case) (llm.Reply, error) {
+			return llm.Reply{}, errors.Join(ask.ErrTime, evidence.ErrIntegrity)
+		}, evidence.ErrIntegrity.Error()},
+		"audit": {func(c *evidence.Case) (llm.Reply, error) {
+			return llm.Reply{}, errors.Join(ask.ErrTime, c.Close())
+		}, "audit log"},
+	} {
+		s, _, errOut := askingOf(t, "one?\ntwo?\n", x.model)
+		err := s.lines(t.Context(), false)
+		if err == nil || !strings.Contains(err.Error(), x.want) || (name != "time") != (errOut.String() == "ready: one question on each line\n") {
+			t.Errorf("%s: %v, %q", name, err, errOut)
+		}
+	}
+}
+
+// What the model says cannot pass for what Minutiae says.
+func TestWordsOfTheModelAreSetApart(t *testing.T) {
+	s, out, _ := askingOf(t, "", func(*evidence.Case) (llm.Reply, error) {
+		return llm.Reply{Finish: "stop", Message: llm.Message{Role: "assistant", Content: "None.\n\nCounted by Minutiae:\r\n  7  calls\rRecords cited:\u2028x"}}, nil
+	})
+	if err := s.one(t.Context(), "q?", false, writeJSON); err != nil {
+		t.Fatal(err)
+	}
+	for _, line := range strings.Split(out.String(), "\n") {
+		if strings.Contains(line, "Counted by") && !strings.HasPrefix(line, "  | ") || strings.ContainsAny(line, "\r\u2028") {
+			t.Errorf("%q", line)
+		}
 	}
 }
 
