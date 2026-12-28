@@ -327,6 +327,28 @@ func TestAround(t *testing.T) {
 	}
 }
 
+// A line between two spots of a side does not touch the spots between them: it would look like two links.
+func TestBendPassesTheSpotsBetween(t *testing.T) {
+	for _, n := range []int{5, 12, MaxSpots} {
+		spots := Around(n)
+		for i := range spots {
+			for j := range i {
+				a, b := spots[i], spots[j]
+				c := Bend(a, b)
+				for step := 0.0; step <= 1; step += 0.01 {
+					x := (1-step)*(1-step)*a.X + 2*step*(1-step)*c.X + step*step*b.X
+					y := (1-step)*(1-step)*a.Y + 2*step*(1-step)*c.Y + step*step*b.Y
+					for k, s := range spots {
+						if k != i && k != j && math.Hypot(x-s.X, y-s.Y) < 10 {
+							t.Fatalf("of %d: the line from %d to %d touches %d", n, j, i, k)
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
 // The order keeps everyone once, is always the same, and puts those who are linked beside each other.
 func TestOrder(t *testing.T) {
 	links := []Link{{0, 3, 9}, {3, 5, 8}, {1, 4, 7}, {2, 2, 5}, {7, 1, 1}}

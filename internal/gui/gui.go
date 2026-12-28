@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -50,7 +51,7 @@ var templateFiles embed.FS
 //go:embed templates/gui.css
 var ownStyle string
 
-var templates = template.Must(present.Templates().Funcs(template.FuncMap{"tab": newTab, "script": script, "anyShown": anyShown, "marked": marked}).ParseFS(templateFiles, "templates/*.html"))
+var templates = template.Must(present.Templates().Funcs(template.FuncMap{"tab": newTab, "script": script, "anyShown": anyShown, "marked": marked, "px": px}).ParseFS(templateFiles, "templates/*.html"))
 
 // Server serves the pages of one case.
 type Server struct {
@@ -70,6 +71,8 @@ type Server struct {
 
 	conversations once[[]comms.Conversation]
 	mediaFiles    once[mediaList] // every picture, video and sound among the artifacts
+	contacts      once[*people]
+	allPlaces     once[*places] // the positions of all current records
 
 	mu        sync.Mutex
 	summary   *summary // the numbers of the first page: nothing changes them while the case is held
@@ -82,13 +85,17 @@ func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, conversations: newOnce[[]comms.Conversation](), mediaFiles: newOnce[mediaList]()}
+	s := &Server{c: c, r: r, log: log.New(escaped{logTo}, "window: ", 0), mux: http.NewServeMux(), key: secret(), session: secret(), searchLimit: searchLimit, conversations: newOnce[[]comms.Conversation](), mediaFiles: newOnce[mediaList](), contacts: newOnce[*people](), allPlaces: newOnce[*places]()}
 	s.mux.HandleFunc("/{$}", s.page(s.overview))
 	s.mux.HandleFunc("/records", s.page(s.records, append(listFields, "q", "mode", "untimed")...))
 	s.mux.HandleFunc("/record", s.page(s.record, "id"))
 	s.mux.HandleFunc("/timeline", s.page(s.timeline, append(listFields, "q", "zone")...))
 	s.mux.HandleFunc("/conversations", s.page(s.conversationList, "page"))
 	s.mux.HandleFunc("/conversation", s.page(s.conversation, "no", "page"))
+	s.mux.HandleFunc("/people", s.page(s.peopleList, "page"))
+	s.mux.HandleFunc("/person", s.page(s.person, "no", "address", "list", "page"))
+	s.mux.HandleFunc("/graph", s.page(s.graph, "page"))
+	s.mux.HandleFunc("/map", s.page(s.mapped, "type", "from", "to", "deleted", "recovered", "runs", "artifact", "untimed", "lat", "lon", "span", "at", "show", "page"))
 	s.mux.HandleFunc("/media", s.page(s.media, append(listFields, "untimed")...))
 	s.mux.HandleFunc("/files", s.page(s.files, "page"))
 	s.mux.HandleFunc("/artifacts", s.page(s.artifacts, "q", "page"))
@@ -284,6 +291,9 @@ func number(n int64, one string) string {
 	}
 	return present.Count(n) + " " + one
 }
+
+// px is a number of a drawing.
+func px(f float64) string { return strconv.FormatFloat(f, 'f', 1, 64) }
 
 type tab struct {
 	Path, Label string

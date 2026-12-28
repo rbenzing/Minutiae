@@ -44,13 +44,7 @@ func (w *writer) addLocations(full records.Full, page, state string) error {
 
 // writeLocations writes the locations of the report's records as pages and a table.
 func (w *writer) writeLocations(ov *overview) error {
-	t, note := w.locTotals, ""
-	if t.NotLifted > 0 {
-		note = "The locations are not complete: " + present.Count(t.NotLifted) + " messages were read by a parser version that did not list positions yet. Parse their artifacts again to see theirs."
-	}
-	if t.NotIndexed > 0 {
-		note = strings.TrimSpace(note + " " + present.Count(t.NotIndexed) + " photos or videos are from a gallery that stores no position for them: their files may hold one, listed here when the parser media.files has read them.")
-	}
+	t, note := w.locTotals, present.LocationGaps(w.locTotals)
 	l, err := writeEntries(w, "Locations", strings.TrimSpace(locations.Note+" "+note), "locations", "locations", "location", "csv/locations.csv", locationCols, locationTableCols, w.locs,
 		func(it locationItem) (any, []string) { return it, it.row })
 	if err != nil {

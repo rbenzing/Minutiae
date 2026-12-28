@@ -3,6 +3,7 @@ package cli
 import (
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"io"
@@ -14,6 +15,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +24,9 @@ import (
 	"github.com/rbenzing/minutiae/internal/browserpdf"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/gui"
+	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 )
 
 // browserFile is a file for the tests of the real browser: one of the carver, or of testdata/media (made by
@@ -251,8 +256,13 @@ const probePage = `<!DOCTYPE html><body><script>VideoDecoder.isConfigSupported({
 // photoOf is a photo of the page at path.
 func photoOf(ctx context.Context, t *testing.T, browser, address, path string, change func(string) string) image.Image {
 	t.Helper()
+	return photoSized(ctx, t, browser, address, path, "900,700", change)
+}
+
+func photoSized(ctx context.Context, t *testing.T, browser, address, path, size string, change func(string) string) image.Image {
+	t.Helper()
 	photo := filepath.Join(t.TempDir(), "page.png")
-	visit(ctx, t, browser, address, path, change, "--window-size=900,700", "--screenshot="+photo)
+	visit(ctx, t, browser, address, path, change, "--window-size="+size, "--screenshot="+photo)
 	f, err := os.Open(photo)
 	if err != nil {
 		t.Fatal(err)
@@ -349,4 +359,59 @@ func coloured(img image.Image, part image.Rectangle) int {
 		}
 	}
 	return n
+}
+
+// The installed browser really draws the map and the graph under the policy of the window: the circles have their colour
+// where the numbers of the page say, and the names of the graph are written beside them.
+func TestRealBrowserDrawsMapAndGraph(t *testing.T) {
+	browser := installedBrowser(t)
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize)).ID
+	var recs []records.Record
+	for i, p := range [][2]float64{{52.5, 13.4}, {-33.9, 18.4}, {-33.8, 151.2}, {40.7, -74}, {52.5, 13.4}, {51.5, -0.1}} {
+		m := message.Message{Channel: "sms", Direction: "in", Kind: "text", Thread: &message.Thread{ID: strconv.Itoa(i / 2)}, Locations: []message.Location{message.NewLocation("shared", p[0], p[1])}}
+		for j, role := range []string{message.RoleFrom, message.RoleTo, message.RoleTo} {
+			m.Participants = append(m.Participants, message.Participant{Role: role, Address: fmt.Sprintf("+49 170 %07d", i*j), Name: []string{"Ann", "Bob with a long name that has no room beside its circle in the drawing", "שלום"}[j]})
+		}
+		recs = append(recs, records.Record{Type: message.Type, ArtifactID: art, Payload: m.Payload(), Deleted: i == 2})
+	}
+	recordstest.Ingest(t, c, records.Parser{Name: "test-parser", Version: "1"}, []string{art}, recs)
+	s, err := gui.New(c, io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = s.Run(t.Context(), func(ctx context.Context, address string) error {
+		for path, class := range map[string]string{"/map": "circle", "/graph": "spot", "/person?no=1": "spot"} {
+			// the drawing alone, at its own size: a unit of it is a pixel
+			box := map[bool]string{true: "-60 -34 1090 560", false: "0 0 1000 760"}[path == "/map"]
+			var spots [][2]float64
+			img := photoSized(ctx, t, browser, address, path, "1200,800", func(page string) string {
+				for _, m := range regexp.MustCompile(`<a class="`+class+`" .*?<circle cx="([\d.]+)" cy="([\d.]+)"`).FindAllStringSubmatch(page, -1) {
+					x, _ := strconv.ParseFloat(m[1], 64)
+					y, _ := strconv.ParseFloat(m[2], 64)
+					spots = append(spots, [2]float64{x, y})
+				}
+				_, rest, _ := strings.Cut(page, `viewBox="`+box+`"`)
+				drawing, _, _ := strings.Cut(rest, "</svg>\n<p")
+				return `<!DOCTYPE html><html><head><link rel="stylesheet" href="/style.css"></head><body><svg viewBox="0 0 1200 800" width="1200" height="800"` + drawing + `</svg><img src="/slow" width="1" height="1"></body></html>`
+			})
+			if len(spots) < 3 {
+				t.Fatalf("%s: %d circles", path, len(spots))
+			}
+			for _, p := range spots {
+				below := 0
+				if path == "/map" {
+					below = 7 // the number is in the middle
+				}
+				r, g, b, _ := img.At(int(p[0]), int(p[1])+below).RGBA()
+				if r>>8 != 0x1d || g>>8 != 0x5f || b>>8 != 0xa8 {
+					t.Errorf("%s: no circle at %v: %x %x %x", path, p, r>>8, g>>8, b>>8)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Error(err)
+	}
 }

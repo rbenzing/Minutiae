@@ -63,7 +63,11 @@ type talk struct {
 	No                                                    int
 	Title, People, Channel, Artifact, Thread, First, Last string
 	Messages, NotLive, NoPlace                            int64
+	Who                                                   []who // People, one by one
 }
+
+// who is a person of a conversation, with an address that the page can lead to or none.
+type who struct{ Text, Address string }
 
 func talkOf(no int, c comms.Conversation) talk {
 	out := talk{
@@ -79,15 +83,20 @@ func talkOf(no int, c comms.Conversation) talk {
 	if c.First != nil && c.Last != nil {
 		out.First, out.Last = records.Time{T: *c.First}.Display(), records.Time{T: *c.Last}.Display()
 	}
-	var people []string
+	var names []string
 	for i, m := range c.Members {
 		if i == shownMembers {
-			people = append(people, present.Count(int64(len(c.Members)-shownMembers))+" more")
+			more := present.Count(int64(len(c.Members)-shownMembers)) + " more"
+			names, out.Who = append(names, more), append(out.Who, who{Text: more})
 			break
 		}
-		people = append(people, person(m.Name, m.Address))
+		x := who{person(m.Name, m.Address), m.Address}
+		if len(x.Address) > maxLinkText {
+			x.Address = ""
+		}
+		names, out.Who = append(names, x.Text), append(out.Who, x)
 	}
-	out.People = strings.Join(people, "\n")
+	out.People = strings.Join(names, "\n")
 	return out
 }
 

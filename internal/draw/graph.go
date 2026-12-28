@@ -43,6 +43,13 @@ func Around(n int) []Spot {
 	return out
 }
 
+// Bend is the point that a line from a to b is drawn towards (the control point of a quadratic curve), so that it leaves the
+// ring and passes the spots between them.
+func Bend(a, b Spot) Spot {
+	const inwards = 0.5
+	return Spot{X: (a.X+b.X)/2*(1-inwards) + RingWidth/2*inwards, Y: (a.Y+b.Y)/2*(1-inwards) + RingHeight/2*inwards}
+}
+
 // Link joins two of n addresses, given by their numbers from 0, with a weight.
 type Link struct {
 	A, B   int

@@ -176,15 +176,21 @@ func (f form) next(cursor string) string {
 // First is the address of the first page.
 func (f form) First() string { return f.with("cursor", "") }
 
-func (f form) with(key, value string) string {
+func (f form) with(key, value string) string { return f.changed(key, value) }
+
+// changed is the address of f with these fields changed, given as names and values; an empty value leaves the field out.
+func (f form) changed(pairs ...string) string {
 	v := url.Values{}
 	for k, x := range f.values {
-		if k != key && len(x) > 0 && x[0] != "" {
+		if len(x) > 0 && x[0] != "" {
 			v.Set(k, x[0])
 		}
 	}
-	if value != "" {
-		v.Set(key, value)
+	for ; len(pairs) >= 2; pairs = pairs[2:] {
+		v.Del(pairs[0])
+		if pairs[1] != "" {
+			v.Set(pairs[0], pairs[1])
+		}
 	}
 	if len(v) == 0 {
 		return f.Path
