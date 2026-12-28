@@ -114,10 +114,12 @@ minutiae android logical --case ./cases/CASE01 --root /sdcard
 minutiae android pull    --case ./cases/CASE01 /sdcard/DCIM/IMG_0001.jpg
 minutiae android partitions                                  # rooted devices
 minutiae android image   --case ./cases/CASE01 --partition userdata
+minutiae android push    --case ./cases/CASE01 --allow-device-write local.apk /sdcard/local.apk   # writes to the device; audited first
 
 # iOS
 minutiae ios info   --case ./cases/CASE01
 minutiae ios ls     /DCIM
+minutiae ios pull   --case ./cases/CASE01 /DCIM/100APPLE/IMG_0001.HEIC
 minutiae ios backup --case ./cases/CASE01
 
 # USB serial (receive-only unless --allow-device-write)
@@ -638,7 +640,7 @@ is complete: deleted-file recovery on FAT/exFAT/ext4/F2FS, signature carving, sl
 and F2FS roll-forward, and SQLite record recovery, each verified by `case verify` (see
 [docs/ROADMAP.md](docs/ROADMAP.md)). The unified
 artifact database, the artifact parsers, analytics, reporting and encrypted
-backups are done, and the desktop GUI is in progress. Next up: protocol drivers
+backups are done, and so is the desktop GUI. Next up: protocol drivers
 (EDL/BROM/AT), automatic artifact classification, and AI-assisted search and
 analysis over the artifact collection (offline by default, every answer cites
 its source records). See
