@@ -25,6 +25,7 @@ var allowed = map[string][]string{
 	"internal/browserpdf":                  {"internal/childproc", "internal/safetext"},
 	"internal/childproc":                   {},
 	"internal/llm":                         {"internal/childproc", "internal/safetext"},
+	"internal/ask":                         {"internal/comms", "internal/llm", "internal/records", "internal/recordtypes/call", "internal/recordtypes/contact", "internal/recordtypes/message", "internal/safetext"},
 	"internal/image":                       {"internal/image/ewf"},
 	"internal/image/ewf":                   {},
 	"internal/image/ewf/ewftest":           {},
