@@ -140,7 +140,7 @@ func TestAskAnswers(t *testing.T) {
 		page = b.until("Two calls")
 		for _, want := range []string{
 			"<h3>The model says</h3>", `calls <a href="/record?id=4">[4]</a>, and`, "Counted by Minutiae", "<td>2</td>", "Records cited", "deleted", "2026-03-01T10:00:00Z", `/artifact?id=art-1`,
-			"neither counted by Minutiae nor in a cited record: 9", ask.Note, "kept in the case as ai/7/1.json", "who called?", "<textarea",
+			"neither counted by Minutiae nor in a cited record: 9", ask.Note, "kept in the case as ai/7/1.json", "who called?", "<textarea", "An answer is a lead",
 		} {
 			if !strings.Contains(page, want) {
 				t.Errorf("no %q in %s", want, page)
@@ -221,7 +221,7 @@ func TestOneQuestionAtATimeAndStop(t *testing.T) {
 			t.Errorf("a stop without the token: %d", code)
 		}
 		b.post("/ask/stop", nil, "token", token)
-		b.until("No answer: <bdi>you stopped it")
+		b.until("No answer: <bdi>stopped by the examiner")
 		b.post("/ask", nil, "token", token, "question", "second?")
 		page := b.until("the second")
 		if strings.Index(page, "second?") > strings.Index(page, "first?") {

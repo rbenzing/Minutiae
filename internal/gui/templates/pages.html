@@ -206,7 +206,7 @@
 
 {{define "ask"}}{{if .Off}}<p>This window was opened without a language model, so no question can be asked here. To ask, close it and open the case again with a model on this computer:</p>
 <p><code>minutiae gui --case &lt;folder&gt; --model &lt;file.gguf&gt; --model-sha256 &lt;hash&gt; --server &lt;llama-server&gt;</code></p>
-{{else}}<p class="note">{{.Note}} Questions and answers are kept in the case and in its audit log.</p>
+{{else}}<p class="note">An answer is a lead, not evidence. Questions and answers are kept in the case and in its audit log.</p>
 {{if .Ended}}<div class="warn">No more questions can be asked in this window: {{template "inline" .Ended}}</div>
 {{else if .Starting}}<div class="note" role="status">The model file is being checked and the model started. This can take a minute; the other pages work meanwhile.</div>
 {{end}}{{with .Running}}<section class="asked"><h2>{{template "inline" .Question}}</h2><p role="status">The model is searching the case, since {{.Asked}}. A question may take 5 minutes.</p>
@@ -223,5 +223,5 @@
 {{end}}{{if .Records}}<h3>Records cited</h3><table><thead><tr><th scope="col">time</th><th scope="col">record</th><th scope="col">type</th><th scope="col">state</th><th scope="col">summary</th><th scope="col">artifact</th></tr></thead><tbody>
 {{range .Records}}<tr><td class="when">{{if .Time}}{{.Time}}{{else}}no time{{end}}</td><td><a href="/record?id={{.ID}}">{{.ID}}</a></td><td>{{template "inline" .Type}}</td><td class="state">{{template "inline" .State}}</td><td>{{template "inline" .Summary}}</td><td><a href="/artifact?id={{.ArtifactID}}">{{template "inline" .ArtifactID}}</a></td></tr>
 {{end}}</tbody></table>
-{{end}}{{end}}<p class="note">Asked {{.Asked}}{{if .File}}, kept in the case as {{.File}}{{end}}</p></section>
+{{end}}{{end}}<p class="note">Asked {{.Asked}}{{if .File}}, kept in the case as {{.File}}{{end}}{{with .Note}}. {{.}}{{end}}</p></section>
 {{end}}

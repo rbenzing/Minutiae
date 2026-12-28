@@ -53,3 +53,4 @@ below in numeric order, and link the record from the rule it explains.
 | [0009](0009-the-map-carries-the-united-states.md) | The map carries the borders, highways and towns of the United States | Accepted | 2026-12-28 |
 | [0010](0010-the-program-is-under-the-gnu-agpl.md) | The program is under the GNU Affero General Public License, version 3 or later | Accepted | 2026-12-28 |
 | [0011](0011-a-local-model-server-answers-questions.md) | A model server on this computer answers questions, and Minutiae does the counting | Accepted | 2026-12-28 |
+| [0012](0012-the-window-may-ask-a-language-model.md) | The window of a case may ask a language model, and only then takes a form and adds to the case | Accepted | 2026-12-28 |

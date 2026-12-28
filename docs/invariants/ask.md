@@ -1,6 +1,6 @@
 # Invariants: questions to a language model
 
-Covers `internal/ask`, `internal/llm`, `internal/childproc` and the `ask` command. Part of the [forensic invariants](../invariants.md), which say how to add or change a row. Each row is enforced by the tests it names: keep them green. How the questions and answers are stored and verified is in [case](case.md); why it is built this way is in [ADR-0011](../adr/0011-a-local-model-server-answers-questions.md).
+Covers `internal/ask`, `internal/llm`, `internal/childproc`, the `ask` command and the page Ask of the window (`internal/gui`; its other rules are in [gui](gui.md)). Part of the [forensic invariants](../invariants.md), which say how to add or change a row. Each row is enforced by the tests it names: keep them green. How the questions and answers are stored and verified is in [case](case.md); why it is built this way is in [ADR-0011](../adr/0011-a-local-model-server-answers-questions.md).
 
 | Invariant | Test |
 |---|---|
@@ -18,4 +18,5 @@ Covers `internal/ask`, `internal/llm`, `internal/childproc` and the `ask` comman
 | Nothing is started with a model file whose SHA-256 is not the one the examiner gave; the file stays open and is compared again after the start. The audit log names the model, the server and the libraries beside it by their hashes before the server starts | `TestWrongHashStartsNothing`, `TestAskWithoutHash`, `TestAskRefusals`, `TestAsk` |
 | The server gets exactly the arguments and environment of this program: 127.0.0.1, a key for each run that is on no command line, offline, no page of its own. The client follows no redirect and uses no proxy, and takes the server for ready only when it refuses who has no key | `TestArgumentsArePinned`, `TestEnvironmentIsOurs`, `TestRedirectIsRefused` |
 | The server and what it starts end with the command, also after an error or Ctrl-C, and on Windows when Minutiae is killed | `TestEndEndsTheGrandchild`, `TestTreeEndsWhenWeAreKilled`, `TestCloseLeavesNothing`, `TestAskCancelled`, `TestAskCancelledBetweenQuestions` |
+| The command and the window ask through one `Session`: a question is audited before it is asked, and an answer is handed over only once its transcript is stored and audited; after an end that is not in the audit log, or damage, no other question is asked | `TestSessionStoresBeforeItHandsOver`, `TestSessionFailureIsAudited`, `TestWhatEndsOnlyTheQuestion`, `TestWhatEndsTheQuestions`, `TestAModelThatFails` |
 | An answer is shown only after it was stored and audited, always with the sentence that it is a lead and no evidence; what comes from the case or the model cannot control the terminal, and each line of the model is marked as its own | `TestAsk`, `TestAskJSON`, `TestAskFailures`, `TestWordsOfTheModelAreSetApart` |

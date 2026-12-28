@@ -21,7 +21,7 @@ const (
 	maxAskBody      = 64 << 10 // a question of the greatest length, escaped, is well below
 )
 
-var errStopped = errors.New("you stopped it")
+var errStopped = errors.New("stopped by the examiner")
 
 // Asker answers a question about the case. What it returns was stored and audited before.
 type Asker func(ctx context.Context, question string) (ask.Exchange, error)
@@ -215,7 +215,7 @@ func (s *Server) askStop(w http.ResponseWriter, r *http.Request) {
 // askData is the page Ask.
 type askData struct {
 	Off, Starting, Form bool
-	Note, Token, Text   string
+	Token, Text         string
 	Ended               string // why no more can be asked
 	Running             *answered
 	Answers             []answered
@@ -225,6 +225,7 @@ type askData struct {
 // answered is a question with what came of it.
 type answered struct {
 	Question, Asked, Failed, File string
+	Note                          string // goes with every answer
 	Said                          []ask.Part
 	Warnings                      []string
 	Counts                        []ask.Count
@@ -238,7 +239,7 @@ func answeredOf(q *inquiry) answered {
 		return out
 	}
 	a := q.got.Answer
-	out.File, out.Said, out.Warnings, out.Counts, out.Records = q.got.File, a.Parts(), a.Warnings(), a.Counts, q.got.Records
+	out.Note, out.File, out.Said, out.Warnings, out.Counts, out.Records = q.got.Note, q.got.File, a.Parts(), a.Warnings(), a.Counts, q.got.Records
 	if present.HasRightToLeft(a.Text) { // its order is worked out over the whole of it; the list below leads to the records
 		out.Said = []ask.Part{{Text: a.Text}}
 	}
@@ -254,7 +255,7 @@ func (s *Server) asked(r *http.Request) (view, error) {
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	d := askData{Note: ask.Note, Token: a.token, Starting: a.answer == nil && a.failed == nil}
+	d := askData{Token: a.token, Starting: a.answer == nil && a.failed == nil}
 	done := a.list
 	if a.running != nil {
 		x := answeredOf(a.running)

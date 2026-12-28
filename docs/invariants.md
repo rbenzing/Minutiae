@@ -34,4 +34,4 @@ formats are in [limitations.md](limitations.md); the principles every row comes 
 | [parsers](invariants/parsers.md) | The parse contract and host, record types, decoders, the artifact parsers |
 | [reporting](invariants/reporting.md) | `report create`: the HTML pages, the CSV tables, the chain of custody |
 | [gui](invariants/gui.md) | The `gui` command: the window that shows a case |
-| [ask](invariants/ask.md) | The `ask` command: the language model, its server, its searches and the check of its answers |
+| [ask](invariants/ask.md) | The `ask` command and the page Ask of the window: the language model, its server, its searches and the check of its answers |
