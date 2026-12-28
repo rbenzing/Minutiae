@@ -12,8 +12,10 @@ import (
 )
 
 const (
-	maxReplyBytes  = 4 << 20
-	maxReplyTokens = 1024
+	maxReplyBytes = 4 << 20
+
+	// ReplyTokens is how long an answer of the model can get.
+	ReplyTokens = 1024
 )
 
 // Message is one part of a conversation with the model.
@@ -89,7 +91,7 @@ type wireReply struct {
 
 // Chat gives the model a conversation and the tools it may ask for, and returns its next message.
 func (s *Server) Chat(ctx context.Context, msgs []Message, tools []Tool) (Reply, error) {
-	q := wireRequest{Messages: []wireMessage{}, MaxTokens: maxReplyTokens, CachePrompt: true, Template: map[string]bool{"enable_thinking": false}}
+	q := wireRequest{Messages: []wireMessage{}, MaxTokens: ReplyTokens, CachePrompt: true, Template: map[string]bool{"enable_thinking": false}}
 	for _, m := range msgs {
 		w := wireMessage{Role: m.Role, Content: m.Content, ToolCallID: m.ToolCallID}
 		for _, c := range m.Calls {
