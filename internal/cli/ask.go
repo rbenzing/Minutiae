@@ -2,48 +2,20 @@ package cli
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
-	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
 	"github.com/rbenzing/minutiae/internal/ask"
-	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/llm"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/safetext"
 )
-
-const askNote = "This is a lead, not evidence. Minutiae checked that the cited records exist and were read, not that the text follows from them."
-
-// errNotAudited is a question whose end could not be written to the audit log. No other may follow it.
-var errNotAudited = errors.New("the end of the question is not in the audit log")
-
-// askResult is an answer as it is kept in the case and as --json shows it.
-type askResult struct {
-	Format   int           `json:"format"`
-	Note     string        `json:"note"`
-	Question string        `json:"question"`
-	File     string        `json:"file"` // where it stands in the case
-	Model    llm.Identity  `json:"model"`
-	Answer   ask.Answer    `json:"answer"`
-	Records  []citedRecord `json:"records"`
-}
-
-type citedRecord struct {
-	ID         int64  `json:"id"`
-	Type       string `json:"type"`
-	State      string `json:"state"`
-	Time       string `json:"time"`
-	Summary    string `json:"summary"`
-	ArtifactID string `json:"artifact_id"`
-}
 
 func newAskCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := &cobra.Command{
@@ -119,7 +91,7 @@ func runAsk(ctx context.Context, d Deps, asJSON bool, path string, o llm.Options
 		return err
 	}
 	defer func() { err = errors.Join(err, server.Close()) }()
-	s := asking{d: d, r: r, tools: ask.NewTools(r), model: server, id: id, log: log}
+	s := asking{d: d, session: ask.NewSession(r, server, id, log)}
 	if len(args) == 1 {
 		return s.one(ctx, args[0], asJSON, writeJSON)
 	}
@@ -127,61 +99,22 @@ func runAsk(ctx context.Context, d Deps, asJSON bool, path string, o llm.Options
 }
 
 type asking struct {
-	d     Deps
-	r     *records.Reader
-	tools *ask.Tools
-	model ask.Model
-	id    llm.Identity
-	log   *evidence.AskLog
+	d       Deps
+	session *ask.Session
 }
 
-// one asks a question. What is shown was stored and audited before.
+// one asks a question and shows the answer.
 func (s *asking) one(ctx context.Context, question string, asJSON bool, write func(io.Writer, any) error) error {
-	question = strings.TrimSpace(question)
-	if err := ask.CheckQuestion(question); err != nil {
-		return err
-	}
-	if err := s.log.Question(question); err != nil {
-		return err
-	}
-	a, err := ask.Ask(ctx, s.model, s.tools, question)
-	res := askResult{Format: 1, Note: askNote, Question: question, File: s.log.File(), Model: s.id, Answer: a, Records: []citedRecord{}}
-	for _, id := range a.Cited {
-		if err != nil {
-			break
-		}
-		var r records.Full
-		if r, err = s.r.Get(ctx, id); err == nil {
-			res.Records = append(res.Records, citedOf(r))
-		}
-	}
-	var kept bytes.Buffer
-	if err == nil {
-		err = write(&kept, res)
-	}
+	res, kept, err := s.session.Ask(ctx, question, write)
 	if err != nil {
-		if e := s.log.Failed(err.Error()); e != nil {
-			return errors.Join(err, errNotAudited, e)
-		}
-		return err
-	}
-	if err := s.log.Answer(kept.Bytes(), a.Cited, a.Struck); err != nil {
 		return err
 	}
 	if asJSON {
-		_, err = s.d.Out.Write(kept.Bytes())
+		_, err = s.d.Out.Write(kept)
 		return err
 	}
 	printAnswer(s.d.Out, res)
 	return nil
-}
-
-func citedOf(r records.Full) citedRecord {
-	c := citedRecord{ID: r.ID, Type: r.Type, State: r.State(), Summary: r.Summary, ArtifactID: r.ArtifactID}
-	if r.TS != nil {
-		c.Time = r.TS.Display()
-	}
-	return c
 }
 
 // lines asks a question for each line. A question without an answer does not end it, a server or case that fails does.
@@ -208,9 +141,7 @@ func (s *asking) lines(ctx context.Context, asJSON bool) error {
 		err := s.one(ctx, q, asJSON, writeNDJSON)
 		switch {
 		case err == nil:
-		case errors.Is(err, evidence.ErrIntegrity), errors.Is(err, errNotAudited): // also when the question ran out of time
-			return err
-		case slices.ContainsFunc([]error{ask.ErrQuestion, ask.ErrTime, ask.ErrNoAnswer, llm.ErrBadReply, llm.ErrContextFull}, func(e error) bool { return errors.Is(err, e) }):
+		case ask.EndsOnlyTheQuestion(err):
 			failed++
 			fmt.Fprintln(s.d.Err, "no answer:", escapeMultiline(err.Error()))
 		default:
@@ -245,7 +176,7 @@ func readLines(ctx context.Context, in io.Reader) (<-chan string, *error) {
 	return lines, failed
 }
 
-func printAnswer(w io.Writer, res askResult) {
+func printAnswer(w io.Writer, res ask.Exchange) {
 	a := res.Answer
 	// a record can make the model write what looks like our own lines, so each of its lines is marked
 	fmt.Fprintln(w, "The model says:")
@@ -268,31 +199,11 @@ func printAnswer(w io.Writer, res askResult) {
 			fmt.Fprintf(w, "  [%d] %s  %s  %s  %s  artifact %s\n", r.ID, printable(r.Type), at, r.State, safetext.Line(r.Summary), printable(r.ArtifactID))
 		}
 	}
-	if warnings := warningsOf(a); len(warnings) > 0 {
+	if warnings := a.Warnings(); len(warnings) > 0 {
 		fmt.Fprintln(w, "\nTake care:")
 		for _, x := range warnings {
 			fmt.Fprintln(w, "  -", safetext.Line(x))
 		}
 	}
 	fmt.Fprintf(w, "\nKept in the case as %s.\n%s\n", res.File, res.Note)
-}
-
-func warningsOf(a ask.Answer) []string {
-	var out []string
-	if !a.Supported {
-		out = append(out, "no record and no count stands behind this answer")
-	}
-	switch {
-	case a.Struck == 1:
-		out = append(out, "1 citation was removed: the model was not shown such a record")
-	case a.Struck > 1:
-		out = append(out, fmt.Sprintf("%d citations were removed: the model was not shown such records", a.Struck))
-	}
-	if len(a.Unchecked) > 0 {
-		out = append(out, "neither counted by Minutiae nor in a cited record: "+strings.Join(a.Unchecked, ", "))
-	}
-	if a.Incomplete {
-		out = append(out, "the case could not be searched completely, so records can be missing")
-	}
-	return append(out, a.Limits...)
 }

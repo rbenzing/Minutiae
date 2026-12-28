@@ -87,7 +87,7 @@ func TestAsk(t *testing.T) {
 	}
 	for _, want := range []string{
 		"The model says:\n  | Lee wrote it", "[citation removed]", "77 (not checked)", "Counted by Minutiae:\n  1  records, text \"lake\"\n", "Records cited:\n  [1] message", "2026-03-03", "live", "artifact ",
-		"1 citation was removed", "Kept in the case as ai/", askNote,
+		"1 citation was removed", "Kept in the case as ai/", ask.Note,
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("no %q in\n%s", want, out)
@@ -115,11 +115,11 @@ func TestAsk(t *testing.T) {
 func TestAskJSON(t *testing.T) {
 	dir, _, args := askCase(t, llmtest.Script(finds, tells))
 	out, errOut, code := runCLI(t, append(args, "--json", "What about the lake?")...)
-	var got askResult
+	var got ask.Exchange
 	if err := json.Unmarshal([]byte(out), &got); err != nil || code != ExitOK {
 		t.Fatalf("%d %v %s", code, err, errOut)
 	}
-	if got.Note != askNote || got.Question != "What about the lake?" || !slices.Equal(got.Answer.Cited, []int64{1}) || len(got.Records) != 1 || got.Records[0].ArtifactID == "" || got.Model.ModelFile != "m.gguf" {
+	if got.Note != ask.Note || got.Question != "What about the lake?" || !slices.Equal(got.Answer.Cited, []int64{1}) || len(got.Records) != 1 || got.Records[0].ArtifactID == "" || got.Model.ModelFile != "m.gguf" {
 		t.Errorf("%+v", got)
 	}
 	kept, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(got.File)))
@@ -219,9 +219,9 @@ func askingOf(t *testing.T, questions string, model func(c *evidence.Case) (llm.
 		t.Fatal(err)
 	}
 	var out, errOut strings.Builder
+	m := modelFunc(func() (llm.Reply, error) { return model(c) })
 	return &asking{
-		d: Deps{In: strings.NewReader(questions), Out: &out, Err: &errOut}, r: r, tools: ask.NewTools(r), log: log,
-		model: modelFunc(func() (llm.Reply, error) { return model(c) }),
+		d: Deps{In: strings.NewReader(questions), Out: &out, Err: &errOut}, session: ask.NewSession(r, m, llm.Identity{}, log),
 	}, &out, &errOut
 }
 
