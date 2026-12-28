@@ -19,6 +19,9 @@ import (
 	"github.com/rbenzing/minutiae/internal/comms"
 	"github.com/rbenzing/minutiae/internal/llm"
 	"github.com/rbenzing/minutiae/internal/records"
+	"github.com/rbenzing/minutiae/internal/recordtypes/call"
+	"github.com/rbenzing/minutiae/internal/recordtypes/contact"
+	"github.com/rbenzing/minutiae/internal/recordtypes/message"
 	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
@@ -30,6 +33,7 @@ const (
 	maxOneText = 2000
 	maxName    = 80
 	maxParties = 6
+	maxBrief   = 700 // bytes of a record without its text
 	timeForm   = "2006-01-02T15:04:05Z"
 )
 
@@ -51,12 +55,20 @@ type Result struct {
 	cause      error  // behind Err
 }
 
+// give notes a record the model was shown; 0 is none.
+func (r *Result) give(id int64) {
+	if id != 0 && !slices.Contains(r.Given, id) {
+		r.Given = append(r.Given, id)
+	}
+}
+
 // Tools are the searches of one case. They are not for use by several goroutines at once.
 type Tools struct {
-	r     *records.Reader
-	comms *comms.Summary
-	cards []party // of the contact cards, nil until they are read
-	gaps  *string // what is not whole about the case, "" when nothing
+	r      *records.Reader
+	comms  *comms.Summary
+	cards  []contactCard   // nil until they are read
+	sender map[string]bool // the addresses the device sends as, nil until they are read
+	gaps   *string         // what is not whole about the case, "" when nothing
 }
 
 // NewTools gives the tools of the case r reads. The case must not change while they are used.
@@ -76,10 +88,12 @@ func (t *Tools) List() []llm.Tool {
 		types = append(types, x.Name)
 	}
 	names, _ := json.Marshal(types)
-	filter := `"text":{"type":"string","description":"words the record must hold"},` +
+	filter := `"text":{"type":"string","description":"words the record must hold; for a phone number or the name of a person use person"},` +
 		`"types":{"type":"array","items":{"type":"string","enum":` + string(names) + `}},` +
-		`"person":{"type":"string","description":"a name in whole words, a number or an address"},` +
-		`"direction":{"type":"string","enum":["in","out","unknown"],"description":"in: received by the device, with a person: from them; out: sent or dialled by it, with a person: to them"},` +
+		`"person":{"type":"string","description":"who the record is with, in either direction: a name in whole words, a number or an address"},` +
+		`"sender":{"type":"string","description":"who sent it to the phone or called the phone, instead of person"},` +
+		`"recipient":{"type":"string","description":"to whom the phone sent it or whom it called, instead of person"},` +
+		`"direction":{"type":"string","enum":["in","out","unknown"],"description":"only without a person, else use sender or recipient. in is received by the phone, out is sent or dialled by it"},` +
 		`"from":{"type":"string","description":"first day, YYYY-MM-DD, or a time"},` +
 		`"to":{"type":"string","description":"last day, YYYY-MM-DD, or last time; it is included"},` +
 		`"state":{"type":"string","enum":["live","deleted","recovered"]}`
@@ -88,10 +102,10 @@ func (t *Tools) List() []llm.Tool {
 		return llm.Tool{Name: name, Description: description, Parameters: json.RawMessage(`{"type":"object","properties":{` + properties + `},"additionalProperties":false}`)}
 	}
 	return []llm.Tool{
-		tool("search_records", "Find records and read them, oldest first. total is the exact number that match.", filter+`,"newest_first":{"type":"boolean"},`+limit),
-		tool("count_records", "Count records exactly, in all or by group. For calls it also gives the total and the longest duration.", filter+`,"by":{"type":"string","enum":["type","person","direction","day"]}`),
+		tool("search_records", "Find records and read them, oldest first. total is the exact number that match. from is who sent a message or called, to is who got it.", filter+`,"newest_first":{"type":"boolean"},`+limit),
+		tool("count_records", "Count records exactly, in all or by group, with the first, the last and for calls the longest one. searched says what was counted: compare it with the question. With a person sent_by_them and sent_to_them split the total. By outcome counts missed calls.", filter+`,"by":{"type":"string","enum":["type","person","direction","outcome","day"]}`),
 		tool("get_record", "Read one record with a longer text and its stored fields.", `"id":{"type":"integer"}`),
-		tool("list_people", "List the addresses of the case with their names, exact numbers of messages and calls, first and last time. Busiest first. only_in_conversation counts messages of a conversation they are in that name them neither as sender nor as recipient.", `"person":{"type":"string"},`+limit),
+		tool("list_people", "List the addresses that messages and calls name, with their names, exact numbers of messages and calls, first and last time. Busiest first. only_in_conversation counts messages of a conversation they are in that name them neither as sender nor as recipient. own_addresses are those of the phone itself, not of somebody it talks to. The contacts are not listed here: search for the type contact.", `"person":{"type":"string"},`+limit),
 	}
 }
 
@@ -124,6 +138,8 @@ type arguments struct {
 	Text      string   `json:"text"`
 	Types     []string `json:"types"`
 	Person    string   `json:"person"`
+	Sender    string   `json:"sender"`
+	Recipient string   `json:"recipient"`
 	Direction string   `json:"direction"`
 	From      string   `json:"from"`
 	To        string   `json:"to"`
@@ -193,11 +209,68 @@ type selection struct {
 	direction string
 	live      bool
 	who       *person
+	named     bool   // the text was taken for the person
 	what      string // in words, for the examiner
 }
 
+// between turns a sender or recipient into the person and the direction, which is seen from the device.
+func (t *Tools) between(ctx context.Context, a *arguments) error {
+	for _, s := range []*string{&a.Person, &a.Sender, &a.Recipient} {
+		*s = strings.TrimSpace(*s)
+	}
+	if a.Sender == "" && a.Recipient == "" {
+		return nil
+	}
+	if a.Person != "" && a.Person != a.Sender && a.Person != a.Recipient {
+		return wrong("give only one of person, sender and recipient")
+	}
+	asked := a.Direction
+	own, err := t.own(ctx)
+	if err != nil {
+		return err
+	}
+	device := func(said string) (bool, error) {
+		if said == "" {
+			return false, nil
+		}
+		p, err := t.find(ctx, said)
+		return err == nil && len(p.list) > 0 && !slices.ContainsFunc(p.list, func(x comms.Address) bool { return !own[x.Address] }), err
+	}
+	from, err := device(a.Sender)
+	if err != nil {
+		return err
+	}
+	to, err := device(a.Recipient)
+	if err != nil {
+		return err
+	}
+	switch {
+	case from && !to:
+		a.Direction, a.Person = "out", a.Recipient
+	case to && !from:
+		a.Direction, a.Person = "in", a.Sender
+	case a.Recipient == "":
+		a.Direction, a.Person = "in", a.Sender
+	case a.Sender == "":
+		a.Direction, a.Person = "out", a.Recipient
+	default:
+		return wrong("give only one of sender and recipient: the other is always the phone, which needs no name")
+	}
+	if asked != "" && asked != a.Direction {
+		return wrong("direction %s does not fit the sender or recipient: leave it out", asked)
+	}
+	return nil
+}
+
 func (t *Tools) selected(ctx context.Context, a arguments) (*selection, error) {
-	s := &selection{direction: a.Direction}
+	named, err := t.asPerson(ctx, &a)
+	if err != nil {
+		return nil, err
+	}
+	if err := t.between(ctx, &a); err != nil {
+		return nil, err
+	}
+	s := &selection{direction: a.Direction, named: named}
 	var words []string
 	for _, name := range a.Types {
 		if _, ok := records.LookupType(name); !ok {
@@ -210,7 +283,6 @@ func (t *Tools) selected(ctx context.Context, a arguments) (*selection, error) {
 	} else {
 		words = append(words, "records")
 	}
-	var err error
 	if s.from, err = moment(a.From, false); err != nil {
 		return nil, err
 	}
@@ -220,7 +292,11 @@ func (t *Tools) selected(ctx context.Context, a arguments) (*selection, error) {
 	if s.from != nil && s.to != nil && !s.from.Before(*s.to) {
 		return nil, wrong("the period ends before it begins")
 	}
-	for _, x := range []struct{ name, value string }{{"from", a.From}, {"to", a.To}, {"direction", a.Direction}, {"state", a.State}} {
+	direction := a.Direction
+	if a.Person != "" && direction != "unknown" {
+		direction = "" // said with the person
+	}
+	for _, x := range []struct{ name, value string }{{"from", a.From}, {"to", a.To}, {"direction", direction}, {"state", a.State}} {
 		if x.value != "" {
 			words = append(words, x.name+" "+x.value)
 		}
@@ -251,10 +327,47 @@ func (t *Tools) selected(ctx context.Context, a arguments) (*selection, error) {
 		if s.who, err = t.find(ctx, a.Person); err != nil {
 			return nil, err
 		}
-		words = append(words, "person "+quoted(a.Person)+s.who.only(a.Person))
+		role := map[string]string{"in": "sender ", "out": "recipient "}[a.Direction]
+		words = append(words, cmp.Or(role, "person ")+quoted(a.Person)+s.who.only(a.Person))
 	}
 	s.what = strings.Join(words, ", ")
 	return s, nil
+}
+
+// asPerson takes a text that is nothing but a known number or the whole name of somebody for the person: what is with them
+// need not hold these words, so a search for the words would find too little and pass for all. In quotation marks, or beside
+// another person, it is meant as words. It tells whether it did.
+func (t *Tools) asPerson(ctx context.Context, a *arguments) (bool, error) {
+	number := len(numberOf(a.Text)) >= minPhone
+	if !number && len(wordsOf(a.Text)) < 2 || strings.Contains(a.Text, `"`) {
+		return false, nil
+	}
+	for _, name := range a.Types {
+		if name != message.Type && name != call.Type && name != contact.Type { // these name nobody
+			return false, nil
+		}
+	}
+	said := cmp.Or(a.Person, a.Sender, a.Recipient)
+	if said != "" && !slices.Equal(wordsOf(said), wordsOf(a.Text)) {
+		return false, nil
+	}
+	p, err := t.find(ctx, a.Text)
+	if err != nil {
+		return false, err
+	}
+	same := func(name string) bool { return slices.Equal(wordsOf(name), p.words) }
+	if (!number || len(p.list)+len(p.cards) == 0) &&
+		!slices.ContainsFunc(p.cards, func(c contactCard) bool { return same(c.name) }) &&
+		!slices.ContainsFunc(p.list, func(x comms.Address) bool {
+			return slices.ContainsFunc(x.Names, func(n comms.Name) bool { return same(n.Text) })
+		}) {
+		return false, nil
+	}
+	if said == "" {
+		a.Person = a.Text
+	}
+	a.Text = ""
+	return true, nil
 }
 
 // unknownZone is how far a local time can be from UTC.
@@ -265,11 +378,14 @@ type walked struct {
 	total int64
 	// of the total
 	notLive, zoneless int64
+	byThem, toThem    int64            // those the person sent the device or got from it, where no direction was asked for
 	apart             map[string]int64 // by the address of the person meant
 	// in the total where no direction was asked for, else left out
 	bystander int64
 	// left out
 	undirected, unnamed, untimed, unplaced int64
+	// where nothing matched the words: how many records of other types do
+	elsewhere int64
 }
 
 // match is whether a record fits a condition.
@@ -369,16 +485,34 @@ func (t *Tools) walk(ctx context.Context, s *selection, fn func(records.Full, fa
 		for _, a := range who.addresses {
 			w.apart[a]++
 		}
+		if s.who != nil && s.direction == "" && s.who.in(x, x.direction).match == yes {
+			switch x.direction {
+			case "in":
+				w.byThem++
+			case "out":
+				w.toThem++
+			}
+		}
 		fn(r, x)
 		return nil
 	})
+	if err == nil && w.total == 0 && s.f.Text != nil && len(s.f.Types) > 0 {
+		wider := *s
+		wider.f.Types = nil
+		x, err := t.walk(ctx, &wider, func(records.Full, facts) {})
+		w.elsewhere = x.total
+		return w, err
+	}
 	return w, err
 }
 
 // said puts into out what the model must know of a walk, and into res what the examiner must.
 func (w walked) said(s *selection, out object, res *Result) {
-	out["total"], out["not_live"] = w.total, w.notLive
-	res.Zero = w.total == 0 && w.undirected+w.unnamed+w.untimed+w.unplaced == 0
+	out["searched"], out["total"], out["not_live"] = s.what, w.total, w.notLive
+	if s.named {
+		out["note"] = "these are the records with this person or number; to find records that hold the words, put them in quotation marks"
+	}
+	res.Zero = w.total == 0 && w.undirected+w.unnamed+w.untimed+w.unplaced+w.elsewhere == 0
 	counts := []Count{{s.what, w.total}}
 	also := func(name, what string, n int64) {
 		if n > 0 {
@@ -392,6 +526,8 @@ func (w walked) said(s *selection, out object, res *Result) {
 	also("zone_unknown", "of these, with a local time whose zone is not known", w.zoneless)
 	if s.who != nil {
 		if s.direction == "" {
+			also("sent_by_them", "of these, sent by them to the device or calls from them", w.byThem)
+			also("sent_to_them", "of these, sent to them by the device or calls to them", w.toThem)
 			also("only_in_conversation", "of these, the person is only in the conversation, neither sender nor recipient", w.bystander)
 		}
 		for i, a := range s.who.list {
@@ -400,7 +536,11 @@ func (w walked) said(s *selection, out object, res *Result) {
 				counts = append(counts, Count{"further addresses that fit the person, not listed here", int64(len(s.who.list) - i)})
 				break
 			}
-			out.push("person_is", object{"address": short(a.Address, maxName), "name": nameOf(a), "count": w.apart[a.Address]})
+			is := object{"address": short(a.Address, maxName), "name": nameOf(a)}
+			if len(s.who.list) > 1 {
+				is["matching_records"] = w.apart[a.Address]
+			}
+			out.push("person_is", is)
 			if len(s.who.list) > 1 {
 				counts = append(counts, Count{"of these, " + strings.TrimSpace(short(a.Address, maxName)+" "+nameOf(a)), w.apart[a.Address]})
 			}
@@ -410,6 +550,7 @@ func (w walked) said(s *selection, out object, res *Result) {
 		}
 	}
 	counts, res.Counts = append(counts, res.Counts...), nil
+	also("found_in_other_types", "with the same words in records of other types", w.elsewhere)
 	also("left_out_direction_unknown", "left out: the direction is not known", w.undirected)
 	also("left_out_people_unknown", "left out: who it was is not known", w.unnamed)
 	also("left_out_without_time", "left out: without a time", w.untimed)
@@ -469,7 +610,12 @@ func (t *Tools) search(ctx context.Context, raw json.RawMessage) (Result, error)
 		return Result{}, err
 	}
 	var keep []recordJSON
+	var first, last *recordJSON
 	w, err := t.walk(ctx, s, func(r records.Full, x facts) {
+		if r.TS != nil {
+			last = briefOf(r, x)
+			first = cmp.Or(first, last)
+		}
 		if a.Newest && r.TS == nil {
 			return // what has no time is not the newest
 		}
@@ -484,20 +630,53 @@ func (t *Tools) search(ctx context.Context, raw json.RawMessage) (Result, error)
 	if err != nil {
 		return Result{}, err
 	}
+	if w.elsewhere > 0 { // the model takes nothing in one type for nothing at all, so it is shown the others
+		types := strings.Join(a.Types, " or ")
+		a.Types = nil
+		if raw, err = json.Marshal(a); err != nil {
+			return Result{}, err
+		}
+		res, err := t.search(ctx, raw)
+		if err != nil {
+			return res, err
+		}
+		var out object
+		if err := json.Unmarshal(res.JSON, &out); err != nil {
+			return Result{}, err
+		}
+		out["note"] = "there is nothing in " + types + "; these are records of other types"
+		res.Counts = append([]Count{{s.what, 0}}, res.Counts...)
+		res.JSON, err = json.Marshal(out)
+		return res, err
+	}
 	if a.Newest {
 		slices.Reverse(keep)
 	}
 	var res Result
 	out := object{}
+	other, name := last, "last" // else the end of what is shown passes for that of all
+	if a.Newest {
+		other, name = first, "first"
+	}
+	if other != nil {
+		out[name] = other // before the lists, which take what room is left
+	}
 	w.said(s, out, &res)
+	shown := int64(0)
 	for _, r := range keep {
 		if !out.push("records", r) {
 			break
 		}
-		res.Given = append(res.Given, r.ID)
+		res.give(r.ID)
+		shown++
 	}
-	out["shown"] = len(res.Given)
-	res.Cut = int64(len(res.Given)) < w.total
+	out["shown"] = shown
+	res.Cut = shown < w.total
+	if !res.Cut {
+		delete(out, name)
+	} else if other != nil {
+		res.give(other.ID)
+	}
 	err = t.finish(ctx, &res, out)
 	return res, err
 }
@@ -506,6 +685,8 @@ type group struct {
 	Key   string `json:"key"`
 	Name  string `json:"name,omitempty"`
 	Count int64  `json:"count"`
+	By    int64  `json:"sent_by_them,omitempty"` // of a person, as in walked
+	To    int64  `json:"sent_to_them,omitempty"`
 }
 
 func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) {
@@ -526,6 +707,7 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 			return slices.DeleteFunc(slices.Clone(x.parties), func(p party) bool { return p.address == "" || p.role == "" })
 		},
 		"direction": func(_ records.Full, x facts) []party { return []party{{address: cmp.Or(x.direction, "none")}} },
+		"outcome":   func(_ records.Full, x facts) []party { return []party{{address: cmp.Or(x.outcome, "none")}} },
 		"day": func(r records.Full, _ facts) []party {
 			if r.TS == nil {
 				return []party{{address: "no time"}}
@@ -538,14 +720,21 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 		},
 	}[a.By]
 	if !ok {
-		return Result{}, wrong("by must be type, person, direction or day")
+		return Result{}, wrong("by must be type, person, direction, outcome or day")
 	}
 	s, err := t.selected(ctx, a.arguments)
 	if err != nil {
 		return Result{}, err
 	}
+	var own map[string]bool
+	if a.By == "person" {
+		if own, err = t.own(ctx); err != nil {
+			return Result{}, err
+		}
+	}
 	groups := map[string]*group{}
-	var calls, noDuration, longestID int64
+	var first, last, longestCall *recordJSON
+	var calls, noDuration int64
 	var seconds, longest float64
 	w, err := t.walk(ctx, s, func(r records.Full, x facts) {
 		for _, k := range keys(r, x) {
@@ -556,6 +745,17 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 			}
 			g.Name = cmp.Or(g.Name, k.name)
 			g.Count++
+			switch {
+			case a.By != "person":
+			case x.direction == "in" && k.sent():
+				g.By++
+			case x.direction == "out" && k.got():
+				g.To++
+			}
+		}
+		if r.TS != nil {
+			last = briefOf(r, x)
+			first = cmp.Or(first, last)
 		}
 		if r.Type != "call" {
 			return
@@ -566,8 +766,8 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 			return
 		}
 		seconds += *x.seconds
-		if longestID == 0 || *x.seconds > longest {
-			longest, longestID = *x.seconds, r.ID
+		if longestCall == nil || *x.seconds > longest {
+			longest, longestCall = *x.seconds, briefOf(r, x)
 		}
 	})
 	if err != nil {
@@ -575,11 +775,16 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 	}
 	var res Result
 	out := object{}
-	if longestID != 0 {
-		out["call_seconds"], out["longest_call_seconds"], out["longest_call_id"] = seconds, longest, longestID
-		res.Given = []int64{longestID}
+	for name, v := range map[string]*recordJSON{"first": first, "last": last, "longest_call": longestCall} {
+		if v != nil {
+			out[name] = v
+			res.give(v.ID)
+		}
+	}
+	if longestCall != nil {
+		out["call_seconds"], out["longest_call_seconds"] = seconds, longest
 		if calls > 1 {
-			res.Counts = append(res.Counts, Count{"seconds of these calls together", int64(seconds)}, Count{"seconds of the longest, record " + strconv.FormatInt(longestID, 10), int64(longest)})
+			res.Counts = append(res.Counts, Count{"seconds of these calls together", int64(seconds)}, Count{"seconds of the longest, record " + strconv.FormatInt(longestCall.ID, 10), int64(longest)})
 		}
 	}
 	if noDuration > 0 {
@@ -597,12 +802,25 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 			}
 			return cmp.Or(cmp.Compare(y.Count, x.Count), cmp.Compare(x.Key, y.Key))
 		})
-		shown := 0
-		for _, g := range order[:min(maxListed, len(order))] {
-			if !out.push("groups", group{short(g.Key, maxName), short(g.Name, maxName), g.Count}) {
-				break
+		tell := func(list string, g *group) bool {
+			if !out.push(list, group{short(g.Key, maxName), short(g.Name, maxName), g.Count, g.By, g.To}) {
+				return false
 			}
 			res.Counts = append(res.Counts, Count{s.what + ", " + a.By + " " + strings.TrimSpace(short(g.Key, maxName)+" "+short(g.Name, maxName)), g.Count})
+			return true
+		}
+		order = slices.DeleteFunc(order, func(g *group) bool { return own[g.Key] && tell("own_addresses", g) })
+		if len(order) > 1 {
+			out["largest"] = largestOf(order)
+			if b, err := json.Marshal(out); err != nil || len(b) > maxResult/2 { // hostile names
+				delete(out["largest"].(object), "keys")
+			}
+		}
+		shown := 0
+		for _, g := range order[:min(maxListed, len(order))] {
+			if !tell("groups", g) {
+				break
+			}
 			shown++
 		}
 		if shown < len(order) {
@@ -615,6 +833,23 @@ func (t *Tools) count(ctx context.Context, raw json.RawMessage) (Result, error) 
 	}
 	err = t.finish(ctx, &res, out)
 	return res, err
+}
+
+// largestOf tells the greatest count and how many groups share it: the list of the groups can be cut, and one of many equal
+// ones is not "the most".
+func largestOf(groups []*group) object {
+	most, n, keys := int64(0), 0, []string(nil)
+	for _, g := range groups {
+		if g.Count > most {
+			most, n, keys = g.Count, 0, nil
+		}
+		if g.Count == most {
+			if n++; n <= 3 {
+				keys = append(keys, short(g.Key, maxName))
+			}
+		}
+	}
+	return object{"count": most, "groups": n, "keys": keys}
 }
 
 func (t *Tools) get(ctx context.Context, raw json.RawMessage) (Result, error) {
@@ -661,7 +896,13 @@ type recordJSON struct {
 	Local     string   `json:"local_time,omitempty"`              // the same time as the device had it
 	Zoneless  string   `json:"local_time_zone_unknown,omitempty"` // instead of Time
 	Direction string   `json:"direction,omitempty"`
-	People    []string `json:"people,omitempty"`
+	Outcome   string   `json:"outcome,omitempty"`
+	Unsent    bool     `json:"sender_unknown,omitempty"`
+	From      []string `json:"from,omitempty"`
+	To        []string `json:"to,omitempty"`
+	CopiedTo  []string `json:"copied_to,omitempty"`
+	Bystander []string `json:"only_in_conversation,omitempty"`
+	People    []string `json:"people,omitempty"` // of a call without a direction, or of a contact card
 	More      int      `json:"people_not_shown,omitempty"`
 	Seconds   *float64 `json:"seconds,omitempty"`
 	Text      string   `json:"text,omitempty"`
@@ -672,7 +913,7 @@ type recordJSON struct {
 }
 
 func viewOf(r records.Full, x facts, width int) recordJSON {
-	v := recordJSON{ID: r.ID, Type: r.Type, State: r.State(), Direction: x.direction, Seconds: x.seconds}
+	v := recordJSON{ID: r.ID, Type: r.Type, State: r.State(), Direction: x.direction, Outcome: x.outcome, Seconds: x.seconds}
 	switch {
 	case r.TS == nil:
 	case r.TS.Basis == records.BasisLocalUnknown:
@@ -683,17 +924,50 @@ func viewOf(r records.Full, x facts, width int) recordJSON {
 			v.Local = r.TS.Display()
 		}
 	}
-	for i, p := range x.parties {
+	sender := func(p party) bool { return p.role == message.RoleFrom }
+	v.Unsent = r.Type == message.Type && !slices.ContainsFunc(x.parties, sender)
+	parties := slices.Clone(x.parties)
+	slices.SortStableFunc(parties, func(a, b party) int { // who sent it is never among those not shown
+		switch {
+		case sender(a) == sender(b):
+			return 0
+		case sender(a):
+			return -1
+		}
+		return 1
+	})
+	for i, p := range parties {
 		if i == maxParties {
-			v.More = len(x.parties) - i
+			v.More = len(parties) - i
 			break
 		}
-		v.People = append(v.People, strings.TrimSpace(short(p.name, maxName)+" "+short(p.address, maxName)))
+		list := &v.People
+		switch {
+		case p.role == message.RoleFrom, p.role == call.Type && x.direction == call.DirIn:
+			list = &v.From
+		case p.role == message.RoleTo, p.role == call.Type && x.direction == call.DirOut:
+			list = &v.To
+		case p.role == message.RoleCC, p.role == message.RoleBCC:
+			list = &v.CopiedTo
+		case r.Type == message.Type:
+			list = &v.Bystander
+		}
+		*list = append(*list, strings.TrimSpace(short(p.name, maxName)+" "+short(p.address, maxName)))
 	}
 	text := cmp.Or(r.Body, r.Summary)
 	v.Text = short(text, width)
 	v.TextCut = utf8.RuneCountInString(text) > width
 	return v
+}
+
+// briefOf is a record without its text, and without its people when their names are too long to stand beside a list.
+func briefOf(r records.Full, x facts) *recordJSON {
+	v := viewOf(r, x, maxText)
+	v.Text, v.TextCut = "", false
+	if b, err := json.Marshal(v); err != nil || len(b) > maxBrief {
+		v.From, v.To, v.CopiedTo, v.Bystander, v.People, v.More = nil, nil, nil, nil, nil, len(x.parties)
+	}
+	return &v
 }
 
 // short makes a text of the case safe to show and cuts it to n characters, the last then "…".

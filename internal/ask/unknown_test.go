@@ -51,10 +51,10 @@ func TestUnknownIsNeverNo(t *testing.T) {
 		name, args, field, count string
 		r                        records.Record
 	}{
-		{"direction", `{"types":["call"],"person":"` + dana + `","direction":"in"}`, "left_out_direction_unknown", "direction is not known", calls("", dana, "unknown", day, 5)},
+		{"direction", `{"types":["call"],"sender":"` + dana + `"}`, "left_out_direction_unknown", "direction is not known", calls("", dana, "unknown", day, 5)},
 		{"number of a call", `{"types":["call"],"person":"` + dana + `"}`, "left_out_people_unknown", "who it was is not known", calls("", "", "in", day, 5)},
 		{"parties of a message", `{"types":["message"],"person":"` + dana + `"}`, "left_out_people_unknown", "who it was is not known", inGroup("", "", "in")},
-		{"sender of a message", `{"types":["message"],"person":"` + dana + `","direction":"in"}`, "left_out_people_unknown", "who it was is not known", inGroup("", "", "in", dana)},
+		{"sender of a message", `{"types":["message"],"sender":"` + dana + `"}`, "left_out_people_unknown", "who it was is not known", inGroup("", "", "in", dana)},
 		{"time", `{"types":["message"],"from":"2026-03-03"}`, "left_out_without_time", "without a time", says("", dana, "", "in", nil, "x")},
 		{"zone, before the period", `{"types":["call"],"from":"2026-03-03"}`, "left_out_zone_unknown", "zone is not known", zone(records.BasisLocalUnknown, day.Add(-10*time.Hour))},
 		{"zone, after the period", `{"types":["call"],"to":"2026-03-03"}`, "left_out_zone_unknown", "zone is not known", zone(records.BasisLocalUnknown, day.Add(28*time.Hour))},
@@ -69,7 +69,7 @@ func TestUnknownIsNeverNo(t *testing.T) {
 	tools, _ := toolsOf(t, func(art string) []records.Record {
 		return []records.Record{calls(art, dana, "unknown", day, 5), calls(art, lee, "out", day, 5), zoned(art, day.Add(-40*time.Hour))}
 	})
-	if res, m := ran(t, tools, "count_records", `{"types":["call"],"person":"`+lee+`","direction":"in","from":"2026-03-03"}`); !res.Zero {
+	if res, m := ran(t, tools, "count_records", `{"types":["call"],"sender":"`+lee+`","from":"2026-03-03"}`); !res.Zero {
 		t.Errorf("%v", m)
 	}
 }
@@ -133,7 +133,7 @@ func TestMembersOfAConversation(t *testing.T) {
 	tools, _ := toolsOf(t, func(art string) []records.Record {
 		return []records.Record{inGroup(art, lee, "in", lee, dana), inGroup(art, dana, "in", lee, dana), inGroup(art, dana, "in", lee, dana)}
 	})
-	res, m := ran(t, tools, "count_records", `{"person":"`+dana+`","direction":"in"}`)
+	res, m := ran(t, tools, "count_records", `{"sender":"`+dana+`"}`)
 	if m["total"] != 2.0 || m["left_out_only_in_conversation"] != 1.0 || told(res, "only in the conversation") != 1 {
 		t.Errorf("%v %+v", m, res.Counts)
 	}

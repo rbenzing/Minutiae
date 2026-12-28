@@ -175,7 +175,7 @@ func (k *known) has(f fact) bool {
 }
 
 // notFacts are numbers of a result that say nothing of the case, or could pass for something else: a local time for UTC.
-var notFacts = map[string]bool{"id": true, "longest_call_id": true, "shown": true, "groups_not_shown": true, "people_not_shown": true, "person_is_more": true, "local_time": true}
+var notFacts = map[string]bool{"id": true, "searched": true, "contact_id": true, "shown": true, "groups_not_shown": true, "people_not_shown": true, "person_is_more": true, "local_time": true}
 
 // result takes what a tool told. A record counts only once it is cited.
 func (k *known) result(raw []byte) {
@@ -193,6 +193,11 @@ func (k *known) result(raw []byte) {
 	for _, r := range list {
 		if r, ok := r.(map[string]any); ok {
 			k.record(r)
+		}
+	}
+	for _, name := range []string{"first", "last", "longest_call"} {
+		if r, ok := m[name].(map[string]any); ok && k.record(r) {
+			delete(m, name)
 		}
 	}
 	for _, s := range values(m, nil) {

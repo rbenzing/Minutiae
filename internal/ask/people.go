@@ -23,11 +23,19 @@ type party struct {
 	role          string // that of a message, "call" or "contact"; "" for one only the thread of a message names
 }
 
+// sent and got tell whether the party is at the other end of a record that the device got or sent.
+func (p party) sent() bool { return p.role == message.RoleFrom || p.role == call.Type }
+
+func (p party) got() bool {
+	return p.role != "" && p.role != message.RoleMember && p.role != message.RoleFrom
+}
+
 // facts are what the tools read of a payload.
 type facts struct {
 	parties   []party // each address once
 	unnamed   bool    // a message or call that does not say who its parties are
 	direction string  // "" where the type has none
+	outcome   string  // of a call
 	seconds   *float64
 }
 
@@ -73,7 +81,7 @@ func factsOf(r records.Full) (facts, error) {
 		if c, err = call.Decode(r.PayloadV, r.Payload); err != nil {
 			break
 		}
-		f.direction, f.seconds = cmp.Or(c.Direction, call.DirUnknown), c.DurationS
+		f.direction, f.outcome, f.seconds = cmp.Or(c.Direction, call.DirUnknown), cmp.Or(c.Outcome, call.OutcomeUnknown), c.DurationS
 		f.add(c.Address, c.NameCached, call.Type)
 		f.unnamed = len(f.parties) == 0
 	case contact.Type:
@@ -92,13 +100,19 @@ func factsOf(r records.Full) (facts, error) {
 	return f, nil
 }
 
+// contactCard is an address of a contact card.
+type contactCard struct {
+	party
+	id int64
+}
+
 // person is what the examiner or the model calls somebody: whole words of a name or address, or a number.
 type person struct {
 	words   []string
 	number  string
 	is      map[string]bool // the addresses of messages and calls that are meant
 	list    []comms.Address // the same, busiest first
-	cards   []string        // the addresses of contact cards with such a name
+	cards   []contactCard   // the contact cards with such a name or number
 	similar []string        // names that nearly fit, when nothing does
 }
 
@@ -150,7 +164,7 @@ func (p *person) in(f facts, direction string) meant {
 	var m meant
 	part, sender := false, false
 	for _, x := range f.parties {
-		sender = sender || x.role == message.RoleFrom || x.role == call.Type
+		sender = sender || x.sent()
 		if fits := x.address != "" && (p.is[x.address] || p.addressed(x.address)) || p.named(x.name); !fits {
 			continue
 		}
@@ -160,9 +174,9 @@ func (p *person) in(f facts, direction string) meant {
 		}
 		switch direction {
 		case "in":
-			part = part || x.role == message.RoleFrom || x.role == call.Type
+			part = part || x.sent()
 		case "out":
-			part = part || x.role != "" && x.role != message.RoleMember
+			part = part || x.got()
 		default:
 			part = part || x.role != ""
 		}
@@ -192,12 +206,14 @@ func (t *Tools) summary(ctx context.Context) (comms.Summary, error) {
 }
 
 // contacts are the names and addresses of the contact cards, read once.
-func (t *Tools) contacts(ctx context.Context) ([]party, error) {
+func (t *Tools) contacts(ctx context.Context) ([]contactCard, error) {
 	if t.cards == nil {
-		cards := []party{}
+		cards := []contactCard{}
 		err := t.r.EachFull(ctx, records.Filter{Types: []string{contact.Type}}, func(r records.Full) error {
 			x, err := factsOf(r)
-			cards = append(cards, x.parties...)
+			for _, p := range x.parties {
+				cards = append(cards, contactCard{p, r.ID})
+			}
 			return err
 		})
 		if err != nil {
@@ -206,6 +222,39 @@ func (t *Tools) contacts(ctx context.Context) ([]party, error) {
 		t.cards = cards
 	}
 	return t.cards, nil
+}
+
+// cardOf is the first card with the address, or nil.
+func cardOf(cards []contactCard, address string) *contactCard {
+	number := numberOf(address)
+	i := slices.IndexFunc(cards, func(c contactCard) bool {
+		return c.address != "" && (strings.EqualFold(c.address, address) || sameNumber(numberOf(c.address), number))
+	})
+	if i < 0 {
+		return nil
+	}
+	return &cards[i]
+}
+
+// own are the addresses the device sent messages as: those a message sent by it names as its sender.
+func (t *Tools) own(ctx context.Context) (map[string]bool, error) {
+	if t.sender == nil {
+		sender := map[string]bool{}
+		err := t.r.EachFull(ctx, records.Filter{Types: []string{message.Type}}, func(r records.Full) error {
+			x, err := factsOf(r)
+			for _, p := range x.parties {
+				if x.direction == message.DirOut && p.role == message.RoleFrom && p.address != "" {
+					sender[p.address] = true
+				}
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
+		t.sender = sender
+	}
+	return t.sender, nil
 }
 
 // find looks up who is meant. It never picks one of several: all are meant, and the result says who they are. A card can
@@ -223,23 +272,18 @@ func (t *Tools) find(ctx context.Context, said string) (*person, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := map[string]string{}
 	for _, c := range cards {
-		if c.address != "" && p.named(c.name) && names[c.address] == "" {
-			names[c.address] = c.name
-			p.cards = append(p.cards, c.address)
+		if c.address != "" && (p.named(c.name) || p.number != "" && sameNumber(p.number, numberOf(c.address))) {
+			p.cards = append(p.cards, c)
 		}
 	}
 	for _, a := range s.Addresses {
-		number, from := numberOf(a.Address), ""
-		if i := slices.IndexFunc(p.cards, func(c string) bool { return strings.EqualFold(c, a.Address) || sameNumber(numberOf(c), number) }); i >= 0 {
-			from = p.cards[i]
-		}
-		if from == "" && !p.addressed(a.Address) && !slices.ContainsFunc(a.Names, func(n comms.Name) bool { return p.named(n.Text) }) {
+		from := cardOf(p.cards, a.Address)
+		if from == nil && !p.addressed(a.Address) && !slices.ContainsFunc(a.Names, func(n comms.Name) bool { return p.named(n.Text) }) {
 			continue
 		}
-		if len(a.Names) == 0 && from != "" {
-			a.Names = []comms.Name{{Text: names[from], Source: contact.Type}}
+		if len(a.Names) == 0 && from != nil {
+			a.Names = []comms.Name{{Text: from.name, Source: contact.Type}}
 		}
 		p.is[a.Address] = true
 		p.list = append(p.list, a)
@@ -284,8 +328,34 @@ func (p *person) nobody(out object, res *Result) {
 		out.push("similar_names", short(n, maxName))
 	}
 	if len(p.list) == 0 {
-		for _, c := range p.cards[:min(maxParties, len(p.cards))] {
-			out.push("on_contact_cards", short(c, maxName))
+		p.identify(out, "on_contact_cards", res)
+	}
+}
+
+// identify lists who is meant, with the contact cards that say so.
+func (p *person) identify(out object, list string, res *Result) {
+	n := 0
+	put := func(name, address string, id int64) {
+		o := object{"name": name, "address": short(address, maxName)}
+		if id != 0 {
+			o["contact_id"] = id
+		}
+		if n++; n <= maxParties && out.push(list, o) {
+			res.give(id)
+		} else {
+			out[list+"_more"] = true
+		}
+	}
+	for _, a := range p.list {
+		var id int64
+		if c := cardOf(p.cards, a.Address); c != nil {
+			id = c.id
+		}
+		put(nameOf(a), a.Address, id)
+	}
+	for _, c := range p.cards {
+		if !slices.ContainsFunc(p.list, func(a comms.Address) bool { return cardOf([]contactCard{c}, a.Address) != nil }) {
+			put(short(c.name, maxName), c.address, c.id)
 		}
 	}
 }
@@ -314,6 +384,7 @@ type personJSON struct {
 	Last        string `json:"last,omitempty"`
 	TimeUnknown int64  `json:"time_or_zone_unknown,omitempty"`
 	NotLive     int64  `json:"not_live_records,omitempty"`
+	Contact     int64  `json:"contact_id,omitempty"`
 }
 
 func (t *Tools) listPeople(ctx context.Context, raw json.RawMessage) (Result, error) {
@@ -332,6 +403,14 @@ func (t *Tools) listPeople(ctx context.Context, raw json.RawMessage) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
+	own, err := t.own(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	cards, err := t.contacts(ctx)
+	if err != nil {
+		return Result{}, err
+	}
 	list, what := s.Addresses, "addresses with messages or calls"
 	var p *person
 	if strings.TrimSpace(a.Person) != "" {
@@ -342,24 +421,46 @@ func (t *Tools) listPeople(ctx context.Context, raw json.RawMessage) (Result, er
 		list = p.list
 		what += ", person " + quoted(a.Person)
 	}
+	fit := len(list)
+	var ours []comms.Address
+	list = slices.DeleteFunc(slices.Clone(list), func(a comms.Address) bool {
+		if own[a.Address] {
+			ours = append(ours, a)
+		}
+		return own[a.Address]
+	})
 	out := object{"total": len(list), "note": "each address stands for itself: two of them can be one person"}
-	res := Result{Counts: []Count{{what, int64(len(list))}}, Zero: len(list) == 0}
-	if p != nil && len(list) == 0 {
+	res := Result{Counts: []Count{{what, int64(len(list))}}, Zero: fit == 0}
+	if p != nil && fit == 0 {
 		p.nobody(out, &res)
 	}
-	shown := 0
-	for _, x := range list[:min(limit, len(list))] {
+	view := func(x comms.Address) personJSON {
 		p := personJSON{
 			Address: short(x.Address, maxName), Name: nameOf(x), MoreNames: int64(max(0, len(x.Names)-1)) + x.NamesMore, Messages: x.Messages, From: x.From, To: x.To,
 			Bystander: x.ThreadOnly, Calls: x.Calls, CallsIn: x.CallsIn, CallsOut: x.CallsOut, CallsOther: x.CallsUnknownDir, CallsMissed: x.CallsMissed,
 			TimeUnknown: x.Untimed + x.UnplacedTimes, NotLive: x.NotLive,
 		}
+		if c := cardOf(cards, x.Address); c != nil {
+			p.Contact = c.id
+		}
 		if x.First != nil && x.Last != nil {
 			p.First, p.Last = x.First.UTC().Format(timeForm), x.Last.UTC().Format(timeForm)
 		}
+		return p
+	}
+	for _, x := range ours {
+		res.Counts = append(res.Counts, Count{"messages of the device's own address " + short(x.Address, maxName), x.Messages})
+		if !out.push("own_addresses", view(x)) {
+			break
+		}
+	}
+	shown := 0
+	for _, x := range list[:min(limit, len(list))] {
+		p := view(x)
 		if !out.push("people", p) {
 			break
 		}
+		res.give(p.Contact)
 		shown++
 	}
 	out["shown"] = shown

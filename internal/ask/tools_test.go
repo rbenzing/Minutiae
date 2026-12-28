@@ -31,7 +31,11 @@ func calls(art, number, direction string, at time.Time, seconds float64) records
 }
 
 func says(art, number, name, direction string, at *records.Time, text string) records.Record {
-	m := message.Message{Channel: "sms", Direction: direction, Kind: "text", Participants: []message.Participant{{Role: message.RoleFrom, Address: number, Name: name}}}
+	role := message.RoleFrom
+	if direction == message.DirOut {
+		role = message.RoleTo
+	}
+	m := message.Message{Channel: "sms", Direction: direction, Kind: "text", Participants: []message.Participant{{Role: role, Address: number, Name: name}}}
 	return records.Record{Type: message.Type, ArtifactID: art, Time: at, Summary: message.Summary("sms", direction, name, text), Body: text, Payload: m.Payload()}
 }
 
@@ -85,14 +89,14 @@ func ran(t *testing.T, tools *Tools, name, args string) (Result, map[string]any)
 // The mistake the model made in the trial: an outgoing call counted as received.
 func TestCountOfReceivedCalls(t *testing.T) {
 	tools, _ := toolsOf(t, standard)
-	res, m := ran(t, tools, "count_records", `{"types":["call"],"person":"dana reyes","direction":"in","from":"2026-03-03","to":"2026-03-03"}`)
-	if m["total"] != 2.0 || m["longest_call_seconds"] != 1325.0 || m["call_seconds"] != 1389.0 || m["longest_call_id"] != 2.0 {
+	res, m := ran(t, tools, "count_records", `{"types":["call"],"sender":"dana reyes","from":"2026-03-03","to":"2026-03-03"}`)
+	if m["total"] != 2.0 || m["longest_call_seconds"] != 1325.0 || m["call_seconds"] != 1389.0 || m["longest_call"].(map[string]any)["id"] != 2.0 {
 		t.Errorf("%v", m)
 	}
-	if len(res.Counts) != 5 || res.Counts[0].N != 2 || told(res, dana2) != 0 || !strings.Contains(res.Counts[0].What, "direction in") {
+	if len(res.Counts) != 5 || res.Counts[0].N != 2 || told(res, dana2) != 0 || !strings.Contains(res.Counts[0].What, "sender") {
 		t.Errorf("%+v", res.Counts)
 	}
-	if !slices.Equal(res.Given, []int64{2}) {
+	if !slices.Contains(res.Given, 2) {
 		t.Errorf("the longest call was named, so it was given: %v", res.Given)
 	}
 }
@@ -142,7 +146,7 @@ func TestSearch(t *testing.T) {
 	if s := string(res.JSON); !strings.Contains(s, `"state":"deleted"`) || !strings.Contains(s, `"state":"live"`) {
 		t.Errorf("the state is not said: %s", s)
 	}
-	if res, m = ran(t, tools, "search_records", `{"types":["message"],"newest_first":true,"limit":1}`); m["total"] != 4.0 || !slices.Equal(res.Given, []int64{8}) {
+	if res, m = ran(t, tools, "search_records", `{"types":["message"],"newest_first":true,"limit":1}`); m["total"] != 4.0 || !slices.Equal(res.Given, []int64{8, 5}) {
 		t.Errorf("the newest: %v %v", m, res.Given)
 	}
 	if res, m = ran(t, tools, "search_records", `{"state":"deleted"}`); m["total"] != 1.0 || !slices.Equal(res.Given, []int64{8}) {
@@ -168,7 +172,10 @@ func TestUntimedAreCounted(t *testing.T) {
 func TestBadArguments(t *testing.T) {
 	tools, _ := toolsOf(t, standard)
 	for _, x := range []struct{ name, args string }{
-		{"search_records", `{"sender":"Dana"}`},
+		{"search_records", `{"author":"Dana"}`},
+		{"search_records", `{"person":"Lee Park","sender":"Dana"}`},
+		{"search_records", `{"sender":"Dana","direction":"out"}`},
+		{"search_records", `{"sender":"Dana","recipient":"Lee Park"}`},
 		{"search_records", `{"types":["calls"]}`},
 		{"search_records", `{"from":"last week"}`},
 		{"search_records", `{"from":"2026-02-30"}`},
@@ -230,7 +237,7 @@ func TestResultIsBounded(t *testing.T) {
 			t.Errorf("%s: raw control text: %.300s", x.name, res.JSON)
 		}
 		if x.name == "search_records" {
-			if n := len(m["records"].([]any)); m["total"] != 60.0 || float64(n) != m["shown"] || n == 0 || n >= 50 || len(res.Given) != n || !res.Cut {
+			if n := len(m["records"].([]any)); m["total"] != 60.0 || float64(n) != m["shown"] || n == 0 || n >= 50 || len(res.Given) != n+1 || res.Given[n] != 60 || !res.Cut {
 				t.Errorf("shown %v of %v, %d given, cut %v", m["shown"], m["total"], len(res.Given), res.Cut)
 			}
 			if !strings.Contains(string(res.JSON), `"text_cut":true`) {
