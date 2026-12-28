@@ -346,6 +346,7 @@ func FuzzView(f *testing.F) {
 		}
 		Scale(v)
 		Coast(v)
+		USA(v, Cluster(v, points))
 	})
 }
 

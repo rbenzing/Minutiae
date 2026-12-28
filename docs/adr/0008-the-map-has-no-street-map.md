@@ -1,10 +1,10 @@
 # ADR-0008: The map of the window has a coast line and no street map
 
-- **Status:** Accepted
+- **Status:** Superseded by ADR-0009
 - **Date:** 2026-12-27
 - **Deciders:** the maintainer, who delegated the decision
 - **Supersedes:** none
-- **Superseded by:** none
+- **Superseded by:** [ADR-0009](0009-the-map-carries-the-united-states.md)
 
 ## Context
 

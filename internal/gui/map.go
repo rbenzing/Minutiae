@@ -101,17 +101,19 @@ type placed struct {
 
 type mapPage struct {
 	part
-	Form                                                  form
-	Circles                                               []circle
-	Grid                                                  []draw.GridLine
-	Coast, Bar, Middle                                    string
-	BarEnd                                                float64
-	Nearer, Farther, North, South, East, West, World, Off string
-	Note, Count, List                                     string
-	Notes                                                 []string
-	Places                                                []placed
-	Shown                                                 bool // the question was understood
-	TooNear                                               bool // for the coarse coast
+	Form                                                       form
+	Circles                                                    []circle
+	Grid                                                       []draw.GridLine
+	Coast, Bar, Middle                                         string
+	BarEnd                                                     float64
+	Nearer, Farther, North, South, East, West, World, USA, Off string
+	Note, Count, List                                          string
+	Notes                                                      []string
+	Places                                                     []placed
+	Shown                                                      bool // the question was understood
+	TooNear                                                    bool // for the coarse coast
+	Land                                                       draw.Land
+	PastUSA                                                    bool // too near for the map of the United States
 }
 
 func (s *Server) mapped(r *http.Request) (view, error) {
@@ -224,6 +226,7 @@ func (d *mapPage) draw(f form, where draw.View, all *places, circles []draw.Circ
 		d.Circles = append(d.Circles, x)
 	}
 	d.Grid, d.Coast, d.TooNear = draw.Grid(where), draw.Coast(where), where.Span < draw.CoastSpan
+	d.Land, d.PastUSA = draw.USA(where, circles), where.Span < draw.USASpan
 	if width, km, ok := draw.Scale(where); ok {
 		d.BarEnd, d.Bar = width, distance(km)
 	}
@@ -232,6 +235,7 @@ func (d *mapPage) draw(f form, where draw.View, all *places, circles []draw.Circ
 	d.Nearer, d.Farther = to(where.Nearer()), to(where.Farther())
 	d.North, d.South, d.East, d.West = to(where.North()), to(where.South()), to(where.East()), to(where.West())
 	d.World = f.changed("lat", "", "lon", "", "span", "", "at", "", "page", "", "show", "")
+	d.USA = to(draw.Country)
 	d.Off = f.changed("show", "nowhere", "at", "", "page", "") + "#places"
 
 	t := all.totals

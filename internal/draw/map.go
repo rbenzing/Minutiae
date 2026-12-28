@@ -1,6 +1,6 @@
 // Package draw works out where the shapes of the drawings in the case window stand (plan 9C): the circles, the grid, the
-// scale and the coast of a map, and the places of the addresses of a graph. Numbers go in and numbers come out: it knows no
-// case, no record and no text of one.
+// scale and the coast of a map, and the places of the addresses of a graph. Numbers go in, and numbers and the names of the embedded map come out: it
+// knows no case, no record and no text of one.
 package draw
 
 import (

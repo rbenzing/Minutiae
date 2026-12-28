@@ -206,6 +206,52 @@ func TestMapOfManyAndOfNone(t *testing.T) {
 	}
 }
 
+// The United States have borders, roads and names behind the positions, built into the program: not in the far view, not nearer
+// than they are good for, and the page says whose they are.
+func TestMapOfTheUnitedStates(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{sent(art.ID, time.Unix(1e9, 0), posn(39.74, -104.99))})
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		const says, near = "of its Census Bureau", "are not drawn in a view this near"
+		world := b.must("/map")
+		if strings.Contains(world, says) || strings.Contains(world, near) || strings.Contains(world, `class="state-line"`) {
+			t.Error("the whole world has the map of one country")
+		}
+		link := regexp.MustCompile(`<a href="([^"]*)">United States</a>`).FindStringSubmatch(world)
+		if link == nil {
+			t.Fatal("no link to the United States")
+		}
+		country := b.must(strings.ReplaceAll(link[1], "&amp;", "&"))
+		for _, want := range []string{says, `class="outline"`, `class="state-line"`, `class="motorway"`, ">New York</text>", ">Chicago</text>"} {
+			if !strings.Contains(country, want) {
+				t.Errorf("the country has no %q", want)
+			}
+		}
+		if sum, _ := circles(country); sum != 1 {
+			t.Errorf("%d positions", sum)
+		}
+		town := b.must("/map?lat=39.74&lon=-104.99&span=0.3")
+		for _, want := range []string{says, `class="highway"`, `class="road"`, "I-25"} {
+			if !strings.Contains(town, want) {
+				t.Errorf("the town has no %q", want)
+			}
+		}
+		if street := b.must("/map?lat=39.74&lon=-104.99&span=0.05"); !strings.Contains(street, near) || strings.Contains(street, `class="motorway"`) {
+			t.Error("a view too near does not say so")
+		}
+		for _, page := range []string{country, town} {
+			if strings.Contains(page, "<script") || strings.Contains(page, "https://") {
+				t.Error("the map brings a script or an address")
+			}
+		}
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
 // What is wrong with the address does not hide that the case is damaged.
 func TestMapTellsOfADamagedCase(t *testing.T) {
 	c := recordstest.NewCase(t)

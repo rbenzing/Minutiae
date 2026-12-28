@@ -492,8 +492,9 @@ names another one); its pages come from Minutiae itself and need no network. The
 command ends when the window is closed, and until then no other command can use the
 case. If a page meets damaged data it says so, and the command then exits 4.
 The page of people leads to a drawing of who shares conversations with whom, and the map
-shows the positions that apps stored. The map has a coast line and no streets: no map
-server is asked, as it would learn the places of the case
+shows the positions that apps stored. Behind them are the coasts of the world and, for the
+United States, borders, highways and towns down to views of about 11 km. All of it is
+built in and there are no streets: no map server is asked, as it would learn the places of the case
 ([limitations](docs/limitations/gui.md)).
 
 ### Exit codes
