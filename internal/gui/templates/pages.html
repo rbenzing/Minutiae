@@ -144,15 +144,15 @@
 {{template "around" .}}
 {{end}}
 
-{{define "sharing"}}<p class="note">A line joins two addresses that belong to the same conversation. It does not mean that they wrote to each other. Where a circle stands means nothing.</p>
+{{define "sharing"}}<p class="note">A line joins two addresses that belong to the same conversation. It does not mean that they wrote to each other. A message that names no conversation counts as one of its own, and SMS and MMS of one thread as two. Where a circle stands means nothing.</p>
 {{end}}
 
 {{define "drawing"}}<svg class="graph" viewBox="0 0 1000 760" role="group" aria-label="Addresses and the conversations they share; the list below has the same">
-{{range .Ties}}<path class="{{.Class}}" d="M{{px .From.X}} {{px .From.Y}}Q{{px .By.X}} {{px .By.Y}} {{px .To.X}} {{px .To.Y}}"><title>{{text .Says}}</title></path>
-{{end}}{{if .Middle}}<circle class="middle" cx="500" cy="380" r="13"><title>the address of this page</title></circle>
-{{end}}{{range .Spots}}<a class="spot" href="/person?no={{.No}}"><title>{{text .Name}}</title><circle cx="{{px .X}}" cy="{{px .Y}}" r="8"/><foreignObject x="{{px .NameX}}" y="{{px .Y}}" width="{{px .Room}}" height="26" transform="translate(0 -13)"><div class="name{{if .Left}} left{{end}}">{{template "inline" .Name}}</div></foreignObject></a>
+{{range .Ties}}<path class="{{.Class}}" d="M{{px .From.X}} {{px .From.Y}}Q{{px .By.X}} {{px .By.Y}} {{px .To.X}} {{px .To.Y}}"><title>&#x2068;{{text .A}}&#x2069; and &#x2068;{{text .B}}&#x2069;: {{.Shared}}</title></path>
+{{end}}{{if .Middle}}<circle class="middle{{if .Gone}} gone{{end}}" cx="500" cy="380" r="13"><title>the address of this page</title></circle>
+{{end}}{{range .Spots}}<a class="spot{{if .Gone}} gone{{end}}" href="/person?no={{.No}}"><title>{{text .Name}}</title><circle cx="{{px .X}}" cy="{{px .Y}}" r="8"/><foreignObject x="{{px .NameX}}" y="{{px .Y}}" width="{{px .Room}}" height="26" transform="translate(0 -13)"><div class="name{{if .Left}} left{{end}}">{{template "inline" .Name}}</div></foreignObject></a>
 {{end}}</svg>
-<p class="legend"><svg viewBox="0 0 40 10"><line class="link w1" x1="0" y1="5" x2="40" y2="5"/></svg> 1 shared conversation <svg viewBox="0 0 40 10"><line class="link w2" x1="0" y1="5" x2="40" y2="5"/></svg> 2 to 4 <svg viewBox="0 0 40 10"><line class="link w3" x1="0" y1="5" x2="40" y2="5"/></svg> 5 to 19 <svg viewBox="0 0 40 10"><line class="link w4" x1="0" y1="5" x2="40" y2="5"/></svg> 20 or more <svg viewBox="0 0 40 10"><line class="link w2 gone" x1="0" y1="5" x2="40" y2="5"/></svg> only from records that are not live</p>
+<p class="legend"><svg viewBox="0 0 40 10"><line class="link w1" x1="0" y1="5" x2="40" y2="5"/></svg> 1 shared conversation <svg viewBox="0 0 40 10"><line class="link w2" x1="0" y1="5" x2="40" y2="5"/></svg> 2 to 4 <svg viewBox="0 0 40 10"><line class="link w3" x1="0" y1="5" x2="40" y2="5"/></svg> 5 to 19 <svg viewBox="0 0 40 10"><line class="link w4" x1="0" y1="5" x2="40" y2="5"/></svg> 20 or more <svg viewBox="0 0 40 10"><line class="link w2 gone" x1="0" y1="5" x2="40" y2="5"/></svg> only from records that are not live <svg viewBox="0 0 40 20"><g class="spot gone"><circle cx="20" cy="10" r="8"/></g></svg> an address that only such records name. A whole line has at least one live record, which need not name both.</p>
 {{end}}
 
 {{define "graph"}}<p>{{.Count}}</p>
@@ -160,7 +160,7 @@
 {{end}}{{template "drawing" .}}
 <table><thead><tr><th scope="col">address</th><th scope="col">address</th><th scope="col">both in</th></tr></thead><tbody>
 {{range .Links}}<tr><td dir="auto"><a href="/person?no={{.NoA}}">{{template "value" .A}}</a></td><td dir="auto"><a href="/person?no={{.NoB}}">{{template "value" .B}}</a></td><td>{{.Shared}}</td></tr>
-{{end}}</tbody></table>{{else}}<p>The case holds no two addresses that share a conversation.</p>{{range .Notes}}<p class="note">{{.}}</p>
+{{end}}</tbody></table>{{else}}<p>There is no link to draw.</p>{{range .Notes}}<p class="note">{{.}}</p>
 {{end}}{{end}}
 {{template "around" .}}
 {{end}}
@@ -172,7 +172,8 @@
 {{end}}{{template "drawing" .}}
 <table><thead><tr><th scope="col">address</th><th scope="col">both in</th></tr></thead><tbody>
 {{range .Links}}<tr><td dir="auto"><a href="/person?no={{.NoB}}">{{template "value" .B}}</a></td><td>{{.Shared}}</td></tr>
-{{end}}</tbody></table>{{else}}<p>It shares no conversation with another address. In a chat of two, the messages often name only one: the owner of the device is not always stored.</p>{{end}}
+{{end}}</tbody></table>{{else if .Notes}}{{range .Notes}}<p class="note">{{.}}</p>
+{{end}}<p>There is no other link.</p>{{else}}<p>No conversation with another address is known. In a chat of two, the messages often name only one: the owner of the device is not always stored.</p>{{end}}
 {{template "around" .}}
 {{end}}
 
@@ -191,10 +192,10 @@
 <rect class="sea" x="0" y="0" width="1000" height="500"/>
 <svg x="0" y="0" width="1000" height="500" viewBox="0 0 1000 500">{{range .Grid}}{{if .Latitude}}<line class="grid" x1="0" y1="{{px .At}}" x2="1000" y2="{{px .At}}"/>{{else}}<line class="grid" x1="{{px .At}}" y1="0" x2="{{px .At}}" y2="500"/>{{end}}{{end}}{{if .Coast}}<path class="coast" d="{{.Coast}}"/>{{end}}</svg>
 {{range .Grid}}{{if .Latitude}}<text class="degree" x="-6" y="{{px .At}}" dy="4" text-anchor="end">{{.Label}}</text>{{else}}<text class="degree" x="{{px .At}}" y="518" text-anchor="middle">{{.Label}}</text>{{end}}{{end}}
-{{if .Bar}}<path class="bar-line" d="M0 -14V-8H{{px .BarEnd}}V-14"/><text class="degree" x="{{px .BarEnd}}" y="-9" dx="8">{{.Bar}}</text>{{end}}
-{{range .Circles}}<a class="{{.Class}}" href="{{.To}}"><title>{{.Says}}</title><circle cx="{{px .X}}" cy="{{px .Y}}" r="{{px .R}}"/><text x="{{px .X}}" y="{{px .Y}}" dy="4" text-anchor="middle">{{.Count}}</text></a>
+{{if .Bar}}<path class="bar-line" d="M0 -14V-8H{{px .BarEnd}}V-14"/><text class="degree" x="{{px .BarEnd}}" y="-9" dx="8">{{.Bar}} in the middle of the view</text>{{end}}
+{{range .Circles}}<a class="{{.Class}}" href="{{.To}}"><title>{{.Says}}</title><circle cx="{{px .X}}" cy="{{px .Y}}" r="{{px .R}}"/><text x="{{px .X}}" y="{{px .Y}}" dy="4" text-anchor="middle">{{.Count}}</text>{{if .On}}<circle class="mark" cx="{{px .X}}" cy="{{px .Y}}" r="{{px .Outer}}"/>{{end}}{{if .NotLiveSays}}<text class="beside" x="{{px .X}}" y="{{px .Y}}" dy="{{px .Below}}" text-anchor="middle">{{.NotLiveSays}}</text>{{end}}</a>
 {{end}}</svg>
-<p class="note">{{.Middle}}. {{if not .Bar}}This view is too large for one scale. {{end}}Positions that lie together are one circle with their number; it leads nearer, and at the end to the list of its positions. A hollow circle with a broken ring holds only positions of records that are not live, a full one with a broken ring some of them. {{if .Coast}}The coast is that of Natural Earth, 1:110 million: it can be off by many kilometres and is no evidence.{{else}}No coast is drawn: none is in this view, or the view is too near for the coarse lines this program has.{{end}} There is no street map, as one would come from a server that then learns the places. The coordinates in the list can be looked up elsewhere.</p>
+<p class="note">{{.Middle}}. {{if .Bar}}At the upper and lower side the scale is off by up to a fifth.{{else}}No one scale is right in all of this view.{{end}} Positions that lie together are one circle with their number; it leads nearer, and at the end to the list of its positions. A hollow circle with a broken ring holds only positions of records that are not live, a full one with a broken ring some of them: how many is in brackets below it. {{if .Coast}}The coast is that of Natural Earth, 1:110 million: it can be off by many kilometres and is no evidence.{{else if .TooNear}}No coast is drawn, as this view is too near for the coarse lines this program has.{{else}}No coast is in this view.{{end}} There is no street map, as one would come from a server that then learns the places. The coordinates in the list can be looked up elsewhere.</p>
 {{if not .Circles}}<p>There is no position in this view.</p>
 {{end}}<h2 id="places">{{.List}}</h2>
 {{if .Places}}<table><thead><tr><th scope="col">time</th><th scope="col">record</th><th scope="col">type</th><th scope="col">state</th><th scope="col">kind</th><th scope="col">position</th><th scope="col">accuracy in m</th><th scope="col">name and address of the place</th></tr></thead><tbody>

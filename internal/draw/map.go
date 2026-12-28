@@ -118,8 +118,12 @@ func (v View) At(lat, lon float64) (x, y float64, in bool) {
 	if !(math.Abs(lat) <= 90 && math.Abs(lon) <= 180) {
 		return 0, 0, false
 	}
+	const slip = 1e-6 // what the numbers of a pole at the edge of a view can be off by
 	x, y = v.place(lat, lon)
-	return x, y, x >= 0 && x <= Width && y >= 0 && y <= Height
+	if x < -slip || x > Width+slip || y < -slip || y > Height+slip {
+		return x, y, false
+	}
+	return min(max(x, 0), Width), min(max(y, 0), Height), true
 }
 
 // Point is a position. NotLive is counted in its circle.
@@ -300,11 +304,13 @@ func named(d float64, decimals int, above, below string) string {
 	return "0°"
 }
 
-// Scale is the length of a bar in the middle of v and the distance it stands for. It is false for a view so large that no
-// one bar is right.
+// Scale is the length of a bar in the middle of v and the distance it stands for, from west to east. At the upper and the
+// lower side the bar is off by no more than a fifth: it is false for a view, large or near a pole, for which no bar is.
 func Scale(v View) (width, km float64, ok bool) {
 	lonKM := v.lonSpan() * degreeKM * math.Cos(v.Lat*math.Pi/180) // from the left side to the right
-	if v.Span > 45 || v.lonSpan() == 360 {
+	middle := math.Cos(v.Lat * math.Pi / 180)
+	off := func(lat float64) bool { return math.Abs(math.Cos(lat*math.Pi/180)/middle-1) > 0.2 }
+	if v.lonSpan() == 360 || off(v.Lat-v.Span/2) || off(v.Lat+v.Span/2) {
 		return 0, 0, false
 	}
 	most := lonKM / 4

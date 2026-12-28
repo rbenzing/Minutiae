@@ -92,6 +92,9 @@ func (s *Server) peopleList(r *http.Request) (view, error) {
 		{Name: "Messages", Value: present.Count(all.Messages) + ", " + present.Count(all.MessagesNoParties) + " of them name nobody and are not in the list"},
 		{Name: "Calls", Value: present.Count(all.Calls) + ", " + present.Count(all.CallsNoAddress) + " of them have no address and are not in the list"},
 	}}
+	if n := all.LargeConversations; n > 0 {
+		d.Totals = append(d.Totals, present.Field{Name: "Left out of the links", Value: large(n)})
+	}
 	for i, a := range all.Addresses[p.From:p.To] {
 		d.People = append(d.People, contactOf(p.From+i+1, a))
 	}
@@ -105,27 +108,39 @@ type spot struct {
 	Name  string // as the drawing shows it
 	NameX float64
 	Room  float64 // the width its name has
+	Gone  bool    // no record that names it is live
 }
 
 // tie is a link in a drawing.
 type tie struct {
 	From, By, To draw.Spot // a curve from From to To, drawn towards By
-	Class, Says  string
+	Class        string
+	A, B, Shared string
 }
 
 type drawing struct {
 	Spots  []spot
 	Ties   []tie
 	Middle bool // the address of the page is in the middle
+	Gone   bool // and no record that names it is live
 }
 
+// name is what the drawings and the lists call an address: the first of its names that a live record gives, else one that
+// is marked, and the address.
 func (p *people) name(no int) string {
 	a := p.Addresses[no]
-	name := ""
+	name, mark := "", ""
 	if len(a.Names) > 0 {
-		name = a.Names[0].Text
+		i := max(0, slices.IndexFunc(a.Names, func(n comms.Name) bool { return n.NotLive < n.Records }))
+		name = a.Names[i].Text
+		if a.Names[i].NotLive == a.Names[i].Records {
+			mark = " [name not live]"
+		}
 	}
-	return person(name, a.Address)
+	if !a.Live() {
+		mark = " [not live]"
+	}
+	return person(name, a.Address) + mark
 }
 
 // ring puts the addresses nos around the drawing.
@@ -133,7 +148,7 @@ func (p *people) ring(nos []int) []spot {
 	const gap = 16
 	out := make([]spot, len(nos))
 	for i, at := range draw.Around(len(nos)) {
-		x := spot{Spot: at, No: nos[i] + 1, Name: p.name(nos[i]), NameX: at.X + gap, Room: draw.RingWidth - at.X - gap}
+		x := spot{Spot: at, No: nos[i] + 1, Name: p.name(nos[i]), NameX: at.X + gap, Room: draw.RingWidth - at.X - gap, Gone: !p.Addresses[nos[i]].Live()}
 		if at.Left {
 			x.NameX, x.Room = 0, at.X-gap
 		}
@@ -155,7 +170,7 @@ func (p *people) tie(l comms.Link, from, by, to draw.Spot) tie {
 	if l.NotLive == l.Conversations {
 		class += " gone"
 	}
-	return tie{from, by, to, class, p.name(p.no[l.A]) + " and " + p.name(p.no[l.B]) + ": " + shared(l)}
+	return tie{from, by, to, class, p.name(p.no[l.A]), p.name(p.no[l.B]), shared(l)}
 }
 
 func shared(l comms.Link) string {
@@ -235,12 +250,17 @@ func (s *Server) graph(r *http.Request) (view, error) {
 		d.Notes = append(d.Notes, present.Count(int64(n))+" "+plural(n, "address", "addresses")+" without a link: only in the list of people.")
 	}
 	if all.LargeConversations > 0 {
-		d.Notes = append(d.Notes, number(all.LargeConversations, "conversation")+" with more than 256 members give no links.")
+		d.Notes = append(d.Notes, "Left out: "+large(all.LargeConversations)+". Who is in one has no line for it.")
 	}
 	for _, l := range all.Links[p.From:p.To] {
 		d.Links = append(d.Links, linked{all.name(all.no[l.A]), all.name(all.no[l.B]), shared(l), all.no[l.A] + 1, all.no[l.B] + 1})
 	}
 	return view{Title: "Who shares conversations with whom", Name: "graph", Data: d}, nil
+}
+
+// large is n conversations too large to link.
+func large(n int64) string {
+	return number(n, "conversation") + " of more than " + strconv.Itoa(comms.MaxMembers) + " addresses"
 }
 
 func plural(n int, one, more string) string {
@@ -317,6 +337,9 @@ func (s *Server) person(r *http.Request) (view, error) {
 		for _, l := range links[d.From:d.To] {
 			d.Links = append(d.Links, linked{B: all.name(other(l)), Shared: shared(l), NoB: other(l) + 1})
 		}
+		if a.LargeConversations > 0 {
+			d.Notes = append(d.Notes, "It is in "+large(a.LargeConversations)+": the links to those are left out here and in the drawing.")
+		}
 		if n := len(links) - draw.MaxSpots; n > 0 {
 			d.Notes = append(d.Notes, "The drawing shows the "+strconv.Itoa(draw.MaxSpots)+" with the most shared conversations. "+present.Count(int64(n))+" more are only in the list.")
 			links = links[:draw.MaxSpots]
@@ -325,7 +348,7 @@ func (s *Server) person(r *http.Request) (view, error) {
 		for i, l := range links {
 			nos[i] = other(l)
 		}
-		d.Middle, d.Spots = true, all.ring(nos)
+		d.Middle, d.Gone, d.Spots = true, !a.Live(), all.ring(nos)
 		middle := draw.Spot{X: draw.RingWidth / 2, Y: draw.RingHeight / 2}
 		for i, l := range links {
 			d.Ties = append(d.Ties, all.tie(l, middle, middle, d.Spots[i].Spot))

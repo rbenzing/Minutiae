@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/rbenzing/minutiae/internal/draw"
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/locations"
 	"github.com/rbenzing/minutiae/internal/present"
 	"github.com/rbenzing/minutiae/internal/records"
@@ -69,7 +70,8 @@ func (s *Server) readPlaces(ctx context.Context, f records.Filter) (*places, err
 type circle struct {
 	draw.Circle
 	Count, Says, To string
-	On              bool // its positions are in the list below
+	NotLiveSays     string // below a circle of several: how many are not live
+	On              bool   // its positions are in the list below
 }
 
 // Class says how a circle is drawn: hollow when none of its positions is live, with a broken ring when some are not.
@@ -82,11 +84,14 @@ func (c circle) Class() string {
 	default:
 		out += " mixed"
 	}
-	if c.On {
-		out += " on"
-	}
 	return out
 }
+
+// Outer is the radius of the ring that marks a chosen circle, Below how far under its middle its second number stands.
+func (c circle) Outer() float64 { return c.R + 5 }
+
+// Below is described with Outer.
+func (c circle) Below() float64 { return c.R + 12 }
 
 // placed is a row of the list of positions.
 type placed struct {
@@ -106,14 +111,14 @@ type mapPage struct {
 	Notes                                                 []string
 	Places                                                []placed
 	Shown                                                 bool // the question was understood
+	TooNear                                               bool // for the coarse coast
 }
 
 func (s *Server) mapped(r *http.Request) (view, error) {
 	const title = "Map"
 	d := mapPage{}
 	refuse := func(err error) (view, error) {
-		var b badField
-		if !errors.As(err, &b) && !refused(err) {
+		if !refused(err) { // damage of the case comes before what is wrong with the address
 			return view{}, err
 		}
 		return view{Title: title, Name: "map", Data: mapPage{Form: d.Form}, Code: http.StatusBadRequest, Warning: err.Error()}, nil
@@ -203,7 +208,11 @@ func (d *mapPage) draw(f form, where draw.View, all *places, circles []draw.Circ
 		inView += len(c.Points)
 		x := circle{Circle: c, Count: present.Count(int64(len(c.Points))), Says: number(int64(len(c.Points)), "position"), On: i == at}
 		if c.NotLive > 0 {
-			x.Says += ", " + present.Count(int64(c.NotLive)) + " not live"
+			gone := present.Count(int64(c.NotLive)) + " not live"
+			x.Says += ", " + gone
+			if len(c.Points) > 1 {
+				x.NotLiveSays = "(" + present.Count(int64(c.NotLive)) + ")"
+			}
 		}
 		if next, more := c.Nearer(where, all.points); more {
 			x.To = to(next)
@@ -214,7 +223,7 @@ func (d *mapPage) draw(f form, where draw.View, all *places, circles []draw.Circ
 		}
 		d.Circles = append(d.Circles, x)
 	}
-	d.Grid, d.Coast = draw.Grid(where), draw.Coast(where)
+	d.Grid, d.Coast, d.TooNear = draw.Grid(where), draw.Coast(where), where.Span < draw.CoastSpan
 	if width, km, ok := draw.Scale(where); ok {
 		d.BarEnd, d.Bar = width, distance(km)
 	}
@@ -238,7 +247,7 @@ func (d *mapPage) draw(f form, where draw.View, all *places, circles []draw.Circ
 			has(len(all.off), "more position"), present.Count(t.Missing), present.Count(t.Partial), present.Count(t.Bad)))
 	}
 	if t.Zero > 0 {
-		d.Notes = append(d.Notes, number(t.Zero, "position")+" of these at exactly 0, 0: a place in the sea off Africa, which programs also write for none.")
+		d.Notes = append(d.Notes, number(t.Zero, "position")+" of those on the map at exactly 0, 0: a place in the sea off Africa, which programs also write for none.")
 	}
 	if gaps := present.LocationGaps(t); gaps != "" {
 		d.Notes = append(d.Notes, gaps)
@@ -290,7 +299,7 @@ func (s *Server) placed(ctx context.Context, list []place) ([]placed, error) {
 	for _, p := range list {
 		f := byID[p.record]
 		if p.no >= len(f.locs) {
-			return nil, fmt.Errorf("record %d has not the positions it had when the map was made", p.record)
+			return nil, fmt.Errorf("%w: record %d has not the positions it had when the map was made", evidence.ErrIntegrity, p.record)
 		}
 		l := f.locs[p.no]
 		x := placed{line: f.row, Position: locations.Coordinates(l), Accuracy: locations.Degrees(l.AccuracyM), Name: person(l.Name, l.Address)}

@@ -101,6 +101,31 @@ func TestAt(t *testing.T) {
 	}
 }
 
+// A pole is in every view that goes up to it, however near.
+func TestThePolesAreInView(t *testing.T) {
+	for _, pole := range []float64{90, -90} {
+		for span := 180.0; span > MinSpan; span /= 1.37 {
+			v := View{pole, 12.3456789, span}.normal()
+			if x, y, in := v.At(pole, 50); !in && v.lonSpan() == 360 {
+				t.Errorf("%v is not in %+v: %v %v", pole, v, x, y)
+			}
+			if x, y, in := v.At(pole, v.Lon); !in || x < 0 || x > Width || y < 0 || y > Height {
+				t.Errorf("%v is not in %+v: %v %v", pole, v, x, y)
+			}
+		}
+	}
+	v := World
+	for range 12 {
+		v = v.Nearer()
+		for range 20 {
+			v = v.North()
+		}
+		if _, _, in := v.At(90, v.Lon); !in {
+			t.Errorf("as far north as it goes, %+v has no pole", v)
+		}
+	}
+}
+
 // scattered are n points all over the world, the same every time, some at one place.
 func scattered(n int) []Point {
 	out := make([]Point, n)
@@ -156,7 +181,7 @@ func TestEveryPointIsInOneCircle(t *testing.T) {
 
 // A circle leads nearer until its places cannot be told apart, and always comes to that end.
 func TestNearerEnds(t *testing.T) {
-	points := append(scattered(3000), Point{Lat: 52.5000001, Lon: 13.4})
+	points := append(scattered(3000), Point{Lat: 52.5000001, Lon: 13.4}, Point{Lat: 90}, Point{Lat: -90, Lon: 180}, Point{Lat: -89.99999, Lon: -77})
 	for start := range Cluster(World, points) {
 		v, want := World, start
 		for step := 0; ; step++ {
@@ -169,7 +194,7 @@ func TestNearerEnds(t *testing.T) {
 				t.Fatalf("circle %d: from %+v to %+v", start, v, next)
 			}
 			for _, p := range c.Points {
-				if _, _, in := next.At(points[p].Lat, points[p].Lon); !in && next.Span*Step*1.01 < v.Span {
+				if _, _, in := next.At(points[p].Lat, points[p].Lon); !in && next.Span != v.Nearer().Span {
 					t.Errorf("point %d of the circle is not in %+v", p, next)
 				}
 			}
@@ -236,8 +261,24 @@ func TestScale(t *testing.T) {
 			t.Errorf("%+v: %v km is %v long, the bar %v", v, km, x2-x1, width)
 		}
 	}
-	if _, _, ok := Scale(World); ok {
-		t.Error("the whole world has one scale")
+	// at the upper and the lower side it is off by no more than a fifth, or there is none
+	bars := 0
+	for lat := -90.0; lat <= 90; lat += 2.5 {
+		for span := 180.0; span > MinSpan; span /= 2 {
+			v := View{lat, 0, span}.normal()
+			if _, _, ok := Scale(v); !ok {
+				continue
+			}
+			bars++
+			for _, side := range []float64{v.Lat - v.Span/2, v.Lat + v.Span/2} {
+				if off := math.Cos(side*math.Pi/180) / math.Cos(v.Lat*math.Pi/180); off < 0.799 || off > 1.201 {
+					t.Errorf("%+v: at %v the bar is %.2f of what it says", v, side, off)
+				}
+			}
+		}
+	}
+	if bars < 500 {
+		t.Errorf("only %d views have a scale", bars)
 	}
 }
 

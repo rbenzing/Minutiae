@@ -1,15 +1,19 @@
 package gui
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/records/recordstest"
 	"github.com/rbenzing/minutiae/internal/recordtypes/calendar"
@@ -66,7 +70,7 @@ func TestMapPage(t *testing.T) {
 			t.Errorf("the circles hold %d positions, want 8", sum)
 		}
 		for _, want := range []string{
-			"8 positions", "3 more positions have no place on the map", "exactly 0, 0", "It does not show where the device or a person was", "Natural Earth", "[<bdi>deleted</bdi>]", "class=\"coast\"", "Office",
+			"8 positions", "1 position of those on the map at exactly 0, 0", "3 more positions have no place on the map", "It does not show where the device or a person was", "Natural Earth", "[<bdi>deleted</bdi>]", "class=\"coast\"", "Office",
 		} {
 			if !strings.Contains(page, want) {
 				t.Errorf("the map does not say %q", want)
@@ -83,24 +87,42 @@ func TestMapPage(t *testing.T) {
 		}
 		// nearer and nearer, to the list of the records of one circle
 		_, to := circles(page)
-		ends := map[int]bool{}
-		for _, next := range to {
-			for step := 0; !strings.Contains(next, "at="); step++ {
-				if step > 30 {
-					t.Fatalf("%s does not end", next)
-				}
-				sum, on := circles(b.must(next))
-				if sum == 0 {
-					t.Fatalf("no circle in %s", next)
-				}
-				next = on[0]
+		ends, seen := map[string]bool{}, map[string]bool{}
+		for len(to) > 0 {
+			next := strings.TrimSuffix(to[0], "#places")
+			if to = to[1:]; seen[next] {
+				continue
 			}
-			for _, id := range listed(b.must(strings.TrimSuffix(next, "#places"))) {
-				ends[id] = true
+			seen[next] = true
+			if len(seen) > 200 {
+				t.Fatal("the circles do not end")
 			}
+			u, err := url.Parse(next)
+			if err != nil {
+				t.Fatal(err)
+			}
+			page := b.must(next)
+			if u.Query().Has("at") {
+				for _, m := range regexp.MustCompile(`latitude (-?[\d.]+), longitude (-?[\d.]+)( \(|<)`).FindAllStringSubmatch(page[strings.Index(page, `id="places"`):], -1) {
+					ends[m[1]+" "+m[2]] = true
+				}
+				continue
+			}
+			sum, on := circles(page)
+			if sum == 0 {
+				t.Errorf("no circle in %s", next)
+			}
+			to = append(to, on...)
 		}
-		if len(ends) == 0 || !ends[3] {
-			t.Errorf("the circles lead to the records %v", ends)
+		if len(ends) != 8 || !ends["90 0"] || !ends["-90 180"] {
+			t.Errorf("the circles lead to %v", ends)
+		}
+		mixed := b.must("/map?lat=52&lon=13&span=170&at=0")
+		if !strings.Contains(b.must("/map?deleted=only"), "1 not live") {
+			t.Error("a hollow circle does not say why")
+		}
+		if !strings.Contains(mixed, `class="mark"`) {
+			t.Error("the chosen circle is not marked")
 		}
 		// a filter is one for the circles, the numbers and the list
 		page = b.must("/map?from=2026-03-02&to=2026-03-02")
@@ -146,9 +168,15 @@ func TestMapOfManyAndOfNone(t *testing.T) {
 	for i := range 250 {
 		recs = append(recs, sent(art.ID, time.Unix(1e9+int64(i), 0), posn(48.2, 16.4)))
 	}
+	recs[7].Deleted = true
 	recordstest.Ingest(t, c, parser, []string{art.ID}, recs)
 	err = opened(t, c, func(address string) {
 		b := open(t, address)
+		for _, path := range []string{"/map", "/map?at=0"} { // chosen or not, it says that not all are live
+			if page := b.must(path); !strings.Contains(page, `class="circle mixed"`) || !strings.Contains(page, "250 positions, 1 not live") || !strings.Contains(page, ">(1)</text>") {
+				t.Errorf("%s does not say that one is not live", path)
+			}
+		}
 		seen := map[int]bool{}
 		for no := 1; no <= 3; no++ {
 			for _, id := range listed(b.must(fmt.Sprintf("/map?at=0&page=%d", no))) {
@@ -175,5 +203,30 @@ func TestMapOfManyAndOfNone(t *testing.T) {
 	})
 	if err != nil {
 		t.Error(err)
+	}
+}
+
+// What is wrong with the address does not hide that the case is damaged.
+func TestMapTellsOfADamagedCase(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		f, err := os.OpenFile(filepath.Join(c.Dir, "manifest.jsonl"), os.O_APPEND|os.O_WRONLY, 0o600)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteString("no json\n"); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if code, page := b.get("/map?at=zz&artifact=" + art.ID); code != http.StatusInternalServerError || !strings.Contains(page, "INTEGRITY") {
+			t.Errorf("%d %s", code, page)
+		}
+	})
+	if !errors.Is(err, evidence.ErrIntegrity) {
+		t.Errorf("the window ended with %v", err)
 	}
 }

@@ -14,9 +14,9 @@ import (
 //go:embed coast.bin
 var coastFile []byte
 
-// coastSpan is the height in degrees, about 220 km, of the nearest view with a coast: the lines are off by many
+// CoastSpan is the height in degrees, about 220 km, of the nearest view with a coast: the lines are off by many
 // kilometres, and nearer they would put a place on the wrong side of the water.
-const coastSpan = 2
+const CoastSpan = 2
 
 var errCoast = errors.New("draw: the coast lines are damaged")
 
@@ -60,7 +60,7 @@ func readCoast(b []byte) ([][]Point, error) {
 
 // Coast is the coast in v as the data of an SVG path, "" when none is in it or the view is too near for lines this coarse.
 func Coast(v View) string {
-	if v.Span < coastSpan {
+	if v.Span < CoastSpan {
 		return ""
 	}
 	var out []byte

@@ -32,7 +32,7 @@ func chat(art, thread string, i int, people ...string) records.Record {
 }
 
 var (
-	spotOf = regexp.MustCompile(`<a class="spot`)
+	spotOf = regexp.MustCompile(`<a class="spot[^>]*>`)
 	lineOf = regexp.MustCompile(`<path class="link[^>]*><title>`)
 )
 
@@ -71,7 +71,7 @@ func TestPeoplePages(t *testing.T) {
 		if s, l := len(spotOf.FindAllString(graph, -1)), len(lineOf.FindAllString(graph, -1)); s != 6 || l != len(sum.Links) {
 			t.Errorf("the graph has %d addresses and %d links, want 6 and %d", s, l, len(sum.Links))
 		}
-		for _, want := range []string{"does not mean that they wrote to each other", "Name of zoe (zoe)</a>", "1 address without a link", "gone"} {
+		for _, want := range []string{"does not mean that they wrote to each other", "Name of zoe (zoe) [not live]</a>", "1 address without a link", "[not live]"} {
 			if !strings.Contains(graph, want) {
 				t.Errorf("the graph does not say %q", want)
 			}
@@ -86,7 +86,7 @@ func TestPeoplePages(t *testing.T) {
 		if calls := b.must("/person?address=ann&list=calls"); len(listed(calls)) != 1 {
 			t.Errorf("the calls of ann: %s", calls)
 		}
-		if page := b.must("/person?address=alone"); !strings.Contains(page, "shares no conversation") || strings.Contains(page, "<svg") {
+		if page := b.must("/person?address=alone"); !strings.Contains(page, "No conversation with another address is known") || strings.Contains(page, "<svg") {
 			t.Errorf("one without links: %s", page)
 		}
 		for i := range sum.Addresses {
@@ -152,8 +152,61 @@ func TestGraphOfMany(t *testing.T) {
 	err = opened(t, recordstest.NewCase(t), func(address string) {
 		b := open(t, address)
 		for _, path := range []string{"/people", "/graph"} {
-			if page := b.must(path); strings.Contains(page, "<svg") || !strings.Contains(page, "The case holds no") {
+			if page := b.must(path); strings.Contains(page, "<svg") || !strings.Contains(page, map[string]string{"/people": "The case holds no", "/graph": "There is no link"}[path]) {
 				t.Errorf("%s of an empty case: %s", path, page)
+			}
+		}
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// A conversation too large to link is said wherever its links are missed: on the page of who is in it, and on the others.
+func TestLargeConversationIsSaid(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	many := make([]string, 300)
+	for i := range many {
+		many[i] = fmt.Sprintf("m%03d", i)
+	}
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{chat(art.ID, "big", 1, many...), chat(art.ID, "small", 2, "m001", "zed")})
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		for path, want := range map[string]string{
+			"/person?address=m000": "It is in 1 conversation of more than 256 addresses", "/person?address=m001": "It is in 1 conversation of more than 256 addresses",
+			"/graph": "1 conversation of more than 256 addresses", "/people": "1 conversation of more than 256 addresses",
+		} {
+			if page := b.must(path); !strings.Contains(page, want) || strings.Contains(page, "No conversation with") {
+				t.Errorf("%s does not say %q: %s", path, want, page)
+			}
+		}
+		if page := b.must("/person?address=zed"); strings.Contains(page, "more than 256") {
+			t.Error("zed is in no large conversation")
+		}
+	})
+	if err != nil {
+		t.Error(err)
+	}
+}
+
+// Who is named only by records that are not live is marked in the drawings and the lists, and so is a name.
+func TestNotLivePeopleAreMarked(t *testing.T) {
+	c := recordstest.NewCase(t)
+	art := recordstest.AddArtifact(t, c, "a.db", make([]byte, recordstest.ArtifactSize))
+	gone := chat(art.ID, "g", 2, "ann", "zoe")
+	gone.Deleted = true
+	bare := message.Message{Channel: "sms", Direction: "in", Kind: "text", Thread: &message.Thread{ID: "g"}, Participants: []message.Participant{{Role: message.RoleFrom, Address: "ann"}, {Role: message.RoleTo, Address: "bob"}}}
+	recordstest.Ingest(t, c, parser, []string{art.ID}, []records.Record{{Type: message.Type, ArtifactID: art.ID, Payload: bare.Payload()}, gone})
+	err := opened(t, c, func(address string) {
+		b := open(t, address)
+		for _, path := range []string{"/graph", "/person?address=bob"} {
+			page := b.must(path)
+			if strings.Count(page, `<a class="spot gone"`) != 1 || !strings.Contains(page, "Name of zoe (zoe) [not live]</a>") {
+				t.Errorf("%s does not mark zoe: %s", path, page)
+			}
+			if !strings.Contains(page, "Name of ann (ann) [name not live]</a>") {
+				t.Errorf("%s does not mark the name of ann: %s", path, page)
 			}
 		}
 	})

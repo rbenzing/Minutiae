@@ -29,9 +29,11 @@ var (
 )
 
 const (
-	maxNames   = 8   // names kept per address; the rest are counted
-	maxMembers = 256 // members of a conversation that still gives links
+	maxNames = 8 // names kept per address; the rest are counted
 )
+
+// MaxMembers is how many members a conversation can have that still gives links.
+const MaxMembers = 256
 
 // Options tunes Build; it has no fields yet.
 type Options struct{}
@@ -66,7 +68,11 @@ type Address struct {
 	UnplacedTimes, Untimed, NotLive int64
 	Names                           []Name // at most maxNames, most records first
 	NamesMore                       int64  // distinct names past maxNames
+	LargeConversations              int64  // those of its conversations with too many members to link
 }
+
+// Live says whether any record that names a is live.
+func (a Address) Live() bool { return a.NotLive < a.Messages+a.ThreadOnly+a.Calls }
 
 // Channel counts the records of one type and channel that name an address: a message's channel, or a call's service
 // ("" for a call that records no service).
@@ -189,14 +195,17 @@ func (b *builder) join(c *conv, t *tally) error {
 	return nil
 }
 
-// links counts, for every pair of addresses, the conversations of at most maxMembers members they share, and how many
+// links counts, for every pair of addresses, the conversations of at most MaxMembers members they share, and how many
 // of those have no live record.
 func (b *builder) links() ([]Link, error) {
 	type shared struct{ all, notLive int64 }
 	pairs := map[[2]int]*shared{}
 	for _, c := range b.convs {
-		if len(c.members) > maxMembers {
+		if len(c.members) > MaxMembers {
 			b.s.LargeConversations++
+			for i := range c.members {
+				b.addrs[i].LargeConversations++
+			}
 			continue
 		}
 		ids := make([]int, 0, len(c.members))
