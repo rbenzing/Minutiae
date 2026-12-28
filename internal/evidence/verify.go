@@ -160,6 +160,7 @@ func (c *Case) verifyRun(ctx context.Context, observe verifyChunkObserver, o Ver
 	c.verifyRecords(ctx, &rep, recs, audited, auditReadable, observe)
 	if auditReadable {
 		c.checkSchema(&rep, audited)
+		c.verifyTranscripts(ctx, &rep, audited)
 	}
 	c.checkUnmanifested(&rep, inManifest)
 	c.checkStaging(&rep)
