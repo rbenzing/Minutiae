@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/rbenzing/minutiae/internal/ask"
+	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/llm"
 	"github.com/rbenzing/minutiae/internal/records"
 	"github.com/rbenzing/minutiae/internal/safetext"
@@ -29,11 +30,7 @@ func newAskCmd(d Deps, opts *rootOptions) *cobra.Command {
 			"the folder ai of the case and in its audit log.",
 	}
 	path := caseFlag(cmd)
-	var o llm.Options
-	cmd.Flags().StringVar(&o.Model, "model", "", "model file (GGUF)")
-	cmd.Flags().StringVar(&o.ModelSHA256, "model-sha256", "", "SHA-256 the model file must have, from its publisher")
-	cmd.Flags().StringVar(&o.Server, "server", "", "the program llama-server of llama.cpp")
-	cmd.Flags().StringVar(&o.Device, "device", "", "where to compute, as llama-server --list-devices names it (default: the choice of the server)")
+	o := modelFlags(cmd)
 	_ = cmd.MarkFlagRequired("model")
 	_ = cmd.MarkFlagRequired("server")
 	cmd.RunE = func(cmd *cobra.Command, args []string) error {
@@ -45,19 +42,70 @@ func newAskCmd(d Deps, opts *rootOptions) *cobra.Command {
 				return usageError{err}
 			}
 		}
-		if o.ModelSHA256 == "" {
-			sum, _, err := llm.HashFile(cmd.Context(), o.Model)
-			if err != nil {
-				return err
-			}
-			return usageErrorf("the model file has the SHA-256 %s; compare it with what its publisher states, then give it with --model-sha256", sum)
+		if err := checkHash(cmd.Context(), o); err != nil {
+			return err
 		}
-		if b, err := hex.DecodeString(o.ModelSHA256); err != nil || len(b) != 32 {
-			return usageErrorf("--model-sha256 needs 64 hexadecimal digits")
-		}
-		return runAsk(cmd.Context(), d, opts.json, *path, o, args)
+		return runAsk(cmd.Context(), d, opts.json, *path, *o, args)
 	}
 	return cmd
+}
+
+// modelFlags are the flags that name a language model and its server.
+func modelFlags(cmd *cobra.Command) *llm.Options {
+	var o llm.Options
+	cmd.Flags().StringVar(&o.Model, "model", "", "model file (GGUF)")
+	cmd.Flags().StringVar(&o.ModelSHA256, "model-sha256", "", "SHA-256 the model file must have, from its publisher")
+	cmd.Flags().StringVar(&o.Server, "server", "", "the program llama-server of llama.cpp")
+	cmd.Flags().StringVar(&o.Device, "device", "", "where to compute, as llama-server --list-devices names it (default: the choice of the server)")
+	return &o
+}
+
+// checkHash refuses a model without a hash to compare it with, and tells the one it has.
+func checkHash(ctx context.Context, o *llm.Options) error {
+	if o.ModelSHA256 == "" {
+		sum, _, err := llm.HashFile(ctx, o.Model)
+		if err != nil {
+			return err
+		}
+		return usageErrorf("the model file has the SHA-256 %s; compare it with what its publisher states, then give it with --model-sha256", sum)
+	}
+	if b, err := hex.DecodeString(o.ModelSHA256); err != nil || len(b) != 32 {
+		return usageErrorf("--model-sha256 needs 64 hexadecimal digits")
+	}
+	return nil
+}
+
+// startModel checks the files of the model, audits its start in c and starts it. The function it returns ends it.
+func startModel(ctx context.Context, progress io.Writer, c *evidence.Case, o llm.Options) (_ *ask.Session, _ func() error, err error) {
+	r, err := records.NewReader(c)
+	if err != nil {
+		return nil, nil, err
+	}
+	fmt.Fprintln(progress, "checking the model file")
+	model, err := llm.Check(ctx, o)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, model.Close())
+		}
+	}()
+	id := model.Identity()
+	log, err := c.StartAsk(map[string]any{
+		"model_file": id.ModelFile, "model_sha256": id.ModelSHA256, "model_bytes": id.ModelBytes,
+		"server_version": id.ServerVersion, "server_sha256": id.ServerSHA256, "runtime_sha256": id.RuntimeSHA256, "runtime_files": id.RuntimeFiles,
+		"device": o.Device, "context_tokens": llm.ContextTokens,
+	})
+	if err != nil {
+		return nil, nil, err
+	}
+	fmt.Fprintln(progress, "starting the model")
+	server, err := model.Start(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	return ask.NewSession(r, server, id, log), func() error { return errors.Join(server.Close(), model.Close()) }, nil
 }
 
 func runAsk(ctx context.Context, d Deps, asJSON bool, path string, o llm.Options, args []string) (err error) {
@@ -66,32 +114,12 @@ func runAsk(ctx context.Context, d Deps, asJSON bool, path string, o llm.Options
 		return err
 	}
 	defer func() { err = errors.Join(err, c.Close()) }()
-	r, err := records.NewReader(c)
+	session, stop, err := startModel(ctx, d.Err, c, o)
 	if err != nil {
 		return err
 	}
-	fmt.Fprintln(d.Err, "checking the model file")
-	model, err := llm.Check(ctx, o)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, model.Close()) }()
-	id := model.Identity()
-	log, err := c.StartAsk(map[string]any{
-		"model_file": id.ModelFile, "model_sha256": id.ModelSHA256, "model_bytes": id.ModelBytes,
-		"server_version": id.ServerVersion, "server_sha256": id.ServerSHA256, "runtime_sha256": id.RuntimeSHA256, "runtime_files": id.RuntimeFiles,
-		"device": o.Device, "context_tokens": llm.ContextTokens,
-	})
-	if err != nil {
-		return err
-	}
-	fmt.Fprintln(d.Err, "starting the model")
-	server, err := model.Start(ctx)
-	if err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, server.Close()) }()
-	s := asking{d: d, session: ask.NewSession(r, server, id, log)}
+	defer func() { err = errors.Join(err, stop()) }()
+	s := asking{d: d, session: session}
 	if len(args) == 1 {
 		return s.one(ctx, args[0], asJSON, writeJSON)
 	}
