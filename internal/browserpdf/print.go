@@ -15,6 +15,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/childproc"
 	"github.com/rbenzing/minutiae/internal/safetext"
 )
 
@@ -67,10 +68,10 @@ func (b Browser) print(ctx context.Context, page, out, mark string, limit time.D
 		return fmt.Errorf("browser profile: %w", err)
 	}
 	defer func() { err = errors.Join(err, said.Close()) }()
-	cmd := exec.Command(b.Path, arguments(profile, page, out)...) //nolint:gosec,noctx // the browser of Find; run ends it with its children
+	cmd := exec.Command(b.Path, arguments(profile, page, out)...) //nolint:gosec,noctx // the browser of Find; childproc ends it with its children
 	cmd.Dir = profile
 	cmd.Stdout, cmd.Stderr = said, said
-	if err := run(ctx, cmd); err != nil {
+	if err := childproc.Run(ctx, cmd); err != nil {
 		return fmt.Errorf("print %q: %w%s", page, err, tail(said))
 	}
 	if err := whole(out, mark); err != nil {
@@ -113,32 +114,6 @@ func fileURL(path string) string {
 		u.Path = "/" + p
 	}
 	return u.String()
-}
-
-// run starts cmd and waits for it. When ctx ends first, or cmd ends, every process it started is ended too.
-func run(ctx context.Context, cmd *exec.Cmd) error {
-	if err := context.Cause(ctx); err != nil {
-		return err
-	}
-	prepare(cmd)
-	if err := cmd.Start(); err != nil {
-		return err
-	}
-	t, err := hold(cmd)
-	if err != nil {
-		return errors.Join(err, cmd.Process.Kill(), cmd.Wait())
-	}
-	done := make(chan error, 1)
-	go func() { done <- cmd.Wait() }()
-	select {
-	case err = <-done:
-		t.end()
-		return err
-	case <-ctx.Done():
-		t.end()
-		<-done
-		return context.Cause(ctx)
-	}
 }
 
 // removeAll removes dir. Windows keeps a file of an ended process open for a moment, so it tries for a while.

@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"runtime"
 	"strings"
-	"syscall"
 	"time"
 )
 
@@ -38,12 +37,3 @@ func fileVersion(path string) string {
 	first, _, _ := strings.Cut(strings.TrimSpace(string(out)), "\n")
 	return first[:min(len(first), 200)]
 }
-
-// tree is the process group of a started browser.
-type tree struct{ pid int }
-
-func prepare(cmd *exec.Cmd) { cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} }
-
-func hold(cmd *exec.Cmd) (*tree, error) { return &tree{cmd.Process.Pid}, nil }
-
-func (t *tree) end() { _ = syscall.Kill(-t.pid, syscall.SIGKILL) }

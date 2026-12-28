@@ -8,6 +8,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+
+	"github.com/rbenzing/minutiae/internal/childproc"
 )
 
 // Window shows address, an http address of this computer, in a new window and returns when the reader closed it or ctx
@@ -36,10 +38,10 @@ func (b Browser) window(ctx context.Context, address string, more ...string) (er
 		return fmt.Errorf("browser profile: %w", err)
 	}
 	defer func() { err = errors.Join(err, said.Close()) }()
-	cmd := exec.Command(b.Path, append(more, windowArguments(profile, u.Host, address)...)...) //nolint:gosec,noctx // the browser of Find; run ends it with its children
+	cmd := exec.Command(b.Path, append(more, windowArguments(profile, u.Host, address)...)...) //nolint:gosec,noctx // the browser of Find; childproc ends it with its children
 	cmd.Dir = profile
 	cmd.Stdout, cmd.Stderr = said, said
-	if err := run(ctx, cmd); err != nil {
+	if err := childproc.Run(ctx, cmd); err != nil {
 		return fmt.Errorf("window: %w%s", err, tail(said))
 	}
 	return nil

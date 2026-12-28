@@ -35,7 +35,7 @@ change:
 | `internal/sqlitefile`, `internal/decode/sqlitedb/...`, `internal/decode/sqlcipher`, `internal/dbrecover` | [invariants/sqlite](invariants/sqlite.md), [limitations/sqlite](limitations/sqlite.md) |
 | `internal/records`, or the record tables and full-text index in `internal/evidence` | [invariants/records](invariants/records.md), [limitations/records](limitations/records.md); [performance.md](performance.md) for scale work |
 | `internal/parse`, `internal/artparse`, `internal/recordtypes`, `internal/decode/...` (but `sqlitedb` and `sqlcipher`), `internal/parsers/...` | [invariants/parsers](invariants/parsers.md), [limitations/parsers](limitations/parsers.md); add [sqlite](invariants/sqlite.md) when a parser maps tables |
-| `internal/report`, `internal/present`, `internal/browserpdf`, `internal/safetext` | [invariants/reporting](invariants/reporting.md), [limitations/reporting](limitations/reporting.md) |
+| `internal/report`, `internal/present`, `internal/browserpdf`, `internal/childproc`, `internal/safetext` | [invariants/reporting](invariants/reporting.md), [limitations/reporting](limitations/reporting.md) |
 | `internal/gui`, `internal/draw`, the window in `internal/browserpdf` | [invariants/gui](invariants/gui.md), [limitations/gui](limitations/gui.md) |
 | `internal/cli` | The area of the command you change |
 | A new package or a new import edge | [architecture.md](architecture.md) |
