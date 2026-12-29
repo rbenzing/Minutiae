@@ -684,7 +684,8 @@ You may use, study, change and share it, also commercially. If you pass on a cha
 or let others use one over a network, you have to offer them its source under the same
 license. It comes without any warranty. Your cases, reports and exports are not covered by it.
 
-Contributions are taken under the same license. The libraries it uses keep their own licenses.
+Contributions are taken under the same license. The libraries and data it uses keep their own
+licenses: `minutiae licenses` prints them in full.
 Why this one: [ADR-0010](docs/adr/0010-the-program-is-under-the-gnu-agpl.md).
 
 ---

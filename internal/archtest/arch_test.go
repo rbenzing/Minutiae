@@ -21,6 +21,7 @@ const module = "github.com/rbenzing/minutiae/"
 var allowed = map[string][]string{
 	"cmd/minutiae":                         {"internal/cli"},
 	"internal/version":                     {},
+	"internal/thirdparty":                  {},
 	"internal/safetext":                    {},
 	"internal/browserpdf":                  {"internal/childproc", "internal/safetext"},
 	"internal/childproc":                   {},
@@ -139,6 +140,7 @@ var allowed = map[string][]string{
 	"internal/gui":                         {"internal/ask", "internal/comms", "internal/decode/photometa", "internal/draw", "internal/evidence", "internal/locations", "internal/present", "internal/records", "internal/recordtypes/call", "internal/recordtypes/media", "internal/recordtypes/message", "internal/safetext"},
 	"internal/report":                      {"internal/artparse", "internal/comms", "internal/evidence", "internal/hashsets", "internal/keywords", "internal/locations", "internal/present", "internal/records", "internal/safetext", "internal/version"},
 	"tools/check":                          {},
+	"tools/notices":                        {},
 	"tools/fuzzcampaign":                   {},
 	"tools/recoveryaccept":                 {},
 	"tools/parserhash":                     {"internal/parse", "internal/parsers"},

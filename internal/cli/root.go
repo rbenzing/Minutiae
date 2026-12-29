@@ -67,6 +67,7 @@ func newRootCmd(d Deps) *cobra.Command {
 	root.PersistentFlags().BoolVarP(&opts.verbose, "verbose", "v", false, "verbose output")
 	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usageError{err} })
 	root.AddCommand(newVersionCmd(d, opts))
+	root.AddCommand(newLicensesCmd(d, opts))
 	root.AddCommand(newCaseCmd(d, opts))
 	root.AddCommand(newDevicesCmd(d, opts))
 	root.AddCommand(newSerialCmd(d, opts))
