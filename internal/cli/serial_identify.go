@@ -48,8 +48,9 @@ Made from the standard (3GPP TS 27.007); not yet tried on a real phone.`,
 func (s serialSession) identify(ctx context.Context, p serial.Port, rec *protocol.CaseRecorder, c *evidence.Case, acq string, asJSON bool) error {
 	id, err := protocol.DefaultAT().Identify(ctx, p, rec)
 	cause := err
-	if errors.Is(err, protocol.ErrNoModem) || errors.Is(err, protocol.ErrATUnfinished) {
-		cause = nil // the record of what was said is whole
+	if n := len(id.Answers); n > 0 && id.Answers[n-1].Result != protocol.ATTooLong && !errors.Is(err, protocol.ErrPortTalks) &&
+		(errors.Is(err, protocol.ErrNoModem) || errors.Is(err, protocol.ErrATUnfinished)) {
+		cause = nil // the phone fell silent, not we: the record is whole
 	}
 	ferr := rec.Finish(cause)
 	_, aerr := c.Audit.Append("acquire.stats", s.port, map[string]any{"acquisition_id": acq, "identity": id})

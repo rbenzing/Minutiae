@@ -15,6 +15,9 @@ import (
 // no write may be audited, or sent, after the session artifacts are closed.
 var ErrRecorderFinished = errors.New("serial session recorder is finished")
 
+// SentUnknown is the count for TXResult when a write did not come back: how much the device got is not known.
+const SentUnknown = -1
+
 // CaseRecorder writes serial/rx.bin (raw received bytes) and
 // serial/transcript.jsonl (timestamped rx/tx chunks) as case artifacts, and
 // audits every transmitted chunk as a device modification (device.modify
@@ -103,6 +106,9 @@ func (r *CaseRecorder) TXResult(n int, err error) error {
 
 func (r *CaseRecorder) outcome(n int, err error) error {
 	d := map[string]any{"operation": "serial.write", "acquisition_id": r.acqID, "bytes_sent": n}
+	if n == SentUnknown {
+		d["bytes_sent"] = "unknown"
+	}
 	action := "device.modify.done"
 	if err != nil {
 		action, d["error"] = "device.modify.error", err.Error()

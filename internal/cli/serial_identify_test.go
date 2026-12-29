@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -136,6 +137,10 @@ func TestSerialIdentifyFailures(t *testing.T) {
 	noModem.port.answers = map[string]string{"AT\r": "\r\nERROR\r\n"}
 	unfinished := newPhone()
 	delete(unfinished.port.answers, "AT+CGMM\r")
+	tooLong, tooLongAtOnce, talker := newPhone(), newPhone(), newPhone()
+	tooLong.port.answers["AT+CGMM\r"] = strings.Repeat("x", 5000)
+	tooLongAtOnce.port.answers["AT\r"] = strings.Repeat("x", 5000)
+	talker.port.pending = strings.Repeat("log ", 20000)
 	closed := newPhone()
 	closed.err = errors.New("access denied")
 	for _, tc := range []struct {
@@ -144,13 +149,23 @@ func TestSerialIdentifyFailures(t *testing.T) {
 		code  int
 		out   string
 		stats bool
+		cut   bool // the recording is flagged incomplete
 	}{
-		{"no modem", noModem, ExitDevice, "--dtr", true}, {"unfinished", unfinished, ExitError, "Example", true}, {"not opened", closed, ExitError, "access denied", false},
+		{"no modem", noModem, ExitDevice, "--dtr", true, false},
+		{"unfinished", unfinished, ExitError, "Example", true, false},
+		{"too long", tooLong, ExitError, "too-long", true, true},
+		{"too long at once", tooLongAtOnce, ExitDevice, "--dtr", true, true},
+		{"talks without end", talker, ExitDevice, "without a pause", true, true},
+		{"not opened", closed, ExitError, "access denied", false, false},
 	} {
 		c := newCLICase(t)
 		code, out := run(t, Deps{Serial: tc.p}, "serial", "identify", "--port", "COM7", "--case", c, "--allow-device-write")
 		if code != tc.code || !strings.Contains(out, tc.out) {
 			t.Errorf("%s: %d %s", tc.name, code, out)
+		}
+		m, err := os.ReadFile(filepath.Join(c, "manifest.jsonl"))
+		if (err != nil && tc.stats) || strings.Contains(string(m), `"incomplete":true`) != tc.cut {
+			t.Errorf("%s: incomplete should be %v: %s %v", tc.name, tc.cut, m, err)
 		}
 		es := auditOf(t, c)
 		if _, ok := findAction(es, "acquire.error"); !ok {

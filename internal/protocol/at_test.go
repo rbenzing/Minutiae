@@ -18,7 +18,9 @@ type fakePhone struct {
 	pending []string
 	asked   []string
 	chatter string // given at every read that has nothing else
-	err     error  // of a read once all pieces are read and something was asked
+	err     error  // of a read once all pieces are read and errAfter questions were asked
+
+	errAfter int
 }
 
 func (p *fakePhone) Read(b []byte) (int, error) {
@@ -29,7 +31,7 @@ func (p *fakePhone) Read(b []byte) (int, error) {
 		}
 		return n, nil
 	}
-	if p.err != nil && len(p.asked) > 0 {
+	if p.err != nil && len(p.asked) >= max(1, p.errAfter) {
 		return 0, p.err
 	}
 	if p.chatter != "" {
@@ -49,6 +51,7 @@ func (p *fakePhone) Write(b []byte) (int, error) {
 // atRecorder is a real recorder for the tests: it keeps what it is told.
 type atRecorder struct {
 	rx, tx []string
+	sent   []int
 	txErr  error
 }
 
@@ -60,10 +63,10 @@ func (r *atRecorder) TX(p []byte) error {
 	r.tx = append(r.tx, string(p))
 	return nil
 }
-func (r *atRecorder) TXResult(int, error) error { return nil }
-func (r *atRecorder) Finish(error) error        { return nil }
+func (r *atRecorder) TXResult(n int, _ error) error { r.sent = append(r.sent, n); return nil }
+func (r *atRecorder) Finish(error) error            { return nil }
 
-var quickAT = AT{Wait: 60 * time.Millisecond, Settle: 30 * time.Millisecond}
+var quickAT = AT{Wait: 60 * time.Millisecond, Settle: 30 * time.Millisecond, Hush: 5 * time.Millisecond}
 
 func phone(over map[string][]string) *fakePhone {
 	a := map[string][]string{
@@ -127,7 +130,7 @@ func TestATAnswers(t *testing.T) {
 	}
 }
 
-// A port that does not answer OK may be a console: it is sent AT, twice at most, and nothing more.
+// A port that does not answer OK may be a console: it is sent AT once, and nothing more.
 func TestATNoModemIsSentNothingMore(t *testing.T) {
 	for name, a := range map[string][]string{"silent": nil, "console": {"AT\r\nUnknown command 'AT'\r\n=> "}, "error": {"\r\nERROR\r\n"}, "numeric": {"0\r"}} {
 		p := phone(map[string][]string{"AT\r": a})
@@ -135,34 +138,158 @@ func TestATNoModemIsSentNothingMore(t *testing.T) {
 		if !errors.Is(err, ErrNoModem) || !errors.Is(err, device.ErrUnsupported) {
 			t.Errorf("%s: %v", name, err)
 		}
-		for _, q := range p.asked {
-			if q != "AT\r" || len(p.asked) > 2 {
-				t.Errorf("%s: sent %q", name, p.asked)
+		if !reflect.DeepEqual(p.asked, []string{"AT\r"}) {
+			t.Errorf("%s: sent %q", name, p.asked)
+		}
+	}
+}
+
+// slowPhone gives the answer to a command only after a while, as a phone that wakes up does.
+type slowPhone struct {
+	*fakePhone
+	delay map[string]time.Duration
+	due   []struct {
+		at   time.Time
+		text string
+	}
+}
+
+func (p *slowPhone) Write(b []byte) (int, error) {
+	q := string(b)
+	p.asked = append(p.asked, q)
+	p.due = append(p.due, struct {
+		at   time.Time
+		text string
+	}{time.Now().Add(p.delay[q]), strings.Join(p.answers[q], "")})
+	return len(b), nil
+}
+
+func (p *slowPhone) Read(b []byte) (int, error) {
+	if len(p.due) > 0 && time.Now().After(p.due[0].at) {
+		p.pending = append(p.pending, p.due[0].text)
+		p.due = p.due[1:]
+	}
+	return p.fakePhone.Read(b)
+}
+
+// Whichever answer is late, no answer is ever given to another question than its own.
+func TestATLateAnswerIsNeverThatOfAnotherQuestion(t *testing.T) {
+	right := map[string]string{"AT+CGMI": "Example Telecom", "AT+CGMM": "Model 1", "AT+CGMR": "1.00", "AT+CGSN": "490154203237518"}
+	for _, late := range allQuestions {
+		for _, by := range []time.Duration{quickAT.Wait / 2, quickAT.Wait + 5*time.Millisecond, 2 * quickAT.Wait} {
+			p := &slowPhone{fakePhone: phone(nil), delay: map[string]time.Duration{late: by}}
+			id, err := quickAT.Identify(t.Context(), p, &atRecorder{})
+			for _, a := range id.Answers[min(1, len(id.Answers)):] {
+				if a.Result == ATOK && !reflect.DeepEqual(a.Lines, []string{right[a.Question]}) {
+					t.Errorf("%q late by %v: %+v", late, by, a)
+				}
+			}
+			if by > quickAT.Wait && err == nil {
+				t.Errorf("%q late by %v: no error", late, by)
+			}
+			if n := strings.Count(strings.Join(p.asked, ""), "AT\r"); n != 1 {
+				t.Errorf("AT was sent %d times", n)
 			}
 		}
 	}
 }
 
-func TestATSecondCallIsEnough(t *testing.T) {
-	p := &wakingPhone{fakePhone: phone(nil)}
-	if id, err := quickAT.Identify(t.Context(), p, &atRecorder{}); err != nil || id.IMEI == "" || p.calls != 2 {
-		t.Errorf("%+v %v after %d calls", id, err, p.calls)
+// An OK for whoever used the port before comes a while after the port was opened: it answers nothing of ours.
+func TestATWaitsForSilenceBeforeTheFirstQuestion(t *testing.T) {
+	p := &slowPhone{fakePhone: phone(map[string][]string{"AT\r": nil})}
+	p.answers["before"] = []string{"\r\nOK\r\n"}
+	p.delay = map[string]time.Duration{"before": 50 * time.Millisecond}
+	if _, err := p.Write([]byte("before")); err != nil {
+		t.Fatal(err)
+	}
+	a := quickAT
+	a.Hush, a.Settle = 200*time.Millisecond, 10*time.Second
+	if id, err := a.Identify(t.Context(), p, &atRecorder{}); !errors.Is(err, ErrNoModem) || len(id.Answers) != 1 || id.Answers[0].Result != ATNoAnswer {
+		t.Errorf("%+v %v", id, err)
 	}
 }
 
-// wakingPhone does not hear the first AT.
-type wakingPhone struct {
-	*fakePhone
-	calls int
+// What a console prints after AT is not the answer of a phone, even if an OK comes with it.
+func TestATFirstAnswerIsNothingButOK(t *testing.T) {
+	p := phone(map[string][]string{"AT\r": {"AT\r\nlogin:\r\nOK\r\n"}})
+	if _, err := quickAT.Identify(t.Context(), p, &atRecorder{}); !errors.Is(err, ErrNoModem) || len(p.asked) != 1 {
+		t.Errorf("%v, sent %q", err, p.asked)
+	}
 }
 
-func (p *wakingPhone) Write(b []byte) (int, error) {
-	if string(b) == "AT\r" {
-		if p.calls++; p.calls == 1 {
-			return len(b), nil
-		}
+// stuckPort is a driver that no longer comes back from a call.
+type stuckPort struct {
+	*fakePhone
+	read, write bool
+	release     chan struct{}
+}
+
+func (p *stuckPort) Read(b []byte) (int, error) {
+	if p.read && len(p.asked) > 0 {
+		<-p.release
+		return 0, io.EOF
+	}
+	return p.fakePhone.Read(b)
+}
+
+func (p *stuckPort) Write(b []byte) (int, error) {
+	if p.write {
+		<-p.release
+		return 0, io.ErrClosedPipe
 	}
 	return p.fakePhone.Write(b)
+}
+
+func TestATStuckDriverIsLeft(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		for _, cancelled := range []bool{false, true} {
+			p := &stuckPort{fakePhone: phone(nil), read: !write, write: write, release: make(chan struct{})}
+			a, rec := quickAT, &atRecorder{}
+			ctx, cancel := context.WithCancel(t.Context())
+			if cancelled {
+				a.Wait = time.Hour
+				time.AfterFunc(20*time.Millisecond, cancel)
+			}
+			start := time.Now()
+			id, err := a.Identify(ctx, p, rec)
+			if !errors.Is(err, ErrPortStuck) || time.Since(start) > 10*time.Second {
+				t.Errorf("write %v cancelled %v: %v after %v", write, cancelled, err, time.Since(start))
+			}
+			if cancelled != errors.Is(err, context.Canceled) {
+				t.Errorf("write %v cancelled %v: %v", write, cancelled, err)
+			}
+			if len(id.Answers) != 1 || id.Answers[0].Result != ATInterrupted {
+				t.Errorf("answers = %+v", id.Answers)
+			}
+			if write && (len(rec.sent) != 1 || rec.sent[0] != SentUnknown) {
+				t.Errorf("a write without an end is recorded as %v", rec.sent)
+			}
+			cancel()
+			close(p.release)
+		}
+	}
+}
+
+func TestATAnswerCutByAnErrorIsKept(t *testing.T) {
+	p := phone(map[string][]string{"AT+CGMM\r": {"\r\nModel 1\r\nMo"}})
+	boom := errors.New("boom")
+	p.err, p.errAfter = boom, 3
+	id, err := quickAT.Identify(t.Context(), p, &atRecorder{})
+	want := ATAnswer{"AT+CGMM", []string{"Model 1", "Mo"}, ATInterrupted, ""}
+	if !errors.Is(err, boom) || len(id.Answers) != 3 || !reflect.DeepEqual(id.Answers[2], want) || id.IMEINote == "" {
+		t.Errorf("%+v %v", id, err)
+	}
+}
+
+func TestATNoIMEIAlwaysHasAReason(t *testing.T) {
+	p := phone(map[string][]string{"AT+CGSN\r": {"\r\nERROR\r\n"}})
+	if id, err := quickAT.Identify(t.Context(), p, &atRecorder{}); err != nil || id.IMEI != "" || !strings.Contains(id.IMEINote, "refused") {
+		t.Errorf("%+v %v", id, err)
+	}
+	p = phone(map[string][]string{"AT\r": nil})
+	if id, _ := quickAT.Identify(t.Context(), p, &atRecorder{}); !strings.Contains(id.IMEINote, "not asked") {
+		t.Errorf("%+v", id)
+	}
 }
 
 // Without an end the answer is cut, said to be so, and nothing is asked after it: a late answer has no wrong question.

@@ -323,6 +323,17 @@ func TestCaseRecorderTXAfterFinishRefused(t *testing.T) {
 	}
 }
 
+func TestCaseRecorderUnknownSentCountIsNotANumber(t *testing.T) {
+	c, rec := newRecorderCase(t)
+	if err := errors.Join(rec.TX([]byte("AT")), rec.TXResult(SentUnknown, ErrPortStuck), rec.Finish(nil)); err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(c.Dir, "audit.jsonl"))
+	if err != nil || !strings.Contains(string(b), `"bytes_sent":"unknown"`) {
+		t.Errorf("%s %v", b, err)
+	}
+}
+
 func TestCaseRecorderAuditsWriteOutcome(t *testing.T) {
 	c, rec := newRecorderCase(t)
 	unplugged := errors.New("device disconnected")
