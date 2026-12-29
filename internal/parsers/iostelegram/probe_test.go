@@ -165,9 +165,9 @@ func TestTelegramIOSParseRefusesNonPlaintext(t *testing.T) {
 		maxRead int64
 		probe   parse.Applicability
 	}{
-		{"cipher", iostelegram.ErrEncryptedStore, 112, parse.Applicability{Status: parse.Encrypted, Reason: "Telegram Postbox store is SQLCipher-encrypted (plaintext header, reserve 80): sub-project 10"}},
+		{"cipher", iostelegram.ErrEncryptedStore, 112, parse.Applicability{Status: parse.Encrypted, Reason: "Telegram Postbox store is SQLCipher-encrypted (plaintext header, reserve 80): this program cannot decrypt it"}},
 		{"cipher-pagetype", iostelegram.ErrHeaderUndecided, 112, parse.Applicability{Status: parse.UnsupportedSchema, Reason: "header undecided: the store header is neither plaintext SQLite nor the SQLCipher plaintext-header shape (failed: P1,P2,P3,E2)"}},
-		{"random", iostelegram.ErrEncryptedStore, 4096, parse.Applicability{Status: parse.Encrypted, Reason: "Telegram Postbox store looks encrypted (no SQLite header, high entropy): sub-project 10"}},
+		{"random", iostelegram.ErrEncryptedStore, 4096, parse.Applicability{Status: parse.Encrypted, Reason: "Telegram Postbox store looks encrypted (no SQLite header, high entropy): this program cannot decrypt it"}},
 		{"text", iostelegram.ErrNotSQLite, 4096, parse.Applicability{Status: parse.UnsupportedSchema, Reason: "not a SQLite file at the Telegram path"}},
 	} {
 		t.Run(c.shape, func(t *testing.T) {

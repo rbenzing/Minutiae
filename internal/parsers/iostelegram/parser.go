@@ -20,7 +20,7 @@ import (
 // Identity of the parser (plan P1).
 const (
 	Name    = "ios.telegram"
-	Version = "1.4.0"
+	Version = "1.4.1"
 )
 
 // The Postbox tables the parser names (design 6, rulings B9, F12): rows are read from tableMeta (key 1 only),
@@ -48,7 +48,7 @@ const (
 
 // The errors of Parse at the app path, wrapped with %w (plan "Parse errors").
 var (
-	ErrEncryptedStore     = errors.New("ios.telegram: the Postbox store is SQLCipher-encrypted (plaintext header): sub-project 10")
+	ErrEncryptedStore     = errors.New("ios.telegram: the Postbox store is SQLCipher-encrypted (plaintext header): this program cannot decrypt it")
 	ErrHeaderUndecided    = errors.New("ios.telegram: header undecided: the store header is neither plaintext SQLite nor the SQLCipher plaintext-header shape")
 	ErrNotSQLite          = errors.New("ios.telegram: not a SQLite file at the Telegram path")
 	ErrNoMessageTable     = errors.New("ios.telegram: no Postbox message table at the Telegram path")
@@ -62,7 +62,7 @@ var (
 
 // The reasons of Probe (byte-exact, plan "Probe reasons"). The Telegram wording is used only at the app path (B6).
 const (
-	reasonEncryptedHint    = "Telegram Postbox store looks encrypted (no SQLite header, high entropy): sub-project 10"
+	reasonEncryptedHint    = "Telegram Postbox store looks encrypted (no SQLite header, high entropy): this program cannot decrypt it"
 	reasonNotSQLite        = "not a SQLite file at the Telegram path"
 	reasonCompanionOnly    = "the main file is not a database but a -wal or -journal companion exists"
 	reasonHeaderDeferred   = "store header checked at parse time: the main file holds no page 1 and a -wal companion is present"
@@ -75,7 +75,7 @@ const (
 )
 
 func reasonEncrypted(reserve int) string {
-	return "Telegram Postbox store is SQLCipher-encrypted (plaintext header, reserve " + strconv.Itoa(reserve) + "): sub-project 10"
+	return "Telegram Postbox store is SQLCipher-encrypted (plaintext header, reserve " + strconv.Itoa(reserve) + "): this program cannot decrypt it"
 }
 
 // undecidedDetail is the cause of an undecided gate result (plan 4I6b Task 1, G6): the failed rules when there are

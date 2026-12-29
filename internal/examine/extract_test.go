@@ -478,13 +478,13 @@ func TestExtractSkipsDeletedWithWarning(t *testing.T) {
 		t.Fatalf("warnings = %+v", ws)
 	}
 	if len(sum.Warnings) != 2 || sum.Warnings[0].Path != "/lonely.txt" || sum.Warnings[1].Path != "/d/gone.txt" ||
-		!strings.Contains(sum.Warnings[0].Reason, "sub-project 3") || !strings.Contains(sum.Warnings[1].Reason, "sub-project 3") {
+		sum.Warnings[0].Reason != "deleted; use image recover" || sum.Warnings[1].Reason != "deleted; use image recover" {
 		t.Errorf("Summary.Warnings = %+v, want both skips with path and reason in order", sum.Warnings)
 	}
 	paths := map[string]bool{}
 	for _, w := range ws {
 		r, _ := w.Details["reason"].(string)
-		if !strings.Contains(r, "sub-project 3") || w.Details["analysis_id"] != sum.AnalysisID {
+		if r != "deleted; use image recover" || w.Details["analysis_id"] != sum.AnalysisID {
 			t.Errorf("warning = %+v", w)
 		}
 		p, _ := w.Details["path"].(string)

@@ -190,7 +190,7 @@ type Member struct {
 // Reasons decided from the manifest alone, which hold for every parser (a scan lists them once per artifact).
 const (
 	reasonOutsideLayout    = "manifest path outside the acquisition layout"
-	reasonEncryptedContent = "encrypted content (sub-project 10)"
+	reasonEncryptedContent = "encrypted content (not decrypted)"
 )
 
 // Job statuses Discover produces.

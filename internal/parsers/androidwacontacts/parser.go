@@ -19,7 +19,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "android.whatsapp.contacts"
-	Version = "1.0.1"
+	Version = "1.0.2"
 )
 
 // ErrNotLiveDatabase is returned by Parse for a database that is not in the app's live databases directory (4I-R3).
@@ -70,8 +70,8 @@ func (Parser) Mappings() []parse.TableMapping { return []parse.TableMapping{waCo
 
 // The reasons of Probe.
 const (
-	reasonEncryptedBackup = "WhatsApp encrypted backup (crypt12/14/15): sub-project 10"
-	reasonPlainBackup     = "backup-copy: plain SQLite at a WhatsApp backup path, not parsed (sub-project 10)"
+	reasonEncryptedBackup = "WhatsApp encrypted backup (crypt12/14/15): this program cannot decrypt it"
+	reasonPlainBackup     = "backup-copy: plain SQLite at a WhatsApp backup path, not parsed"
 	reasonOtherDir        = "backup-copy: not the app's live databases directory"
 	reasonNotSQLiteBackup = "not a SQLite file at a WhatsApp backup path"
 	reasonNotSQLiteLive   = "not a SQLite file at the WhatsApp databases path"

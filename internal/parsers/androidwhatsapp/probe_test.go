@@ -127,7 +127,7 @@ func TestWhatsAppNeitherTableIsUnsupportedSchema(t *testing.T) {
 func TestWhatsAppEncryptedBackupIsUnparsedNotEmpty(t *testing.T) {
 	for _, v := range []string{"android-crypt14", "android-crypt15"} {
 		got := probeVariant(t, v)
-		if got.Status != parse.Encrypted || got.Reason != "WhatsApp encrypted backup (crypt12/14/15): sub-project 10" {
+		if got.Status != parse.Encrypted || got.Reason != "WhatsApp encrypted backup (crypt12/14/15): this program cannot decrypt it" {
 			t.Errorf("%s: Probe = %+v", v, got)
 		}
 	}
@@ -145,7 +145,7 @@ func TestWhatsAppEncryptedBackupIsUnparsedNotEmpty(t *testing.T) {
 // R7, 4I-R3: a plain copy at a backup path is "backup copy, not parsed", never applicable.
 func TestWhatsAppPlainBackupCopyIsNotParsed(t *testing.T) {
 	got := probeVariant(t, "android-backup-plain")
-	if got.Status != parse.UnsupportedSchema || got.Reason != "backup-copy: plain SQLite at a WhatsApp backup path, not parsed (sub-project 10)" {
+	if got.Status != parse.UnsupportedSchema || got.Reason != "backup-copy: plain SQLite at a WhatsApp backup path, not parsed" {
 		t.Fatalf("Probe = %+v", got)
 	}
 	res, _ := runVariant(t, "android-backup-plain")

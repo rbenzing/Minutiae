@@ -142,7 +142,7 @@ var (
 	ErrNotFound    = errors.New("not found")
 	ErrDeleted     = errors.New("entry is deleted (use image recover)")
 	ErrUnsupported = errors.New("unsupported filesystem feature")
-	ErrEncrypted   = errors.New("encrypted (decryption is roadmap sub-project 10)")
+	ErrEncrypted   = errors.New("encrypted (this program cannot decrypt it)")
 	ErrCorrupt     = errors.New("corrupt filesystem structure")
 	// ErrLimit marks a bounded search or walk cut off by its cap: the answer is
 	// undecidable, which is not the same as "not found". Readers wrap it.

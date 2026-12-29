@@ -3267,7 +3267,7 @@ oracle states, from the spec's rules, every record of `messages` and `message` (
 raw columns as stored, the labels, the app, the join states (`chat_state`, `sender_state`, `chat_list_state`,
 `vcard_state`), the address parts of a jid row with no `raw_string`, the notes the detector writes (generation, row counts,
 the view source, the absent tables, the unmapped tables, the view digests) and the warnings in the order the parser raises
-them (the `sqlite:schema` warnings, then the rows', then the reader's). Later tasks of plan 4I add their features.
+them (the `sqlite:schema` warnings, then the rows', then the reader's).
 
 ### WhatsApp wa.db fixtures (plan 4I task 12)
 

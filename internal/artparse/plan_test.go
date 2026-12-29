@@ -146,7 +146,7 @@ func TestPlanStatuses(t *testing.T) {
 		"uns":   {artparse.StatusUnparsed, "unsupported-schema: no table sms"},
 		"skip":  {artparse.StatusSkipped, "not a message store"},
 		"bad":   {artparse.StatusRefused, "integrity"},
-		"encx":  {artparse.StatusUnparsed, "encrypted content (sub-project 10)"},
+		"encx":  {artparse.StatusUnparsed, "encrypted content (not decrypted)"},
 	}
 	for n, w := range want {
 		row := rowOf(t, p, n)
@@ -185,7 +185,7 @@ func TestPlanEncryptedExtractSkipsProbe(t *testing.T) {
 	put(t, c, "D1", "A1", "e.dat", evidence.Source{Kind: "extract", RemotePath: fakePath("e"), Derived: d}, "ciphertext")
 	var n atomic.Int32
 	p := planOf(t, hostWith(t, c, nil, regFake(t, &countingProbe{name: "e", n: &n}, "e")), artparse.Selection{})
-	if len(p.Rows) != 1 || p.Rows[0].Status != artparse.StatusUnparsed || p.Rows[0].Reason != "encrypted content (sub-project 10)" {
+	if len(p.Rows) != 1 || p.Rows[0].Status != artparse.StatusUnparsed || p.Rows[0].Reason != "encrypted content (not decrypted)" {
 		t.Fatalf("rows %+v", p.Rows)
 	}
 	if n.Load() != 0 {

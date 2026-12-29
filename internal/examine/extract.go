@@ -157,7 +157,7 @@ const overlapTooBig = "data runs exceed partition length; not extracted"
 // errOutputLimit ends a run at its output limit without failing it.
 var errOutputLimit = errors.New("output limit reached")
 
-const deletedReason = "deleted; use image recover (roadmap sub-project 3)"
+const deletedReason = "deleted; use image recover"
 
 // target handles one requested entry: a file or symlink, or a directory to walk.
 func (x *extractor) target(p string, e filesys.Entry) error {

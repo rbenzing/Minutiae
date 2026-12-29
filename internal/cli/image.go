@@ -933,7 +933,7 @@ func newImageExtractCmd(d Deps, opts *rootOptions) *cobra.Command {
 		}
 		note := ""
 		if encrypted > 0 && !includeEncrypted {
-			note = fmt.Sprintf("note: %d encrypted files were extracted as ciphertext (decryption is roadmap sub-project 10)", encrypted)
+			note = fmt.Sprintf("note: %d encrypted files were extracted as ciphertext (this program cannot decrypt them)", encrypted)
 		}
 		if opts.json {
 			if note != "" {

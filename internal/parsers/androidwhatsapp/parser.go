@@ -17,7 +17,7 @@ import (
 // Identity of the parser.
 const (
 	Name    = "android.whatsapp.msgstore"
-	Version = "1.1.0"
+	Version = "1.1.1"
 )
 
 // Parser is the android.whatsapp.msgstore parser. It holds no state.
@@ -73,8 +73,8 @@ func (Parser) Mappings() []parse.TableMapping {
 
 // The reasons of Probe.
 const (
-	reasonEncryptedBackup = "WhatsApp encrypted backup (crypt12/14/15): sub-project 10"
-	reasonPlainBackup     = "backup-copy: plain SQLite at a WhatsApp backup path, not parsed (sub-project 10)"
+	reasonEncryptedBackup = "WhatsApp encrypted backup (crypt12/14/15): this program cannot decrypt it"
+	reasonPlainBackup     = "backup-copy: plain SQLite at a WhatsApp backup path, not parsed"
 	reasonOtherDir        = "backup-copy: not the app's live databases directory"
 	reasonNotSQLiteBackup = "not a SQLite file at a WhatsApp backup path"
 	reasonNotSQLiteLive   = "not a SQLite file at the WhatsApp databases path"

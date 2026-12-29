@@ -110,11 +110,11 @@ func TestProbeAcceptsEveryParsedVariant(t *testing.T) {
 // 4I-R3: an encrypted backup is unparsed, and a plain copy at a backup path is "backup copy, not parsed".
 func TestWAContactsBackupsAreUnparsed(t *testing.T) {
 	got := probeVariant(t, "wa-crypt15")
-	if got.Status != parse.Encrypted || got.Reason != "WhatsApp encrypted backup (crypt12/14/15): sub-project 10" {
+	if got.Status != parse.Encrypted || got.Reason != "WhatsApp encrypted backup (crypt12/14/15): this program cannot decrypt it" {
 		t.Errorf("wa-crypt15: Probe = %+v", got)
 	}
 	got = probeVariant(t, "wa-backup-plain")
-	if got.Status != parse.UnsupportedSchema || got.Reason != "backup-copy: plain SQLite at a WhatsApp backup path, not parsed (sub-project 10)" {
+	if got.Status != parse.UnsupportedSchema || got.Reason != "backup-copy: plain SQLite at a WhatsApp backup path, not parsed" {
 		t.Errorf("wa-backup-plain: Probe = %+v", got)
 	}
 	res := runVariant(t, "wa-backup-plain")

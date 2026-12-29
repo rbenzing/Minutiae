@@ -373,7 +373,7 @@ func TestImageExtractEncryptedNote(t *testing.T) {
 		fstest.Node{Path: "/enc.bin", Data: []byte("cipher"), Encrypted: true},
 		fstest.Node{Path: "/plain.txt", Data: []byte("plain")},
 	)
-	const note = "note: 1 encrypted files were extracted as ciphertext (decryption is roadmap sub-project 10)"
+	const note = "note: 1 encrypted files were extracted as ciphertext (this program cannot decrypt them)"
 	code, out := e.image(t, "extract", e.ref, "/enc.bin", "/plain.txt")
 	if code != 0 || !strings.Contains(out, "extracted 2 files (") || !strings.Contains(out, note) {
 		t.Fatalf("extract: %d\n%s", code, out)
@@ -669,7 +669,7 @@ func TestImageExtractShowsSkipReasons(t *testing.T) {
 	if got := strings.Count(out, "  skipped "); got != 2 {
 		t.Errorf("%d skip-reason lines, want 2:\n%s", got, out)
 	}
-	if !strings.Contains(out, `ev\x1b[31mil`) || !strings.Contains(out, "sub-project 3") {
+	if !strings.Contains(out, `ev\x1b[31mil`) || !strings.Contains(out, "deleted; use image recover") {
 		t.Errorf("skip line lacks the escaped path or the reason:\n%s", out)
 	}
 	if strings.ContainsAny(out, "\x1b\r") {

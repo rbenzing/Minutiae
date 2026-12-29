@@ -36,8 +36,7 @@ func cryptoAnomaly(id uint64) bool { return id != 0 && id != cryptoSWID }
 // decmpfs-compressed file are filesys.ErrUnsupported, anything below an
 // encrypted volume is filesys.ErrEncrypted. A symlink returns its target.
 // Content of a file with its own key (a crypto id other than 0 and
-// CRYPTO_SW_ID) is returned as stored on disk, never decrypted (decryption is
-// roadmap sub-project 10), with a warning.
+// CRYPTO_SW_ID) is returned as stored on disk, never decrypted, with a warning.
 func (f *FS) Open(e filesys.Entry) (filesys.File, error) {
 	kind, slot, _, _, ok := parseEntryID(e.ID)
 	if !ok {
