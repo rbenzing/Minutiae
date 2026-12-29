@@ -189,5 +189,6 @@ func (s consoleSession) details() map[string]any {
 			break
 		}
 	}
+	recordHostDriver(s.d, s.port, d)
 	return d
 }

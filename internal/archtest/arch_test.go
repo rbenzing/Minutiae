@@ -55,6 +55,7 @@ var allowed = map[string][]string{
 	"internal/examine":                     {"internal/evidence", "internal/version", "internal/device", "internal/image", "internal/volume", "internal/filesys", "internal/filesys/detect", "internal/carve", "internal/decode/sqlcipher", "internal/decode/backupcrypt", "internal/decode/iosbackup", "internal/decode/keychain", "internal/decode/plist", "internal/decode/sqlitedb"},
 	"internal/device":                      {"internal/evidence", "internal/version"},
 	"internal/transport/serial":            {"internal/device", "internal/evidence", "internal/version"},
+	"internal/hostdriver":                  {},
 	"internal/protocol":                    {"internal/device", "internal/evidence", "internal/version"},
 	"internal/android/adb":                 {},
 	"internal/android/adb/adbtest":         {},

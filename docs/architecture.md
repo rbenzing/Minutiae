@@ -6,6 +6,7 @@ The dependency rule is enforced by `TestArchitectureDependencyRule` (`internal/a
 - `internal/evidence` and `internal/version` import no other Minutiae package except `evidence → version`. `internal/evidence` also imports `golang.org/x/text` (NFKC, case folding and the diacritic rule of the full-text normalization, `ftsnorm.go`); its module version is a constant of `FTSNormVersion`, tied to `go.mod` by `TestXTextVersionMatchesGoMod`.
 - `internal/thirdparty` (the license texts of the software and data inside the program, embedded) imports no Minutiae package; `tools/notices` writes its file from what `go list` says is linked in.
 - `internal/device` imports only `evidence`, `version`.
+- `internal/hostdriver` (the drivers of the examiner's computer: which serves a port, its hash and signature, the list of files their makers published) imports no Minutiae package and never touches a device or a case; `cli` puts its answer into the audit log.
 - Backends (`transport/serial`, `protocol`, `android`, `ios`) import only `device`, `evidence`, `version` and their own sub-packages; never `cli`, never each other.
 - `internal/android/adb` imports no Minutiae package.
 - `cmd/minutiae` imports only `internal/cli`.

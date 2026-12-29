@@ -17,6 +17,7 @@ import (
 	"github.com/rbenzing/minutiae/internal/device"
 	"github.com/rbenzing/minutiae/internal/filesys"
 	"github.com/rbenzing/minutiae/internal/filesys/detect"
+	"github.com/rbenzing/minutiae/internal/hostdriver"
 	"github.com/rbenzing/minutiae/internal/ios"
 	"github.com/rbenzing/minutiae/internal/transport/serial"
 )
@@ -28,6 +29,8 @@ type Deps struct {
 	Err      io.Writer
 	Serial   serial.Provider
 	Registry *device.Registry
+	// Drivers reads the drivers of this computer. nil = a serial capture records that they were not looked up.
+	Drivers hostdriver.Checker
 	// FSDrivers overrides the filesystem drivers used by the image commands
 	// (tests inject fakes). nil = detect.Drivers.
 	FSDrivers []detect.Driver
@@ -43,6 +46,7 @@ func DefaultDeps() Deps {
 	return Deps{
 		In: os.Stdin, Out: os.Stdout, Err: os.Stderr,
 		Serial:   sp,
+		Drivers:  hostdriver.System{},
 		Registry: device.NewRegistry(serial.Enumerator{P: sp}, android.Enumerator{C: adb.New("")}, ios.Enumerator{B: ios.GoIOS{}}),
 	}
 }
@@ -71,6 +75,7 @@ func newRootCmd(d Deps) *cobra.Command {
 	root.AddCommand(newCaseCmd(d, opts))
 	root.AddCommand(newDevicesCmd(d, opts))
 	root.AddCommand(newSerialCmd(d, opts))
+	root.AddCommand(newDriversCmd(d, opts))
 	root.AddCommand(newAndroidCmd(d, opts))
 	root.AddCommand(newIOSCmd(d, opts))
 	root.AddCommand(newImageCmd(d, opts))

@@ -27,7 +27,7 @@ change:
 | You change… | Read |
 |---|---|
 | `internal/evidence` (the case core) or anything that writes to a case | [invariants/case](invariants/case.md), [limitations/case](limitations/case.md) |
-| `internal/device`, `internal/transport/serial`, `internal/protocol`, `internal/android`, `internal/ios` | [invariants/acquisition](invariants/acquisition.md), [limitations/acquisition](limitations/acquisition.md) |
+| `internal/device`, `internal/hostdriver`, `internal/transport/serial`, `internal/protocol`, `internal/android`, `internal/ios` | [invariants/acquisition](invariants/acquisition.md), [limitations/acquisition](limitations/acquisition.md) |
 | `internal/image`, `internal/image/ewf`, `internal/volume`, import and extract in `internal/examine` | [invariants/images](invariants/images.md), [limitations/images](limitations/images.md) |
 | A filesystem reader under `internal/filesys/<fs>` | [invariants/filesystems](invariants/filesystems.md) and that reader's file ([ext4](invariants/ext4.md), [fat](invariants/fat.md), [f2fs](invariants/f2fs.md), [hfsplus](invariants/hfsplus.md), [apfs](invariants/apfs.md)), and the same two in [limitations](limitations.md) |
 | `internal/filesys`, `filesys/detect`, `filesys/utf8fold`, `filesys/fstest` | [invariants/filesystems](invariants/filesystems.md), [limitations/filesystems](limitations/filesystems.md) |

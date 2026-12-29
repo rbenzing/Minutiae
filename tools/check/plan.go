@@ -37,7 +37,7 @@ func (b block) contains(dir string) bool {
 // blocks is the table of check blocks. Every package of the module is in exactly one
 // (TestEveryPackageIsInExactlyOneBlock).
 var blocks = []block{
-	{"acquisition", []string{"internal/android/...", "internal/ios/...", "internal/device/...", "internal/transport/...", "internal/protocol/..."}},
+	{"acquisition", []string{"internal/android/...", "internal/ios/...", "internal/device/...", "internal/transport/...", "internal/hostdriver/...", "internal/protocol/..."}},
 	{"image", []string{"internal/image/...", "internal/volume/...", "internal/carve/..."}},
 	{"filesys", []string{"internal/filesys/..."}},
 	{"sqlite", []string{"internal/sqlitefile/...", "internal/dbrecover/..."}},

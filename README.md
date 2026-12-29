@@ -68,7 +68,7 @@ Use Minutiae only on devices you are authorized to examine.
 | [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools) | For Android: provides the `adb` server (`adb start-server`) |
 | Apple Mobile Device Service | For iOS on Windows: installed with [iTunes](https://www.apple.com/itunes/) or the Apple Devices app |
 | [usbmuxd](https://github.com/libimobiledevice/usbmuxd) | For iOS on Linux (built in on macOS) |
-| USB serial driver | For serial: the vendor driver for your adapter (FTDI, CP210x, CH340, Qualcomm, …) |
+| USB serial driver | For serial: the vendor driver for your adapter (FTDI, CP210x, CH340, Qualcomm, …); check it with `minutiae drivers check` |
 | Chrome, Edge or Chromium | Only for `report create --pdf` and `gui` |
 | [llama.cpp](https://github.com/ggml-org/llama.cpp/releases) and a model file (GGUF) | Only for `ask` and for questions in the window of `gui`; a graphics card with 8 GB is advised |
 
@@ -86,7 +86,7 @@ Grab the binary for your platform from the
 
 - **Android:** install Platform-Tools, then `adb start-server`. On the phone, enable USB debugging and accept the RSA prompt.
 - **iOS:** install iTunes / Apple Devices (Windows) or usbmuxd (Linux). Unlock the device and tap **Trust**.
-- **Serial:** install the adapter driver and note the port (`COM3`, `/dev/ttyUSB0`, …).
+- **Serial:** get the driver from its maker, check the file with `minutiae drivers check FILE` before you install it, and note the port (`COM3`, `/dev/ttyUSB0`, …).
 
 ### 3. Check what Minutiae can see
 
@@ -127,6 +127,11 @@ minutiae ios backup --case ./cases/CASE01
 # USB serial (receive-only unless --allow-device-write)
 minutiae serial list
 minutiae serial console --port COM3 --baud 115200 --case ./cases/CASE01
+
+# Drivers of this computer: who signed them, and is a downloaded file the one its maker published (Windows)
+minutiae drivers list
+minutiae drivers check ./qud-win-v1.00.95.10_64bit_signed.zip
+minutiae drivers check ./driver.exe --sha256 <hash from the maker's page>
 ```
 
 Device selection: `--serial` (Android) or `--udid` (iOS) is optional when
@@ -567,6 +572,7 @@ device ──► backend (android | ios | serial) ──► evidence.Case.Captur
 | Evidence | `internal/evidence` | Case, hash-chained audit log, manifest, `artifacts.db`, verify, case lock |
 | Device | `internal/device` | Backend-neutral interfaces, registry, audited acquisition helpers |
 | Serial | `internal/transport/serial` | Port enumeration and configuration (`go.bug.st/serial`) |
+| Host drivers | `internal/hostdriver` | Which driver serves a port, its hash and signature, the files makers published |
 | Protocol | `internal/protocol` | Raw console with audited, gated transmit |
 | ADB | `internal/android/adb` | Native ADB host + sync protocol client (no Minutiae imports) |
 | Android | `internal/android` | Info, pull/push, logical acquisition, root detection, imaging |
@@ -667,10 +673,10 @@ is complete: deleted-file recovery on FAT/exFAT/ext4/F2FS, signature carving, sl
 and F2FS roll-forward, and SQLite record recovery, each verified by `case verify` (see
 [docs/ROADMAP.md](docs/ROADMAP.md)). The unified
 artifact database, the artifact parsers, analytics, reporting and encrypted
-backups are done, and so is the desktop GUI. Next up: protocol drivers
-(EDL/BROM/AT), automatic artifact classification, and AI-assisted search and
-analysis over the artifact collection (offline by default, every answer cites
-its source records). See
+backups are done, and so is the desktop GUI. So is AI-assisted
+search over the artifact collection (offline by default, every answer cites
+its source records). In progress: protocol drivers (AT/EDL/BROM); then
+automatic artifact classification. See
 [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ---
