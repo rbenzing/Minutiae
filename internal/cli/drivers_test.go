@@ -1,23 +1,36 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/rbenzing/minutiae/internal/hostdriver"
 )
 
 type fakeDrivers struct {
 	devs []hostdriver.Driver
+	bare []hostdriver.Driver
 	err  error
+	berr error
+	wait chan struct{} // Ports waits for it
 	file hostdriver.File
 	ferr error
 }
 
-func (f fakeDrivers) Devices() ([]hostdriver.Driver, error) { return f.devs, f.err }
-func (f fakeDrivers) File(string) (hostdriver.File, error)  { return f.file, f.ferr }
+func (f fakeDrivers) Ports(string) ([]hostdriver.Driver, error) {
+	if f.wait != nil {
+		<-f.wait
+	}
+	return f.devs, f.err
+}
+
+func (f fakeDrivers) WithoutDriver() ([]hostdriver.Driver, error) { return f.bare, f.berr }
+
+func (f fakeDrivers) File(string) (hostdriver.File, error) { return f.file, f.ferr }
 func signed(s hostdriver.Status, by string) hostdriver.Signature {
 	return hostdriver.Signature{Status: s, Signer: by}
 }
@@ -33,6 +46,7 @@ func TestDriversList(t *testing.T) {
 			Port: "COM7", Name: "Qualcomm HS-USB\x1b[2J", Instance: "I1", HardwareID: `USB\VID_05C6&PID_9008`, Provider: "Qualcomm", Version: "1.0.4.1",
 			File: &hostdriver.File{Path: `C:\q.sys`, SHA256: otherHash, Signature: signed(hostdriver.Valid, "Qualcomm Technologies")},
 		},
+	}, bare: []hostdriver.Driver{
 		{Name: "MT65xx Preloader", Instance: "I2", HardwareID: `USB\VID_0E8D&PID_2000`, Problems: []string{"no driver is installed for it"}},
 	}}
 	code, out := run(t, Deps{Drivers: d}, "drivers", "list")
@@ -50,12 +64,19 @@ func TestDriversList(t *testing.T) {
 	if code, _ := run(t, Deps{Drivers: fakeDrivers{err: errors.New("boom")}}, "drivers", "list"); code != ExitError {
 		t.Errorf("a failed list: code %d", code)
 	}
+	d.berr = errors.New("boom")
+	if code, out := run(t, Deps{Drivers: d}, "drivers", "list"); code != ExitError || !strings.Contains(out, "COM7") {
+		t.Errorf("a failed search for devices without a driver hides the ports: %d %s", code, out)
+	}
+	d.berr = nil
 	if code, out := run(t, Deps{Drivers: d}, "drivers", "list", "--json"); code != 0 || !strings.Contains(out, `"hardware_id"`) {
 		t.Errorf("json: %d %s", code, out)
 	}
 }
 
 func TestDriversCheck(t *testing.T) {
+	uncovered := signed(hostdriver.Valid, "Samsung")
+	uncovered.Uncovered = true
 	for _, tc := range []struct {
 		name string
 		hash string
@@ -70,6 +91,8 @@ func TestDriversCheck(t *testing.T) {
 		{"signed", otherHash, signed(hostdriver.Valid, "Samsung Electronics"), nil, 0, "signed by Samsung Electronics"},
 		{"signed by nobody known", otherHash, signed(hostdriver.Valid, ""), nil, ExitError, "signer"},
 		{"not signed", otherHash, signed(hostdriver.None, ""), nil, ExitError, "nothing shows who made"},
+		{"signed, with data the signature does not cover", otherHash, uncovered, nil, ExitError, "does not cover"},
+		{"published, with data the signature does not cover", qualcommZip, uncovered, nil, 0, "Qualcomm published this file"},
 		{"untrusted", otherHash, signed(hostdriver.Untrusted, "X"), nil, ExitError, "do not use"},
 		{"unknown", otherHash, signed(hostdriver.Unknown, ""), nil, ExitError, "nothing shows who made"},
 		{"given hash equal", otherHash, signed(hostdriver.None, ""), []string{"--sha256", strings.ToUpper(otherHash)}, 0, "the hash you gave"},
@@ -92,6 +115,20 @@ func TestDriversCheck(t *testing.T) {
 	}
 	if code, _ := run(t, Deps{Drivers: fakeDrivers{ferr: errors.New("locked")}}, "drivers", "check", "f"); code != ExitError {
 		t.Errorf("a file that cannot be read: code %d", code)
+	}
+}
+
+func TestDriverLookupEnds(t *testing.T) {
+	wait := make(chan struct{})
+	defer close(wait)
+	d := fakeDrivers{wait: wait}
+	if _, err := hostDriver(t.Context(), d, "COM3", time.Millisecond); err == nil || !strings.Contains(err.Error(), "in time") {
+		t.Errorf("a lookup that hangs: %v", err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if _, err := hostDriver(ctx, d, "COM3", time.Hour); !errors.Is(err, context.Canceled) {
+		t.Errorf("a stopped lookup: %v", err)
 	}
 }
 

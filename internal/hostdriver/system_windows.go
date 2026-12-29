@@ -3,6 +3,7 @@ package hostdriver
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
@@ -18,26 +19,38 @@ const (
 	servicesRoot = `SYSTEM\CurrentControlSet\Services\`
 )
 
-// Devices lists the attached serial ports and modems, then the USB devices without a driver.
-func (s System) Devices() ([]Driver, error) {
+// Ports lists the attached serial ports and modems, or the one named. Only the drivers of the listed ones are read.
+func (s System) Ports(name string) ([]Driver, error) {
 	out := []Driver{}
 	for _, class := range []*windows.GUID{&classPorts, &classModems} {
 		if err := each(class, "", windows.DIGCF_PRESENT, func(set windows.DevInfo, dev *windows.DevInfoData) {
+			port := portName(set, dev)
+			if name != "" && !strings.EqualFold(name, port) {
+				return
+			}
 			d := describe(set, dev)
-			d.Port = portName(set, dev)
+			d.Port = port
 			s.readClass(&d, property(set, dev, windows.SPDRP_DRIVER))
 			s.readService(&d)
+			d.clean()
 			out = append(out, d)
 		}); err != nil {
 			return nil, err
 		}
 	}
+	return out, nil
+}
+
+// WithoutDriver lists the attached USB devices that have no driver.
+func (System) WithoutDriver() ([]Driver, error) {
+	out := []Driver{}
 	err := each(nil, "USB", windows.DIGCF_PRESENT|windows.DIGCF_ALLCLASSES, func(set windows.DevInfo, dev *windows.DevInfoData) {
 		if property(set, dev, windows.SPDRP_DRIVER) != "" || property(set, dev, windows.SPDRP_SERVICE) != "" {
 			return
 		}
 		d := describe(set, dev)
 		d.Problems = append(d.Problems, "no driver is installed for it")
+		d.clean()
 		out = append(out, d)
 	})
 	if err != nil {
@@ -83,7 +96,17 @@ func describe(set windows.DevInfo, dev *windows.DevInfoData) Driver {
 
 // property is a text property, the first text of a list, or "".
 func property(set windows.DevInfo, dev *windows.DevInfoData, p windows.SPDRP) string {
-	v, err := set.DeviceRegistryProperty(dev, p)
+	return textOf(func() (any, error) { return set.DeviceRegistryProperty(dev, p) })
+}
+
+// textOf reads a property. The library panics on a property without a byte, which a device may well have: no value.
+func textOf(read func() (any, error)) (s string) {
+	defer func() {
+		if recover() != nil {
+			s = ""
+		}
+	}()
+	v, err := read()
 	if err != nil {
 		return ""
 	}

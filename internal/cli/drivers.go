@@ -1,12 +1,14 @@
 package cli
 
 import (
+	"context"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
 	"runtime"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 
@@ -26,20 +28,22 @@ func newDriversListCmd(d Deps, opts *rootOptions) *cobra.Command {
 		Short: "List the attached serial ports with the driver that serves each, and USB devices without a driver",
 		Args:  exactArgs(0),
 		RunE: func(_ *cobra.Command, _ []string) error {
-			devs, err := d.Drivers.Devices()
+			devs, err := d.Drivers.Ports("")
 			if err != nil {
 				return err
 			}
+			bare, bareErr := d.Drivers.WithoutDriver() // its failure hides no port
+			devs = append(devs, bare...)
 			if opts.json {
-				return writeJSON(d.Out, devs)
+				return errors.Join(writeJSON(d.Out, devs), bareErr)
 			}
-			if len(devs) == 0 {
+			if len(devs) == 0 && bareErr == nil {
 				fmt.Fprintln(d.Out, "no serial ports, and no USB device without a driver")
 			}
 			for _, v := range devs {
 				printDriver(d.Out, v)
 			}
-			return nil
+			return bareErr
 		},
 	}
 }
@@ -69,6 +73,9 @@ func signatureText(s hostdriver.Signature) string {
 	t := string(s.Status)
 	if s.Signer != "" {
 		t += ", signed by " + safetext.Line(s.Signer)
+	}
+	if s.Uncovered {
+		t += "; the file carries data that the signature does not cover"
 	}
 	if s.Detail != "" {
 		t += " (" + safetext.Line(s.Detail) + ")"
@@ -134,8 +141,10 @@ func judgeDriver(f hostdriver.File, given string) driverVerdict {
 		v.OK, v.Result = true, v.Published.Maker+" published this file"
 	case given != "":
 		v.OK, v.Result = true, "this file has the hash you gave"
+	case sig.Uncovered:
+		v.Result = "the file carries data that the signature does not cover: use it only if its hash is the one the maker published (--sha256)"
 	case sig.Status == hostdriver.Valid && sig.Signer != "":
-		v.OK, v.Result = true, "unchanged since it was signed by "+safetext.Line(sig.Signer)+": use it only if that is the maker you expect"
+		v.OK, v.Result = true, "signed by "+safetext.Line(sig.Signer)+", and what the signature covers is unchanged: use it only if that is the maker you expect"
 	case sig.Status == hostdriver.Valid:
 		v.Result = "the signature is valid, but the name of the signer could not be read"
 	default:
@@ -154,14 +163,37 @@ func printVerdict(w io.Writer, v driverVerdict) error {
 	return err
 }
 
-// hostDriver finds the driver that serves a port. It never blocks a capture: the caller records what is not known.
-func hostDriver(c hostdriver.Checker, port string) (*hostdriver.Driver, error) {
+// driverLookupTime is how long a capture waits for the answer of Windows.
+const driverLookupTime = 10 * time.Second
+
+// hostDriver finds the driver that serves a port. It holds a capture up for no longer than limit: the caller records
+// what is not known.
+func hostDriver(ctx context.Context, c hostdriver.Checker, port string, limit time.Duration) (*hostdriver.Driver, error) {
 	if c == nil {
 		return nil, errNoDriverLookup
 	}
-	devs, err := c.Devices()
-	if err != nil {
-		return nil, err
+	type answer struct {
+		devs []hostdriver.Driver
+		err  error
+	}
+	got := make(chan answer, 1) // Windows cannot be told to stop: a late answer is dropped
+	go func() {
+		devs, err := c.Ports(port)
+		got <- answer{devs, err}
+	}()
+	late := time.NewTimer(limit)
+	defer late.Stop()
+	var devs []hostdriver.Driver
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-late.C:
+		return nil, errors.New("no answer from the operating system in time")
+	case a := <-got:
+		if a.err != nil {
+			return nil, a.err
+		}
+		devs = a.devs
 	}
 	var found *hostdriver.Driver
 	for i, v := range devs {
@@ -182,8 +214,8 @@ func hostDriver(c hostdriver.Checker, port string) (*hostdriver.Driver, error) {
 var errNoDriverLookup = errors.New("not looked up")
 
 // recordHostDriver puts the driver of the port into details, and tells the examiner when it is not known to be good.
-func recordHostDriver(d Deps, port string, details map[string]any) {
-	v, err := hostDriver(d.Drivers, port)
+func recordHostDriver(ctx context.Context, d Deps, port string, details map[string]any) {
+	v, err := hostDriver(ctx, d.Drivers, port, driverLookupTime)
 	problem := ""
 	switch {
 	case errors.Is(err, hostdriver.ErrUnsupported), errors.Is(err, errNoDriverLookup):
@@ -196,7 +228,7 @@ func recordHostDriver(d Deps, port string, details map[string]any) {
 		problem = "file not known: " + strings.Join(v.Problems, "; ")
 	default:
 		details["host_driver"] = v
-		if v.File.Signature.Status != hostdriver.Valid {
+		if v.File.Signature.Status != hostdriver.Valid || v.File.Signature.Uncovered {
 			problem = "signature " + signatureText(v.File.Signature) + ": " + v.File.Path
 		}
 	}

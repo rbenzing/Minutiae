@@ -4,8 +4,11 @@ package hostdriver
 
 import "os"
 
-// Devices is not supported here.
-func (System) Devices() ([]Driver, error) { return nil, ErrUnsupported }
+// Ports is not supported here.
+func (System) Ports(string) ([]Driver, error) { return nil, ErrUnsupported }
+
+// WithoutDriver is not supported here.
+func (System) WithoutDriver() ([]Driver, error) { return nil, ErrUnsupported }
 
 // File hashes the file. Its signature is for Windows and stays unknown here.
 func (System) File(path string) (File, error) {

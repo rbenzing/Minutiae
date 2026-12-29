@@ -13,19 +13,23 @@ type Status string
 
 // Only Valid speaks for a file; Unknown is not a kind of fine.
 const (
-	Valid     Status = "valid"     // the file is as its signer signed it, and this computer trusts the signer
+	Valid     Status = "valid"     // what the signature covers is as it was signed, and this computer trusts the signer
 	Invalid   Status = "invalid"   // signed, and changed since, revoked or malformed
 	Untrusted Status = "untrusted" // signed by somebody this computer has no reason to trust
 	None      Status = "none"      // not signed, as far as this computer knows
 	Unknown   Status = "unknown"   // could not be decided
 )
 
-// Signature of a file. By says where it is: "file" (inside) or "catalog" (in a list Windows keeps).
+// Signature of a file. By says where it is: "file" (inside) or "catalog" (in a list Windows keeps). A signature never
+// covers the checksum of a program or the table that holds the signature: Uncovered says that this table has more in it
+// than signatures. Only an equal hash says that every byte is the same.
 type Signature struct {
 	Status Status `json:"status"`
 	Signer string `json:"signer,omitempty"`
 	By     string `json:"by,omitempty"`
 	Detail string `json:"detail,omitempty"`
+
+	Uncovered bool `json:"uncovered_data,omitempty"`
 }
 
 // File is a driver file as it was when it was checked.
@@ -51,10 +55,28 @@ type Driver struct {
 	Problems   []string `json:"problems,omitempty"`
 }
 
+// clean replaces what is not text in the names a device or a driver gave: JSON and the audit log hold text only.
+func (d *Driver) clean() {
+	changed := false
+	for _, s := range []*string{&d.Port, &d.Name, &d.Instance, &d.HardwareID, &d.Provider, &d.Version, &d.Date, &d.INF, &d.Service} {
+		if t := strings.ToValidUTF8(*s, "\uFFFD"); t != *s {
+			*s, changed = t, true
+		}
+	}
+	for i, p := range d.Problems {
+		d.Problems[i] = strings.ToValidUTF8(p, "\uFFFD")
+	}
+	if changed {
+		d.Problems = append(d.Problems, "a name holds something that is not text, shown as \uFFFD")
+	}
+}
+
 // Checker reads the drivers of this computer.
 type Checker interface {
-	// Devices lists the serial ports and modems, and the USB devices that have no driver.
-	Devices() ([]Driver, error)
+	// Ports lists the attached serial ports and modems with their drivers: all of them, or the one of this name.
+	Ports(name string) ([]Driver, error)
+	// WithoutDriver lists the attached USB devices that have no driver.
+	WithoutDriver() ([]Driver, error)
 	// File hashes a file and checks its signature.
 	File(path string) (File, error)
 }

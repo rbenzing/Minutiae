@@ -3,6 +3,7 @@ package hostdriver
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"path/filepath"
@@ -73,11 +74,64 @@ func TestChangedFileIsNeverValid(t *testing.T) {
 	if s := check("changed.sys", bad); s.Status != Invalid || s.Detail == "" {
 		t.Errorf("one changed byte: %+v, want invalid", s)
 	}
+	// The signature does not cover the bytes behind it in its table: Windows calls such a file valid, we name them.
+	off := certOffset(good)
+	size := binary.LittleEndian.Uint32(good[off+4:])
+	table := binary.LittleEndian.Uint32(good[off:])
+	if int(table+size) == len(good) {
+		more := append(bytes.Clone(good), "HIDDEN PAYLOAD 0123456789ABCDEFG"...)
+		binary.LittleEndian.PutUint32(more[off+4:], size+32)
+		binary.LittleEndian.PutUint32(more[table:], binary.LittleEndian.Uint32(more[table:])+32)
+		if s := check("more.sys", more); s.Status != Invalid && !s.Uncovered {
+			t.Errorf("data behind the signature: %+v, not named", s)
+		}
+	} else {
+		t.Log("the signature is not at the end of the file")
+	}
+	if s := check("same2.sys", good); s.Uncovered {
+		t.Errorf("an exact copy: %+v", s)
+	}
 	if s := check("ü text.sys", []byte("no driver")); s.Status != None {
 		t.Errorf("a text file: %+v, want none", s)
 	}
 	if s := check("empty.sys", nil); s.Status == Valid {
 		t.Errorf("an empty file: %+v", s)
+	}
+}
+
+// certOffset is where a program says where its signature is.
+func certOffset(b []byte) int {
+	pe := int(binary.LittleEndian.Uint32(b[0x3c:]))
+	return pe + 24 + 144 // a 64-bit program
+}
+
+func TestFileCannotChangeWhileItIsChecked(t *testing.T) {
+	p := filepath.Join(t.TempDir(), "a.sys")
+	if err := os.WriteFile(p, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	f, _, err := openUnchanging(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w, err := os.OpenFile(p, os.O_WRONLY, 0); err == nil {
+		_ = w.Close()
+		t.Error("the file could be opened for writing")
+	}
+	if err := os.Remove(p); err == nil {
+		t.Error("the file could be removed")
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestPropertyPanicOfTheLibraryIsNoValue(t *testing.T) {
+	if s := textOf(func() (any, error) { panic("index out of range") }); s != "" {
+		t.Errorf("%q", s)
+	}
+	if s := textOf(func() (any, error) { return []string{"a", "b"}, nil }); s != "a" {
+		t.Errorf("%q", s)
 	}
 }
 
@@ -92,10 +146,18 @@ func TestFileThatCannotBeReadIsAnError(t *testing.T) {
 
 // What is attached differs from computer to computer: the list is read, and what it says is consistent.
 func TestDevicesOfThisComputer(t *testing.T) {
-	ds, err := System{}.Devices()
+	ds, err := System{}.Ports("")
 	if err != nil {
 		t.Fatal(err)
 	}
+	bare, err := System{}.WithoutDriver()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if one, err := (System{}).Ports("COM250"); err != nil || len(one) != 0 {
+		t.Errorf("a port that is not there = %+v %v", one, err)
+	}
+	ds = append(ds, bare...)
 	for _, d := range ds {
 		if d.Instance == "" || (d.File == nil && len(d.Problems) == 0) {
 			t.Errorf("%+v: a driver that is not known has no reason", d)

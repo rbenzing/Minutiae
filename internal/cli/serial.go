@@ -132,7 +132,7 @@ func (s consoleSession) runRecorded(ctx context.Context, casePath string) error 
 		return err
 	}
 	defer func() { _ = c.Close() }()
-	return device.RunAcquisition(c, s.port, "serial.session", s.details(), func(acq string) (err error) {
+	return device.RunAcquisition(c, s.port, "serial.session", s.details(ctx), func(acq string) (err error) {
 		p, err := s.openAudited(c, acq)
 		if err != nil {
 			return err
@@ -172,7 +172,7 @@ func (s consoleSession) openAudited(c *evidence.Case, acq string) (serial.Port, 
 
 // details are the acquire.start details: line settings, how the host drives
 // the port, and the USB identity of the adapter (empty when not found).
-func (s consoleSession) details() map[string]any {
+func (s consoleSession) details(ctx context.Context) map[string]any {
 	d := map[string]any{
 		"port": s.port, "baud": s.cfg.Baud, "data_bits": s.cfg.DataBits, "parity": s.cfg.Parity,
 		"stop_bits": s.cfg.StopBits, "allow_write": s.allowWrite, "protocol": protocol.Raw{}.Name(),
@@ -189,6 +189,6 @@ func (s consoleSession) details() map[string]any {
 			break
 		}
 	}
-	recordHostDriver(s.d, s.port, d)
+	recordHostDriver(ctx, s.d, s.port, d)
 	return d
 }

@@ -54,33 +54,45 @@ type providerCert struct {
 	cert *windows.CertContext
 }
 
-// File hashes the file at path and asks Windows about its signature. The file is open against changes from the first
-// byte to the last answer, so the hash and the signature are of the same content. The network is not asked.
-func (System) File(path string) (File, error) {
+// openUnchanging opens the file so that nobody can write, replace or remove it until it is closed.
+func openUnchanging(path string) (*os.File, *uint16, error) {
 	name, err := windows.UTF16PtrFromString(path)
 	if err != nil {
-		return File{}, fmt.Errorf("open %s: %w", path, err)
+		return nil, nil, fmt.Errorf("open %s: %w", path, err)
 	}
 	h, err := windows.CreateFile(name, windows.GENERIC_READ, windows.FILE_SHARE_READ, nil, windows.OPEN_EXISTING, windows.FILE_ATTRIBUTE_NORMAL, 0)
 	if err != nil {
-		return File{}, fmt.Errorf("open %s: %w", path, err)
+		return nil, nil, fmt.Errorf("open %s: %w", path, err)
 	}
-	f := os.NewFile(uintptr(h), path)
+	return os.NewFile(uintptr(h), path), name, nil
+}
+
+// File hashes the file at path and asks Windows about its signature. The file cannot change from the first byte read
+// to the last answer, so the hash and the signature are of the same content. The network is not asked.
+func (System) File(path string) (File, error) {
+	f, name, err := openUnchanging(path)
+	if err != nil {
+		return File{}, err
+	}
 	defer func() { _ = f.Close() }()
 	out, err := hashFile(f, path, Signature{})
 	if err != nil {
 		return File{}, err
 	}
-	out.Signature = signatureOf(name, h)
+	table, extra := uncovered(f, out.Size)
+	out.Signature = signatureOf(name, windows.Handle(f.Fd()))
+	if s := &out.Signature; s.Status == Valid {
+		s.Uncovered = extra || (table && s.By == "catalog")
+	}
 	runtime.KeepAlive(f)
 	return out, nil
 }
 
 // signatureOf looks inside the file first; only a file that carries no signature is looked up in the catalogs.
 func signatureOf(name *uint16, h windows.Handle) Signature {
-	info := windows.WinTrustFileInfo{FilePath: name, File: h}
-	info.Size = uint32(unsafe.Sizeof(info))
-	s := verify(windows.WTD_CHOICE_FILE, unsafe.Pointer(&info), "file")
+	info := &windows.WinTrustFileInfo{FilePath: name, File: h}
+	info.Size = uint32(unsafe.Sizeof(*info))
+	s := verify(windows.WTD_CHOICE_FILE, unsafe.Pointer(info), "file", name)
 	if s.Status != None {
 		return s
 	}
@@ -99,14 +111,22 @@ func signatureOf(name *uint16, h windows.Handle) Signature {
 	return s
 }
 
-// verify asks WinVerifyTrust and reads the signer's name from its answer.
-func verify(choice uint32, subject unsafe.Pointer, by string) Signature {
+// verify asks WinVerifyTrust and reads the signer's name from its answer. Between the two calls Windows keeps pointers to
+// data and to the subject: they and what they point to (held) stay where they are until the second one is back.
+func verify(choice uint32, subject unsafe.Pointer, by string, held ...any) Signature {
 	data := &windows.WinTrustData{
 		UIChoice: windows.WTD_UI_NONE, RevocationChecks: windows.WTD_REVOKE_NONE, UnionChoice: choice,
 		FileOrCatalogOrBlobOrSgnrOrCert: subject, StateAction: windows.WTD_STATEACTION_VERIFY,
 		ProvFlags: windows.WTD_CACHE_ONLY_URL_RETRIEVAL,
 	}
 	data.Size = uint32(unsafe.Sizeof(*data))
+	var pin runtime.Pinner
+	defer pin.Unpin()
+	pin.Pin(data)
+	pin.Pin(subject)
+	for _, p := range held {
+		pin.Pin(p)
+	}
 	err := windows.WinVerifyTrustEx(windows.InvalidHWND, &windows.WINTRUST_ACTION_GENERIC_VERIFY_V2, data)
 	s := judge(err)
 	if s.Status != None && s.Status != Unknown {
@@ -189,7 +209,7 @@ func catalogSignature(name *uint16, h windows.Handle, alg string) (Signature, er
 		return Signature{}, fmt.Errorf("search the catalogs: %w", e)
 	}
 	defer func() { _, _, _ = procReleaseCatalog.Call(admin, cat, 0) }()
-	var ci catalogInfo
+	ci := catalogInfo{}
 	ci.size = uint32(unsafe.Sizeof(ci))
 	if r, _, e := procCatalogInfo.Call(cat, uintptr(unsafe.Pointer(&ci)), 0); r == 0 {
 		return Signature{}, fmt.Errorf("catalog: %w", e)
@@ -198,7 +218,7 @@ func catalogSignature(name *uint16, h windows.Handle, alg string) (Signature, er
 	if err != nil {
 		return Signature{}, err
 	}
-	t := catalogTrust{catalogPath: &ci.file[0], memberTag: tag, memberPath: name, memberFile: h, hash: &hash[0], hashSize: size, admin: admin}
-	t.size = uint32(unsafe.Sizeof(t))
-	return verify(windows.WTD_CHOICE_CATALOG, unsafe.Pointer(&t), "catalog"), nil
+	t := &catalogTrust{catalogPath: &ci.file[0], memberTag: tag, memberPath: name, memberFile: h, hash: &hash[0], hashSize: size, admin: admin}
+	t.size = uint32(unsafe.Sizeof(*t))
+	return verify(windows.WTD_CHOICE_CATALOG, unsafe.Pointer(t), "catalog", name, tag, &hash[0], &ci), nil
 }
