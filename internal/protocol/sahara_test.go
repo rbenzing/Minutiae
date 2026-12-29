@@ -112,7 +112,7 @@ func (c *fakeChip) answer(to, with []byte) *fakeChip {
 	return c
 }
 
-var quickSahara = Sahara{Wait: 60 * time.Millisecond, Settle: 60 * time.Millisecond}
+var quickSahara = Sahara{Wait: 60 * time.Millisecond, Settle: 60 * time.Millisecond, Hush: 8 * time.Millisecond}
 
 func hexes(ps ...[]byte) []string {
 	var s []string
@@ -202,6 +202,55 @@ func TestSaharaRepeatedHello(t *testing.T) {
 	}
 }
 
+// talker says the same again at every read from its nth packet on.
+type talker struct {
+	*fakeChip
+	from int
+	text []byte
+}
+
+func (c talker) Read(b []byte) (int, error) {
+	if len(c.sent) >= c.from && len(c.pending) == 0 {
+		time.Sleep(time.Millisecond)
+		return copy(b, c.text), nil
+	}
+	return c.fakeChip.Read(b)
+}
+
+// A phone that is cut off while it talks did not fall silent: the record is not whole.
+func TestSaharaTalker(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		from int
+		text []byte
+	}{{"console", 0, []byte("log\r\n")}, {"Hello without end", 1, hello(2, 0)}, {"after the data", 3, []byte{1}}, {"after the last Hello", 8, []byte{1}}} {
+		c := chip(2)
+		if tc.from == 0 {
+			c.hello = nil
+		}
+		if tc.from == 1 {
+			c.ready = nil
+		}
+		id, err := quickSahara.Identify(t.Context(), talker{c, tc.from, tc.text}, &atRecorder{})
+		if err == nil || errors.Is(err, ErrSilent) {
+			t.Errorf("%s: %v", tc.name, err)
+		}
+		if tc.from == 8 && (id.KeyHash == "" || !id.Returned) {
+			t.Errorf("%s: the identity is lost: %+v", tc.name, id)
+		}
+	}
+}
+
+// A phone that another program left in command mode goes back to that.
+func TestSaharaFoundInCommandMode(t *testing.T) {
+	c := chip(2)
+	c.hello, c.again = hello(2, 3), hello(2, 3)
+	id, err := quickSahara.Identify(t.Context(), c, &atRecorder{})
+	if err != nil || !id.Returned || c.sent[len(c.sent)-1] != hex.EncodeToString(words(0xC, 12, 3)) {
+		t.Errorf("%+v %v %q", id, err, c.sent)
+	}
+}
+
 func TestSaharaCommandModeRefused(t *testing.T) {
 	c := chip(2)
 	c.ready = refusal(0x18)
@@ -211,7 +260,7 @@ func TestSaharaCommandModeRefused(t *testing.T) {
 	}
 }
 
-// Every reply names its question, so after a refusal the next one can be asked.
+// A refusal does not name its question, so silence must follow it before the next one is asked.
 func TestSaharaRefusedQuestions(t *testing.T) {
 	c := chip(2).without(1).answer(words(0xF, 12, 2), refusal(0x20))
 	id, err := quickSahara.Identify(t.Context(), c, &atRecorder{})
@@ -235,18 +284,28 @@ func TestSaharaUnfinished(t *testing.T) {
 	}{
 		{"no answer", chip(2).answer(ask, nil), SaharaNoAnswer, 4, true},
 		{"half a packet", chip(2).answer(ask, words(0xE, 16, 2)), SaharaNoAnswer, 4, true},
-		{"other question", chip(2).answer(ask, words(0xE, 16, 1, 8)), SaharaOdd, 4, false},
-		{"other packet", chip(2).answer(ask, words(0xB, 8)), SaharaOdd, 4, false},
-		{"wrong length", chip(2).answer(ask, words(0xE, 20, 2, 8, 0)), SaharaOdd, 4, false},
-		{"refused without an error", chip(2).answer(ask, refusal(0)), SaharaOdd, 4, false},
-		{"size of 4 GiB", chip(2).answer(ask, words(0xE, 16, 2, 0xFFFFFFFF)), SaharaTooLong, 4, false},
-		{"size 4097", chip(2).answer(ask, words(0xE, 16, 2, 4097)), SaharaTooLong, 4, false},
+		{"other question", chip(2).answer(ask, words(0xE, 16, 1, 8)), SaharaOdd, 4, true},
+		{"other packet", chip(2).answer(ask, words(0xB, 8)), SaharaOdd, 4, true},
+		{"wrong length", chip(2).answer(ask, words(0xE, 20, 2, 8, 0)), SaharaOdd, 4, true},
+		{"refused without an error", chip(2).answer(ask, refusal(0)), SaharaOdd, 4, true},
+		{"size of 4 GiB", chip(2).answer(ask, words(0xE, 16, 2, 0xFFFFFFFF)), SaharaTooLong, 4, true},
+		{"size 4097", chip(2).answer(ask, words(0xE, 16, 2, 4097)), SaharaTooLong, 4, true},
+		{"unknown packet", chip(2).answer(ask, append(words(0x55, 48), make([]byte, 40)...)), SaharaOdd, 4, true},
+		{"two refusals", chip(2).answer(ask, append(refusal(0x1f), refusal(5)...)), SaharaOdd, 4, true},
+		{"refusal and more", chip(2).answer(get, append(refusal(0x1f), 0)), SaharaOdd, 5, true},
 		{"no data", chip(2).answer(get, nil), SaharaNoAnswer, 5, true},
 		{"short data", chip(2).answer(get, make([]byte, 7)), SaharaNoAnswer, 5, true},
-		{"more data than said", chip(2).answer(get, make([]byte, 9)), SaharaOdd, 5, false},
+		{"more data than said", chip(2).answer(get, make([]byte, 9)), SaharaOdd, 5, true},
 		{"data without end", chip(2).answer(get, make([]byte, 100000)), SaharaOdd, 5, false},
 	} {
-		id, err := quickSahara.Identify(t.Context(), tc.chip, &atRecorder{})
+		rec := &atRecorder{}
+		id, err := quickSahara.Identify(t.Context(), tc.chip, rec)
+		if tc.silent && len(tc.chip.pending) != 0 {
+			t.Errorf("%s: %d bytes were not read", tc.name, len(tc.chip.pending))
+		}
+		if !strings.Contains(strings.Join(id.Notes, "\n"), "restart it") {
+			t.Errorf("%s: not said that the phone stays in command mode: %q", tc.name, id.Notes)
+		}
 		if !errors.Is(err, ErrSaharaUnfinished) || errors.Is(err, ErrSilent) != tc.silent || len(tc.chip.sent) != tc.sent {
 			t.Errorf("%s: %v, %d packets sent", tc.name, err, len(tc.chip.sent))
 		}
@@ -302,9 +361,12 @@ func TestSaharaValues(t *testing.T) {
 		note    string
 	}{
 		{"serial of 8 bytes", 2, 1, words(1, 2), func(i SaharaIdentity) string { return i.Serial }, "0x0000000200000001", ""},
-		{"serial of 5 bytes", 2, 1, make([]byte, 5), func(i SaharaIdentity) string { return i.Serial }, "", "5 bytes"},
+		{"serial of 5 bytes", 2, 1, []byte{1, 2, 3, 4, 5}, func(i SaharaIdentity) string { return i.Serial }, "", "5 bytes are not a known form: 0102030405"},
+		{"zero serial", 2, 1, make([]byte, 4), func(i SaharaIdentity) string { return i.Serial }, "", "only zeros"},
+		{"zero v3", 3, 0xA, make([]byte, 48), func(i SaharaIdentity) string { return i.Chip + i.Maker }, "", "only zeros"},
+		{"longer hardware ID", 2, 2, words(0x00200031, 0x000460E1, 9), func(i SaharaIdentity) string { return i.Chip }, "0x000460e1", "12 bytes"},
 		{"empty serial", 2, 1, nil, func(i SaharaIdentity) string { return i.Serial }, "", "0 bytes"},
-		{"hardware ID of 7 bytes", 2, 2, make([]byte, 7), func(i SaharaIdentity) string { return i.Chip }, "", "7 bytes"},
+		{"hardware ID of 7 bytes", 2, 2, []byte("1234567"), func(i SaharaIdentity) string { return i.Chip }, "", "7 bytes"},
 		{"top byte is not of the chip", 2, 2, words(0x00200031, 0xFF0460E1), func(i SaharaIdentity) string { return i.HardwareID + i.Chip }, "0xff0460e1002000310x000460e1", ""},
 		{"hash 48", 2, 3, bytes.Repeat(hash48, 2), func(i SaharaIdentity) string { return i.KeyHash }, hex.EncodeToString(hash48), ""},
 		{"one hash", 2, 3, hash48, func(i SaharaIdentity) string { return i.KeyHash }, hex.EncodeToString(hash48), ""},
@@ -400,11 +462,25 @@ func FuzzSahara(f *testing.F) {
 	f.Add(uint32(2), words(0xB, 8), words(0xE, 16, 1, 4), words(5))
 	f.Add(uint32(3), refusal(1), refusal(0x1f), refusal(0x20))
 	f.Add(uint32(2), words(0xB, 8), words(0xE, 16, 1, 0xFFFFFFFF), []byte{})
+	allowed := map[string]bool{hex.EncodeToString(words(0xC, 12, 0)): true}
+	for _, cmd := range []uint32{1, 2, 3, 0xA} {
+		for _, p := range hexes(question(cmd)...) {
+			allowed[p] = true
+		}
+	}
+	for v := range uint32(256) {
+		allowed[hex.EncodeToString(words(2, 48, v, 1, 0, 3, 0, 0, 0, 0, 0, 0))] = true
+	}
 	f.Fuzz(func(t *testing.T, version uint32, ready, ask, data []byte) {
 		c := chip(version)
 		c.ready = ready
 		c.answer(words(0xD, 12, 1), ask).answer(words(0xF, 12, 1), data)
-		id, err := Sahara{Wait: 4 * time.Millisecond, Settle: 4 * time.Millisecond}.Identify(t.Context(), c, &atRecorder{})
+		id, err := Sahara{Wait: 4 * time.Millisecond, Settle: 4 * time.Millisecond, Hush: time.Millisecond}.Identify(t.Context(), c, &atRecorder{})
+		for _, p := range c.sent {
+			if !allowed[p] {
+				t.Fatalf("sent %s", p)
+			}
+		}
 		if len(c.sent) > 8 || (err == nil && len(id.Answers) != 3) {
 			t.Fatalf("%d packets, %+v %v", len(c.sent), id, err)
 		}

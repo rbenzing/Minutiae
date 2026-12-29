@@ -1,6 +1,7 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -40,6 +41,8 @@ var (
 	ErrNoModem = fmt.Errorf("%w: the port does not answer AT commands", device.ErrUnsupported)
 	// ErrPortTalks says that the port never fell silent, so that no question could be asked.
 	ErrPortTalks = fmt.Errorf("%w: it talks without a pause", ErrNoModem)
+	// ErrEmergencyMode says that the port greeted as a Qualcomm phone in emergency or crash mode. Nothing was sent to it.
+	ErrEmergencyMode = fmt.Errorf("%w: a Qualcomm phone in emergency or crash mode, which AT commands would disturb", device.ErrUnsupported)
 	// ErrATUnfinished says that an answer had no end, so that no further question was sent.
 	ErrATUnfinished = errors.New("an answer of the phone had no end")
 )
@@ -82,7 +85,11 @@ func (a AT) Identify(ctx context.Context, port io.ReadWriter, rec Recorder) (ATI
 	if err != nil {
 		return id, err
 	}
-	if err := l.quiet(ctx, a.Hush, a.Settle); err != nil {
+	said, err := l.rest(ctx, a.Hush, a.Settle)
+	if bytes.Contains(said, packet(saharaHello, make([]uint32, 10)...)[:8]) {
+		return id, errors.Join(ErrEmergencyMode, err)
+	}
+	if err != nil {
 		return id, err
 	}
 	for _, q := range []string{atCall, atMaker, atModel, atRevision, atSerial} {

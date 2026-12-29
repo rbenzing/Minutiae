@@ -3,8 +3,11 @@
 package serial
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"syscall"
 	"time"
 
 	bug "go.bug.st/serial"
@@ -88,9 +91,16 @@ func (System) Open(name string, cfg Config) (Port, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	p, err := bug.Open(name, openMode(cfg))
+	mode := openMode(cfg, runtime.GOOS)
+	p, err := bug.Open(name, mode)
 	if err != nil {
 		return nil, fmt.Errorf("open %s: %w", name, err)
+	}
+	if mode.InitialStatusBits == nil {
+		if err := setLines(p, cfg); err != nil {
+			_ = p.Close()
+			return nil, fmt.Errorf("set the modem lines of %s: %w", name, err)
+		}
 	}
 	if err := p.SetReadTimeout(cfg.ReadTimeout); err != nil {
 		_ = p.Close()
@@ -99,13 +109,35 @@ func (System) Open(name string, cfg Config) (Port, error) {
 	return p, nil
 }
 
-// openMode builds the driver mode. InitialStatusBits is never nil: nil makes
-// go.bug.st/serial assert DTR and RTS on open. On Linux/macOS the kernel may
-// still pulse both lines during open(2); they are de-asserted right after.
-func openMode(cfg Config) *bug.Mode {
-	return &bug.Mode{
+// openMode builds the driver mode. On Windows InitialStatusBits is never nil:
+// nil makes go.bug.st/serial assert DTR and RTS on open. Elsewhere nil leaves
+// the lines as the kernel set them, and setLines follows: with the bits set,
+// the library refuses a port that has no such lines.
+func openMode(cfg Config, goos string) *bug.Mode {
+	m := &bug.Mode{
 		BaudRate: cfg.Baud, DataBits: cfg.DataBits,
 		Parity: parities[cfg.Parity], StopBits: stopBits[cfg.StopBits],
-		InitialStatusBits: &bug.ModemOutputBits{DTR: cfg.DTR, RTS: cfg.RTS},
 	}
+	if goos == "windows" {
+		m.InitialStatusBits = &bug.ModemOutputBits{DTR: cfg.DTR, RTS: cfg.RTS}
+	}
+	return m
+}
+
+// setLines sets DTR and RTS right after the open, during which the kernel may
+// have pulsed both. A port without modem lines (Linux: a Qualcomm phone in
+// emergency mode) has nothing to switch off; switching on what is not there
+// is an error. The port is not opened a second time, because closing it loses
+// what the phone has said.
+func setLines(p Port, cfg Config) error {
+	for _, l := range []struct {
+		set func(bool) error
+		on  bool
+	}{{p.SetDTR, cfg.DTR}, {p.SetRTS, cfg.RTS}} {
+		err := l.set(l.on)
+		if err != nil && (l.on || (!errors.Is(err, syscall.EINVAL) && !errors.Is(err, syscall.ENOTTY))) {
+			return err
+		}
+	}
+	return nil
 }

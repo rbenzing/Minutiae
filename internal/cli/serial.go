@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"strings"
 
@@ -189,6 +190,9 @@ func (s serialSession) details(ctx context.Context) map[string]any {
 		"dtr": s.cfg.DTR, "rts": s.cfg.RTS, "read_timeout_ms": s.cfg.ReadTimeout.Milliseconds(), "host_os": runtime.GOOS,
 		"vid": "", "pid": "", "usb_serial": "", "product": "",
 	}
+	if kernelEchoes {
+		d["kernel_echo"] = "possible"
+	}
 	p, err := s.usb()
 	if err != nil {
 		d["port_lookup_error"] = err.Error()
@@ -198,11 +202,22 @@ func (s serialSession) details(ctx context.Context) map[string]any {
 	return d
 }
 
-// usb is what the system knows of the port; nothing if it does not list it.
+// kernelEchoes: except on Windows, a port is a terminal, and until it is set to raw just after the open, the kernel sends
+// back to the device what it says. No program can close that gap, so acquire.start, written before the open, tells of it.
+const kernelEchoes = runtime.GOOS != "windows"
+
+// usb is what the system knows of the port, also if it was given by its long name (Windows) or by a link; nothing if it
+// does not list it.
 func (s serialSession) usb() (serial.PortInfo, error) {
+	name := s.port
+	if runtime.GOOS == "windows" {
+		name = strings.TrimPrefix(strings.TrimPrefix(name, `\\.\`), `\\?\`)
+	} else if to, err := filepath.EvalSymlinks(name); err == nil {
+		name = to
+	}
 	ports, err := s.d.Serial.List()
 	for _, p := range ports {
-		if p.Name == s.port || (runtime.GOOS == "windows" && strings.EqualFold(p.Name, s.port)) {
+		if p.Name == name || (runtime.GOOS == "windows" && strings.EqualFold(p.Name, name)) {
 			return p, err
 		}
 	}

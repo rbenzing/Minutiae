@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -225,7 +226,7 @@ func TestSerialIdentifySahara(t *testing.T) {
 	if code != 0 || len(p.port.asked) != 7 || writes != 7 || strings.Contains(out, "note") {
 		t.Errorf("code %d, %d packets, %d audited\n%s", code, len(p.port.asked), writes, out)
 	}
-	if start, _ := findAction(es, "acquire.start"); start.Details["protocol"] != "sahara" {
+	if start, _ := findAction(es, "acquire.start"); start.Details["protocol"] != "sahara" || (start.Details["kernel_echo"] == "possible") == (runtime.GOOS == "windows") {
 		t.Errorf("acquire.start = %v", start.Details)
 	}
 	stats, _ := findAction(es, "acquire.stats")
@@ -255,7 +256,7 @@ func TestSerialIdentifySaharaFailures(t *testing.T) {
 		cut  bool
 	}{
 		{"refused", refused, ExitDevice, "0x18", 1, false},
-		{"too long", odd, ExitError, "0x12345678", 4, true},
+		{"too long", odd, ExitError, "0x12345678", 4, false},
 		{"something else", talker, ExitDevice, "something else", 0, true},
 	} {
 		c := newCLICase(t)
@@ -282,5 +283,28 @@ func TestSerialIdentifyChecksTheProtocol(t *testing.T) {
 		if code != ExitUsage || p.cfg.Baud != 0 || !strings.Contains(out, "sahara") {
 			t.Errorf("%v: %d %s", args, code, out)
 		}
+	}
+}
+
+func TestSerialIdentifyATLeavesACrashedPhoneAlone(t *testing.T) {
+	c, p := newCLICase(t), newChip()
+	p.pid = "900e"
+	code, out := run(t, Deps{Serial: p}, "serial", "identify", "--port", "COM7", "--case", c, "--allow-device-write")
+	if code != ExitUsage || p.cfg.Baud != 0 || !strings.Contains(out, "crashed") {
+		t.Errorf("%d %s", code, out)
+	}
+	if runtime.GOOS == "windows" {
+		for _, name := range []string{`\\.\COM7`, `\\?\com7`} {
+			p := newChip()
+			if code, out := run(t, Deps{Serial: p}, "serial", "identify", "--port", name, "--case", c, "--allow-device-write"); code != ExitUsage || p.cfg.Baud != 0 {
+				t.Errorf("%s: %d %s", name, code, out)
+			}
+		}
+	}
+	// A port that the system does not list: the Hello itself is the last barrier.
+	p = newChip()
+	code, out = run(t, Deps{Serial: p}, "serial", "identify", "--port", "COM8", "--case", c, "--allow-device-write")
+	if code != ExitDevice || len(p.port.asked) != 0 || !strings.Contains(out, "warning") || !strings.Contains(out, "emergency") || strings.Contains(out, "--dtr") {
+		t.Errorf("%d %s, sent %q", code, out, p.port.asked)
 	}
 }

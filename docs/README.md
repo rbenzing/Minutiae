@@ -40,7 +40,7 @@ change:
 | `internal/ask`, `internal/llm`, `internal/childproc` | [invariants/ask](invariants/ask.md), [limitations/ask](limitations/ask.md) |
 | `internal/cli` | The area of the command you change |
 | A new package or a new import edge | [architecture.md](architecture.md) |
-| `tools/check`, `tools/fuzzcampaign`, `tools/notices`, `tools/parserhash`, `tools/recoveryaccept`, how tests or fixtures run | [testing.md](testing.md) |
+| `tools/check`, `tools/fuzzcampaign`, `tools/notices`, `tools/parserhash`, `tools/recoveryaccept`, `tools/usbphone`, how tests or fixtures run | [testing.md](testing.md) |
 
 ## Kinds of document
 

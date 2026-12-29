@@ -9,7 +9,6 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/rbenzing/minutiae/internal/device"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/protocol"
 	"github.com/rbenzing/minutiae/internal/safetext"
@@ -44,10 +43,13 @@ Both are made from documentation; not yet tried on a real phone.`,
 			identify := s.identify
 			switch s.protocol {
 			case protocol.AT{}.Name():
-				if p, _ := s.usb(); strings.EqualFold(p.VID+":"+p.PID, "05C6:9008") {
-					return usageErrorf("%s is a Qualcomm phone in emergency mode, which AT commands would disturb: use --protocol sahara", s.port)
+				if err := s.mayAskAT(); err != nil {
+					return err
 				}
 			case protocol.Sahara{}.Name():
+				if kernelEchoes {
+					fmt.Fprintln(s.d.Err, "warning: this system may send the phone its own greeting back while the port is opened, which spoils it; if there is no answer, start the mode again and retry, or use Windows")
+				}
 				identify = s.identifySahara
 			default:
 				return usageErrorf("--protocol must be at or sahara, got %q", s.protocol)
@@ -61,6 +63,21 @@ Both are made from documentation; not yet tried on a real phone.`,
 	cmd.Flags().BoolVar(&s.allowWrite, "allow-device-write", false, "send the fixed questions to the device (each is audited)")
 	cmd.Flags().StringVar(&s.protocol, "protocol", protocol.AT{}.Name(), "at, or sahara (Qualcomm emergency mode)")
 	return cmd
+}
+
+// mayAskAT refuses a Qualcomm phone in emergency or crash mode by its USB ID, before the port is opened. A port that the
+// system does not list is asked with a warning; protocol.AT then still stops at a Hello.
+func (s serialSession) mayAskAT() error {
+	p, err := s.usb()
+	switch id := strings.ToUpper(p.VID + ":" + p.PID); {
+	case id == "05C6:9008":
+		return usageErrorf("%s is a Qualcomm phone in emergency mode, which AT commands would disturb: use --protocol sahara", s.port)
+	case id == "05C6:900E":
+		return usageErrorf("%s is a Qualcomm phone that has crashed and offers its memory, which any question would disturb", s.port)
+	case p.Name == "":
+		fmt.Fprintln(s.d.Err, safetext.Line(fmt.Sprintf("warning: what is on %s is not known, because the system does not list it (%v)", s.port, err)))
+	}
+	return nil
 }
 
 // identify keeps and shows what the phone said, also when it stopped half way.
@@ -81,7 +98,7 @@ func (s serialSession) identify(ctx context.Context, p serial.Port, rec *protoco
 func (s serialSession) identifySahara(ctx context.Context, p serial.Port, rec *protocol.CaseRecorder, c *evidence.Case, acq string, asJSON bool) error {
 	id, err := protocol.DefaultSahara().Identify(ctx, p, rec)
 	cause := err
-	if errors.Is(err, protocol.ErrSilent) || (errors.Is(err, device.ErrUnsupported) && !errors.Is(err, protocol.ErrNoSahara)) {
+	if errors.Is(err, protocol.ErrSilent) {
 		cause = nil // the phone had nothing more to say: the record is whole
 	}
 	return s.keep(rec, c, acq, asJSON, id, func(w io.Writer) error { return printSahara(w, id) }, err, cause)

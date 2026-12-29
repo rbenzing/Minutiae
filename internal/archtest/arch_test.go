@@ -144,6 +144,7 @@ var allowed = map[string][]string{
 	"tools/notices":                        {},
 	"tools/fuzzcampaign":                   {},
 	"tools/recoveryaccept":                 {},
+	"tools/usbphone":                       {},
 	"tools/parserhash":                     {"internal/parse", "internal/parsers"},
 
 	// plan 4I5: the Google Messages parser (its imports are added as its code lands)

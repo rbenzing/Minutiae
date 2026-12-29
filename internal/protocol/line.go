@@ -35,20 +35,27 @@ func newLine(port io.ReadWriter, rec Recorder, wait time.Duration) (line, error)
 
 // quiet reads what the port says by itself until it is silent for the time of hush, and for one read at least.
 func (l line) quiet(ctx context.Context, hush, settle time.Duration) error {
+	_, err := l.rest(ctx, hush, settle)
+	return err
+}
+
+// rest is quiet and returns what it read, also with an error.
+func (l line) rest(ctx context.Context, hush, settle time.Duration) ([]byte, error) {
+	var got []byte
 	silent := time.Now()
-	for late, n := silent.Add(settle+hush), 0; ; {
+	for late := silent.Add(settle + hush); ; {
 		p, err := l.receive(ctx)
 		if err != nil {
-			return err
+			return got, err
 		}
 		if len(p) == 0 && time.Since(silent) >= hush {
-			return nil
+			return got, nil
 		}
 		if len(p) > 0 {
-			silent = time.Now()
+			got, silent = append(got, p...), time.Now()
 		}
-		if n += len(p); n > maxTalk || time.Now().After(late) {
-			return ErrPortTalks
+		if len(got) > maxTalk || time.Now().After(late) {
+			return got, ErrPortTalks
 		}
 	}
 }

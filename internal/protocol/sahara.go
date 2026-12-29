@@ -51,10 +51,9 @@ const (
 )
 
 const (
-	saharaHelloLen  = 48
-	saharaMaxReply  = 4096
-	saharaMaxVer    = 0xFF // a version above it is not one
-	saharaMaxPacket = saharaHelloLen
+	saharaHelloLen = 48
+	saharaMaxReply = 4096
+	saharaMaxVer   = 0xFF // a version above it is not one
 )
 
 var (
@@ -62,14 +61,15 @@ var (
 	ErrNoSahara = fmt.Errorf("%w: no greeting of a Qualcomm phone in emergency mode", device.ErrUnsupported)
 	// ErrSaharaUnfinished says that an answer was missing or not that to the question. Nothing was asked after it.
 	ErrSaharaUnfinished = errors.New("the phone did not answer as the protocol says")
-	// ErrSilent is part of an error when the phone fell silent: everything it said was read.
-	ErrSilent = errors.New("the phone fell silent")
+	// ErrSilent is part of an error when everything the phone said was read before the port was left.
+	ErrSilent = errors.New("then the phone was silent")
 
+	errSaharaNone    = errors.New("no whole answer in time")
 	errSaharaOdd     = errors.New("unexpected data")
 	errSaharaTooLong = errors.New("too much data")
 )
 
-// SaharaAnswer is the answer to one question. Data is what the phone sent, in hex.
+// SaharaAnswer is the answer to one question. Data is what the phone sent, in hex, at most 4,096 bytes of it.
 type SaharaAnswer struct {
 	Command uint32 `json:"command"`
 	Name    string `json:"name"`
@@ -79,7 +79,7 @@ type SaharaAnswer struct {
 }
 
 // SaharaIdentity is what the boot program of a chip said. A value is set only if its answer has the known form; else a
-// note says why. Returned says that the phone waits again as it was found.
+// note says why. Returned says that the phone confirmed that it is back in the mode it was found in.
 type SaharaIdentity struct {
 	Version       uint32         `json:"version,omitempty"`
 	LowestVersion uint32         `json:"lowest_version,omitempty"`
@@ -95,31 +95,35 @@ type SaharaIdentity struct {
 }
 
 // Sahara asks a Qualcomm phone in emergency mode (USB 05C6:9008) for the identity of its chip. Wait bounds one answer
-// and one call of the driver, Settle the wait for the Hello.
-type Sahara struct{ Wait, Settle time.Duration }
+// and one call of the driver, Settle the wait for the Hello and for a phone that talks on. Hush is how long a phone must
+// be silent until what it said counts as whole.
+type Sahara struct{ Wait, Settle, Hush time.Duration }
 
 // DefaultSahara gives a phone 5 seconds for its Hello and for each answer.
-func DefaultSahara() Sahara { return Sahara{Wait: 5 * time.Second, Settle: 5 * time.Second} }
+func DefaultSahara() Sahara {
+	return Sahara{Wait: 5 * time.Second, Settle: 5 * time.Second, Hush: 300 * time.Millisecond}
+}
 
 // Name is "sahara".
 func (Sahara) Name() string { return "sahara" }
 
 // Identify waits for the Hello of the phone, which comes once, changes to command mode, asks for serial number,
 // hardware ID and key hash, and changes back. Every packet is audited by rec before it is sent, and everything received
-// is recorded. A refused question is followed by the next, because an answer names its question; after anything else
-// nothing more is sent. The answers so far are returned with an error.
+// is recorded. A refused question is followed by the next once the phone is silent, because a refusal does not name its
+// question; after anything else nothing more is sent. The answers so far are returned with an error.
 func (s Sahara) Identify(ctx context.Context, port io.ReadWriter, rec Recorder) (SaharaIdentity, error) {
 	id := SaharaIdentity{Answers: []SaharaAnswer{}}
 	l, err := newLine(port, rec, s.Wait)
 	if err != nil {
 		return id, err
 	}
-	hello, err := l.hello(ctx, s.Settle)
+	c := saharaChip{l, s}
+	hello, err := c.hello(ctx)
 	if err != nil {
 		return id, err
 	}
 	id.Version, id.LowestVersion = word(hello, 2), word(hello, 3)
-	if err := l.commandMode(ctx, hello); err != nil {
+	if err := c.commandMode(ctx, hello); err != nil {
 		return id, err
 	}
 	questions := []uint32{saharaSerial, saharaHardwareID, saharaKeyHash}
@@ -127,79 +131,99 @@ func (s Sahara) Identify(ctx context.Context, port io.ReadWriter, rec Recorder) 
 		questions[1] = saharaChipV3
 	}
 	for _, q := range questions {
-		data, ans, err := l.askSahara(ctx, q)
+		data, ans, err := c.ask(ctx, q)
 		id.Answers = append(id.Answers, ans)
 		if err != nil {
+			id.Notes = append(id.Notes, "the phone was left in command mode: restart it before another program asks it")
 			return id, err
 		}
 		if ans.Result == SaharaOK {
 			id.read(q, data)
 		}
 	}
-	return id, l.leave(ctx, hello, &id)
+	return id, c.leave(ctx, hello, &id)
+}
+
+// saharaChip is the line to a phone in emergency mode.
+type saharaChip struct {
+	line
+	Sahara
+}
+
+// failed reads what the phone still says, so that the record is whole, and joins ErrSilent if it is.
+func (c saharaChip) failed(ctx context.Context, err error) error {
+	if _, rerr := c.rest(ctx, c.Hush, c.Settle); rerr != nil {
+		return errors.Join(err, rerr)
+	}
+	return errors.Join(err, ErrSilent)
 }
 
 // hello reads until the phone is silent and returns its Hello, which it may have repeated.
-func (l line) hello(ctx context.Context, settle time.Duration) ([]byte, error) {
+func (c saharaChip) hello(ctx context.Context) ([]byte, error) {
 	var got []byte
-	for late := time.Now().Add(settle); time.Now().Before(late); {
-		p, err := l.receive(ctx)
+	for late := time.Now().Add(c.Settle); len(got) == 0 && time.Now().Before(late); {
+		p, err := c.receive(ctx)
 		if err != nil {
 			return nil, err
 		}
-		if got = append(got, p...); len(got) > saharaMaxReply {
-			return nil, fmt.Errorf("%w: something else talks on the port", ErrNoSahara)
-		}
-		if len(p) == 0 && len(got) >= saharaHelloLen {
-			break
-		}
+		got = p
 	}
-	switch {
+	more, err := c.rest(ctx, c.Hush, c.Settle)
+	if errors.Is(err, ErrPortTalks) {
+		return nil, fmt.Errorf("%w: something else talks on the port without a pause", ErrNoSahara)
+	}
+	if err != nil {
+		return nil, err
+	}
+	no := func(format string, a ...any) error {
+		return errors.Join(fmt.Errorf("%w"+format, append([]any{ErrNoSahara}, a...)...), ErrSilent)
+	}
+	switch got = append(got, more...); {
 	case len(got) == 0:
-		return nil, errors.Join(fmt.Errorf("%w: the phone says it once, so start the mode again and ask before another program does", ErrNoSahara), ErrSilent)
+		return nil, no(": the phone says it once, so start the mode again and ask before another program does")
 	case len(got)%saharaHelloLen != 0 || !repeats(got, saharaHelloLen) || word(got, 0) != saharaHello || word(got, 1) != saharaHelloLen ||
 		word(got, 2) == 0 || word(got, 2) > saharaMaxVer:
-		return nil, errors.Join(fmt.Errorf("%w: the port says something else", ErrNoSahara), ErrSilent)
+		return nil, no(": the port says something else")
 	case word(got, 2) < 2:
-		return nil, errors.Join(fmt.Errorf("%w that knows questions: version %d", ErrNoSahara, word(got, 2)), ErrSilent)
+		return nil, no(" that knows questions: version %d", word(got, 2))
 	case word(got, 5) == saharaModeCrash:
-		return nil, errors.Join(fmt.Errorf("%w: the phone has crashed and offers its memory; it is left alone", ErrNoSahara), ErrSilent)
+		return nil, no(": the phone has crashed and offers its memory; it is left alone")
 	case word(got, 5) != saharaModeImage && word(got, 5) != saharaModeCommand:
-		return nil, errors.Join(fmt.Errorf("%w: it is in mode %d", ErrNoSahara, word(got, 5)), ErrSilent)
+		return nil, no(": it is in mode %d", word(got, 5))
 	}
 	return got[:saharaHelloLen], nil
 }
 
 // commandMode answers the Hello and waits until the phone takes questions.
-func (l line) commandMode(ctx context.Context, hello []byte) error {
-	if err := l.send(ctx, packet(saharaHelloAnswer, word(hello, 2), 1, 0, saharaModeCommand, 0, 0, 0, 0, 0, 0)); err != nil {
+func (c saharaChip) commandMode(ctx context.Context, hello []byte) error {
+	if err := c.send(ctx, packet(saharaHelloAnswer, word(hello, 2), 1, 0, saharaModeCommand, 0, 0, 0, 0, 0, 0)); err != nil {
 		return err
 	}
-	for late := time.Now().Add(l.wait); ; {
-		p, err := l.packet(ctx, late)
+	for late := time.Now().Add(c.Wait); ; {
+		p, err := c.packet(ctx, late)
 		switch {
 		case err != nil:
 			return unfinished("after its greeting", err)
 		case bytes.Equal(p, hello): // sent before our answer came
 		case word(p, 0) == saharaReady:
 			return nil
-		case word(p, 0) == saharaEnd:
-			return fmt.Errorf("%w: the phone refuses questions about its chip (status %#x)", device.ErrUnsupported, word(p, 3))
+		case isRefusal(p):
+			return c.failed(ctx, fmt.Errorf("%w: the phone refuses questions about its chip (status %#x)", device.ErrUnsupported, word(p, 3)))
 		default:
-			return unfinished("after its greeting", errSaharaOdd)
+			return unfinished("after its greeting", c.failed(ctx, errSaharaOdd))
 		}
 	}
 }
 
-// askSahara asks for the size of an answer and then for the answer.
-func (l line) askSahara(ctx context.Context, q uint32) ([]byte, SaharaAnswer, error) {
+// ask asks for the size of an answer and then for the answer.
+func (c saharaChip) ask(ctx context.Context, q uint32) ([]byte, SaharaAnswer, error) {
 	ans := SaharaAnswer{Command: q, Name: saharaNames[q]}
 	end := func(data []byte, err error) ([]byte, SaharaAnswer, error) {
-		ans.Data = hex.EncodeToString(data)
+		ans.Data = hex.EncodeToString(data[:min(len(data), saharaMaxReply)])
 		switch {
 		case err == nil:
 			ans.Result = SaharaOK
-		case errors.Is(err, ErrSilent):
+		case errors.Is(err, errSaharaNone):
 			ans.Result = SaharaNoAnswer
 		case errors.Is(err, errSaharaTooLong):
 			ans.Result = SaharaTooLong
@@ -214,57 +238,71 @@ func (l line) askSahara(ctx context.Context, q uint32) ([]byte, SaharaAnswer, er
 		ans.Result, ans.Detail = SaharaRefused, fmt.Sprintf("status %#x", word(p, 3))
 		return nil, ans, nil
 	}
-	if err := l.send(ctx, packet(saharaExecute, q)); err != nil {
+	if err := c.send(ctx, packet(saharaExecute, q)); err != nil {
 		return end(nil, err)
 	}
-	p, err := l.packet(ctx, time.Now().Add(l.wait))
+	p, err := c.packet(ctx, time.Now().Add(c.Wait))
 	switch {
 	case err != nil:
 		return end(nil, err)
 	case isRefusal(p):
+		// What follows it could pass for the answer to the next question.
+		switch more, err := c.rest(ctx, c.Hush, c.Settle); {
+		case errors.Is(err, ErrPortTalks):
+			return end(nil, errSaharaOdd)
+		case err != nil:
+			return end(nil, err)
+		case len(more) > 0:
+			return end(nil, errors.Join(errSaharaOdd, ErrSilent))
+		}
 		return refused(p)
 	case word(p, 0) != saharaExecuted || word(p, 2) != q:
-		return end(nil, errSaharaOdd)
+		return end(nil, c.failed(ctx, errSaharaOdd))
 	case word(p, 3) > saharaMaxReply:
-		return end(nil, fmt.Errorf("%w: %d bytes announced", errSaharaTooLong, word(p, 3)))
+		return end(nil, c.failed(ctx, fmt.Errorf("%w: %d bytes announced", errSaharaTooLong, word(p, 3))))
 	}
-	if err := l.send(ctx, packet(saharaGetData, q)); err != nil {
+	if err := c.send(ctx, packet(saharaGetData, q)); err != nil {
 		return end(nil, err)
 	}
-	data, err := l.data(ctx, int(word(p, 3)))
+	data, err := c.data(ctx, int(word(p, 3)))
 	if err == nil && isRefusal(data) {
 		return refused(data)
 	}
 	return end(data, err)
 }
 
-// data reads the size announced and once more: what follows would belong to no question. Data has no header, so an
-// error packet in its place is known by its form alone, and by the silence after it.
-func (l line) data(ctx context.Context, size int) ([]byte, error) {
+// data reads the size announced and on until the phone is silent: what follows would belong to no question. Data has no
+// header, so an error packet in its place is known by its form alone.
+func (c saharaChip) data(ctx context.Context, size int) ([]byte, error) {
 	var got []byte
-	for late := time.Now().Add(l.wait); time.Now().Before(late); {
-		p, err := l.receive(ctx)
+	for late := time.Now().Add(c.Wait); len(got) < size && !isRefusal(got) && time.Now().Before(late); {
+		p, err := c.receive(ctx)
 		if err != nil {
 			return got, err
 		}
-		if len(p) == 0 && (len(got) == size || isRefusal(got)) {
-			return got, nil
-		}
-		if got = append(got, p...); len(got) > max(size, saharaMaxPacket) {
-			return got[:size], errSaharaOdd
-		}
+		got = append(got, p...)
 	}
-	if len(got) > size {
-		return got[:size], errSaharaOdd
+	more, err := c.rest(ctx, c.Hush, c.Settle)
+	got = append(got, more...)
+	switch {
+	case errors.Is(err, ErrPortTalks):
+		return got, fmt.Errorf("%w: %d bytes announced, more than %d came", errSaharaOdd, size, len(got))
+	case err != nil:
+		return got, err
+	case len(got) == size || isRefusal(got):
+		return got, nil
+	case len(got) < size:
+		return got, errors.Join(errSaharaNone, ErrSilent)
 	}
-	return got, ErrSilent
+	return got, errors.Join(fmt.Errorf("%w: %d bytes announced, %d came", errSaharaOdd, size, len(got)), ErrSilent)
 }
 
-// packet reads one packet that ends in time. Its length must be the one its command always has.
-func (l line) packet(ctx context.Context, late time.Time) ([]byte, error) {
+// packet reads one packet that ends in time, and not a byte of what follows it. Its length must be the one its command
+// always has.
+func (c saharaChip) packet(ctx context.Context, late time.Time) ([]byte, error) {
 	var got []byte
 	for time.Now().Before(late) {
-		p, err := l.receiveAtMost(ctx, packetRest(got))
+		p, err := c.receiveAtMost(ctx, packetRest(got))
 		if err != nil {
 			return nil, err
 		}
@@ -273,13 +311,13 @@ func (l line) packet(ctx context.Context, late time.Time) ([]byte, error) {
 			continue
 		}
 		if n, ok := saharaLengths[word(got, 0)]; !ok || word(got, 1) != n {
-			return nil, errSaharaOdd
+			return nil, c.failed(ctx, errSaharaOdd)
 		}
 		if len(got) == int(word(got, 1)) {
 			return got, nil
 		}
 	}
-	return nil, ErrSilent
+	return nil, c.failed(ctx, errSaharaNone)
 }
 
 // saharaLengths are the packets a phone may send here.
@@ -293,21 +331,25 @@ func packetRest(got []byte) int {
 	return int(word(got, 1)) - len(got)
 }
 
-// leave puts the phone back to waiting for a program, as it was found. That it does not is a note: the identity stands.
-func (l line) leave(ctx context.Context, hello []byte, id *SaharaIdentity) error {
-	if err := l.send(ctx, packet(saharaSwitch, saharaModeImage)); err != nil {
+// leave puts the phone back into the mode it was found in. That it does not is a note: the identity stands. Only a
+// record that is not whole, because the phone talks on, is an error.
+func (c saharaChip) leave(ctx context.Context, hello []byte, id *SaharaIdentity) error {
+	if err := c.send(ctx, packet(saharaSwitch, word(hello, 5))); err != nil {
 		return err
 	}
-	p, err := l.packet(ctx, time.Now().Add(l.wait))
-	switch {
-	case err == nil && word(p, 0) == saharaHello && word(p, 2) == word(hello, 2) && word(p, 5) == saharaModeImage:
-		id.Returned = true
-	case err == nil || errors.Is(err, ErrSilent) || errors.Is(err, errSaharaOdd):
-		id.Notes = append(id.Notes, "the phone did not confirm that it waits again as it was found")
-	default:
-		return err
+	p, err := c.packet(ctx, time.Now().Add(c.Wait))
+	if err == nil {
+		id.Returned = word(p, 0) == saharaHello && word(p, 2) == word(hello, 2) && word(p, 5) == word(hello, 5)
+		if err = c.quiet(ctx, c.Hush, c.Settle); err != nil {
+			err = unfinished("at the end", errors.Join(errSaharaOdd, err))
+		}
+	} else if errors.Is(err, ErrSilent) {
+		err = nil
 	}
-	return nil
+	if !id.Returned {
+		id.Notes = append(id.Notes, "the phone did not confirm that it is back in the mode it was found in: restart it before another program asks it")
+	}
+	return err
 }
 
 var saharaNames = map[uint32]string{
@@ -316,8 +358,16 @@ var saharaNames = map[uint32]string{
 
 // read names the values in the answer to q.
 func (id *SaharaIdentity) read(q uint32, b []byte) {
+	if len(b) > 0 && len(bytes.Trim(b, "\x00")) == 0 {
+		id.Notes = append(id.Notes, saharaNames[q]+": only zeros")
+		return
+	}
 	odd := func() {
-		id.Notes = append(id.Notes, fmt.Sprintf("%s: %d bytes are not a known form", saharaNames[q], len(b)))
+		cut := ""
+		if len(b) > 64 {
+			cut = "..."
+		}
+		id.Notes = append(id.Notes, fmt.Sprintf("%s: %d bytes are not a known form: %x%s", saharaNames[q], len(b), b[:min(len(b), 64)], cut))
 	}
 	switch q {
 	case saharaSerial:
@@ -333,6 +383,9 @@ func (id *SaharaIdentity) read(q uint32, b []byte) {
 		if len(b) < 8 {
 			odd()
 			return
+		}
+		if len(b) > 8 {
+			id.Notes = append(id.Notes, fmt.Sprintf("hardware ID: from the first 8 of %d bytes", len(b)))
 		}
 		v := binary.LittleEndian.Uint64(b)
 		id.HardwareID = fmt.Sprintf("0x%016x", v)
@@ -351,8 +404,6 @@ func (id *SaharaIdentity) read(q uint32, b []byte) {
 		id.chip(word(b, 9), maker, binary.LittleEndian.Uint16(b[42:]))
 	case saharaKeyHash:
 		switch {
-		case len(b) > 0 && len(bytes.Trim(b, "\x00")) == 0:
-			id.Notes = append(id.Notes, "key hash: only zeros")
 		case len(b) > 0 && len(b)%32 == 0 && repeats(b, 32):
 			id.KeyHash = hex.EncodeToString(b[:32])
 		case len(b) > 0 && len(b)%48 == 0 && repeats(b, 48):
@@ -369,7 +420,7 @@ func (id *SaharaIdentity) chip(chip uint32, maker, model uint16) {
 
 // unfinished says at what the phone stopped to answer as it should; another error stays as it is.
 func unfinished(at string, err error) error {
-	if errors.Is(err, ErrSilent) || errors.Is(err, errSaharaOdd) || errors.Is(err, errSaharaTooLong) {
+	if errors.Is(err, errSaharaNone) || errors.Is(err, errSaharaOdd) || errors.Is(err, errSaharaTooLong) {
 		return fmt.Errorf("%w: %s: %w; nothing was sent after it", ErrSaharaUnfinished, at, err)
 	}
 	return err

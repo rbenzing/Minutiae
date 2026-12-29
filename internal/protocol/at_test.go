@@ -399,3 +399,15 @@ func FuzzATAnswer(f *testing.F) {
 		}
 	})
 }
+
+// The Hello of a phone in emergency mode comes once, and one in crash mode holds evidence: neither is sent AT.
+func TestATIsNotSentAfterAHello(t *testing.T) {
+	for _, mode := range []uint32{0, 2} {
+		p := phone(nil)
+		p.pending = []string{string(hello(2, mode))}
+		_, err := quickAT.Identify(t.Context(), p, &atRecorder{})
+		if !errors.Is(err, ErrEmergencyMode) || !errors.Is(err, device.ErrUnsupported) || len(p.asked) != 0 {
+			t.Errorf("mode %d: %v, sent %q", mode, err, p.asked)
+		}
+	}
+}

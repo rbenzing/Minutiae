@@ -2,6 +2,9 @@ package serial
 
 import (
 	"context"
+	"errors"
+	"slices"
+	"syscall"
 	"testing"
 	"time"
 
@@ -54,7 +57,7 @@ func TestEnumeratorListsPortsAsDevices(t *testing.T) {
 }
 
 func TestOpenModeNeverLeavesModemLinesToDriverDefault(t *testing.T) {
-	m := openMode(DefaultConfig())
+	m := openMode(DefaultConfig(), "windows")
 	if m.InitialStatusBits == nil {
 		t.Fatal("InitialStatusBits is nil: the driver would assert DTR and RTS on open")
 	}
@@ -63,7 +66,43 @@ func TestOpenModeNeverLeavesModemLinesToDriverDefault(t *testing.T) {
 	}
 	c := DefaultConfig()
 	c.DTR, c.RTS = true, true
-	if m := openMode(c); m.InitialStatusBits == nil || !m.InitialStatusBits.DTR || !m.InitialStatusBits.RTS {
+	if m := openMode(c, "windows"); m.InitialStatusBits == nil || !m.InitialStatusBits.DTR || !m.InitialStatusBits.RTS {
 		t.Fatalf("configured lines not passed: %+v", m.InitialStatusBits)
+	}
+	if m := openMode(c, "linux"); m.InitialStatusBits != nil {
+		t.Fatal("the library would refuse a port without modem lines")
+	}
+}
+
+// linePort is a port whose modem lines fail with err.
+type linePort struct {
+	Port
+	err error
+	set []bool
+}
+
+func (p *linePort) SetDTR(on bool) error { p.set = append(p.set, on); return p.err }
+func (p *linePort) SetRTS(on bool) error { p.set = append(p.set, on); return p.err }
+
+func TestSetLines(t *testing.T) {
+	broken := errors.New("input/output error")
+	for _, tc := range []struct {
+		dtr, rts bool
+		err      error
+		ok       bool
+	}{
+		{false, false, nil, true},
+		{true, false, nil, true},
+		{false, false, syscall.EINVAL, true}, // a Qualcomm phone in emergency mode on Linux
+		{false, false, syscall.ENOTTY, true},
+		{true, false, syscall.EINVAL, false},
+		{false, true, syscall.ENOTTY, false},
+		{false, false, broken, false},
+	} {
+		p := &linePort{err: tc.err}
+		err := setLines(p, Config{DTR: tc.dtr, RTS: tc.rts})
+		if (err == nil) != tc.ok || (tc.ok && !slices.Equal(p.set, []bool{tc.dtr, tc.rts})) {
+			t.Errorf("%+v: %v, set %v", tc, err, p.set)
+		}
 	}
 }

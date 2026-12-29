@@ -579,7 +579,7 @@ device ──► backend (android | ios | serial) ──► evidence.Case.Captur
 | Device | `internal/device` | Backend-neutral interfaces, registry, audited acquisition helpers |
 | Serial | `internal/transport/serial` | Port enumeration and configuration (`go.bug.st/serial`) |
 | Host drivers | `internal/hostdriver` | Which driver serves a port, its hash and signature, the files makers published |
-| Protocol | `internal/protocol` | Raw console with audited, gated transmit; AT identity questions |
+| Protocol | `internal/protocol` | Raw console with audited, gated transmit; identity questions (AT, Sahara) |
 | ADB | `internal/android/adb` | Native ADB host + sync protocol client (no Minutiae imports) |
 | Android | `internal/android` | Info, pull/push, logical acquisition, root detection, imaging |
 | mobilebackup2 | `internal/ios/mb2` | DeviceLink host, binary-plist validator, staging handlers |
