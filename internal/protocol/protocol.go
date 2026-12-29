@@ -1,6 +1,5 @@
 // Package protocol defines how Minutiae talks over a byte stream (a serial
-// port). Spec 1 ships the raw console; AT, EDL, BROM and UART drivers are
-// roadmap sub-project 8.
+// port): the raw console and the AT identity questions.
 package protocol
 
 import (

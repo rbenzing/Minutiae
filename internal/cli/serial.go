@@ -17,7 +17,7 @@ import (
 
 func newSerialCmd(d Deps, opts *rootOptions) *cobra.Command {
 	cmd := newGroupCmd("serial", "USB serial ports and console capture")
-	cmd.AddCommand(newSerialListCmd(d, opts), newSerialConsoleCmd(d))
+	cmd.AddCommand(newSerialListCmd(d, opts), newSerialConsoleCmd(d), newSerialIdentifyCmd(d, opts))
 	return cmd
 }
 
@@ -50,7 +50,7 @@ func newSerialListCmd(d Deps, opts *rootOptions) *cobra.Command {
 }
 
 func newSerialConsoleCmd(d Deps) *cobra.Command {
-	s := consoleSession{d: d, cfg: serial.DefaultConfig()}
+	s := serialSession{d: d, cfg: serial.DefaultConfig(), protocol: protocol.Raw{}.Name()}
 	var casePath string
 	cmd := &cobra.Command{
 		Use:   "console",
@@ -69,33 +69,42 @@ func newSerialConsoleCmd(d Deps) *cobra.Command {
 			if casePath == "" {
 				return s.runUnrecorded(cmd.Context())
 			}
-			return s.runRecorded(cmd.Context(), casePath)
+			return s.runRecorded(cmd.Context(), casePath, "serial.session", func(ctx context.Context, p serial.Port, rec *protocol.CaseRecorder, _ *evidence.Case, _ string) error {
+				err := protocol.Raw{}.Run(ctx, p, s.io(rec))
+				return errors.Join(err, rec.Finish(err))
+			})
 		},
 	}
+	s.flags(cmd, &casePath)
+	cmd.Flags().BoolVar(&s.allowWrite, "allow-device-write", false, "send stdin to the device (every chunk is audited)")
+	return cmd
+}
+
+// serialSession is one use of a serial port: `serial console` or `serial identify`.
+type serialSession struct {
+	d          Deps
+	port       string
+	cfg        serial.Config
+	allowWrite bool
+	protocol   string
+}
+
+// flags adds the port, its line settings and the case.
+func (s *serialSession) flags(cmd *cobra.Command, casePath *string) {
 	f := cmd.Flags()
 	f.StringVar(&s.port, "port", "", "serial port (e.g. COM3, /dev/ttyUSB0)")
 	f.IntVar(&s.cfg.Baud, "baud", s.cfg.Baud, "baud rate")
 	f.IntVar(&s.cfg.DataBits, "data-bits", s.cfg.DataBits, "data bits (5-8)")
 	f.StringVar(&s.cfg.Parity, "parity", s.cfg.Parity, "none, odd, even, mark or space")
 	f.StringVar(&s.cfg.StopBits, "stop-bits", s.cfg.StopBits, "1, 1.5 or 2")
-	f.StringVar(&casePath, "case", "", "case directory to record the session into")
-	f.BoolVar(&s.allowWrite, "allow-device-write", false, "send stdin to the device (every chunk is audited)")
+	f.StringVar(casePath, "case", "", "case directory to record the session into")
 	f.BoolVar(&s.cfg.DTR, "dtr", false, "assert DTR after open (audited device modification; needs --allow-device-write)")
 	f.BoolVar(&s.cfg.RTS, "rts", false, "assert RTS after open (audited device modification; needs --allow-device-write)")
 	_ = cmd.MarkFlagRequired("port")
-	return cmd
-}
-
-// consoleSession is one `serial console` invocation.
-type consoleSession struct {
-	d          Deps
-	port       string
-	cfg        serial.Config
-	allowWrite bool
 }
 
 // open opens the port and announces the session only once it is open.
-func (s consoleSession) open() (serial.Port, error) {
+func (s serialSession) open() (serial.Port, error) {
 	p, err := s.d.Serial.Open(s.port, s.cfg)
 	if err != nil {
 		return nil, err
@@ -108,12 +117,12 @@ func (s consoleSession) open() (serial.Port, error) {
 	return p, nil
 }
 
-func (s consoleSession) io(rec protocol.Recorder) protocol.IO {
+func (s serialSession) io(rec protocol.Recorder) protocol.IO {
 	return protocol.IO{In: s.d.In, Out: s.d.Out, Rec: rec, AllowWrite: s.allowWrite}
 }
 
 // runUnrecorded is the console without --case: receive-only, modem lines off.
-func (s consoleSession) runUnrecorded(ctx context.Context) error {
+func (s serialSession) runUnrecorded(ctx context.Context) error {
 	p, err := s.open()
 	if err != nil {
 		return err
@@ -125,14 +134,16 @@ func (s consoleSession) runUnrecorded(ctx context.Context) error {
 // runRecorded opens the case before the port, so a bad case never touches
 // the device, and runs the whole port lifetime inside the acquisition: an
 // open failure is recorded as acquire.error and the port is closed before
-// acquire.end.
-func (s consoleSession) runRecorded(ctx context.Context, casePath string) error {
+// acquire.end. talk uses the open port and finishes the recorder.
+func (s serialSession) runRecorded(ctx context.Context, casePath, acqType string,
+	talk func(ctx context.Context, p serial.Port, rec *protocol.CaseRecorder, c *evidence.Case, acq string) error,
+) error {
 	c, err := openCase(casePath)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = c.Close() }()
-	return device.RunAcquisition(c, s.port, "serial.session", s.details(ctx), func(acq string) (err error) {
+	return device.RunAcquisition(c, s.port, acqType, s.details(ctx), func(acq string) (err error) {
 		p, err := s.openAudited(c, acq)
 		if err != nil {
 			return err
@@ -142,15 +153,14 @@ func (s consoleSession) runRecorded(ctx context.Context, casePath string) error 
 		if err != nil {
 			return err
 		}
-		runErr := protocol.Raw{}.Run(ctx, p, s.io(rec))
-		return errors.Join(runErr, rec.Finish(runErr))
+		return talk(ctx, p, rec, c, acq)
 	})
 }
 
 // openAudited opens the port. Asserting DTR or RTS can reset a board or
 // change a phone's boot mode, so it is audited as a device modification
 // before the open and its outcome after.
-func (s consoleSession) openAudited(c *evidence.Case, acq string) (serial.Port, error) {
+func (s serialSession) openAudited(c *evidence.Case, acq string) (serial.Port, error) {
 	if !s.cfg.DTR && !s.cfg.RTS {
 		return s.open()
 	}
@@ -172,10 +182,10 @@ func (s consoleSession) openAudited(c *evidence.Case, acq string) (serial.Port, 
 
 // details are the acquire.start details: line settings, how the host drives
 // the port, and the USB identity of the adapter (empty when not found).
-func (s consoleSession) details(ctx context.Context) map[string]any {
+func (s serialSession) details(ctx context.Context) map[string]any {
 	d := map[string]any{
 		"port": s.port, "baud": s.cfg.Baud, "data_bits": s.cfg.DataBits, "parity": s.cfg.Parity,
-		"stop_bits": s.cfg.StopBits, "allow_write": s.allowWrite, "protocol": protocol.Raw{}.Name(),
+		"stop_bits": s.cfg.StopBits, "allow_write": s.allowWrite, "protocol": s.protocol,
 		"dtr": s.cfg.DTR, "rts": s.cfg.RTS, "read_timeout_ms": s.cfg.ReadTimeout.Milliseconds(), "host_os": runtime.GOOS,
 		"vid": "", "pid": "", "usb_serial": "", "product": "",
 	}

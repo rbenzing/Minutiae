@@ -128,6 +128,9 @@ minutiae ios backup --case ./cases/CASE01
 minutiae serial list
 minutiae serial console --port COM3 --baud 115200 --case ./cases/CASE01
 
+# Ask a phone on a serial port for maker, model, revision and IMEI (five fixed AT commands, each audited; not yet tried on a real phone)
+minutiae serial identify --port COM7 --case ./cases/CASE01 --allow-device-write
+
 # Drivers of this computer: who signed them, and is a downloaded file the one its maker published (Windows)
 minutiae drivers list
 minutiae drivers check ./qud-win-v1.00.95.10_64bit_signed.zip
@@ -573,7 +576,7 @@ device ──► backend (android | ios | serial) ──► evidence.Case.Captur
 | Device | `internal/device` | Backend-neutral interfaces, registry, audited acquisition helpers |
 | Serial | `internal/transport/serial` | Port enumeration and configuration (`go.bug.st/serial`) |
 | Host drivers | `internal/hostdriver` | Which driver serves a port, its hash and signature, the files makers published |
-| Protocol | `internal/protocol` | Raw console with audited, gated transmit |
+| Protocol | `internal/protocol` | Raw console with audited, gated transmit; AT identity questions |
 | ADB | `internal/android/adb` | Native ADB host + sync protocol client (no Minutiae imports) |
 | Android | `internal/android` | Info, pull/push, logical acquisition, root detection, imaging |
 | mobilebackup2 | `internal/ios/mb2` | DeviceLink host, binary-plist validator, staging handlers |
