@@ -1,5 +1,5 @@
 // Package protocol defines how Minutiae talks over a byte stream (a serial
-// port): the raw console and the AT identity questions.
+// port): the raw console and the identity questions (AT, Sahara).
 package protocol
 
 import (

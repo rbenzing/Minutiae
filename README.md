@@ -131,6 +131,9 @@ minutiae serial console --port COM3 --baud 115200 --case ./cases/CASE01
 # Ask a phone on a serial port for maker, model, revision and IMEI (five fixed AT commands, each audited; not yet tried on a real phone)
 minutiae serial identify --port COM7 --case ./cases/CASE01 --allow-device-write
 
+# Ask the chip of a Qualcomm phone in emergency mode for its serial number, hardware ID and key hash (no program is loaded; not yet tried on a real phone)
+minutiae serial identify --protocol sahara --port COM9 --case ./cases/CASE01 --allow-device-write
+
 # Drivers of this computer: who signed them, and is a downloaded file the one its maker published (Windows)
 minutiae drivers list
 minutiae drivers check ./qud-win-v1.00.95.10_64bit_signed.zip

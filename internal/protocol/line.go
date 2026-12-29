@@ -69,11 +69,14 @@ func (l line) send(ctx context.Context, p []byte) error {
 }
 
 // receive reads once; nothing after the read timeout of the port.
-func (l line) receive(ctx context.Context) ([]byte, error) {
+func (l line) receive(ctx context.Context) ([]byte, error) { return l.receiveAtMost(ctx, 1024) }
+
+// receiveAtMost leaves what is beyond n bytes for the next read.
+func (l line) receiveAtMost(ctx context.Context, n int) ([]byte, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	buf := make([]byte, 1024)
+	buf := make([]byte, n)
 	n, err := l.within(ctx, func() (int, error) { return l.port.Read(buf) })
 	if n > 0 {
 		if rerr := l.rec.RX(buf[:n]); rerr != nil {

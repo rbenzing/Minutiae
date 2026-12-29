@@ -189,16 +189,22 @@ func (s serialSession) details(ctx context.Context) map[string]any {
 		"dtr": s.cfg.DTR, "rts": s.cfg.RTS, "read_timeout_ms": s.cfg.ReadTimeout.Milliseconds(), "host_os": runtime.GOOS,
 		"vid": "", "pid": "", "usb_serial": "", "product": "",
 	}
-	ports, err := s.d.Serial.List()
+	p, err := s.usb()
 	if err != nil {
 		d["port_lookup_error"] = err.Error()
 	}
-	for _, p := range ports {
-		if p.Name == s.port || (runtime.GOOS == "windows" && strings.EqualFold(p.Name, s.port)) {
-			d["vid"], d["pid"], d["usb_serial"], d["product"] = p.VID, p.PID, p.SerialNumber, p.Product
-			break
-		}
-	}
+	d["vid"], d["pid"], d["usb_serial"], d["product"] = p.VID, p.PID, p.SerialNumber, p.Product
 	recordHostDriver(ctx, s.d, s.port, d)
 	return d
+}
+
+// usb is what the system knows of the port; nothing if it does not list it.
+func (s serialSession) usb() (serial.PortInfo, error) {
+	ports, err := s.d.Serial.List()
+	for _, p := range ports {
+		if p.Name == s.port || (runtime.GOOS == "windows" && strings.EqualFold(p.Name, s.port)) {
+			return p, err
+		}
+	}
+	return serial.PortInfo{}, err
 }

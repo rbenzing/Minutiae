@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/rbenzing/minutiae/internal/device"
 	"github.com/rbenzing/minutiae/internal/evidence"
 	"github.com/rbenzing/minutiae/internal/protocol"
 	"github.com/rbenzing/minutiae/internal/safetext"
@@ -16,31 +17,49 @@ import (
 )
 
 func newSerialIdentifyCmd(d Deps, opts *rootOptions) *cobra.Command {
-	s := serialSession{d: d, cfg: serial.DefaultConfig(), protocol: protocol.AT{}.Name()}
+	s := serialSession{d: d, cfg: serial.DefaultConfig()}
 	var casePath string
 	cmd := &cobra.Command{
 		Use:   "identify",
-		Short: "Ask the phone on a serial port for its maker, model, revision and IMEI (five fixed AT commands)",
-		Long: `Asks the phone on a serial port who it is: AT, AT+CGMI, AT+CGMM, AT+CGMR and AT+CGSN, in this order and nothing else.
-Asking means sending, so it needs --allow-device-write, and --case, where each command is audited before it is sent and
-the whole exchange is kept. If the port does not answer AT with OK, nothing more is sent to it.
+		Short: "Ask the phone on a serial port who it is (AT commands, or Sahara for Qualcomm emergency mode)",
+		Long: `Asks the phone on a serial port who it is. Asking means sending, so it needs --allow-device-write, and --case, where
+each question is audited before it is sent and the whole exchange is kept.
 
-Made from the standard (3GPP TS 27.007); not yet tried on a real phone.`,
+--protocol at (a phone that runs): AT, AT+CGMI, AT+CGMM, AT+CGMR and AT+CGSN for maker, model, revision and IMEI, in this
+order and nothing else. If the port does not answer AT with OK, nothing more is sent to it.
+
+--protocol sahara (a Qualcomm phone in emergency mode, USB 05C6:9008): the serial number, the hardware ID and the key
+hash of the chip. No program is loaded and no memory is read. Nothing is sent before the phone has said Hello, which it
+does once: if another program has read it, start the mode again.
+
+Both are made from documentation; not yet tried on a real phone.`,
 		Args: exactArgs(0),
 		RunE: func(cmd *cobra.Command, _ []string) error {
 			if err := s.cfg.Validate(); err != nil {
 				return usageErrorf("%v", err)
 			}
 			if !s.allowWrite || casePath == "" {
-				return usageErrorf("serial identify sends AT commands to the device: it needs --allow-device-write, and --case so that each is audited")
+				return usageErrorf("serial identify sends questions to the device: it needs --allow-device-write, and --case so that each is audited")
+			}
+			identify := s.identify
+			switch s.protocol {
+			case protocol.AT{}.Name():
+				if p, _ := s.usb(); strings.EqualFold(p.VID+":"+p.PID, "05C6:9008") {
+					return usageErrorf("%s is a Qualcomm phone in emergency mode, which AT commands would disturb: use --protocol sahara", s.port)
+				}
+			case protocol.Sahara{}.Name():
+				identify = s.identifySahara
+			default:
+				return usageErrorf("--protocol must be at or sahara, got %q", s.protocol)
 			}
 			return s.runRecorded(cmd.Context(), casePath, "serial.identify", func(ctx context.Context, p serial.Port, rec *protocol.CaseRecorder, c *evidence.Case, acq string) error {
-				return s.identify(ctx, p, rec, c, acq, opts.json)
+				return identify(ctx, p, rec, c, acq, opts.json)
 			})
 		},
 	}
 	s.flags(cmd, &casePath)
-	cmd.Flags().BoolVar(&s.allowWrite, "allow-device-write", false, "send the five AT commands to the device (each is audited)")
+	cmd.Flags().BoolVar(&s.allowWrite, "allow-device-write", false, "send the fixed questions to the device (each is audited)")
+	cmd.Flags().StringVar(&s.protocol, "protocol", protocol.AT{}.Name(), "at, or sahara (Qualcomm emergency mode)")
 	return cmd
 }
 
@@ -52,16 +71,31 @@ func (s serialSession) identify(ctx context.Context, p serial.Port, rec *protoco
 		(errors.Is(err, protocol.ErrNoModem) || errors.Is(err, protocol.ErrATUnfinished)) {
 		cause = nil // the phone fell silent, not we: the record is whole
 	}
-	ferr := rec.Finish(cause)
-	_, aerr := c.Audit.Append("acquire.stats", s.port, map[string]any{"acquisition_id": acq, "identity": id})
 	if errors.Is(err, protocol.ErrNoModem) && !s.cfg.DTR {
 		err = fmt.Errorf("%w (some phones answer only with --dtr, which can reset other devices)", err)
 	}
+	return s.keep(rec, c, acq, asJSON, id, func(w io.Writer) error { return printIdentity(w, id) }, err, cause)
+}
+
+// identifySahara does the same for a Qualcomm phone in emergency mode.
+func (s serialSession) identifySahara(ctx context.Context, p serial.Port, rec *protocol.CaseRecorder, c *evidence.Case, acq string, asJSON bool) error {
+	id, err := protocol.DefaultSahara().Identify(ctx, p, rec)
+	cause := err
+	if errors.Is(err, protocol.ErrSilent) || (errors.Is(err, device.ErrUnsupported) && !errors.Is(err, protocol.ErrNoSahara)) {
+		cause = nil // the phone had nothing more to say: the record is whole
+	}
+	return s.keep(rec, c, acq, asJSON, id, func(w io.Writer) error { return printSahara(w, id) }, err, cause)
+}
+
+// keep closes the record, incomplete if cause is set, and audits and shows the identity.
+func (s serialSession) keep(rec *protocol.CaseRecorder, c *evidence.Case, acq string, asJSON bool, id any, show func(io.Writer) error, err, cause error) error {
+	ferr := rec.Finish(cause)
+	_, aerr := c.Audit.Append("acquire.stats", s.port, map[string]any{"acquisition_id": acq, "identity": id})
 	var werr error
 	if asJSON {
 		werr = writeJSON(s.d.Out, id)
 	} else {
-		werr = printIdentity(s.d.Out, id)
+		werr = show(s.d.Out)
 	}
 	return errors.Join(err, ferr, aerr, werr)
 }
@@ -91,6 +125,35 @@ func printIdentity(w io.Writer, id protocol.ATIdentity) error {
 		fmt.Fprintf(&b, "%-14s %s (check digit right)\n", "IMEI", id.IMEI)
 	case id.IMEINote != "":
 		fmt.Fprintf(&b, "%-14s not known: %s\n", "IMEI", id.IMEINote)
+	}
+	_, err := io.WriteString(w, b.String())
+	return err
+}
+
+// printSahara shows the values, and for a question without one what came instead.
+func printSahara(w io.Writer, id protocol.SaharaIdentity) error {
+	var b strings.Builder
+	row := func(name, v string) {
+		if v != "" {
+			fmt.Fprintf(&b, "%-14s %s\n", name, v)
+		}
+	}
+	if id.Version != 0 {
+		row("protocol", fmt.Sprintf("Sahara version %d", id.Version))
+	}
+	row("chip serial", id.Serial)
+	row("hardware ID", id.HardwareID)
+	row("chip ID", id.Chip)
+	row("maker ID", id.Maker)
+	row("model ID", id.Model)
+	row("key hash", id.KeyHash)
+	for _, a := range id.Answers {
+		if a.Result != protocol.SaharaOK {
+			row(a.Name, strings.TrimSpace("("+a.Result+" "+a.Detail)+")")
+		}
+	}
+	for _, n := range id.Notes {
+		row("note", n)
 	}
 	_, err := io.WriteString(w, b.String())
 	return err
