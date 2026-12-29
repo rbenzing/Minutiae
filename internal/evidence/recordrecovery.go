@@ -257,9 +257,16 @@ func (c *Case) unresolvedFrom(entries []AuditEntry) ([]UnresolvedIngest, error) 
 	return out, nil
 }
 
-// ReadAudit returns every entry of the case's audit log.
+// ReadAudit returns every entry of the case's audit log. An entry being written by this process is waited for, as half of it
+// would look like damage.
 func (c *Case) ReadAudit() ([]AuditEntry, error) {
-	entries, err := ReadAuditEntries(filepath.Join(c.Dir, auditFile))
+	c.Audit.mu.Lock()
+	lines, err := readLines(filepath.Join(c.Dir, auditFile))
+	c.Audit.mu.Unlock()
+	var entries []AuditEntry
+	if err == nil {
+		entries, err = parseEntries(lines)
+	}
 	if err != nil {
 		return nil, classifyAuditReadError(err)
 	}

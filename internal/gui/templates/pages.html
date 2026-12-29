@@ -209,8 +209,8 @@
 {{else}}<p class="note">An answer is a lead, not evidence. Questions and answers are kept in the case and in its audit log.</p>
 {{if .Ended}}<div class="warn">No more questions can be asked in this window: {{template "inline" .Ended}}</div>
 {{else if .Starting}}<div class="note" role="status">The model file is being checked and the model started. This can take a minute; the other pages work meanwhile.</div>
-{{end}}{{with .Running}}<section class="asked"><h2>{{template "inline" .Question}}</h2><p role="status">The model is searching the case, since {{.Asked}}. A question may take 5 minutes.</p>
-<form method="post" action="/ask/stop"><input type="hidden" name="token" value="{{$.Token}}"><button>Stop this question</button></form></section>
+{{end}}{{with .Running}}<section class="asked"><h2>{{template "inline" .Question}}</h2><p role="status">The model is searching the case, since {{.Asked}}. A question may take 5 minutes.{{if $.Form}} This page stands still for the text below: <a href="/ask">go to the answer</a>.{{end}}</p>
+<form method="post" action="/ask/stop"><input type="hidden" name="token" value="{{$.Token}}"><input type="hidden" name="no" value="{{.No}}"><button>Stop this question</button></form></section>
 {{end}}{{if .Form}}<form method="post" action="/ask"><input type="hidden" name="token" value="{{.Token}}"><label class="wide">Question about the records of this case; each one is answered by itself<textarea name="question" rows="3" required>
 {{.Text}}</textarea></label><button>Ask</button></form>
 {{end}}{{range .Answers}}{{template "answer" .}}{{end}}{{template "around" .Part}}{{end}}{{end}}

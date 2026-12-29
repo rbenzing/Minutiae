@@ -86,6 +86,20 @@ func TestSessionFailureIsAudited(t *testing.T) {
 	}
 }
 
+func TestQuestionThatCannotBeAudited(t *testing.T) {
+	c := recordstest.NewCase(t)
+	s := sessionOf(t, c, chatFunc(func() (llm.Reply, error) {
+		t.Error("it was asked")
+		return llm.Reply{}, nil
+	}))
+	if err := c.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := s.Ask(t.Context(), "q?", plain); !errors.Is(err, ErrNotAudited) {
+		t.Errorf("%v", err)
+	}
+}
+
 func TestWhatEndsOnlyTheQuestion(t *testing.T) {
 	for _, err := range []error{ErrQuestion, ErrTime, ErrNoAnswer, llm.ErrBadReply, llm.ErrContextFull} {
 		if !EndsOnlyTheQuestion(fmt.Errorf("x: %w", err)) {

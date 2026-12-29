@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -46,6 +47,7 @@ type asking struct {
 
 type inquiry struct {
 	text string
+	no   int // counted from 1, in the form that stops it
 	at   time.Time
 	got  ask.Exchange
 	err  error
@@ -75,7 +77,7 @@ func (a *asking) begin(ctx context.Context) {
 
 // give ends the asking for err. What only says that the window was closed is no failure.
 func (a *asking) give(err error) {
-	if a.ctx.Err() != nil && !errors.Is(err, evidence.ErrIntegrity) && !errors.Is(err, ask.ErrNotAudited) {
+	if a.ctx.Err() != nil && errors.Is(err, context.Cause(a.ctx)) && !errors.Is(err, evidence.ErrIntegrity) && !errors.Is(err, ask.ErrNotAudited) {
 		return
 	}
 	a.failed = err
@@ -96,6 +98,9 @@ func (a *asking) end() error {
 	a.mu.Unlock()
 	a.work.Wait()
 	err := a.failed
+	if errors.Is(err, evidence.ErrIntegrity) { // the server has it as the result of the window
+		err = nil
+	}
 	if a.stop != nil {
 		err = errors.Join(err, a.stop())
 	}
@@ -104,6 +109,7 @@ func (a *asking) end() error {
 
 // ask begins a question, or says why not.
 func (a *asking) ask(text string) error {
+	text = strings.TrimSpace(text)
 	if err := ask.CheckQuestion(text); err != nil {
 		return failure{http.StatusBadRequest, "The question was not asked: " + err.Error() + "."}
 	}
@@ -114,10 +120,12 @@ func (a *asking) ask(text string) error {
 		return failure{http.StatusConflict, "The question was not asked: no more can be asked in this window."}
 	case a.answer == nil:
 		return failure{http.StatusConflict, "The question was not asked: the model is not ready."}
+	case a.running != nil && a.running.text == text: // sent twice
+		return nil
 	case a.running != nil:
 		return failure{http.StatusConflict, "The question was not asked: another one is running. Ask it again when that one has ended."}
 	}
-	q := &inquiry{text: strings.TrimSpace(text), at: time.Now().UTC()}
+	q := &inquiry{text: text, no: len(a.list) + 1, at: time.Now().UTC()}
 	ctx, cancel := context.WithCancelCause(a.ctx)
 	a.list, a.running, a.cancel = append(a.list, q), q, cancel
 	a.work.Go(func() {
@@ -136,6 +144,15 @@ func (a *asking) ask(text string) error {
 		}
 	})
 	return nil
+}
+
+// stopQuestion stops question no if it still runs: the button may be pressed on an old page.
+func (a *asking) stopQuestion(no string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.running != nil && strconv.Itoa(a.running.no) == no {
+		a.cancel(errStopped)
+	}
 }
 
 // takes tells whether r may change something: only a question or its stop may, and only with a model.
@@ -198,17 +215,15 @@ func (s *Server) askPage(w http.ResponseWriter, r *http.Request) {
 func (s *Server) askStop(w http.ResponseWriter, r *http.Request) {
 	var err error = failure{http.StatusMethodNotAllowed, "A question is stopped with the button of the page Ask."}
 	if r.Method == http.MethodPost {
-		_, err = s.posted(w, r)
+		var v url.Values
+		if v, err = s.posted(w, r, "no"); err == nil {
+			s.asks.stopQuestion(v.Get("no"))
+		}
 	}
 	if err != nil {
 		s.page(func(*http.Request) (view, error) { return view{}, err })(w, r)
 		return
 	}
-	s.asks.mu.Lock()
-	if s.asks.running != nil {
-		s.asks.cancel(errStopped)
-	}
-	s.asks.mu.Unlock()
 	http.Redirect(w, r, "/ask", http.StatusSeeOther)
 }
 
@@ -224,6 +239,7 @@ type askData struct {
 
 // answered is a question with what came of it.
 type answered struct {
+	No                            int
 	Question, Asked, Failed, File string
 	Note                          string // goes with every answer
 	Said                          []ask.Part
@@ -233,7 +249,7 @@ type answered struct {
 }
 
 func answeredOf(q *inquiry) answered {
-	out := answered{Question: q.text, Asked: q.at.Format("2006-01-02 15:04:05") + " UTC"}
+	out := answered{No: q.no, Question: q.text, Asked: q.at.Format("2006-01-02 15:04:05") + " UTC"}
 	if q.err != nil {
 		out.Failed = q.err.Error()
 		return out

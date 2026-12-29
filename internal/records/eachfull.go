@@ -17,7 +17,7 @@ const (
 // by a page of rows and eachBytes. Records share pointers (Run, Gap): fn must not change them. fn runs outside any read
 // transaction; its error ends the walk and is returned as it is.
 //
-// The walk needs a case nothing writes to: the case lock excludes other processes, and an ingest of this process is
+// The walk needs a case whose records and artifacts nothing writes to (entries of the audit log may be added): the case lock excludes other processes, and an ingest of this process is
 // refused with evidence.ErrIngestActive.
 func (r *Reader) EachFull(ctx context.Context, f Filter, fn func(Full) error) error {
 	v, err := r.loadedView()
@@ -46,7 +46,7 @@ func (r *Reader) EachFull(ctx context.Context, f Filter, fn func(Full) error) er
 
 // EachOf calls fn with the whole record of each of rows, in their order, each equal to what Get returns for it. It is for
 // the rows of one page: the manifest and the audit log are read once for all of them. What EachFull says of memory, of
-// shared pointers, of fn and of a case nothing writes to holds here too.
+// shared pointers, of fn and of what may write to the case holds here too.
 func (r *Reader) EachOf(ctx context.Context, rows []Row, fn func(Full) error) error {
 	if len(rows) == 0 {
 		return nil

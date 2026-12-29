@@ -67,8 +67,8 @@ func (b *browser) until(want string) string {
 func (b *browser) post(path string, change func(*http.Request), fields ...string) (int, string) {
 	b.t.Helper()
 	v := url.Values{}
-	for i := 0; i < len(fields); i += 2 {
-		v.Add(fields[i], fields[i+1])
+	for x := range slices.Chunk(fields, 2) {
+		v.Add(x[0], x[len(x)-1])
 	}
 	req, err := http.NewRequestWithContext(context.Background(), http.MethodPost, b.base+path, strings.NewReader(v.Encode()))
 	if err != nil {
@@ -214,13 +214,20 @@ func TestOneQuestionAtATimeAndStop(t *testing.T) {
 	err := asked(t, m, func(b *browser) {
 		token := b.token()
 		b.post("/ask", nil, "token", token, "question", "first?")
-		if code, page := b.post("/ask", nil, "token", token, "question", "other words"); code != http.StatusConflict || !strings.Contains(page, "other words</textarea>") {
+		if code, page := b.post("/ask", nil, "token", token, "question", "other words"); code != http.StatusConflict || !strings.Contains(page, "other words</textarea>") || !strings.Contains(page, `<a href="/ask">go to the answer</a>`) {
 			t.Errorf("a second question: %d %s", code, page)
 		}
-		if code, _ := b.post("/ask/stop", nil, "token", "x"); code != http.StatusForbidden {
+		if code, page := b.post("/ask", nil, "token", token, "question", " first?\r\n"); code != http.StatusOK || strings.Contains(page, "<textarea") {
+			t.Errorf("sent twice: %d %s", code, page)
+		}
+		b.post("/ask/stop", nil, "token", token, "no", "7") // of another question
+		if page := b.must("/ask"); !strings.Contains(page, "The model is searching") || strings.Count(page, "first?") != 1 {
+			t.Errorf("%s", page)
+		}
+		if code, _ := b.post("/ask/stop", nil, "token", "x", "no", "1"); code != http.StatusForbidden {
 			t.Errorf("a stop without the token: %d", code)
 		}
-		b.post("/ask/stop", nil, "token", token)
+		b.post("/ask/stop", nil, "token", token, "no", "1")
 		b.until("No answer: <bdi>stopped by the examiner")
 		b.post("/ask", nil, "token", token, "question", "second?")
 		page := b.until("the second")
@@ -246,8 +253,8 @@ func TestHostileAnswerIsInert(t *testing.T) {
 				t.Errorf("%q in %s", bad, page)
 			}
 		}
-		_, page = b.post("/ask", nil, "token", "", "question", "</textarea><b>")
-		if strings.Contains(page, "<b>") {
+		_, page = b.post("/ask", nil, "token", b.token(), "question", "</textarea><b>"+strings.Repeat("x", 2000))
+		if strings.Contains(page, "<b>") || !strings.Contains(page, "&lt;b&gt;xxx") {
 			t.Errorf("%s", page)
 		}
 	})
@@ -288,7 +295,7 @@ func TestAModelThatFails(t *testing.T) {
 			if code, _ := b.post("/ask", nil, "token", token, "question", "q?"); code != http.StatusConflict {
 				t.Errorf("%v: another question: %d", end, code)
 			}
-		}); !errors.Is(err, end) || m.ended != 1 {
+		}); !errors.Is(err, end) || strings.Count(err.Error(), end.Error()) != 1 || m.ended != 1 {
 			t.Errorf("%v: %v, ended %d times", end, err, m.ended)
 		}
 	}
@@ -301,14 +308,19 @@ func TestAModelThatFails(t *testing.T) {
 	}
 }
 
+var errFull = errors.New("the disk is full")
+
 // The window waits for the end of a question and of the start before it lets the case go, and damage found then is told.
 func TestCloseEndsTheQuestion(t *testing.T) {
-	for name, x := range map[string]struct{ also, want error }{"cancelled": {nil, nil}, "damage": {evidence.ErrIntegrity, evidence.ErrIntegrity}, "not audited": {ask.ErrNotAudited, ask.ErrNotAudited}} {
+	for name, x := range map[string]struct{ also, want error }{"cancelled": {nil, nil}, "damage": {evidence.ErrIntegrity, evidence.ErrIntegrity}, "not audited": {ask.ErrNotAudited, ask.ErrNotAudited}, "a full disk": {nil, errFull}} {
 		done := false
 		m := &askedOf{answer: func(ctx context.Context, _ string) (ask.Exchange, error) {
 			<-ctx.Done()
 			time.Sleep(50 * time.Millisecond)
 			done = true
+			if x.want == errFull {
+				return ask.Exchange{}, errFull
+			}
 			return ask.Exchange{}, errors.Join(context.Cause(ctx), x.also)
 		}}
 		err := asked(t, m, func(b *browser) { b.post("/ask", nil, "token", b.token(), "question", "q?") })

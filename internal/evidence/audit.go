@@ -228,6 +228,10 @@ func ReadAuditEntries(path string) ([]AuditEntry, error) {
 	if err != nil {
 		return nil, err
 	}
+	return parseEntries(lines)
+}
+
+func parseEntries(lines [][]byte) ([]AuditEntry, error) {
 	entries, bad, err := decodeEntries(lines)
 	if err != nil {
 		return nil, fmt.Errorf("%w: audit line %d: %w", errAuditCorrupt, bad, err)

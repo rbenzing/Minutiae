@@ -82,7 +82,7 @@ type Server struct {
 	integrity error    // the first integrity failure a page met
 }
 
-// New is a server for c, which stays open and unchanged until Run returns. Failures of the server itself go to logTo.
+// New is a server for c, which stays open until Run returns. Nothing but the questions of AskWith may add to it meanwhile. Failures of the server itself go to logTo.
 func New(c *evidence.Case, logTo io.Writer) (*Server, error) {
 	r, err := records.NewReader(c)
 	if err != nil {

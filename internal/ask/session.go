@@ -18,8 +18,8 @@ import (
 // Note goes with every answer.
 const Note = "This is a lead, not evidence. Minutiae checked that the cited records exist and were read, not that the text follows from them."
 
-// ErrNotAudited is a question whose end could not be written to the audit log. No other may follow it.
-var ErrNotAudited = errors.New("the end of the question is not in the audit log")
+// ErrNotAudited is a question that the audit log did not take, or not its end. No other may follow it.
+var ErrNotAudited = errors.New("the question is not in the audit log as it has to be")
 
 // Exchange is a question with its answer as it is kept in the case and shown.
 type Exchange struct {
@@ -64,7 +64,7 @@ func (s *Session) Ask(ctx context.Context, question string, encode func(io.Write
 		return Exchange{}, nil, err
 	}
 	if err := s.log.Question(question); err != nil {
-		return Exchange{}, nil, err
+		return Exchange{}, nil, errors.Join(err, ErrNotAudited)
 	}
 	a, err := Ask(ctx, s.model, s.tools, question)
 	res := Exchange{Format: 1, Note: Note, Question: question, File: s.log.File(), Model: s.id, Answer: a, Records: []CitedRecord{}}

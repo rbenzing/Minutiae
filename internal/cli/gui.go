@@ -32,7 +32,7 @@ func newGUICmd(d Deps, opts *rootOptions) *cobra.Command {
 	path := caseFlag(cmd)
 	browser := cmd.Flags().String("browser", "", "browser program (default: the installed Chrome, Edge or Chromium)")
 	o := modelFlags(cmd)
-	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+	cmd.RunE = func(cmd *cobra.Command, _ []string) (err error) {
 		if opts.json {
 			return usageErrorf("gui has no --json output")
 		}
@@ -56,7 +56,7 @@ func newGUICmd(d Deps, opts *rootOptions) *cobra.Command {
 		if err != nil {
 			return err
 		}
-		defer func() { _ = c.Close() }()
+		defer func() { err = errors.Join(err, c.Close()) }()
 		s, err := gui.New(c, d.Err)
 		if err != nil {
 			return err

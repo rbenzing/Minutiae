@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 // TestClassifyAuditReadError pins the class of a ReadAudit failure without touching the file
@@ -42,7 +43,7 @@ func TestClassifyAuditReadError(t *testing.T) {
 // place of the log is a plain I/O error everywhere).
 func TestReadAuditFileClasses(t *testing.T) {
 	dir := t.TempDir()
-	c := &Case{Dir: dir}
+	c := &Case{Dir: dir, Audit: &AuditLog{}}
 	p := filepath.Join(dir, auditFile)
 	if e, err := c.ReadAudit(); err != nil || len(e) != 0 {
 		t.Fatalf("missing log: %v %v", e, err)
@@ -68,5 +69,36 @@ func TestReadAuditFileClasses(t *testing.T) {
 	_, err := c.ReadAudit()
 	if err == nil || errors.Is(err, ErrIntegrity) {
 		t.Fatalf("directory as log: %v, want a plain I/O error", err)
+	}
+}
+
+func TestReadAuditWaitsForAnAppend(t *testing.T) {
+	c := newTestCase(t)
+	path := filepath.Join(c.Dir, auditFile)
+	whole, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.Audit.mu.Lock()
+	if err := os.WriteFile(path, append(whole[:len(whole):len(whole)], `{"seq":`...), 0o600); err != nil { //nolint:gosec // the folder of the test
+		t.Fatal(err)
+	}
+	read := make(chan error, 1)
+	go func() {
+		_, err := c.ReadAudit()
+		read <- err
+	}()
+	select {
+	case err := <-read:
+		t.Errorf("it did not wait: %v", err)
+		read <- nil
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := os.WriteFile(path, whole, 0o600); err != nil { //nolint:gosec // the folder of the test
+		t.Fatal(err)
+	}
+	c.Audit.mu.Unlock()
+	if err := <-read; err != nil {
+		t.Error(err)
 	}
 }

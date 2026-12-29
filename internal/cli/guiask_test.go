@@ -5,16 +5,25 @@ import (
 	"io"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/rbenzing/minutiae/internal/ask"
 	"github.com/rbenzing/minutiae/internal/browserpdf"
+	"github.com/rbenzing/minutiae/internal/childproc"
+	"github.com/rbenzing/minutiae/internal/gui"
 	"github.com/rbenzing/minutiae/internal/llm/llmtest"
+	"github.com/rbenzing/minutiae/internal/records/recordstest"
 )
 
 // inWindow puts window in place of the browser.
@@ -148,5 +157,80 @@ func TestGUICommandModelFlags(t *testing.T) {
 	}
 	if _, err := os.Stat(model + ".seen"); err == nil || len(aiActions(t, dir)) != 0 {
 		t.Error("something was started")
+	}
+}
+
+// The installed browser sends the form under the policy of the window and loads the page again by itself until the answer is
+// there. A stand-in between the two presses the button, with a script that only it allows.
+func TestRealBrowserAsks(t *testing.T) {
+	browser := installedBrowser(t)
+	s, err := gui.New(recordstest.NewCase(t), io.Discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var waited, asked atomic.Int64
+	seen := make(chan struct{})
+	s.AskWith(func(context.Context) (gui.Asker, func() error, error) {
+		return func(ctx context.Context, _ string) (ask.Exchange, error) {
+			asked.Add(1)
+			for waited.Load() < 2 && ctx.Err() == nil { // the page came back by itself
+				time.Sleep(20 * time.Millisecond)
+			}
+			return ask.Exchange{Answer: ask.Answer{Text: "the answer", Supported: true}}, ctx.Err()
+		}, func() error { return nil }, nil
+	})
+	err = s.Run(t.Context(), func(ctx context.Context, address string) error {
+		ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
+		defer cancel()
+		u, err := url.Parse(address)
+		if err != nil {
+			return err
+		}
+		pressed := false
+		between := httptest.NewServer(&httputil.ReverseProxy{
+			Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(&url.URL{Scheme: u.Scheme, Host: u.Host}) },
+			ModifyResponse: func(r *http.Response) error {
+				if r.Request.URL.Path == "/open" {
+					r.Header.Set("Location", "/ask")
+				}
+				if r.Request.URL.Path != "/ask" || r.StatusCode != http.StatusOK {
+					return nil
+				}
+				b, err := io.ReadAll(r.Body)
+				if err != nil {
+					return err
+				}
+				page := string(b)
+				switch {
+				case strings.Contains(page, "the answer"):
+					close(seen)
+					cancel()
+				case strings.Contains(page, "The model is searching"):
+					waited.Add(1)
+				case strings.Contains(page, "<textarea") && !pressed:
+					pressed = true
+					csp := r.Header.Get("Content-Security-Policy")
+					r.Header.Set("Content-Security-Policy", regexp.MustCompile("script-src [^;]*").ReplaceAllString(csp, "script-src 'unsafe-inline'"))
+					page += `<script>document.querySelector("textarea").value="q?";document.querySelector("form button").click()</script>`
+				}
+				r.Body, r.ContentLength = io.NopCloser(strings.NewReader(page)), -1
+				r.Header.Del("Content-Length")
+				return nil
+			},
+		})
+		defer between.Close()
+		profile := filepath.Join(t.TempDir(), "profile")
+		//nolint:gosec,noctx // the browser of Find; childproc ends it with its children
+		cmd := exec.Command(browser, "--headless", "--no-first-run", "--disable-extensions", "--user-data-dir="+profile, between.URL+u.RequestURI())
+		_ = childproc.Run(ctx, cmd)
+		return nil
+	})
+	select {
+	case <-seen:
+	default:
+		t.Errorf("the browser did not come to the answer; it waited on %d pages", waited.Load())
+	}
+	if err != nil || asked.Load() != 1 {
+		t.Errorf("%v, asked %d times", err, asked.Load())
 	}
 }
