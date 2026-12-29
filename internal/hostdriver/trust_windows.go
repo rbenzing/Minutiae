@@ -50,7 +50,7 @@ type catalogTrust struct {
 
 // providerCert is the start of CRYPT_PROVIDER_CERT.
 type providerCert struct {
-	size uint32
+	_    uint32 // its size
 	cert *windows.CertContext
 }
 
