@@ -32,8 +32,7 @@ const (
 )
 
 const (
-	atMaxAnswer = 4096      // the standard allows 2048 characters of text
-	atMaxTalk   = 64 * 1024 // what a port may say by itself before a question
+	atMaxAnswer = 4096 // the standard allows 2048 characters of text
 )
 
 var (
@@ -43,8 +42,6 @@ var (
 	ErrPortTalks = fmt.Errorf("%w: it talks without a pause", ErrNoModem)
 	// ErrATUnfinished says that an answer had no end, so that no further question was sent.
 	ErrATUnfinished = errors.New("an answer of the phone had no end")
-	// ErrPortStuck says that the driver of the port did not come back from a call. Closing the port releases it.
-	ErrPortStuck = errors.New("the driver of the port does not come back")
 )
 
 // ATAnswer is the answer to one question: its lines as the phone gave them, without echo and result.
@@ -81,18 +78,18 @@ func (AT) Name() string { return "at" }
 // when the port is closed and records nothing.
 func (a AT) Identify(ctx context.Context, port io.ReadWriter, rec Recorder) (ATIdentity, error) {
 	id := ATIdentity{Answers: []ATAnswer{}, IMEINote: "not asked"}
-	switch rec.(type) {
-	case nil, NopRecorder, *NopRecorder:
-		return id, fmt.Errorf("%w: AT commands need an auditing recorder", device.ErrDeviceWriteNotAllowed)
+	l, err := newLine(port, rec, a.Wait)
+	if err != nil {
+		return id, err
 	}
-	if err := a.quiet(ctx, port, rec, a.Hush); err != nil {
+	if err := l.quiet(ctx, a.Hush, a.Settle); err != nil {
 		return id, err
 	}
 	for _, q := range []string{atCall, atMaker, atModel, atRevision, atSerial} {
-		if err := a.quiet(ctx, port, rec, 0); err != nil {
+		if err := l.quiet(ctx, 0, a.Settle); err != nil {
 			return id, err
 		}
-		ans, err := a.ask(ctx, port, rec, q)
+		ans, err := l.askAT(ctx, q)
 		id.Answers = append(id.Answers, ans)
 		if q == atSerial {
 			id.IMEI, id.IMEINote = "", "the phone did not answer the question"
@@ -113,19 +110,19 @@ func (a AT) Identify(ctx context.Context, port io.ReadWriter, rec Recorder) (ATI
 	return id, nil
 }
 
-// ask sends q and reads until the answer ends.
-func (a AT) ask(ctx context.Context, port io.ReadWriter, rec Recorder, q string) (ATAnswer, error) {
+// askAT sends q and reads until the answer ends.
+func (l line) askAT(ctx context.Context, q string) (ATAnswer, error) {
 	var got []byte
 	end := func(result string) ATAnswer {
 		ans, _ := parseAnswer(q, got)
 		ans.Result = result
 		return ans
 	}
-	if err := a.sendOne(ctx, port, rec, []byte(q+"\r")); err != nil {
+	if err := l.send(ctx, []byte(q+"\r")); err != nil {
 		return end(ATInterrupted), err
 	}
-	for late := time.Now().Add(a.Wait); time.Now().Before(late); {
-		p, err := a.receive(ctx, port, rec)
+	for late := time.Now().Add(l.wait); time.Now().Before(late); {
+		p, err := l.receive(ctx)
 		if err != nil {
 			return end(ATInterrupted), err
 		}
@@ -138,93 +135,6 @@ func (a AT) ask(ctx context.Context, port io.ReadWriter, rec Recorder, q string)
 		}
 	}
 	return end(ATNoAnswer), nil
-}
-
-// quiet reads what the port says by itself until it is silent for the time of hush, and for one read at least.
-func (a AT) quiet(ctx context.Context, port io.Reader, rec Recorder, hush time.Duration) error {
-	silent := time.Now()
-	for late, n := silent.Add(a.Settle+hush), 0; ; {
-		p, err := a.receive(ctx, port, rec)
-		if err != nil {
-			return err
-		}
-		if len(p) == 0 && time.Since(silent) >= hush {
-			return nil
-		}
-		if len(p) > 0 {
-			silent = time.Now()
-		}
-		if n += len(p); n > atMaxTalk || time.Now().After(late) {
-			return ErrPortTalks
-		}
-	}
-}
-
-// sendOne audits p, writes it and records the outcome.
-func (a AT) sendOne(ctx context.Context, port io.Writer, rec Recorder, p []byte) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	if err := rec.TX(p); err != nil {
-		return err
-	}
-	n, err := a.within(ctx, func() (int, error) { return port.Write(p) })
-	if err == nil && n < len(p) {
-		err = io.ErrShortWrite
-	}
-	return errors.Join(err, rec.TXResult(n, err))
-}
-
-// receive reads once; nothing after the read timeout of the port.
-func (a AT) receive(ctx context.Context, port io.Reader, rec Recorder) ([]byte, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	buf := make([]byte, 1024)
-	n, err := a.within(ctx, func() (int, error) { return port.Read(buf) })
-	if n > 0 {
-		if rerr := rec.RX(buf[:n]); rerr != nil {
-			return nil, rerr
-		}
-		return buf[:n], nil // an error comes again with the next read
-	}
-	if errors.Is(err, io.EOF) {
-		return nil, fmt.Errorf("the port was closed: %w", io.ErrUnexpectedEOF)
-	}
-	return nil, err
-}
-
-// atGrace is what a call of the driver still gets after its time is over or the examiner stopped it: a healthy one is
-// back within the read timeout, and what it brings is recorded.
-const atGrace = time.Second
-
-// within runs one call of the driver, which knows no time limit of its own for a write.
-func (a AT) within(ctx context.Context, call func() (int, error)) (int, error) {
-	type result struct {
-		n   int
-		err error
-	}
-	back := make(chan result, 1)
-	go func() {
-		n, err := call()
-		back <- result{n, err}
-	}()
-	late := time.NewTimer(a.Wait)
-	defer late.Stop()
-	select {
-	case r := <-back:
-		return r.n, r.err
-	case <-ctx.Done():
-	case <-late.C:
-	}
-	grace := time.NewTimer(atGrace)
-	defer grace.Stop()
-	select {
-	case r := <-back:
-		return r.n, r.err
-	case <-grace.C:
-		return SentUnknown, errors.Join(ErrPortStuck, ctx.Err())
-	}
 }
 
 // parseAnswer splits what came after question q into lines. It is done at a result line that has its line end.
